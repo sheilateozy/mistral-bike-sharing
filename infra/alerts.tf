@@ -49,6 +49,11 @@ resource "google_monitoring_notification_channel" "email" {
 # (alignment_period) and fires when that window has stayed empty for 2 more
 # minutes (duration).
 #
+# Measured in a fire drill on 12 Dec 2026: the email came 18 minutes after the
+# last counted fetch, not 12. Google writes one last zero point and then takes a
+# few minutes more. The alert closed by itself 4 minutes after fetches were
+# counted again.
+#
 # One more limit: Google only starts watching once the first "fetch succeeded"
 # line has arrived after this rule was created or changed, so a collector that
 # has never succeeded can't set it off.
@@ -101,6 +106,9 @@ resource "google_monitoring_alert_policy" "no_station_fetch" {
 # Both follow Google's sizing rule for a count of log lines that arrive on a
 # timer: the window must hold the 10-minute ingestion delay plus two of the
 # expected lines.
+#
+# Measured in a fire drill on 12 Dec 2026: the "no 15-minute rows" email came 50
+# minutes after the last counted line.
 
 # Alert 2: no 15-minute rows were saved. Each collector copy logs "mark_built"
 # with the number of rows it saved, every 15 minutes. This catches a database or
