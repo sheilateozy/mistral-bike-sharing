@@ -16,6 +16,7 @@ from tests.fakes import MemoryObjectStore, VirtualClock
 from tests.feeds import feed_body, information_entry, put_status, status_entry
 from tests.open_meteo_fake import FakeOpenMeteo, all_bodies
 from velib.collector import fetching, main, stations
+from velib.collector.schedule import next_beat
 from velib.config import Settings
 from velib.models import FetchLog, Station, StationStatus, WeatherForecast
 
@@ -24,6 +25,7 @@ UTC = datetime.UTC
 START = datetime.datetime(2026, 12, 12, 13, 49, 50, tzinfo=UTC)
 BEAT = datetime.datetime(2026, 12, 12, 13, 50, tzinfo=UTC)
 TIDY_BEAT = datetime.datetime(2026, 12, 12, 14, 1, tzinfo=UTC)
+STATION_LIST_BEAT = datetime.datetime(2026, 12, 13, 0, 5, tzinfo=UTC)
 MINUTE = datetime.timedelta(minutes=1)
 GODARD = 213688169
 
@@ -100,16 +102,23 @@ async def test_the_collector_runs_every_job_on_its_beat_and_stops_when_asked(
         BEAT,
         BEAT,
         TIDY_BEAT,
-        datetime.datetime(2026, 12, 13, 0, 5, tzinfo=UTC),
+        STATION_LIST_BEAT,
     ]
-    # The second beat pins each period: 15 seconds, a minute, 15 minutes, an hour, a day.
+    # The second beat pins four periods: 15 seconds, a minute, 15 minutes, an hour.
+    # The station list's loop hasn't woken yet, so its entry is still its first beat.
     assert second_beats == [
         TIDY_BEAT + datetime.timedelta(seconds=15),
         TIDY_BEAT + MINUTE,
         TIDY_BEAT + datetime.timedelta(minutes=15),
         BEAT + datetime.timedelta(hours=1),
-        datetime.datetime(2026, 12, 13, 0, 5, tzinfo=UTC),
+        STATION_LIST_BEAT,
     ]
+    # Its period is pinned without running a whole day: the beat after 00:05 is
+    # 00:05 one day later (12 hours or 2 days would give another time).
+    [station_list] = [timed for timed in jobs if timed.name == "station_information"]
+    assert next_beat(
+        STATION_LIST_BEAT, station_list.period, station_list.offset
+    ) == STATION_LIST_BEAT + datetime.timedelta(days=1)
     events = [line["event"] for line in logs]
     assert events[0] == "collector_started"
     assert events[-1] == "collector_stopped"
