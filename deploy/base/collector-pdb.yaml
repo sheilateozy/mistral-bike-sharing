@@ -1,0 +1,13 @@
+# When Google drains a machine to upgrade it, it may take down one collector
+# at a time, never both.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: collector
+  labels:
+    velib/step: run
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: collector

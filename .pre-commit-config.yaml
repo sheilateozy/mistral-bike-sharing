@@ -81,12 +81,24 @@ repos:
         entry: "Keep Terraform state out of Git: it can hold secrets. Add it to .gitignore"
         language: fail
         files: "(^|/)\\.terraform/|\\.tfstate(\\.[^/]*)?$"
+      - id: hadolint
+        name: "hadolint: Dockerfile mistakes"
+        entry: "bash -c 'command -v hadolint >/dev/null || { echo \"hadolint is missing. Install it with: brew install hadolint\"; exit 1; } && hadolint --no-color \"$@\"' --"
+        language: system
+        files: "(^|/)(Dockerfile|Containerfile)(\\.[^/]*)?$|\\.[Dd]ockerfile$"
       - id: trivy
         name: "trivy: no high-risk settings in Terraform or Dockerfiles"
         entry: "python3 scripts/check_infra.py trivy"
         language: system
-        files: "\\.tf$|^\\.trivyignore\\.yaml$"
+        files: "\\.tf$|(^|/)(Dockerfile|Containerfile)(\\.[^/]*)?$|\\.[Dd]ockerfile$|^\\.trivyignore\\.yaml$"
         exclude: "(^|/)\\.terraform/"
+        pass_filenames: false
+      - id: kubernetes
+        name: "Kubernetes manifests match the API (kubeconform) and have no high-risk settings (trivy)"
+        entry: "python3 scripts/check_infra.py kubernetes"
+        language: system
+        files: "\\.ya?ml$|(^|/)Kustomization$"
+        exclude: "^\\.github/"
         pass_filenames: false
       - id: actionlint
         name: "actionlint: GitHub workflow mistakes"
@@ -99,6 +111,18 @@ repos:
         language: python
         files: "^\\.github/workflows/[^/]+\\.ya?ml$"
         additional_dependencies: [zizmor==1.33.1]
+      - id: shellcheck
+        name: "shellcheck: shell script bugs"
+        entry: "bash -c 'command -v shellcheck >/dev/null || { echo \"shellcheck is missing. Install it with: brew install shellcheck\"; exit 1; } && shellcheck -x \"$@\"' --"
+        language: system
+        types: [shell]
+        exclude_types: [zsh]
+      - id: shfmt
+        name: "shfmt: shell formatting (fixes files)"
+        entry: "bash -c 'command -v shfmt >/dev/null || { echo \"shfmt is missing. Install it with: brew install shfmt\"; exit 1; } && shfmt -l -w -i 2 -ci -bn \"$@\"' --"
+        language: system
+        types: [shell]
+        exclude_types: [zsh]
       - id: ignore-reasons
         name: "every ignore comment names its rule and says why"
         entry: "python3 scripts/check_infra.py reasons"

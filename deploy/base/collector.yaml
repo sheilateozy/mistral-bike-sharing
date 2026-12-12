@@ -1,0 +1,135 @@
+# The collector: two copies, always running, in two different zones.
+# Both fetch every minute. That is safe because a raw file is saved under the
+# feed's own timestamp and the bucket refuses a second save of the same name.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: collector
+  labels:
+    app.kubernetes.io/name: collector
+    velib/step: run
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: collector
+  # On a new version, replace one copy at a time, so one is always fetching.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: collector
+    spec:
+      serviceAccountName: collector
+      # Longer than the slowest fetch (about 36 seconds with retries), so a
+      # shutdown never cuts one off.
+      terminationGracePeriodSeconds: 60
+      # Never two copies in the same zone: a zone failure must leave one running.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: collector
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The Cloud SQL Auth Proxy, Google's helper for reaching the database.
+        # The collector talks to 127.0.0.1:5432; the proxy proves the pod's Google
+        # identity, logs in with it (no password exists) and encrypts the link.
+        # `restartPolicy: Always` makes it a sidecar: it starts before the
+        # collector, runs beside it, and stops after it.
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
+          restartPolicy: Always
+          args:
+            - --private-ip
+            - --auto-iam-authn
+            - --structured-logs
+            - --port=5432
+            - --health-check
+            - --http-port=9801
+            - --http-address=0.0.0.0
+            - --exit-zero-on-sigterm
+            - $(INSTANCE_CONNECTION_NAME)
+          env:
+            - name: INSTANCE_CONNECTION_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: collector-config
+                  key: INSTANCE_CONNECTION_NAME
+          # The collector starts only once the proxy says it is ready.
+          startupProbe:
+            httpGet:
+              path: /startup
+              port: 9801
+            periodSeconds: 1
+            timeoutSeconds: 5
+            failureThreshold: 20
+          livenessProbe:
+            httpGet:
+              path: /liveness
+              port: 9801
+            periodSeconds: 60
+            timeoutSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: collector
+          image: velib-light
+          command: ["velib-collector"]
+          envFrom:
+            - configMapRef:
+                name: collector-config
+          # "Is it alive?" The collector touches a file every 15 seconds. If the
+          # file is older than 5 minutes the program is frozen, and Kubernetes
+          # restarts it. A feed outage doesn't make the file go stale, so an
+          # outage on their side never causes restarts on ours.
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", 'test -n "$(find /tmp/heartbeat -mmin -5)"']
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 250m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # The only place the collector may write: the heartbeat file.
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Build the light image, push it, run the database changes, then roll out the collector.
+#
+#   scripts/deploy.sh
+#
+# Needs: the cloud setup applied (`terraform -chdir=infra apply`), Docker running,
+# and gcloud signed in with the gke-gcloud-auth-plugin installed.
+#
+# Every project-specific value comes from `terraform output`. They are written to
+# deploy/overlays/live/, which Git ignores, so no project name is ever committed.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+# The image is named after the commit it was built from, so it must match that commit.
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "Commit or remove your changes first: the image is tagged with the Git commit." >&2
+  exit 1
+fi
+tag="$(git rev-parse --short HEAD)"
+
+output() {
+  terraform -chdir=infra output -raw "$1"
+}
+
+project_id="$(output project_id)"
+region="$(output region)"
+cluster="$(output cluster_name)"
+image="$(output image_repository)/light"
+bucket="$(output raw_bucket)"
+service_account="$(output collector_service_account)"
+connection_name="$(output database_connection_name)"
+database="$(output database_name)"
+database_user="$(output collector_database_user)"
+
+echo "==> Building and pushing the image (tag ${tag})"
+gcloud auth configure-docker "${region}-docker.pkg.dev" --quiet
+metadata="$(mktemp)"
+trap 'rm -f "$metadata"' EXIT
+# The cluster's machines are x86, whatever this computer is.
+docker buildx build \
+  --platform linux/amd64 \
+  --file docker/light.Dockerfile \
+  --tag "${image}:${tag}" \
+  --metadata-file "$metadata" \
+  --push \
+  .
+# Deploy the exact bytes that were just pushed, not whatever the tag points to later.
+digest="$(jq -r '."containerimage.digest"' "$metadata")"
+if [[ "$digest" != sha256:* ]]; then
+  echo "The build didn't report an image digest." >&2
+  exit 1
+fi
+
+echo "==> Writing deploy/overlays/live/"
+mkdir -p deploy/overlays/live
+cat >deploy/overlays/live/kustomization.yaml <<EOF
+# Written by scripts/deploy.sh. Don't edit, don't commit (Git ignores this folder).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+images:
+  - name: velib-light
+    newName: ${image}
+    digest: ${digest}
+
+configMapGenerator:
+  - name: collector-config
+    namespace: velib
+    behavior: merge
+    literals:
+      - DATABASE_URL=postgresql+psycopg://${database_user//@/%40}@127.0.0.1:5432/${database}
+      - RAW_BUCKET=${bucket}
+      - INSTANCE_CONNECTION_NAME=${connection_name}
+
+patches:
+  - target:
+      kind: ServiceAccount
+      name: collector
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          iam.gke.io/gcp-service-account: ${service_account}
+  - target:
+      kind: Job
+      name: migrate
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: migrate-${tag}
+EOF
+
+echo "==> Connecting to the cluster"
+# kubectl logs in through Google's plugin, which gcloud installs next to itself
+# and not always on the PATH.
+PATH="$(gcloud info --format='value(installation.sdk_root)')/bin:${PATH}"
+export PATH
+gcloud container clusters get-credentials "$cluster" \
+  --region "$region" --project "$project_id" --dns-endpoint
+# Name the cluster on every call, so a different default can't receive this release.
+context="gke_${project_id}_${region}_${cluster}"
+
+apply_step() {
+  kubectl --context "$context" apply -k deploy/overlays/live -l "velib/step=$1"
+}
+
+echo "==> Namespace, identity and settings"
+apply_step setup
+
+echo "==> Database changes (job migrate-${tag})"
+apply_step migrate
+if ! kubectl --context "$context" -n velib wait --for=condition=complete \
+  "job/migrate-${tag}" --timeout=900s; then
+  echo "The database changes didn't finish. The job's last lines:" >&2
+  kubectl --context "$context" -n velib logs "job/migrate-${tag}" --all-containers --tail=50 >&2 || true
+  exit 1
+fi
+
+echo "==> Collector"
+apply_step run
+kubectl --context "$context" -n velib rollout status deployment/collector --timeout=900s
+kubectl --context "$context" -n velib get pods -l app.kubernetes.io/name=collector -o wide

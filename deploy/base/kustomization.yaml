@@ -1,0 +1,23 @@
+# Everything the collector needs on the cluster. This base holds no project names:
+# an overlay adds the image address, the bucket, the database and the Google
+# identity. overlays/example shows the shape; scripts/deploy.sh writes the real one.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: velib
+
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - migrate-job.yaml
+  - collector.yaml
+  - collector-pdb.yaml
+
+configMapGenerator:
+  - name: collector-config
+    literals:
+      # The file the collector touches every 15 seconds to show it isn't frozen.
+      - HEARTBEAT_FILE=/tmp/heartbeat
+    options:
+      labels:
+        velib/step: setup

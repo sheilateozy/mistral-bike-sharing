@@ -24,3 +24,6 @@ backend.hcl
 
 # macOS
 .DS_Store
+
+# The real deploy settings, written by scripts/deploy.sh from `terraform output`
+deploy/overlays/live/

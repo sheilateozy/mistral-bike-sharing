@@ -2,7 +2,7 @@
 # machine, plus checks that need the internet. Written by the coding skill.
 # setup_checks.py keeps this file in step with the gate while the checksum below
 # matches. Once you edit the file it's yours, and setup_checks.py leaves it alone.
-# coding-skill-checksum: eb96c3cf0920ac52
+# coding-skill-checksum: 0704c3284c5507d1
 name: CI
 
 on:
@@ -47,10 +47,22 @@ jobs:
           curl -fsSL --retry 3 -o "$file" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $file" | sha256sum -c -
           tar -xzf "$file" -C "$bin" actionlint
+          file="$RUNNER_TEMP/hadolint-linux-x86_64"
+          curl -fsSL --retry 3 -o "$file" https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64
+          echo "a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244  $file" | sha256sum -c -
+          install -m 755 "$file" "$bin/hadolint"
+          file="$RUNNER_TEMP/kubeconform-linux-amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$file" https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  $file" | sha256sum -c -
+          tar -xzf "$file" -C "$bin" kubeconform
           file="$RUNNER_TEMP/shellcheck-v0.12.0.linux.x86_64.tar.xz"
           curl -fsSL --retry 3 -o "$file" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
           echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $file" | sha256sum -c -
           tar -xJf "$file" -C "$bin" --strip-components=1 shellcheck-v0.12.0/shellcheck
+          file="$RUNNER_TEMP/shfmt_v3.15.0_linux_amd64"
+          curl -fsSL --retry 3 -o "$file" https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+          echo "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  $file" | sha256sum -c -
+          install -m 755 "$file" "$bin/shfmt"
           file="$RUNNER_TEMP/tflint_linux_amd64.zip"
           curl -fsSL --retry 3 -o "$file" https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip
           echo "22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e  $file" | sha256sum -c -
@@ -83,3 +95,36 @@ jobs:
         run: |
           uv export --project . --frozen --format requirements.txt --no-emit-project --quiet --output-file "$RUNNER_TEMP/.-requirements.txt"
           uvx pip-audit@2.10.1 --disable-pip --require-hashes --strict -r "$RUNNER_TEMP/.-requirements.txt"
+
+  migrations:
+    name: Migrations apply and match the models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/postgres
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Apply every migration to an empty database
+        run: uv run --frozen alembic upgrade head
+      - name: No model change is missing a migration
+        run: uv run --frozen alembic check

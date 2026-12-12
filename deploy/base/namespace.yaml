@@ -1,0 +1,7 @@
+# A namespace is a folder inside the cluster. Everything of ours lives in this one.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: velib
+  labels:
+    velib/step: setup
