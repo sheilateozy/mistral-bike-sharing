@@ -6,7 +6,9 @@ Steps, in order:
 - `weather-fetch`: download past forecast runs from Open-Meteo into a local folder;
 - `weather-load`: load the downloaded runs into the forecast tables;
 - `actuals`: download and load the weather that happened;
-- `flows`: build `flows_15min` rows from the minute archive and load them.
+- `flows`: build `flows_15min` rows from the minute archive and load them;
+- `reference-fetch`: download the official holiday lists and area outlines into a folder;
+- `reference-load`: load the calendar, each station's area and its neighbours from them.
 
 The database is the one in DATABASE_URL. Every step can be run again: it adds
 only what is missing and never changes a row that is already there.
@@ -27,7 +29,7 @@ import tempfile
 import structlog
 
 from velib import config, db, logs
-from velib.backfill import cloud_sql, flows, load, stations, weather
+from velib.backfill import cloud_sql, flows, load, reference, stations, weather
 from velib.collector import fetching
 
 log = structlog.get_logger()
@@ -104,6 +106,14 @@ def _parser() -> argparse.ArgumentParser:
             run_step.add_argument("--again", action="store_true", help="redo runs already logged")
             _bulk_arguments(run_step)
 
+    steps.add_parser(
+        "reference-fetch", help="download holiday lists and area outlines"
+    ).add_argument("--folder", type=pathlib.Path, required=True)
+    reference_step = steps.add_parser("reference-load", help="load the calendar and station facts")
+    reference_step.add_argument("--folder", type=pathlib.Path, required=True)
+    reference_step.add_argument("--first", type=datetime.date.fromisoformat, required=True)
+    reference_step.add_argument("--last", type=datetime.date.fromisoformat, required=True)
+
     actuals_step = steps.add_parser("actuals", help="download and load the weather that happened")
     actuals_step.add_argument("--folder", type=pathlib.Path, required=True)
     actuals_step.add_argument("--first", type=datetime.date.fromisoformat, required=True)
@@ -118,6 +128,9 @@ async def _run(args: argparse.Namespace) -> int:
             return await weather.fetch_runs(
                 args.first_run, args.last_run, client=client, folder=args.folder
             )
+    if args.step == "reference-fetch":
+        async with fetching.make_http_client() as client:
+            return await reference.fetch(client, args.folder, pause_seconds=1.0)
     engine = db.make_engine(config.DatabaseSettings().database_url)
     session_factory = db.make_session_factory(engine)
     try:
@@ -138,6 +151,12 @@ async def _run(args: argparse.Namespace) -> int:
                     build_ahead=args.workers,
                     pause_seconds=args.pause_seconds,
                 )
+        if args.step == "reference-load":
+            added = await reference.load(
+                args.folder, args.first, args.last, session_factory=session_factory
+            )
+            log.info("reference_loaded", **added)
+            return sum(added.values())
         if args.step == "flows":
             with (
                 tempfile.TemporaryDirectory() as folder,
