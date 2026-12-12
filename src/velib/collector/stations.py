@@ -11,6 +11,7 @@ import datetime
 import gzip
 import zlib
 from collections.abc import Callable
+from typing import Annotated
 
 import google.api_core.exceptions
 import httpx2
@@ -57,8 +58,13 @@ def information_name(day: datetime.date) -> str:
     return f"{INFORMATION_PREFIX}{day:%Y%m%d}.json.gz"
 
 
+# Epoch seconds that `feed_time` can turn into a datetime: from 1970 up to the end of
+# year 9999. A feed that switched to milliseconds fails this check instead of crashing.
+type FeedEpoch = Annotated[int, pydantic.Field(ge=0, lt=253_402_300_800)]
+
+
 def feed_time(epoch_seconds: int) -> datetime.datetime:
-    """A time written in the feed (epoch seconds) as a UTC datetime."""
+    """A time written in the feed (epoch seconds, a valid `FeedEpoch`) as a UTC datetime."""
     return datetime.datetime.fromtimestamp(epoch_seconds, datetime.UTC)
 
 
@@ -74,8 +80,38 @@ class _FeedEnvelope(pydantic.BaseModel):
     Deliberately loose about the stations, so a parser bug can never cost a raw file.
     """
 
-    last_updated_other: int = pydantic.Field(alias="lastUpdatedOther", strict=True)
+    last_updated_other: FeedEpoch = pydantic.Field(alias="lastUpdatedOther", strict=True)
     data: _AnyStations
+
+
+class _RawStations(pydantic.BaseModel):
+    """The `data` part of a saved feed file, each station still unchecked."""
+
+    stations: list[object]
+
+
+class RawFeedFile(pydantic.BaseModel):
+    """A saved feed file, checked only as a whole; check each station with `validate_each`.
+
+    So one odd station entry costs that station's reading, not the whole file.
+    """
+
+    last_updated_other: FeedEpoch = pydantic.Field(alias="lastUpdatedOther")
+    data: _RawStations
+
+
+def validate_each[Model: pydantic.BaseModel](
+    model: type[Model], entries: list[object]
+) -> tuple[list[Model], int]:
+    """The entries that fit `model`, validated, and how many were skipped because they don't."""
+    valid: list[Model] = []
+    skipped = 0
+    for entry in entries:
+        try:
+            valid.append(model.model_validate(entry))
+        except pydantic.ValidationError:
+            skipped += 1
+    return valid, skipped
 
 
 class _StationListing(pydantic.BaseModel):
@@ -87,19 +123,6 @@ class _StationListing(pydantic.BaseModel):
     lat: float
     lon: float
     capacity: int
-
-
-class _InformationData(pydantic.BaseModel):
-    """The `data` part of `station_information.json`."""
-
-    stations: list[_StationListing]
-
-
-class _InformationFile(pydantic.BaseModel):
-    """A whole `station_information.json` file."""
-
-    last_updated_other: int = pydantic.Field(alias="lastUpdatedOther")
-    data: _InformationData
 
 
 def _reason(error: Exception) -> str:
@@ -182,8 +205,10 @@ async def fetch_information(
 async def sync_stations(*, store: ObjectStore, session_factory: SessionFactory) -> None:
     """Upsert every station of the newest saved station list into `stations`, in one transaction.
 
-    Does nothing when no list is saved yet. A list that fails validation is
-    logged as `station_list_invalid` and nothing is written.
+    Does nothing when no list is saved yet. A file that isn't valid gzip, JSON
+    or feed shape is logged as `station_list_invalid` and nothing is written.
+    Station entries that don't fit are skipped (one `station_entry_invalid`
+    warning with the count), so one odd entry never freezes the whole table.
     """
     names = await store.list_names(INFORMATION_PREFIX)
     if not names:
@@ -191,11 +216,14 @@ async def sync_stations(*, store: ObjectStore, session_factory: SessionFactory) 
     name = names[-1]
     raw = await store.read(name)
     try:
-        listing = _InformationFile.model_validate_json(gzip.decompress(raw))
+        listing = RawFeedFile.model_validate_json(gzip.decompress(raw))
     except RAW_FILE_ERRORS:
         log.exception("station_list_invalid", name=name)
         return
     listed_at = feed_time(listing.last_updated_other)
+    entries, skipped = validate_each(_StationListing, listing.data.stations)
+    if skipped:
+        log.warning("station_entry_invalid", name=name, skipped=skipped)
     # Keyed by id: Postgres refuses an upsert that names the same row twice.
     rows = {
         station.station_id: {
@@ -207,7 +235,7 @@ async def sync_stations(*, store: ObjectStore, session_factory: SessionFactory) 
             "capacity": station.capacity,
             "listed_at": listed_at,
         }
-        for station in listing.data.stations
+        for station in entries
     }
     async with session_factory() as session, session.begin():
         await db.upsert(session, Station, list(rows.values()))

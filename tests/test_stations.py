@@ -2,6 +2,7 @@
 
 import datetime
 import gzip
+import json
 
 import google.api_core.exceptions
 import httpx2
@@ -290,10 +291,10 @@ async def test_a_second_information_fetch_on_the_same_day_still_syncs_the_statio
     assert (row.ok, row.saved) == (True, False)
 
 
-async def test_a_station_list_that_fails_validation_is_logged_and_writes_nothing(
+async def test_a_station_list_file_that_fails_validation_is_logged_and_writes_nothing(
     store: MemoryObjectStore, session_factory: SessionFactory
 ) -> None:
-    broken = feed_body(STAMP, [{"station_id": 213688169, "name": "no capacity"}])
+    broken = b'{"data": {"stations": [{"station_id": 213688169}]}}'  # no file timestamp
     name = stations.information_name(BEAT.date())
     await store.create(name, gzip.compress(broken, mtime=0))
 
@@ -311,3 +312,83 @@ async def test_sync_with_no_station_list_yet_does_nothing(
     await stations.sync_stations(store=store, session_factory=session_factory)
 
     assert await station_rows(session_factory) == {}
+
+
+def in_milliseconds(body: bytes) -> bytes:
+    """`body` with its file timestamp written in milliseconds instead of seconds."""
+    parsed = json.loads(body)
+    parsed["lastUpdatedOther"] *= 1000
+    return json.dumps(parsed).encode()
+
+
+async def test_a_timestamp_in_milliseconds_is_recorded_as_a_failure_and_saves_nothing(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    status = in_milliseconds(status_body(STAMP))
+    information = in_milliseconds(information_body(STAMP, capacity=35))
+    client, _ = answering(status, information)
+    run_log = run_log_for(session_factory)
+
+    async with client:
+        await stations.fetch_status(BEAT, client=client, store=store, run_log=run_log)
+        await stations.fetch_information(
+            BEAT, client=client, store=store, run_log=run_log, session_factory=session_factory
+        )
+
+    assert store.objects == {}
+    rows = await fetch_log_rows(session_factory)
+    assert sorted((row.feed, row.ok, row.saved) for row in rows) == [
+        (Feed.STATION_INFORMATION, False, False),
+        (Feed.STATION_STATUS, False, False),
+    ]
+    assert all(row.error and row.error.startswith("ValidationError: ") for row in rows)
+    assert await station_rows(session_factory) == {}
+
+
+async def test_fetch_information_still_syncs_the_saved_list_after_a_failed_fetch(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    await store.create(
+        stations.information_name(BEAT.date()),
+        gzip.compress(information_body(STAMP, capacity=35), mtime=0),
+    )
+
+    def broken_feed(_request: httpx2.Request) -> httpx2.Response:
+        """Fail every try."""
+        return httpx2.Response(500)
+
+    async with fetching.make_http_client(transport=httpx2.MockTransport(broken_feed)) as client:
+        await stations.fetch_information(
+            BEAT,
+            client=client,
+            store=store,
+            run_log=run_log_for(session_factory),
+            session_factory=session_factory,
+        )
+
+    assert len(await station_rows(session_factory)) == 2
+    [row] = await fetch_log_rows(session_factory)
+    assert (row.feed, row.ok) == (Feed.STATION_INFORMATION, False)
+
+
+async def test_one_bad_station_entry_skips_only_that_station_and_duplicates_keep_the_last(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    no_capacity = information_entry(4294967301, name="Place de la Nation", capacity=20)
+    del no_capacity["capacity"]
+    entries = [
+        information_entry(213688169, name="Benjamin Godard - Victor Hugo", capacity=35),
+        no_capacity,
+        information_entry(213688169, name="Benjamin Godard - Victor Hugo", capacity=36),
+    ]
+    name = stations.information_name(BEAT.date())
+    await store.create(name, gzip.compress(feed_body(STAMP, entries), mtime=0))
+
+    with structlog.testing.capture_logs() as logs:
+        await stations.sync_stations(store=store, session_factory=session_factory)
+
+    synced = await station_rows(session_factory)
+    assert list(synced) == [213688169]
+    assert synced[213688169].capacity == 36
+    [line] = [line for line in logs if line["event"] == "station_entry_invalid"]
+    assert (line["log_level"], line["name"], line["skipped"]) == ("warning", name, 1)

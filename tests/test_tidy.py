@@ -298,3 +298,100 @@ async def test_build_mark_rejects_a_time_that_is_not_on_a_quarter_hour(
 ) -> None:
     with pytest.raises(ValueError, match="quarter hour"):
         await build(store, session_factory, not_a_mark)
+
+
+async def test_tidy_rebuilds_the_newest_mark_so_a_late_file_still_counts(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    await put_status(store, at(13, 50), [godard(mechanical=4)])
+    await tidy.tidy(at(14, 1), store=store, session_factory=session_factory)
+    # The fetch at 14:01 saved a copy stamped 14:00 after tidy listed the window.
+    await put_status(store, at(14, 0), [godard(mechanical=7)])
+
+    await tidy.tidy(at(14, 1, 40), store=store, session_factory=session_factory)
+
+    built = await rows(session_factory)
+    assert list(built) == [(GODARD, MARK)]
+    assert (built[GODARD, MARK].readings_got, built[GODARD, MARK].bikes) == (2, 7)
+    assert built[GODARD, MARK].reading_at == MARK
+
+
+async def test_one_bad_station_entry_skips_only_that_station_in_that_file(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    no_types = status_entry(NATION, mechanical=1, ebikes=0, docks=3, last_reported=at(13, 50))
+    no_types["num_bikes_available_types"] = None
+    in_milliseconds = status_entry(3, mechanical=1, ebikes=0, docks=3, last_reported=at(13, 50))
+    in_milliseconds["last_reported"] = int(at(13, 50).timestamp()) * 1000
+    await put_status(store, at(13, 50), [godard(mechanical=4), no_types, in_milliseconds])
+    await put_status(store, at(13, 58), [godard(mechanical=5)])
+    bad_file = status_name(at(13, 50))
+
+    with structlog.testing.capture_logs() as logs:
+        assert await build(store, session_factory, MARK) == 1
+
+    built = await rows(session_factory)
+    assert list(built) == [(GODARD, MARK)]
+    assert built[GODARD, MARK].readings_got == 2
+    [line] = [line for line in logs if line["event"] == "status_entry_invalid"]
+    assert (line["log_level"], line["name"], line["skipped"]) == ("warning", bad_file, 2)
+
+
+async def test_a_mark_whose_window_crosses_midnight_reads_both_days(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    midnight = datetime.datetime(2026, 12, 13, tzinfo=datetime.UTC)
+    await put_status(store, at(23, 50), [godard(mechanical=1)])
+    await put_status(store, midnight, [godard(mechanical=2)])
+    await put_status(store, midnight + datetime.timedelta(seconds=1), [godard(mechanical=9)])
+
+    await build(store, session_factory, midnight)
+
+    row = (await rows(session_factory))[GODARD, midnight]
+    assert (row.readings_got, row.bikes, row.reading_at) == (2, 2, midnight)
+
+
+async def test_tidy_on_an_empty_table_starts_at_a_mark_when_the_oldest_file_is_stamped_on_it(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    await put_status(store, at(13, 30), [godard(mechanical=1)])
+    await put_status(store, at(13, 31), [godard(mechanical=2)])
+
+    await tidy.tidy(at(13, 46), store=store, session_factory=session_factory)
+
+    built = await rows(session_factory)
+    assert sorted(ts for _, ts in built) == [at(13, 30), at(13, 45)]
+    assert built[GODARD, at(13, 30)].readings_got == 1
+
+
+async def test_a_station_listed_twice_in_one_file_is_one_reading_from_the_later_entry(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    await put_status(store, at(13, 58), [godard(mechanical=1), godard(mechanical=2)])
+
+    await build(store, session_factory, MARK)
+
+    row = (await rows(session_factory))[GODARD, MARK]
+    assert (row.readings_got, row.bikes) == (1, 2)
+
+
+async def test_an_object_whose_name_is_not_a_stamp_is_skipped_with_a_warning(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    oldest_junk = "velib/station_status/0000/notes.txt"
+    in_window_junk = "velib/station_status/2026/12/12/20261212T135500.json.gz"
+    await store.create(oldest_junk, b"not a feed")
+    await store.create(in_window_junk, b"not a feed")
+    await put_status(store, at(13, 50), [godard(mechanical=4)])
+
+    with structlog.testing.capture_logs() as logs:
+        await tidy.tidy(at(14, 1), store=store, session_factory=session_factory)
+
+    built = await rows(session_factory)
+    assert list(built) == [(GODARD, MARK)]
+    assert built[GODARD, MARK].readings_got == 1
+    unreadable = [line for line in logs if line["event"] == "status_name_unreadable"]
+    assert {(line["name"], line["log_level"]) for line in unreadable} == {
+        (oldest_junk, "warning"),
+        (in_window_junk, "warning"),
+    }

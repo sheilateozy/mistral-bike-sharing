@@ -22,7 +22,15 @@ import structlog
 
 from velib import db
 from velib.collector.schedule import EPOCH
-from velib.collector.stations import RAW_FILE_ERRORS, STATUS_PREFIX, feed_time, status_name
+from velib.collector.stations import (
+    RAW_FILE_ERRORS,
+    STATUS_PREFIX,
+    FeedEpoch,
+    RawFeedFile,
+    feed_time,
+    status_name,
+    validate_each,
+)
 from velib.models import StationStatus
 from velib.storage import ObjectStore
 
@@ -48,23 +56,11 @@ class _StationReading(pydantic.BaseModel):
     is_renting: bool
     is_returning: bool
     # Epoch seconds; 0 or missing means the station never said.
-    last_reported: int | None = None
+    last_reported: FeedEpoch | None = None
 
     def bikes_of_type(self, bike_type: str) -> int:
         """How many bikes of `bike_type` are available; a type not listed is 0."""
         return sum(entry.get(bike_type, 0) for entry in self.num_bikes_available_types)
-
-
-class _StatusData(pydantic.BaseModel):
-    """The `data` part of a raw status file."""
-
-    stations: list[_StationReading]
-
-
-class _StatusFile(pydantic.BaseModel):
-    """A whole raw `station_status.json` file."""
-
-    data: _StatusData
 
 
 @dataclasses.dataclass(frozen=True)
@@ -86,27 +82,41 @@ def _mark_of(stamp: datetime.datetime) -> datetime.datetime:
     return floor if floor == stamp else floor + STEP
 
 
-def _stamp_of(name: str) -> datetime.datetime:
-    """The timestamp in a raw status file's name, the inverse of `status_name`."""
+def _stamp_of(name: str) -> datetime.datetime | None:
+    """The timestamp in a raw status file's name (the inverse of `status_name`).
+
+    None, with a `status_name_unreadable` warning, for an object under the status
+    prefix that isn't named like a raw status file.
+    """
     stem = name.removesuffix(".json.gz").rsplit("/", 1)[-1]
-    return datetime.datetime.strptime(stem, "%Y%m%dT%H%M%S%z")
+    try:
+        return datetime.datetime.strptime(stem, "%Y%m%dT%H%M%S%z")
+    except ValueError:
+        log.warning("status_name_unreadable", name=name)
+        return None
 
 
 async def _read_reading(store: ObjectStore, name: str) -> _Reading | None:
-    """The raw status file `name`, or None (logged) if it isn't valid gzip, JSON or shape.
+    """The raw status file `name`, or None (logged) if its name or content isn't readable.
 
-    Errors reading from the store propagate.
+    A file that isn't valid gzip, JSON or feed shape is skipped as
+    `status_file_invalid`. Station entries that don't fit are skipped one by one,
+    with one `status_entry_invalid` warning per file. Store errors propagate.
     """
+    stamp = _stamp_of(name)
+    if stamp is None:
+        return None
     raw = await store.read(name)
     try:
-        parsed = _StatusFile.model_validate_json(gzip.decompress(raw))
+        parsed = RawFeedFile.model_validate_json(gzip.decompress(raw))
     except RAW_FILE_ERRORS:
         log.exception("status_file_invalid", name=name)
         return None
-    return _Reading(
-        stamp=_stamp_of(name),
-        stations={station.station_id: station for station in parsed.data.stations},
-    )
+    entries, skipped = validate_each(_StationReading, parsed.data.stations)
+    if skipped:
+        log.warning("status_entry_invalid", name=name, skipped=skipped)
+    # A station listed twice in one file is one reading: the later entry wins.
+    return _Reading(stamp=stamp, stations={entry.station_id: entry for entry in entries})
 
 
 def _row(
@@ -138,12 +148,15 @@ def _row(
 
 
 def _rows(mark: datetime.datetime, readings: Iterable[_Reading]) -> list[dict[str, object]]:
-    """One row per station that appears in at least one of `readings`."""
+    """One row per station that appears in at least one of `readings`, by station id.
+
+    The fixed order makes both collector copies lock rows in the same order.
+    """
     by_station: dict[int, list[tuple[datetime.datetime, _StationReading]]] = {}
     for reading in sorted(readings, key=lambda reading: reading.stamp):
         for station_id, station in reading.stations.items():
             by_station.setdefault(station_id, []).append((reading.stamp, station))
-    return [_row(mark, station_id, found) for station_id, found in by_station.items()]
+    return [_row(mark, station_id, found) for station_id, found in sorted(by_station.items())]
 
 
 async def build_mark(
@@ -174,22 +187,27 @@ async def build_mark(
 async def tidy(
     beat: datetime.datetime, *, store: ObjectStore, session_factory: SessionFactory
 ) -> None:
-    """The timer job: build every mark after the newest one in the table, up to the latest closed one.
+    """The timer job: rebuild the newest mark in the table, then build every later closed mark.
 
-    With an empty table it starts at the mark of the oldest raw file, so after a
-    restart or a database outage the missing marks are rebuilt from the bucket.
-    `beat` can be any instant (it is the current time at start-up). Store and
-    database errors propagate; the next run picks up where this one stopped.
+    The newest mark is rebuilt because a raw file can land after tidy listed its
+    window: the fetch on the same beat may save a copy stamped at or before the
+    mark, and the two collector copies race. The limit: a file that arrives more
+    than one tidy period (15 minutes) late is not picked up; run `build_mark` for
+    its mark by hand. With an empty table it starts at the mark of the oldest raw
+    file, so after a restart or a database outage the missing marks are rebuilt
+    from the bucket. `beat` can be any instant (it is the current time at
+    start-up). Store and database errors propagate; the next run picks up where
+    this one stopped.
     """
     async with session_factory() as session:
-        newest = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationStatus.ts)))
-    if newest is not None:
-        mark = newest + STEP
-    else:
+        mark = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationStatus.ts)))
+    if mark is None:
         names = await store.list_names(STATUS_PREFIX)
-        if not names:
+        stamps = (stamp for name in names if (stamp := _stamp_of(name)) is not None)
+        oldest = next(stamps, None)
+        if oldest is None:
             return
-        mark = _mark_of(_stamp_of(names[0]))
+        mark = _mark_of(oldest)
     latest = _floor(beat)
     while mark <= latest:
         await build_mark(mark, store=store, session_factory=session_factory)
