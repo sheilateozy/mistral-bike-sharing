@@ -13,6 +13,8 @@ overwrites an earlier one, so a backtest can hand a model exactly the forecast i
 would have had at that moment.
 """
 
+import asyncio
+import dataclasses
 import datetime
 import gzip
 import json
@@ -92,13 +94,18 @@ class _Answer(pydantic.BaseModel):
 
 
 class _Series(_Answer):
-    """Values over time: every list must be as long as `time` (epoch seconds, UTC)."""
+    """Values over time: no time twice, and every list as long as `time` (epoch seconds, UTC)."""
 
     time: list[int]
 
     @pydantic.model_validator(mode="after")
-    def _same_lengths(self) -> Self:
-        """Refuse a series whose value lists don't line up with its times."""
+    def _lines_up(self) -> Self:
+        """Refuse a series with a repeated time or value lists that don't line up with its times.
+
+        A repeated time would give two rows with one key, which the upsert refuses.
+        """
+        if len(set(self.time)) != len(self.time):
+            raise ValueError("a time appears more than once")
         for name, values in self:
             if len(values) != len(self.time):
                 raise ValueError(f"{name} has {len(values)} values for {len(self.time)} times")
@@ -212,37 +219,65 @@ async def fetch_weather(
     run_log: fetching.RunLog,
     session_factory: sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
 ) -> None:
-    """Fetch and save the beat's five answers, record one outcome, then build the rows.
+    """Fetch and save the beat's five answers at once, record one outcome, then build the rows.
 
-    A part that fails doesn't stop the others. The outcome is a success only if this
-    call fetched all five and each is in the bucket (saved now, or already saved by
-    the other copy). The rows are built whatever happened, because the other copy may
-    have saved what this one missed. Only a database error from that build raises.
+    The five parts run side by side, so the run-times answers are read at nearly the
+    same moment as the forecast they describe; a part that fails doesn't stop the
+    others. The outcome is a success only if this call fetched all five and each is
+    in the bucket (saved now, or already saved by the other copy). The rows are built
+    whatever happened, because the other copy may have saved what this one missed.
+    A bucket error while building is logged; only a database error raises.
     """
-    bodies: dict[str, bytes] = {}
-    created: dict[str, bool] = {}
-    problems: list[str] = []
-    for part, url, params in _requests():
-        try:
-            body = await fetching.get(client, url, params)
-            json.loads(body)
-            created[part] = await store.create(
-                weather_name(beat, part), gzip.compress(body, mtime=0)
-            )
-        except _PART_ERRORS as error:
-            problems.append(f"{part}: {_reason(error)}")
-        else:
-            bodies[part] = body
+    async with asyncio.TaskGroup() as group:
+        tasks = {
+            part: group.create_task(_fetch_and_save(beat, part, url, params, client, store))
+            for part, url, params in _requests()
+        }
+    results = {part: task.result() for part, task in tasks.items()}
+    saved = {part: result for part, result in results.items() if isinstance(result, _Saved)}
+    problems = [f"{part}: {result}" for part, result in results.items() if isinstance(result, str)]
     if problems:
         await run_log.failed(Feed.WEATHER, beat, "; ".join(problems))
     else:
         await run_log.succeeded(
             Feed.WEATHER,
             beat,
-            saved=created[MAIN_PART],
-            data_timestamp=_publish_time(bodies[DATA_TIMESTAMP_PART]),
+            saved=saved[MAIN_PART].created,
+            data_timestamp=_publish_time(saved[DATA_TIMESTAMP_PART].body),
         )
-    await build_weather_rows(beat, store=store, session_factory=session_factory)
+    try:
+        await build_weather_rows(beat, store=store, session_factory=session_factory)
+    except google.api_core.exceptions.GoogleAPIError, OSError, TimeoutError:
+        log.exception("weather_rows_build_failed", beat=beat.isoformat())
+
+
+@dataclasses.dataclass(frozen=True)
+class _Saved:
+    """One part's answer as fetched, and whether this call created its file."""
+
+    body: bytes
+    created: bool
+
+
+async def _fetch_and_save(
+    beat: datetime.datetime,
+    part: str,
+    url: str,
+    params: dict[str, str] | None,
+    client: httpx2.AsyncClient,
+    store: ObjectStore,
+) -> _Saved | str:
+    """Fetch one part and save it right away; on an expected failure, a one-line reason.
+
+    Catches its own errors, so one failing part never cancels the others in the group.
+    """
+    try:
+        body = await fetching.get(client, url, params)
+        json.loads(body)
+        created = await store.create(weather_name(beat, part), gzip.compress(body, mtime=0))
+    except _PART_ERRORS as error:
+        return _reason(error)
+    return _Saved(body, created)
 
 
 async def _load[T](

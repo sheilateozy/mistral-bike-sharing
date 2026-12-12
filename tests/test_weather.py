@@ -2,7 +2,12 @@
 
 import datetime
 import gzip
+import json
+from collections.abc import Callable
+from typing import Any
 
+import google.api_core.exceptions
+import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 import structlog.testing
@@ -17,6 +22,9 @@ from tests.open_meteo_fake import (
     STEP_TIMES,
     FakeOpenMeteo,
     all_bodies,
+    best_match_body,
+    meta_body,
+    seamless_body,
 )
 from velib.collector import fetching, weather
 from velib.models import FetchLog, WeatherForecast, WeatherModelRun
@@ -347,3 +355,165 @@ def test_weather_names_follow_the_beat_folder_layout() -> None:
     assert weather.weather_name(BEAT, "forecast_best_match") == (
         f"{FOLDER}forecast_best_match.json.gz"
     )
+
+
+class StoreRefusingOneSave(MemoryObjectStore):
+    """A bucket whose saves of one part fail as if Google Cloud Storage were down."""
+
+    def __init__(self, part: str) -> None:
+        super().__init__()
+        self.part = part
+
+    async def create(self, name: str, data: bytes) -> bool:
+        """Fail the save of `part`; save everything else normally."""
+        if name.endswith(f"/{self.part}.json.gz"):
+            raise google.api_core.exceptions.ServiceUnavailable("bucket unavailable")
+        return await super().create(name, data)
+
+
+class StoreFailingReads(MemoryObjectStore):
+    """A bucket that saves normally but can't read anything back."""
+
+    async def read(self, name: str) -> bytes:
+        """Always fail, as if Google Cloud Storage were down."""
+        raise google.api_core.exceptions.ServiceUnavailable(f"cannot read {name}")
+
+
+def save_part(store: MemoryObjectStore, part: str, body: bytes) -> str:
+    """Put one part's body in the store as the fetch would have saved it; returns its name."""
+    name = f"{FOLDER}{part}.json.gz"
+    store.objects[name] = gzip.compress(body, mtime=0)
+    return name
+
+
+def edited_main_body(edit: Callable[[list[dict[str, Any]]], None]) -> bytes:
+    """The main forecast answer, changed in place by `edit`."""
+    locations = json.loads(seamless_body())
+    edit(locations)
+    return json.dumps(locations).encode()
+
+
+async def test_a_failed_save_of_one_part_never_stops_the_others(
+    session_factory: SessionFactory,
+) -> None:
+    store = StoreRefusingOneSave("forecast_best_match")
+
+    await run_fetch(FakeOpenMeteo(all_bodies()), store, session_factory)
+
+    assert sorted(store.objects) == sorted(
+        f"{FOLDER}{part}.json.gz" for part in PARTS if part != "forecast_best_match"
+    )
+    [log_row] = await fetch_log_rows(session_factory)
+    assert log_row.ok is False
+    assert log_row.error is not None
+    assert "forecast_best_match: ServiceUnavailable" in log_row.error
+    rows = await forecast_rows(session_factory)
+    assert len(rows) == POINTS * len(STEP_TIMES)
+    assert all(row.precipitation_probability_pct is None for row in rows)
+    assert len(await model_run_rows(session_factory)) == 3
+
+
+async def test_a_main_file_with_a_short_variable_is_invalid(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    def drop_one_rain_value(locations: list[dict[str, Any]]) -> None:
+        locations[3]["minutely_15"]["rain"].pop()
+
+    name = save_part(store, "forecast_meteofrance_seamless", edited_main_body(drop_one_rain_value))
+    model = "meteofrance_arpege_europe"
+    save_part(store, f"meta_{model}", meta_body(model))
+
+    with structlog.testing.capture_logs() as logs:
+        written = await weather.build_weather_rows(
+            BEAT, store=store, session_factory=session_factory
+        )
+
+    assert written == 0
+    assert await forecast_rows(session_factory) == []
+    assert [run.model for run in await model_run_rows(session_factory)] == [model]
+    [invalid] = [line for line in logs if line["event"] == "weather_file_invalid"]
+    assert (invalid["log_level"], invalid["name"]) == ("error", name)
+
+
+async def test_a_main_file_with_a_repeated_time_is_invalid(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    def repeat_first_time(locations: list[dict[str, Any]]) -> None:
+        times = locations[0]["minutely_15"]["time"]
+        times[1] = times[0]
+
+    name = save_part(store, "forecast_meteofrance_seamless", edited_main_body(repeat_first_time))
+    model = "meteofrance_arpege_europe"
+    save_part(store, f"meta_{model}", meta_body(model))
+
+    with structlog.testing.capture_logs() as logs:
+        written = await weather.build_weather_rows(
+            BEAT, store=store, session_factory=session_factory
+        )
+
+    assert written == 0
+    assert [run.model for run in await model_run_rows(session_factory)] == [model]
+    [invalid] = [line for line in logs if line["event"] == "weather_file_invalid"]
+    assert invalid["name"] == name
+
+
+async def test_an_hourly_file_with_a_short_variable_leaves_probability_null(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    hourly = json.loads(best_match_body())
+    hourly[5]["hourly"]["cloud_cover"].pop()
+    save_part(store, "forecast_meteofrance_seamless", seamless_body())
+    name = save_part(store, "forecast_best_match", json.dumps(hourly).encode())
+
+    with structlog.testing.capture_logs() as logs:
+        written = await weather.build_weather_rows(
+            BEAT, store=store, session_factory=session_factory
+        )
+
+    assert written == POINTS * len(STEP_TIMES)
+    rows = await forecast_rows(session_factory)
+    assert all(
+        (row.precipitation_probability_pct, row.cloud_cover_pct) == (None, None) for row in rows
+    )
+    [invalid] = [line for line in logs if line["event"] == "weather_file_invalid"]
+    assert invalid["name"] == name
+
+
+async def test_a_meta_answer_of_the_wrong_shape_is_saved_but_gives_no_run_row(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    bodies = all_bodies()
+    part = "meta_meteofrance_arome_france_hd_15min"
+    bodies[part] = b'{"error": true, "reason": "maintenance"}'
+
+    with structlog.testing.capture_logs() as logs:
+        await run_fetch(FakeOpenMeteo(bodies), store, session_factory)
+
+    assert gzip.decompress(store.objects[f"{FOLDER}{part}.json.gz"]) == bodies[part]
+    [log_row] = await fetch_log_rows(session_factory)
+    assert (log_row.ok, log_row.saved, log_row.data_timestamp) == (True, True, None)
+    [invalid] = [line for line in logs if line["event"] == "weather_file_invalid"]
+    assert invalid["name"] == f"{FOLDER}{part}.json.gz"
+    assert [run.model for run in await model_run_rows(session_factory)] == [
+        "meteofrance_arome_france_hd",
+        "meteofrance_arpege_europe",
+    ]
+
+
+async def test_a_bucket_read_failure_while_building_never_raises_out_of_the_job(
+    session_factory: SessionFactory,
+) -> None:
+    store = StoreFailingReads()
+
+    with structlog.testing.capture_logs() as logs:
+        await run_fetch(FakeOpenMeteo(all_bodies()), store, session_factory)
+
+    assert len(store.objects) == 5
+    [log_row] = await fetch_log_rows(session_factory)
+    assert log_row.ok is True
+    [failed] = [line for line in logs if line["event"] == "weather_rows_build_failed"]
+    assert (failed["log_level"], failed["beat"]) == ("error", BEAT.isoformat())
+    assert await forecast_rows(session_factory) == []
+    # A rebuild run on its own still fails loudly.
+    with pytest.raises(google.api_core.exceptions.ServiceUnavailable):
+        await weather.build_weather_rows(BEAT, store=store, session_factory=session_factory)
