@@ -161,7 +161,10 @@ wait_for_job() {
 echo "==> Namespace, identity and settings"
 # On the very first release the namespace doesn't exist yet, and the cluster
 # can't check objects for a namespace it doesn't have.
-if kube get namespace velib >/dev/null 2>&1; then
+# `--ignore-not-found` prints nothing for a missing namespace; any other failure
+# (no access, no network) still stops the release here.
+namespace="$(kube get namespace velib --ignore-not-found -o name)"
+if [[ -n "$namespace" ]]; then
   preview_step setup
 else
   echo "First release: no velib namespace yet, so there is nothing to compare with."
