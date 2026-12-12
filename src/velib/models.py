@@ -159,3 +159,66 @@ class FetchLog(Base):
         TIMESTAMPTZ
     )
     data_age_seconds: sqlalchemy.orm.Mapped[float | None]
+
+
+class WeatherActual(Base):
+    """The weather that happened at one grid point at one 15-minute step, as best known afterwards.
+
+    Not a forecast and not a station measurement: it is Open-Meteo's Historical
+    Forecast series, which joins the first hours of each Météo-France model run.
+    It was not known before `target_time`, so it must never be used as a forecast
+    of that time. Same grid points, variables and units as `weather_forecasts`.
+    """
+
+    __tablename__ = "weather_actuals"
+
+    # Index of the grid point in the collector's list of points.
+    point: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.SmallInteger, primary_key=True, autoincrement=False
+    )
+    target_time: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        TIMESTAMPTZ, primary_key=True
+    )
+    latitude: sqlalchemy.orm.Mapped[float]
+    longitude: sqlalchemy.orm.Mapped[float]
+    temperature_c: sqlalchemy.orm.Mapped[float | None]
+    apparent_temperature_c: sqlalchemy.orm.Mapped[float | None]
+    precipitation_mm: sqlalchemy.orm.Mapped[float | None]
+    rain_mm: sqlalchemy.orm.Mapped[float | None]
+    snowfall_cm: sqlalchemy.orm.Mapped[float | None]
+    wind_speed_kmh: sqlalchemy.orm.Mapped[float | None]
+    wind_gusts_kmh: sqlalchemy.orm.Mapped[float | None]
+    relative_humidity_pct: sqlalchemy.orm.Mapped[float | None]
+    # Hourly in the source: filled on whole hours only, like in `weather_forecasts`.
+    cloud_cover_pct: sqlalchemy.orm.Mapped[float | None]
+    weather_code: sqlalchemy.orm.Mapped[int | None] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.SmallInteger
+    )
+    is_day: sqlalchemy.orm.Mapped[bool | None]
+
+
+class BackfillLog(Base):
+    """One batch of history the one-time backfill loaded: which table, which source, which times.
+
+    The live collector never writes here. A row of `dataset` whose time (`ts` for
+    station rows, `fetched_at` for forecasts, `target_time` for actuals) lies from
+    `first_time` to `last_time` of a batch that inserted it came from `source`,
+    not from the collector.
+    """
+
+    __tablename__ = "backfill_log"
+
+    id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.Identity(always=True), primary_key=True
+    )
+    # The table the batch went into, e.g. "station_status_15min".
+    dataset: sqlalchemy.orm.Mapped[str]
+    source: sqlalchemy.orm.Mapped[str]
+    # The batch's name within its dataset: a UTC day, or a weather model run's start time.
+    batch: sqlalchemy.orm.Mapped[str]
+    first_time: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
+    last_time: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
+    # Rows the batch held, and how many of them were new (a row already there is left alone).
+    rows_built: sqlalchemy.orm.Mapped[int]
+    rows_inserted: sqlalchemy.orm.Mapped[int]
+    loaded_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)

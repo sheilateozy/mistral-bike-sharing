@@ -101,7 +101,13 @@ respect-type-ignore-comments = false
 error-on-warning = true  # also makes an unused `# ty: ignore` an error
 
 [dependency-groups]
+# Only the one-time history backfill reads Parquet archives, and it runs on a laptop.
+# Kept out of the main dependencies so the collector's image doesn't carry it.
+backfill = [
+    "pyarrow>=22",
+]
 dev = [
+    { include-group = "backfill" },
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-socket>=0.8.1",

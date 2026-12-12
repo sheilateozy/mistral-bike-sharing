@@ -18,6 +18,8 @@ TABLES = {
     "weather_forecasts",
     "weather_model_runs",
     "fetch_log",
+    "weather_actuals",
+    "backfill_log",
 }
 
 

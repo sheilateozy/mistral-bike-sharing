@@ -1,0 +1,280 @@
+"""Backfill past weather from Open-Meteo: forecasts as they were issued, and what happened.
+
+**Forecasts** (`weather_forecasts`, `weather_model_runs`). Open-Meteo's Single
+Runs API returns one past model run exactly as it was issued. It keeps one run
+every 3 hours, so the backfill has a forecast every 3 hours where the live
+collector has one every hour. Each run is asked for with the collector's own
+grid points, variables and units, and its rows are built by the collector's own
+row builder.
+
+A row's `fetched_at` must be a time when the forecast was really available, or a
+model trained on it would learn from information it could not have had. Open-Meteo
+does not record when a past run was published, so every run is taken to be known
+`AVAILABLE_AFTER` (6 hours) after it started. On 12 Dec 2026 the collector measured
+the slowest of the three models at 2 h 49 min to 5 h 15 min, so 6 hours is on the
+safe side: a backfilled forecast is a little older than the one the live collector
+would have had, never newer. `run_published_at` holds that same assumed time.
+Rain probability is not kept for past runs, so it is NULL on every backfilled row.
+
+**What happened** (`weather_actuals`). Open-Meteo's Historical Forecast API joins
+the first hours of each run into one series: the best record of the weather that
+occurred, known only afterwards. It goes to its own table so it can't be mistaken
+for a forecast.
+
+Every answer is saved gzipped, as it arrived, in a local folder before any row is
+built, so the rows can be rebuilt without asking Open-Meteo again.
+"""
+
+import asyncio
+import datetime
+import gzip
+import json
+import pathlib
+from typing import Any, cast
+
+import httpx2
+import pydantic
+import sqlalchemy
+import structlog
+
+from velib.backfill import load
+from velib.collector import fetching, weather
+from velib.models import WeatherActual, WeatherForecast, WeatherModelRun
+
+log = structlog.get_logger()
+
+SINGLE_RUNS_URL = "https://single-runs-api.open-meteo.com/v1/forecast"
+HISTORICAL_FORECAST_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
+FORECASTS_SOURCE = "open-meteo:single-runs:meteofrance_seamless"
+ACTUALS_SOURCE = "open-meteo:historical-forecast:meteofrance_seamless"
+FORECASTS_DATASET = "weather_forecasts"
+ACTUALS_DATASET = "weather_actuals"
+
+RUN_EVERY = datetime.timedelta(hours=3)
+AVAILABLE_AFTER = datetime.timedelta(hours=6)
+# A live fetch holds the steps from 2 hours before it to 48 hours after it.
+PAST = datetime.timedelta(hours=2)
+AHEAD = datetime.timedelta(hours=48)
+# Steps to ask a run for, counted from its start: enough to reach `AHEAD` past `AVAILABLE_AFTER`.
+_RUN_HOURS = (AVAILABLE_AFTER + AHEAD) // datetime.timedelta(hours=1)
+# ARPEGE starts a run every 6 hours; the two AROME models every 3 (and more often).
+_ARPEGE = "meteofrance_arpege_europe"
+_ARPEGE_EVERY_HOURS = 6
+# Open-Meteo's free limit is 5,000 calls an hour, and it counts one request for nine
+# points and twelve variables as about 11 calls. One request every 9 seconds is 4,300.
+PAUSE_SECONDS = 9.0
+# Longer date ranges count as more calls; two weeks is the longest that counts once.
+_ACTUALS_DAYS = 14
+_DAY = datetime.timedelta(days=1)
+
+_SERIES_PARAMS = {
+    **weather._GRID_PARAMS,
+    "models": "meteofrance_seamless",
+    "minutely_15": ",".join(weather.MINUTELY_COLUMNS.values()),
+    "hourly": "precipitation_probability,cloud_cover",
+}
+_ANSWER_ERRORS = (*fetching.FETCH_ERRORS, json.JSONDecodeError, UnicodeDecodeError)
+_ACTUAL_COLUMNS = tuple(
+    column.name for column in cast(sqlalchemy.Table, WeatherActual.__table__).columns
+)
+
+
+def _run_name(run: datetime.datetime) -> str:
+    """A run's name in file names and in `backfill_log.batch`, e.g. `2026-11-10T03:00Z`."""
+    return f"{run.astimezone(datetime.UTC):%Y-%m-%dT%H:%MZ}"
+
+
+def run_file(folder: pathlib.Path, run: datetime.datetime) -> pathlib.Path:
+    """Where the saved answer for the run started at `run` lives under `folder`."""
+    return folder / "single_runs" / f"{_run_name(run).replace(':', '')}.json.gz"
+
+
+def _runs(first: datetime.datetime, last: datetime.datetime) -> list[datetime.datetime]:
+    """The run start times from `first` to `last`, 3 hours apart.
+
+    Raises ValueError if `first` isn't a run start time (00, 03, ... 21 UTC).
+    """
+    midnight = first.astimezone(datetime.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    if (first - midnight) % RUN_EVERY:
+        raise ValueError(f"{first.isoformat()} is not a run start time (every 3 hours from 00 UTC)")
+    return [first + RUN_EVERY * step for step in range((last - first) // RUN_EVERY + 1)]
+
+
+async def _fetch_to(
+    file: pathlib.Path, client: httpx2.AsyncClient, url: str, params: dict[str, str]
+) -> bool:
+    """Fetch one answer and save it gzipped at `file`; False (logged) if the fetch failed.
+
+    The file appears only once it is complete, so a stopped run never leaves half a file.
+    """
+    try:
+        body = await fetching.get(client, url, params)
+        json.loads(body)
+    except _ANSWER_ERRORS as error:
+        log.warning("past_weather_fetch_failed", file=file.name, error=repr(error))
+        return False
+    file.parent.mkdir(parents=True, exist_ok=True)
+    partial = file.with_suffix(".partial")
+    partial.write_bytes(gzip.compress(body, mtime=0))
+    partial.rename(file)
+    return True
+
+
+async def fetch_runs(
+    first: datetime.datetime,
+    last: datetime.datetime,
+    *,
+    client: httpx2.AsyncClient,
+    folder: pathlib.Path,
+    pause_seconds: float = PAUSE_SECONDS,
+) -> int:
+    """Download every run from `first` to `last` that isn't saved under `folder` yet.
+
+    Returns how many were saved. A run Open-Meteo doesn't have, or a fetch that
+    fails, is logged and skipped: run this again to retry it. Waits
+    `pause_seconds` after each request to stay inside the free limits.
+    """
+    saved = 0
+    for run in _runs(first, last):
+        file = run_file(folder, run)
+        if file.exists():
+            continue
+        params = {
+            **_SERIES_PARAMS,
+            "run": f"{run.astimezone(datetime.UTC):%Y-%m-%dT%H:%M}",
+            "forecast_minutely_15": str(_RUN_HOURS * 4),
+            "forecast_hours": str(_RUN_HOURS),
+        }
+        saved += await _fetch_to(file, client, SINGLE_RUNS_URL, params)
+        await asyncio.sleep(pause_seconds)
+    return saved
+
+
+def _series_rows(known_at: datetime.datetime, body: bytes) -> list[dict[str, Any]]:
+    """The collector's forecast rows for a saved answer, stamped as fetched at `known_at`.
+
+    Raises pydantic.ValidationError if the answer isn't the shape the collector accepts.
+    """
+    return weather._forecast_rows(
+        known_at, weather._MAIN.validate_json(body), weather._PROBABILITY.validate_json(body)
+    )
+
+
+def _run_rows(
+    run: datetime.datetime, body: bytes
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The forecast rows and the model-run rows of one saved run."""
+    known_at = run + AVAILABLE_AFTER
+    forecasts = [
+        row
+        for row in _series_rows(known_at, body)
+        if known_at - PAST <= row["target_time"] < known_at + AHEAD
+    ]
+    models = [
+        model
+        for model in weather.RUN_MODELS
+        if model != _ARPEGE or run.astimezone(datetime.UTC).hour % _ARPEGE_EVERY_HOURS == 0
+    ]
+    runs = [
+        {
+            "fetched_at": known_at,
+            "model": model,
+            "run_started_at": run,
+            "run_published_at": known_at,
+        }
+        for model in models
+    ]
+    return forecasts, runs
+
+
+async def load_runs(
+    first: datetime.datetime,
+    last: datetime.datetime,
+    *,
+    folder: pathlib.Path,
+    session_factory: load.SessionFactory,
+    again: bool = False,
+) -> int:
+    """Load the saved runs from `first` to `last` into the forecast tables; returns rows added.
+
+    A run with no saved file, or whose file doesn't validate, is logged and
+    skipped. A run an earlier call logged is skipped unless `again` is set. A row
+    already in the table is never changed. Each run is one transaction.
+    """
+    done = set() if again else await load.logged_batches(session_factory, FORECASTS_DATASET)
+    added = 0
+    for run in _runs(first, last):
+        file = run_file(folder, run)
+        if _run_name(run) in done or not file.exists():
+            continue
+        try:
+            forecasts, runs = _run_rows(run, gzip.decompress(file.read_bytes()))
+        except pydantic.ValidationError:
+            log.exception("past_run_invalid", file=file.name)
+            continue
+        if not forecasts:
+            continue
+        async with session_factory() as session, session.begin():
+            inserted = await load.insert_new(session, WeatherForecast, forecasts)
+            await load.insert_new(session, WeatherModelRun, runs)
+            session.add(
+                load.log_entry(
+                    dataset=FORECASTS_DATASET,
+                    source=FORECASTS_SOURCE,
+                    batch=_run_name(run),
+                    times=[row["fetched_at"] for row in forecasts],
+                    rows_inserted=inserted,
+                )
+            )
+        added += inserted
+        log.info("past_run_loaded", run=_run_name(run), rows=len(forecasts), inserted=inserted)
+    return added
+
+
+async def backfill_actuals(
+    first: datetime.date,
+    last: datetime.date,
+    *,
+    client: httpx2.AsyncClient,
+    folder: pathlib.Path,
+    session_factory: load.SessionFactory,
+) -> int:
+    """Fetch and load the weather that happened on the UTC days `first` to `last`; returns rows added.
+
+    Works two weeks at a time. An answer already saved under `folder` is not
+    fetched again. Raises ValueError if `last` isn't over yet: the answer for an
+    unfinished day would hold forecasts, not what happened.
+    """
+    if last >= datetime.datetime.now(datetime.UTC).date():
+        raise ValueError(f"{last.isoformat()} is not over yet (UTC)")
+    added = 0
+    start = first
+    while start <= last:
+        end = min(start + _DAY * (_ACTUALS_DAYS - 1), last)
+        batch = f"{start.isoformat()}..{end.isoformat()}"
+        file = folder / "actuals" / f"{start.isoformat()}_{end.isoformat()}.json.gz"
+        params = {**_SERIES_PARAMS, "start_date": start.isoformat(), "end_date": end.isoformat()}
+        if file.exists() or await _fetch_to(file, client, HISTORICAL_FORECAST_URL, params):
+            # The collector's row builder stamps a fetch time on every row; the
+            # actuals table has no such column, so it is dropped again here.
+            unused_fetch_time = datetime.datetime.combine(start, datetime.time(), datetime.UTC)
+            body = gzip.decompress(file.read_bytes())
+            rows = [
+                {column: row[column] for column in _ACTUAL_COLUMNS}
+                for row in _series_rows(unused_fetch_time, body)
+            ]
+            async with session_factory() as session, session.begin():
+                inserted = await load.insert_new(session, WeatherActual, rows)
+                session.add(
+                    load.log_entry(
+                        dataset=ACTUALS_DATASET,
+                        source=ACTUALS_SOURCE,
+                        batch=batch,
+                        times=[row["target_time"] for row in rows],
+                        rows_inserted=inserted,
+                    )
+                )
+            added += inserted
+            log.info("actuals_loaded", batch=batch, rows=len(rows), inserted=inserted)
+        start = end + _DAY
+    return added

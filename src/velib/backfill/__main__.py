@@ -1,0 +1,123 @@
+"""The one-time history backfill, run by hand from a laptop: `python -m velib.backfill <step>`.
+
+Steps, in order:
+
+- `stations`: build `station_status_15min` rows from the two archives and load them;
+- `weather-fetch`: download past forecast runs from Open-Meteo into a local folder;
+- `weather-load`: load the downloaded runs into the forecast tables;
+- `actuals`: download and load the weather that happened.
+
+The database is the one in DATABASE_URL (see docs/backfill for how a laptop
+reaches it). Every step can be run again: it adds only what is missing and
+never changes a row that is already there.
+"""
+
+import argparse
+import asyncio
+import concurrent.futures
+import datetime
+import pathlib
+
+import structlog
+
+from velib import config, db, logs
+from velib.backfill import stations, weather
+from velib.collector import fetching
+
+log = structlog.get_logger()
+
+
+def _moment(text: str) -> datetime.datetime:
+    """A command-line time such as `2026-12-12T10:45Z`; it must name its time zone."""
+    moment = datetime.datetime.fromisoformat(text)
+    if moment.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"{text} has no time zone; end it with Z for UTC")
+    return moment
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The command line: one sub-command per step."""
+    parser = argparse.ArgumentParser(prog="python -m velib.backfill", description=__doc__)
+    steps = parser.add_subparsers(dest="step", required=True)
+
+    station_step = steps.add_parser("stations", help="load station history from the archives")
+    station_step.add_argument("--archives", type=pathlib.Path, required=True)
+    station_step.add_argument("--first", type=datetime.date.fromisoformat, required=True)
+    station_step.add_argument("--last", type=datetime.date.fromisoformat, required=True)
+    station_step.add_argument(
+        "--before", type=_moment, required=True, help="the collector's first mark"
+    )
+    station_step.add_argument("--again", action="store_true", help="redo days already logged")
+    station_step.add_argument("--workers", type=int, default=4, help="days built at once")
+    station_step.add_argument("--pause-seconds", type=float, default=1.0)
+
+    for name, text in (
+        ("weather-fetch", "download past forecast runs"),
+        ("weather-load", "load the downloaded runs"),
+    ):
+        run_step = steps.add_parser(name, help=text)
+        run_step.add_argument("--folder", type=pathlib.Path, required=True)
+        run_step.add_argument("--first-run", type=_moment, required=True)
+        run_step.add_argument("--last-run", type=_moment, required=True)
+        if name == "weather-load":
+            run_step.add_argument("--again", action="store_true", help="redo runs already logged")
+
+    actuals_step = steps.add_parser("actuals", help="download and load the weather that happened")
+    actuals_step.add_argument("--folder", type=pathlib.Path, required=True)
+    actuals_step.add_argument("--first", type=datetime.date.fromisoformat, required=True)
+    actuals_step.add_argument("--last", type=datetime.date.fromisoformat, required=True)
+    return parser
+
+
+async def _run(args: argparse.Namespace) -> int:
+    """Run the chosen step; returns the number of rows added or files saved."""
+    if args.step == "weather-fetch":
+        async with fetching.make_http_client() as client:
+            return await weather.fetch_runs(
+                args.first_run, args.last_run, client=client, folder=args.folder
+            )
+    engine = db.make_engine(config.DatabaseSettings().database_url)
+    session_factory = db.make_session_factory(engine)
+    try:
+        if args.step == "stations":
+            with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as executor:
+                return await stations.backfill_stations(
+                    args.archives,
+                    args.first,
+                    args.last,
+                    before=args.before,
+                    session_factory=session_factory,
+                    again=args.again,
+                    executor=executor,
+                    pause_seconds=args.pause_seconds,
+                )
+        if args.step == "weather-load":
+            return await weather.load_runs(
+                args.first_run,
+                args.last_run,
+                folder=args.folder,
+                session_factory=session_factory,
+                again=args.again,
+            )
+        async with fetching.make_http_client() as client:
+            return await weather.backfill_actuals(
+                args.first,
+                args.last,
+                client=client,
+                folder=args.folder,
+                session_factory=session_factory,
+            )
+    finally:
+        await engine.dispose()
+
+
+def main() -> None:
+    """Parse the command line, run the step, and log what it added."""
+    args = _parser().parse_args()
+    logs.configure_logging("INFO")
+    added = asyncio.run(_run(args))
+    log.info("backfill_step_done", step=args.step, added=added)
+
+
+if __name__ == "__main__":
+    main()
