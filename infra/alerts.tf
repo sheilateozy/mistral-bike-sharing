@@ -1,4 +1,4 @@
-# The alert: an email when no fetch of the station feed has succeeded for about 12 minutes.
+# Alert 1: an email when no fetch of the station feed has succeeded for about 12 minutes.
 # It watches the result we care about, not whether a container is running: a
 # collector that is up but failing every fetch still sets it off.
 
@@ -89,6 +89,143 @@ resource "google_monitoring_alert_policy" "no_station_fetch" {
       1. Are the collector pods running? `kubectl -n velib get pods`
       2. What do they log? `kubectl -n velib logs deploy/collector -c collector --since=10m`
       3. Is the Vélib' feed itself down? Open the station_status.json URL in a browser.
+    EOT
+  }
+}
+
+# Two slower alerts for what the first one can't see: fetches that succeed while
+# nothing reaches the database. Raw files are kept, so no data is lost in either
+# case (rows are rebuilt from the files once the cause is fixed), which is why
+# these wait longer before they email.
+#
+# Both follow Google's sizing rule for a count of log lines that arrive on a
+# timer: the window must hold the 10-minute ingestion delay plus two of the
+# expected lines.
+
+# Alert 2: no 15-minute rows were saved. Each collector copy logs "mark_built"
+# with the number of rows it saved, every 15 minutes.
+resource "google_logging_metric" "status_rows_saved" {
+  name        = "velib_status_rows_saved"
+  description = "Runs of the tidy job that saved 15-minute station rows, counted from the collector's logs."
+
+  filter = join(" AND ", [
+    "resource.type=\"k8s_container\"",
+    "resource.labels.cluster_name=\"${google_container_cluster.main.name}\"",
+    "resource.labels.namespace_name=\"velib\"",
+    "jsonPayload.event=\"mark_built\"",
+    "jsonPayload.rows>0",
+  ])
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+
+  depends_on = [google_project_service.enabled]
+}
+
+# Window: 10 minutes of delay + two 15-minute runs = 40 minutes, then 5 more empty.
+resource "google_monitoring_alert_policy" "no_status_rows" {
+  display_name = "Velib: no 15-minute rows saved for 45 minutes"
+  combiner     = "OR"
+  severity     = "ERROR"
+
+  conditions {
+    display_name = "No \"mark built\" log line with rows for 45 minutes"
+
+    condition_absent {
+      filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.status_rows_saved.name}\" AND resource.type=\"k8s_container\""
+      duration = "300s"
+
+      aggregations {
+        alignment_period     = "2400s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  notification_channels = [google_monitoring_notification_channel.email.id]
+
+  documentation {
+    subject   = "Velib collector: no 15-minute rows saved for 45 minutes"
+    mime_type = "text/markdown"
+    content   = <<-EOT
+      No collector copy has saved 15-minute station rows for 45 minutes.
+      If raw files are still arriving in the bucket, nothing is lost: the rows are rebuilt from them once this is fixed.
+
+      Check, in order:
+      1. What does the tidy job log? `kubectl -n velib logs deploy/collector -c collector --since=1h | grep -E 'tidy|mark_built|job_'`
+      2. Is the database up? Look at the Cloud SQL instance, and at the proxy: `kubectl -n velib logs deploy/collector -c cloud-sql-proxy --since=1h`
+      3. Are raw files arriving? List the newest files under `velib/station_status/` in the bucket.
+    EOT
+  }
+}
+
+# Alert 3: no weather forecast was saved. Each collector copy logs
+# "weather_rows_built" with the number of forecast rows, once an hour.
+resource "google_logging_metric" "weather_rows_saved" {
+  name        = "velib_weather_rows_saved"
+  description = "Hourly weather runs that saved forecast rows, counted from the collector's logs."
+
+  filter = join(" AND ", [
+    "resource.type=\"k8s_container\"",
+    "resource.labels.cluster_name=\"${google_container_cluster.main.name}\"",
+    "resource.labels.namespace_name=\"velib\"",
+    "jsonPayload.event=\"weather_rows_built\"",
+    "jsonPayload.forecasts>0",
+  ])
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+
+  depends_on = [google_project_service.enabled]
+}
+
+# Window: 10 minutes of delay + two hourly runs = 130 minutes at least. We use
+# 175 minutes, then 5 more empty: three missed forecasts before the email.
+resource "google_monitoring_alert_policy" "no_weather_rows" {
+  display_name = "Velib: no weather forecast saved for 3 hours"
+  combiner     = "OR"
+  severity     = "WARNING"
+
+  conditions {
+    display_name = "No \"weather rows built\" log line with rows for 3 hours"
+
+    condition_absent {
+      filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.weather_rows_saved.name}\" AND resource.type=\"k8s_container\""
+      duration = "300s"
+
+      aggregations {
+        alignment_period     = "10500s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  notification_channels = [google_monitoring_notification_channel.email.id]
+
+  documentation {
+    subject   = "Velib collector: no weather forecast saved for 3 hours"
+    mime_type = "text/markdown"
+    content   = <<-EOT
+      No collector copy has saved weather forecast rows for 3 hours (the fetch runs once an hour, at :50).
+
+      Check, in order:
+      1. What does the weather job log? `kubectl -n velib logs deploy/collector -c collector --since=3h | grep -E 'weather|job_'`
+      2. Is Open-Meteo answering? Open its forecast address in a browser.
+      3. Is the database up? See the database steps of the 15-minute rows alert.
     EOT
   }
 }
