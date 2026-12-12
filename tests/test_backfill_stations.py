@@ -392,3 +392,32 @@ async def test_the_midnight_mark_belongs_to_the_new_day_and_uses_the_old_days_la
     assert (row["bikes"], row["readings_got"]) == (5, 2)
     (logged,) = await log_rows(session_factory)
     assert logged.batch == "2026-11-11"
+
+
+async def test_a_day_is_read_in_slices_without_losing_or_doubling_a_reading_at_a_slice_edge(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # The day is read three hours at a time; 03:00 is where one slice ends and the next starts.
+    edge = nov(10, 3, 0)
+    stamps = (
+        nov(10, 2, 50),
+        nov(10, 2, 59, 59),
+        edge,
+        nov(10, 3, 0, 1),
+        nov(10, 3, 14),
+    )
+    write_hugging_face(
+        tmp_path,
+        [
+            (stamp, [station(GODARD, stamp, mechanical=number)])
+            for number, stamp in enumerate(stamps, start=1)
+        ],
+    )
+
+    await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10))
+
+    rows = await table(session_factory)
+    assert set(rows) == {(GODARD, edge), (GODARD, nov(10, 3, 15))}
+    assert (rows[GODARD, edge]["readings_got"], rows[GODARD, edge]["bikes"]) == (3, 3)
+    after = rows[GODARD, nov(10, 3, 15)]
+    assert (after["readings_got"], after["bikes"], after["reading_at"]) == (2, 5, nov(10, 3, 14))

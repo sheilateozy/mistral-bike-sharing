@@ -36,6 +36,9 @@ log = structlog.get_logger()
 DATASET = "station_status_15min"
 FIRST_HUGGING_FACE_MARK = datetime.datetime(2026, 10, 27, 10, 0, tzinfo=datetime.UTC)
 _DAY = datetime.timedelta(days=1)
+# A day is read this many hours of marks at a time: a whole Hugging Face day is 2.2
+# million readings, which took about 2.5 GB of memory when read in one go.
+_SLICE = datetime.timedelta(hours=3)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,11 +72,20 @@ def build_day(root: pathlib.Path, day: datetime.date, before: datetime.datetime)
     """
     batches = []
     for source, first_mark, last_mark in _segments(day, before):
-        readings, refused = archives.readings(source, root, first_mark - tidy.STEP, last_mark)
-        by_mark: dict[datetime.datetime, list[tidy._Reading]] = {}
-        for reading in readings:
-            by_mark.setdefault(tidy._mark_of(reading.stamp), []).append(reading)
-        rows = [row for mark in sorted(by_mark) for row in tidy._rows(mark, by_mark[mark])]
+        rows: list[dict[str, Any]] = []
+        refused = 0
+        slice_first = first_mark
+        while slice_first <= last_mark:
+            slice_last = min(slice_first + _SLICE - tidy.STEP, last_mark)
+            readings, slice_refused = archives.readings(
+                source, root, slice_first - tidy.STEP, slice_last
+            )
+            refused += slice_refused
+            by_mark: dict[datetime.datetime, list[tidy._Reading]] = {}
+            for reading in readings:
+                by_mark.setdefault(tidy._mark_of(reading.stamp), []).append(reading)
+            rows += [row for mark in sorted(by_mark) for row in tidy._rows(mark, by_mark[mark])]
+            slice_first = slice_last + tidy.STEP
         if rows:
             batches.append(Batch(source, rows, refused))
     return batches
