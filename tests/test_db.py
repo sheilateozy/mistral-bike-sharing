@@ -3,6 +3,7 @@
 import datetime
 import zoneinfo
 
+import pytest
 import sqlalchemy
 import sqlalchemy.event
 import sqlalchemy.ext.asyncio
@@ -115,3 +116,18 @@ async def test_upsert_leaves_the_commit_to_the_caller(
         count = await session.scalar(sqlalchemy.select(sqlalchemy.func.count(StationStatus.ts)))
 
     assert count == 0
+
+
+@pytest.mark.parametrize(
+    ("columns", "expected"),
+    [
+        # Our widest table has under 20 columns: the usual 1,000 rows fit easily.
+        (13, 1000),
+        # A much wider table gets fewer rows, so one statement stays under the parameter limit.
+        (100, 327),
+        (40_000, 1),
+    ],
+)
+def test_rows_per_statement_never_passes_the_parameter_limit(columns: int, expected: int) -> None:
+    assert db.rows_per_statement(columns) == expected
+    assert expected == 1 or expected * columns <= db.MAX_STATEMENT_PARAMETERS

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 import google.api_core.exceptions
+import google.auth.exceptions
 import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
@@ -360,14 +361,15 @@ def test_weather_names_follow_the_beat_folder_layout() -> None:
 class StoreRefusingOneSave(MemoryObjectStore):
     """A bucket whose saves of one part fail as if Google Cloud Storage were down."""
 
-    def __init__(self, part: str) -> None:
+    def __init__(self, part: str, error: Exception | None = None) -> None:
         super().__init__()
         self.part = part
+        self.error = error or google.api_core.exceptions.ServiceUnavailable("bucket unavailable")
 
     async def create(self, name: str, data: bytes) -> bool:
         """Fail the save of `part`; save everything else normally."""
         if name.endswith(f"/{self.part}.json.gz"):
-            raise google.api_core.exceptions.ServiceUnavailable("bucket unavailable")
+            raise self.error
         return await super().create(name, data)
 
 
@@ -411,6 +413,23 @@ async def test_a_failed_save_of_one_part_never_stops_the_others(
     assert len(rows) == POINTS * len(STEP_TIMES)
     assert all(row.precipitation_probability_pct is None for row in rows)
     assert len(await model_run_rows(session_factory)) == 3
+
+
+async def test_a_credentials_failure_on_save_is_a_recorded_failure_too(
+    session_factory: SessionFactory,
+) -> None:
+    # Google's login library has its own error family, apart from its API errors.
+    store = StoreRefusingOneSave(
+        "forecast_best_match", google.auth.exceptions.RefreshError("token refresh failed")
+    )
+
+    await run_fetch(FakeOpenMeteo(all_bodies()), store, session_factory)
+
+    assert len(store.objects) == 4
+    [log_row] = await fetch_log_rows(session_factory)
+    assert log_row.ok is False
+    assert log_row.error is not None
+    assert "forecast_best_match: RefreshError" in log_row.error
 
 
 async def test_a_main_file_with_a_short_variable_is_invalid(
@@ -498,6 +517,26 @@ async def test_a_meta_answer_of_the_wrong_shape_is_saved_but_gives_no_run_row(
         "meteofrance_arome_france_hd",
         "meteofrance_arpege_europe",
     ]
+
+
+async def test_a_run_time_no_calendar_can_hold_is_a_malformed_answer_not_a_crash(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    bodies = all_bodies()
+    part = "meta_meteofrance_arome_france_hd_15min"
+    # Milliseconds where seconds belong: far beyond the year 9999.
+    answer = json.loads(bodies[part])
+    answer["last_run_availability_time"] *= 1000
+    bodies[part] = json.dumps(answer).encode()
+
+    with structlog.testing.capture_logs() as logs:
+        await run_fetch(FakeOpenMeteo(bodies), store, session_factory)
+
+    [log_row] = await fetch_log_rows(session_factory)
+    assert (log_row.ok, log_row.data_timestamp) == (True, None)
+    [invalid] = [line for line in logs if line["event"] == "weather_file_invalid"]
+    assert invalid["name"] == f"{FOLDER}{part}.json.gz"
+    assert len(await model_run_rows(session_factory)) == 2
 
 
 async def test_a_bucket_read_failure_while_building_never_raises_out_of_the_job(

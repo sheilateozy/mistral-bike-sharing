@@ -26,7 +26,10 @@ log = structlog.get_logger()
 # Names the program, never a person, an email address or a project.
 USER_AGENT = "velib-collector/0.1"
 TRY_SECONDS = 10.0
-FETCH_LOG_WRITE_SECONDS = 10.0
+# The run-log row is a nice-to-have, so it gets little time. When the database is
+# unreachable (not just slow), closing the dead connection can add about 10 seconds
+# on top of this before the job moves on.
+FETCH_LOG_WRITE_SECONDS = 5.0
 
 # What `get` raises when a fetch fails; callers catch these as "the fetch failed".
 FETCH_ERRORS = (httpx2.HTTPError, TimeoutError)

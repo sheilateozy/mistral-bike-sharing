@@ -7,7 +7,7 @@ import pytest
 import structlog.testing
 
 from tests.fakes import FakeClock
-from velib.collector.schedule import SystemClock, next_beat, run_every
+from velib.collector.schedule import SystemClock, next_beat, run_every, run_job
 
 UTC = datetime.UTC
 MINUTE = datetime.timedelta(minutes=1)
@@ -127,3 +127,14 @@ async def test_the_real_clock_wakes_at_once_when_a_stop_is_requested() -> None:
     assert await clock.wait(stop, 3600) is True
     assert await SystemClock().wait(asyncio.Event(), 0.001) is False
     assert clock.now().tzinfo is UTC
+
+
+async def test_a_single_run_that_fails_is_logged_and_does_not_raise() -> None:
+    async def job(_beat: datetime.datetime) -> None:
+        raise RuntimeError("the database is away")
+
+    with structlog.testing.capture_logs() as logs:
+        await run_job(job, name="tidy", beat=at("14:00:07"), run_limit_seconds=50)
+
+    [line] = logs
+    assert (line["event"], line["job"], line["log_level"]) == ("job_failed", "tidy", "error")

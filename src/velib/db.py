@@ -1,7 +1,7 @@
 """Database access: the async engine, sessions, and the upsert every job writes with."""
 
 from collections.abc import Mapping, Sequence
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import sqlalchemy
 import sqlalchemy.dialects.postgresql
@@ -9,7 +9,24 @@ import sqlalchemy.ext.asyncio
 
 from velib.models import Base
 
-UPSERT_BATCH_ROWS = 1000
+# Rows per INSERT statement. Big enough that 1,500 stations go out in two
+# statements; small enough that one statement stays a modest size. It is a fixed
+# fact of this code, the same on a laptop and in the cluster, so it lives here
+# and not in the settings.
+UPSERT_BATCH_ROWS: Final = 1000
+# One statement can't carry unlimited values: Postgres counts them in 16 bits.
+# 32,700 is the ceiling SQLAlchemy's own bulk insert uses, safe on every driver.
+MAX_STATEMENT_PARAMETERS: Final = 32_700
+
+
+def rows_per_statement(column_count: int) -> int:
+    """How many rows one INSERT may carry for a table with `column_count` columns.
+
+    Each row uses one parameter per column. The usual batch is `UPSERT_BATCH_ROWS`;
+    a very wide table gets fewer rows, so the statement never passes
+    `MAX_STATEMENT_PARAMETERS`.
+    """
+    return max(1, min(UPSERT_BATCH_ROWS, MAX_STATEMENT_PARAMETERS // column_count))
 
 
 def make_engine(database_url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:
@@ -45,15 +62,15 @@ async def upsert(
 
     Every non-key column is set to the new value. Each row must give every column,
     and no two rows may share a primary key: Postgres refuses a statement that
-    updates the same row twice. Sends at most 1,000 rows per statement (Postgres
-    allows 65,535 parameters per statement). Does not commit: the caller owns the
-    transaction.
+    updates the same row twice. Sends the rows in batches of `rows_per_statement`.
+    Does not commit: the caller owns the transaction.
     """
     # Declarative models always map a Table; the base class only promises a FromClause.
     table = cast(sqlalchemy.Table, model.__table__)
-    for start in range(0, len(rows), UPSERT_BATCH_ROWS):
+    batch = rows_per_statement(len(table.columns))
+    for start in range(0, len(rows), batch):
         insert = sqlalchemy.dialects.postgresql.insert(table).values(
-            list(rows[start : start + UPSERT_BATCH_ROWS])
+            list(rows[start : start + batch])
         )
         await session.execute(
             insert.on_conflict_do_update(

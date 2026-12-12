@@ -7,6 +7,7 @@ object, so a string time must go in `time`. We keep structlog's `event` key as
 well, because alerts filter on `jsonPayload.event`.
 """
 
+import logging
 import sys
 from collections.abc import MutableMapping
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 import structlog
 import structlog.contextvars
 import structlog.processors
+import structlog.stdlib
 import structlog.typing
 
 
@@ -33,16 +35,33 @@ def configure_logging(level: str) -> None:
 
     Loggers made earlier with `structlog.get_logger()` pick this up, because the
     logger cache stays off; that also keeps `structlog.testing.capture_logs()` working.
+
+    Libraries (SQLAlchemy, Google's clients) log through Python's own `logging`.
+    Their warnings and errors are sent through the same steps, so they come out
+    in the same JSON shape with a real severity, not as loose text.
     """
+    shared: list[structlog.typing.Processor] = [
+        structlog.contextvars.merge_contextvars,
+        _cloud_logging_fields,
+        structlog.processors.TimeStamper(fmt="iso", utc=True, key="time"),
+        structlog.processors.format_exc_info,
+    ]
     structlog.configure(
-        processors=[
-            structlog.contextvars.merge_contextvars,
-            _cloud_logging_fields,
-            structlog.processors.TimeStamper(fmt="iso", utc=True, key="time"),
-            structlog.processors.format_exc_info,
-            structlog.processors.JSONRenderer(),
-        ],
-        wrapper_class=structlog.make_filtering_bound_logger(level.upper()),
+        processors=[*shared, structlog.processors.JSONRenderer()],
+        wrapper_class=structlog.make_filtering_bound_logger(level),
         logger_factory=structlog.PrintLoggerFactory(sys.stdout),
         cache_logger_on_first_use=False,
     )
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(
+        structlog.stdlib.ProcessorFormatter(
+            foreign_pre_chain=[structlog.stdlib.add_logger_name, *shared],
+            processors=[
+                structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+                structlog.processors.JSONRenderer(),
+            ],
+        )
+    )
+    root = logging.getLogger()
+    root.handlers[:] = [handler]
+    root.setLevel(logging.WARNING)

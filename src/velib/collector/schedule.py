@@ -59,6 +59,25 @@ def next_beat(
     return EPOCH + offset + (beats_so_far + 1) * period
 
 
+async def run_job(
+    job: Callable[[datetime.datetime], Awaitable[None]],
+    *,
+    name: str,
+    beat: datetime.datetime,
+    run_limit_seconds: float,
+) -> None:
+    """Run `job(beat)` once. A run that fails or overruns is logged and dropped, never raised."""
+    try:
+        async with asyncio.timeout(run_limit_seconds):
+            await job(beat)
+    except TimeoutError:
+        log.exception(
+            "job_timed_out", job=name, beat=beat.isoformat(), limit_seconds=run_limit_seconds
+        )
+    except Exception:
+        log.exception("job_failed", job=name, beat=beat.isoformat())
+
+
 async def run_every(
     job: Callable[[datetime.datetime], Awaitable[None]],
     *,
@@ -80,12 +99,4 @@ async def run_every(
         beat = next_beat(now, period, offset)
         if await clock.wait(stop, (beat - now).total_seconds()):
             return
-        try:
-            async with asyncio.timeout(run_limit_seconds):
-                await job(beat)
-        except TimeoutError:
-            log.exception(
-                "job_timed_out", job=name, beat=beat.isoformat(), limit_seconds=run_limit_seconds
-            )
-        except Exception:
-            log.exception("job_failed", job=name, beat=beat.isoformat())
+        await run_job(job, name=name, beat=beat, run_limit_seconds=run_limit_seconds)

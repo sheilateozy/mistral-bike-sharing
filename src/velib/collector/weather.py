@@ -21,7 +21,6 @@ import json
 import zlib
 from typing import Annotated, Any, Self
 
-import google.api_core.exceptions
 import httpx2
 import pydantic
 import sqlalchemy.ext.asyncio
@@ -30,7 +29,7 @@ import structlog
 from velib import db
 from velib.collector import fetching
 from velib.models import Feed, WeatherForecast, WeatherModelRun
-from velib.storage import ObjectStore
+from velib.storage import STORE_ERRORS, ObjectStore
 
 log = structlog.get_logger()
 
@@ -80,9 +79,11 @@ _PART_ERRORS = (
     *fetching.FETCH_ERRORS,
     json.JSONDecodeError,
     UnicodeDecodeError,
-    google.api_core.exceptions.GoogleAPIError,
-    OSError,
+    *STORE_ERRORS,
 )
+# A time in epoch seconds that a calendar can hold (before the year 10000). A feed
+# that switched to milliseconds fails validation here instead of crashing later.
+type _Epoch = Annotated[int, pydantic.Field(ge=0, lt=253_402_300_800)]
 # What a saved file that can't be read back raises: bad gzip, or a body that doesn't validate.
 _FILE_ERRORS = (pydantic.ValidationError, OSError, EOFError, zlib.error)
 
@@ -96,7 +97,7 @@ class _Answer(pydantic.BaseModel):
 class _Series(_Answer):
     """Values over time: no time twice, and every list as long as `time` (epoch seconds, UTC)."""
 
-    time: list[int]
+    time: list[_Epoch]
 
     @pydantic.model_validator(mode="after")
     def _lines_up(self) -> Self:
@@ -149,8 +150,8 @@ class _ProbabilityLocation(_Answer):
 class _ModelRun(_Answer):
     """A model's run-times answer (epoch seconds)."""
 
-    last_run_initialisation_time: int
-    last_run_availability_time: int
+    last_run_initialisation_time: _Epoch
+    last_run_availability_time: _Epoch
 
 
 # An answer covering the whole grid has exactly one location per point, in request order.
@@ -247,7 +248,7 @@ async def fetch_weather(
         )
     try:
         await build_weather_rows(beat, store=store, session_factory=session_factory)
-    except google.api_core.exceptions.GoogleAPIError, OSError, TimeoutError:
+    except STORE_ERRORS:
         log.exception("weather_rows_build_failed", beat=beat.isoformat())
 
 

@@ -10,6 +10,7 @@ import threading
 from typing import Protocol
 
 import google.api_core.exceptions
+import google.auth.exceptions
 import google.cloud.storage
 import google.cloud.storage.retry
 
@@ -20,6 +21,16 @@ REQUEST_TIMEOUT_SECONDS = 20
 CALL_DEADLINE_SECONDS = 30
 # Retrying the upload is safe: if_generation_match=0 makes a repeat a refused no-op.
 RETRY = google.cloud.storage.retry.DEFAULT_RETRY.with_timeout(CALL_DEADLINE_SECONDS)
+
+# What a store call raises when the bucket can't be reached, refuses, or the
+# program can't prove who it is. A job that must never crash catches these.
+# Google's login library has its own error family, separate from its API errors.
+STORE_ERRORS = (
+    google.api_core.exceptions.GoogleAPIError,
+    google.auth.exceptions.GoogleAuthError,
+    OSError,
+    TimeoutError,
+)
 
 
 class ObjectStore(Protocol):
