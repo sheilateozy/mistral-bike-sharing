@@ -67,6 +67,8 @@ def timetable(
 
     async def heartbeat(_beat: datetime.datetime) -> None:
         """Show the program isn't frozen: a stuck event loop stops touching the file."""
+        # Called straight from the event loop on purpose (one tiny file call): the
+        # file must go stale exactly when the loop itself is stuck.
         settings.heartbeat_file.touch()
 
     return [
@@ -117,37 +119,61 @@ def timetable(
 # Jobs that also run once at start-up: a new copy fills the station list and
 # rebuilds any 15-minute rows that are missing, without waiting for its beat.
 RUN_AT_START = ("station_information", "tidy")
+# After a stop is asked for, jobs in flight get this long to finish. Kubernetes
+# kills the pod 60 seconds after its stop signal, and the slowest fetch takes
+# about 37, so a fetch always finishes. A long rebuild of rows is cut off: it
+# loses nothing, because rows are rebuilt from the raw files on the next run.
+SHUTDOWN_SECONDS = 45.0
+
+
+async def _cut_off_at_stop(stop: asyncio.Event, tasks: list[asyncio.Task[None]]) -> None:
+    """Once a stop is asked for, cancel whatever is still running `SHUTDOWN_SECONDS` later."""
+    await stop.wait()
+    _, still_running = await asyncio.wait(tasks, timeout=SHUTDOWN_SECONDS)
+    if still_running:
+        log.warning("jobs_cut_off_at_stop", jobs=sorted(task.get_name() for task in still_running))
+    for task in still_running:
+        task.cancel()
 
 
 async def run(jobs: list[Timed], *, stop: asyncio.Event, clock: Clock) -> None:
-    """Run every job on its beats until `stop` is set, then let running jobs finish.
+    """Run every job on its beats until `stop` is set, then let jobs in flight finish.
 
     The start-up runs are tasks of their own, so a slow catch-up or a database
-    outage never holds back the minute fetch.
+    outage never holds back the minute fetch. A job still running
+    `SHUTDOWN_SECONDS` after the stop is cancelled.
     """
     log.info("collector_started", jobs=[timed.name for timed in jobs])
     async with asyncio.TaskGroup() as group:
+        tasks: list[asyncio.Task[None]] = []
         for timed in jobs:
             if timed.name in RUN_AT_START:
-                group.create_task(
-                    run_job(
-                        timed.job,
+                tasks.append(
+                    group.create_task(
+                        run_job(
+                            timed.job,
+                            name=timed.name,
+                            beat=clock.now(),
+                            run_limit_seconds=timed.run_limit_seconds,
+                        ),
                         name=timed.name,
-                        beat=clock.now(),
-                        run_limit_seconds=timed.run_limit_seconds,
                     )
                 )
-            group.create_task(
-                run_every(
-                    timed.job,
+            tasks.append(
+                group.create_task(
+                    run_every(
+                        timed.job,
+                        name=timed.name,
+                        period=timed.period,
+                        offset=timed.offset,
+                        stop=stop,
+                        clock=clock,
+                        run_limit_seconds=timed.run_limit_seconds,
+                    ),
                     name=timed.name,
-                    period=timed.period,
-                    offset=timed.offset,
-                    stop=stop,
-                    clock=clock,
-                    run_limit_seconds=timed.run_limit_seconds,
                 )
             )
+        group.create_task(_cut_off_at_stop(stop, tasks))
     log.info("collector_stopped")
 
 

@@ -7,6 +7,7 @@ import os
 import signal
 
 import httpx2
+import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 import structlog.testing
@@ -22,6 +23,7 @@ UTC = datetime.UTC
 # Ten seconds before 13:50, a beat of the heartbeat, the minute fetch and the weather fetch.
 START = datetime.datetime(2026, 12, 12, 13, 49, 50, tzinfo=UTC)
 BEAT = datetime.datetime(2026, 12, 12, 13, 50, tzinfo=UTC)
+TIDY_BEAT = datetime.datetime(2026, 12, 12, 14, 1, tzinfo=UTC)
 GODARD = 213688169
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
@@ -73,38 +75,95 @@ async def test_the_collector_runs_every_job_on_its_beat_and_stops_when_asked(
             )
             running = asyncio.create_task(main.run(jobs, stop=stop, clock=clock))
             async with asyncio.timeout(30):
-                # Every loop is waiting for its first beat; then 13:50 arrives, and
-                # Kubernetes asks for a stop while that beat's jobs are still running.
+                # Every loop is waiting for its first beat. Check when each one is due.
                 await clock.until_parked(len(jobs))
+                first_beats = clock.wake_times()
+                # 13:50 arrives: the heartbeat, the minute fetch and the weather fetch run.
                 clock.advance_to(BEAT)
+                await clock.until_parked(len(jobs))
+                # 14:01 arrives: tidy's beat (and the next minute fetch). Kubernetes
+                # asks for a stop while those jobs are still running.
+                clock.advance_to(TIDY_BEAT)
                 stop.set()
                 await running
 
+    # The first beat of each loop: three at 13:50 (heartbeat, minute fetch, weather),
+    # tidy one minute after the next quarter hour, the station list early next day.
+    assert first_beats == [
+        BEAT,
+        BEAT,
+        BEAT,
+        TIDY_BEAT,
+        datetime.datetime(2026, 12, 13, 0, 5, tzinfo=UTC),
+    ]
     events = [line["event"] for line in logs]
     assert events[0] == "collector_started"
     assert events[-1] == "collector_stopped"
     assert not [line for line in logs if line["log_level"] in ("error", "critical")]
-    # Raw files: the earlier status file and the one fetched at 13:50, today's
-    # station list, and the five parts of the 13:50 weather fetch.
+    # Raw files: the earlier status file and the one fetched at 13:50 (the 13:51
+    # fetch got the same copy again), today's station list, and the five parts of
+    # the 13:50 weather fetch.
     assert len(await store.list_names(stations.STATUS_PREFIX)) == 2
     assert len(await store.list_names(stations.INFORMATION_PREFIX)) == 1
     assert len(await store.list_names("weather/")) == 5
     # Each fetch that ran was recorded as a success, and the jobs in flight finished.
     async with session_factory() as session:
-        outcomes = (await session.execute(sqlalchemy.select(FetchLog.feed, FetchLog.ok))).all()
+        outcomes = (
+            await session.execute(
+                sqlalchemy.select(FetchLog.feed, FetchLog.scheduled_at, FetchLog.ok)
+            )
+        ).all()
     assert sorted(outcomes) == [
-        ("station_information", True),
-        ("station_status", True),
-        ("weather", True),
+        ("station_information", START, True),
+        ("station_status", BEAT, True),
+        ("station_status", BEAT + datetime.timedelta(minutes=1), True),
+        ("weather", BEAT, True),
     ]
-    # Rows: the station list, the 13:45 mark rebuilt at start-up, and the forecast.
+    # Rows: the station list, the forecast, and two marks: 13:45 from the earlier
+    # file (the start-up catch-up) and 14:00 from the 13:50 fetch (tidy's own beat).
     assert await count(session_factory, Station) == 1
-    async with session_factory() as session:
-        marks = (await session.scalars(sqlalchemy.select(StationStatus.ts))).all()
-    assert marks == [datetime.datetime(2026, 12, 12, 13, 45, tzinfo=UTC)]
     assert await count(session_factory, WeatherForecast) > 0
+    async with session_factory() as session:
+        marks = (
+            await session.scalars(sqlalchemy.select(StationStatus.ts).order_by(StationStatus.ts))
+        ).all()
+    assert marks == [
+        datetime.datetime(2026, 12, 12, 13, 45, tzinfo=UTC),
+        datetime.datetime(2026, 12, 12, 14, 0, tzinfo=UTC),
+    ]
     # The liveness probe's file was touched.
     assert settings.heartbeat_file.exists()
+
+
+async def test_a_job_still_running_long_after_a_stop_is_cut_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main, "SHUTDOWN_SECONDS", 0.05)
+    clock = VirtualClock(START)
+    stop = asyncio.Event()
+    started = asyncio.Event()
+
+    async def catch_up(_beat: datetime.datetime) -> None:
+        """A long rebuild that would outlive the 60 seconds Kubernetes allows."""
+        started.set()
+        await asyncio.Event().wait()
+
+    slow = main.Timed(
+        "tidy",
+        catch_up,
+        period=datetime.timedelta(minutes=15),
+        offset=datetime.timedelta(0),
+        run_limit_seconds=600,
+    )
+
+    with structlog.testing.capture_logs() as logs:
+        running = asyncio.create_task(main.run([slow], stop=stop, clock=clock))
+        async with asyncio.timeout(5):
+            await started.wait()
+            stop.set()
+            await running
+
+    assert [line["event"] for line in logs][-2:] == ["jobs_cut_off_at_stop", "collector_stopped"]
 
 
 async def test_a_stop_signal_from_kubernetes_sets_the_stop_event() -> None:

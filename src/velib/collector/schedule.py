@@ -67,15 +67,19 @@ async def run_job(
     run_limit_seconds: float,
 ) -> None:
     """Run `job(beat)` once. A run that fails or overruns is logged and dropped, never raised."""
+    limit = asyncio.timeout(run_limit_seconds)
     try:
-        async with asyncio.timeout(run_limit_seconds):
+        async with limit:
             await job(beat)
-    except TimeoutError:
-        log.exception(
-            "job_timed_out", job=name, beat=beat.isoformat(), limit_seconds=run_limit_seconds
-        )
     except Exception:
-        log.exception("job_failed", job=name, beat=beat.isoformat())
+        # A TimeoutError is only "ran out of time" if our own limit fired; one the
+        # job raised by itself (a slow bucket, say) is an ordinary failure.
+        if limit.expired():
+            log.exception(
+                "job_timed_out", job=name, beat=beat.isoformat(), limit_seconds=run_limit_seconds
+            )
+        else:
+            log.exception("job_failed", job=name, beat=beat.isoformat())
 
 
 async def run_every(

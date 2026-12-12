@@ -125,9 +125,10 @@ async def test_upsert_leaves_the_commit_to_the_caller(
         (13, 1000),
         # A much wider table gets fewer rows, so one statement stays under the parameter limit.
         (100, 327),
-        (40_000, 1),
+        # Postgres allows at most 1,600 columns in a table.
+        (1600, 20),
     ],
 )
 def test_rows_per_statement_never_passes_the_parameter_limit(columns: int, expected: int) -> None:
     assert db.rows_per_statement(columns) == expected
-    assert expected == 1 or expected * columns <= db.MAX_STATEMENT_PARAMETERS
+    assert expected * columns <= db.MAX_STATEMENT_PARAMETERS

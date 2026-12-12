@@ -85,8 +85,12 @@ class ThreadRecordingClient:
     calls_on: ClassVar[list[str]] = []
     second_build_started: ClassVar[threading.Event] = threading.Event()
 
-    def __init__(self, project: str | None = None) -> None:
-        self.project = project
+    projects: ClassVar[list[str | None]] = []
+
+    def __init__(self, project: str | None) -> None:
+        # No default: the store must say "no project" itself. Left out, the real
+        # client insists on finding one and fails where the environment names none.
+        self.projects.append(project)
         self.made_on.append(threading.current_thread().name)
         if len(self.made_on) > 1:
             self.second_build_started.set()
@@ -128,6 +132,7 @@ async def test_gcs_store_builds_one_client_and_calls_google_off_the_event_loop(
     monkeypatch.setattr(google.cloud.storage, "Client", ThreadRecordingClient)
     monkeypatch.setattr(ThreadRecordingClient, "made_on", [])
     monkeypatch.setattr(ThreadRecordingClient, "calls_on", [])
+    monkeypatch.setattr(ThreadRecordingClient, "projects", [])
     monkeypatch.setattr(ThreadRecordingClient, "second_build_started", threading.Event())
     store = GcsObjectStore("any-bucket-name")
     loop_thread = threading.current_thread().name
@@ -139,6 +144,7 @@ async def test_gcs_store_builds_one_client_and_calls_google_off_the_event_loop(
     )
 
     assert len(ThreadRecordingClient.made_on) == 1
+    assert ThreadRecordingClient.projects == [None]
     assert loop_thread not in ThreadRecordingClient.made_on
     assert ThreadRecordingClient.calls_on
     assert loop_thread not in ThreadRecordingClient.calls_on

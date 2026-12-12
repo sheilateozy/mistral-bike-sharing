@@ -14,10 +14,11 @@ spec:
     matchLabels:
       app.kubernetes.io/name: collector
   # On a new version, replace one copy at a time. The new copy must write its
-  # first heartbeat (the start-up probe below) and then stay up for 90 seconds,
+  # first heartbeat (the start-up probe below) and then stay up for 2 minutes,
   # long enough for a first fetch, before the second copy is touched. A release
-  # that crashes at start stops there, with the old copy still fetching.
-  minReadySeconds: 90
+  # that crashes or hangs at start stops there, with the old copy still fetching.
+  # (A release that runs but fails every fetch is not caught here: the alert is.)
+  minReadySeconds: 120
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -121,6 +122,8 @@ spec:
             failureThreshold: 3
           # "Has it started?" Wait up to 2 minutes for the first heartbeat. Until
           # then the pod doesn't count as ready and the liveness check is off.
+          # (After a crash the old file is still there, so a restarted container
+          # passes at once; the liveness check above then covers a hang.)
           startupProbe:
             exec:
               command: ["test", "-f", "/tmp/heartbeat"]

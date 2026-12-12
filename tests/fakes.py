@@ -87,10 +87,14 @@ class VirtualClock:
         # Time reaching the beat wins over a stop that arrives at the same moment.
         return not woken.done()
 
+    def wake_times(self) -> list[datetime.datetime]:
+        """When each waiting loop is due to wake, earliest first."""
+        return sorted(wake_at for wake_at, woken in self._sleepers if not woken.done())
+
     async def until_parked(self, count: int) -> None:
-        """Wait until `count` loops are waiting on this clock."""
+        """Wait until `count` loops are waiting on this clock for a time still to come."""
         async with self._parked:
-            await self._parked.wait_for(lambda: len(self._sleepers) >= count)
+            await self._parked.wait_for(lambda: len(self.wake_times()) >= count)
 
     def advance_to(self, moment: datetime.datetime) -> None:
         """Move time to `moment` and wake every loop whose beat has arrived."""

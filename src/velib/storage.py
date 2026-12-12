@@ -15,10 +15,12 @@ import google.cloud.storage
 import google.cloud.storage.retry
 
 # Each HTTP request may take up to REQUEST_TIMEOUT_SECONDS, and retries stop once
-# CALL_DEADLINE_SECONDS have passed in all, so one call can't outlive the
-# collector's 50-second run limit by much (Google's default retries go on for 120 s).
-REQUEST_TIMEOUT_SECONDS = 20
-CALL_DEADLINE_SECONDS = 30
+# CALL_DEADLINE_SECONDS have passed in all (Google's default retries go on for
+# 120 s). The slowest feed fetch takes 37 seconds, so a save that follows it
+# normally still ends inside the minute fetch's 55-second run limit, and its
+# outcome gets logged.
+REQUEST_TIMEOUT_SECONDS = 10
+CALL_DEADLINE_SECONDS = 15
 # Retrying the upload is safe: if_generation_match=0 makes a repeat a refused no-op.
 RETRY = google.cloud.storage.retry.DEFAULT_RETRY.with_timeout(CALL_DEADLINE_SECONDS)
 

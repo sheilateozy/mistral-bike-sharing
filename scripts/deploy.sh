@@ -38,9 +38,12 @@ echo "==> Building and pushing the image (tag ${tag})"
 gcloud auth configure-docker "${region}-docker.pkg.dev" --quiet
 metadata="$(mktemp)"
 trap 'rm -f "$metadata"' EXIT
-# The cluster's machines are x86, whatever this computer is.
+# The cluster's machines are x86, whatever this computer is. Without the build
+# record ("provenance") the push is one plain image, so the digest below names
+# that image itself and not a list wrapped around it.
 docker buildx build \
   --platform linux/amd64 \
+  --provenance=false \
   --file docker/light.Dockerfile \
   --tag "${image}:${tag}" \
   --metadata-file "$metadata" \
@@ -101,16 +104,23 @@ echo "==> Connecting to the cluster"
 PATH="$(gcloud info --format='value(installation.sdk_root)')/bin:${PATH}"
 export PATH
 gcloud container clusters get-credentials "$cluster" \
-  --region "$region" --project "$project_id" --dns-endpoint
-# Name the cluster on every call, so a different default can't receive this release.
-context="gke_${project_id}_${region}_${cluster}"
+  --location "$region" --project "$project_id" --dns-endpoint
+# get-credentials just made this cluster the current one. Remember its name and
+# pass it on every call, so a different default can't receive this release.
+context="$(kubectl config current-context)"
 
-cluster() {
+kube() {
   kubectl --context "$context" "$@"
 }
 
+# Apply the objects of one step. With "checked", first ask the cluster to check
+# them without changing anything (a server-side dry run), so a file the cluster
+# would refuse stops the release before any part of that step is applied.
 apply_step() {
-  cluster apply -k deploy/overlays/live -l "velib/step=$1"
+  if [[ "${2:-}" == checked ]]; then
+    kube apply -k deploy/overlays/live -l "velib/step=$1" --dry-run=server >/dev/null
+  fi
+  kube apply -k deploy/overlays/live -l "velib/step=$1"
 }
 
 # Wait for the migration job to end, well or badly. `kubectl wait` can only watch
@@ -118,7 +128,7 @@ apply_step() {
 wait_for_job() {
   local job="$1" deadline=$((SECONDS + 900)) ended
   while true; do
-    ended="$(cluster -n velib get job "$job" \
+    ended="$(kube -n velib get job "$job" \
       -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')"
     case "$ended" in
       *Complete*) return 0 ;;
@@ -136,16 +146,21 @@ apply_step setup
 
 echo "==> Database changes (job migrate-${tag})"
 # A job can't be changed once created. If this commit was deployed before, remove
-# its old job first: running the same database changes twice does nothing.
-cluster -n velib delete job "migrate-${tag}" --ignore-not-found --wait
-apply_step migrate
+# its old job and its pods first: running the same database changes twice does nothing.
+kube -n velib delete job "migrate-${tag}" --ignore-not-found --cascade=foreground --wait
+apply_step migrate checked
 if ! wait_for_job "migrate-${tag}"; then
   echo "The database changes didn't finish. The job's last lines:" >&2
-  cluster -n velib logs "job/migrate-${tag}" --all-containers --tail=50 >&2 || true
+  kube -n velib logs "job/migrate-${tag}" --all-containers --tail=50 >&2 || true
   exit 1
 fi
 
 echo "==> Collector"
-apply_step run
-cluster -n velib rollout status deployment/collector --timeout=900s
-cluster -n velib get pods -l app.kubernetes.io/name=collector -o wide
+apply_step run checked
+if ! kube -n velib rollout status deployment/collector --timeout=900s; then
+  echo "The collector didn't come up. Its pods and their latest events:" >&2
+  kube -n velib get pods -l app.kubernetes.io/name=collector -o wide >&2 || true
+  kube -n velib get events --sort-by=.lastTimestamp | tail -n 20 >&2 || true
+  exit 1
+fi
+kube -n velib get pods -l app.kubernetes.io/name=collector -o wide

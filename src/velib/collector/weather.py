@@ -28,6 +28,7 @@ import structlog
 
 from velib import db
 from velib.collector import fetching
+from velib.collector.stations import FeedEpoch
 from velib.models import Feed, WeatherForecast, WeatherModelRun
 from velib.storage import STORE_ERRORS, ObjectStore
 
@@ -81,9 +82,6 @@ _PART_ERRORS = (
     UnicodeDecodeError,
     *STORE_ERRORS,
 )
-# A time in epoch seconds that a calendar can hold (before the year 10000). A feed
-# that switched to milliseconds fails validation here instead of crashing later.
-type _Epoch = Annotated[int, pydantic.Field(ge=0, lt=253_402_300_800)]
 # What a saved file that can't be read back raises: bad gzip, or a body that doesn't validate.
 _FILE_ERRORS = (pydantic.ValidationError, OSError, EOFError, zlib.error)
 
@@ -97,7 +95,7 @@ class _Answer(pydantic.BaseModel):
 class _Series(_Answer):
     """Values over time: no time twice, and every list as long as `time` (epoch seconds, UTC)."""
 
-    time: list[_Epoch]
+    time: list[FeedEpoch]
 
     @pydantic.model_validator(mode="after")
     def _lines_up(self) -> Self:
@@ -150,8 +148,8 @@ class _ProbabilityLocation(_Answer):
 class _ModelRun(_Answer):
     """A model's run-times answer (epoch seconds)."""
 
-    last_run_initialisation_time: _Epoch
-    last_run_availability_time: _Epoch
+    last_run_initialisation_time: FeedEpoch
+    last_run_availability_time: FeedEpoch
 
 
 # An answer covering the whole grid has exactly one location per point, in request order.

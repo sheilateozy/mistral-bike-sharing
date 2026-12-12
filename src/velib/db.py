@@ -26,7 +26,7 @@ def rows_per_statement(column_count: int) -> int:
     a very wide table gets fewer rows, so the statement never passes
     `MAX_STATEMENT_PARAMETERS`.
     """
-    return max(1, min(UPSERT_BATCH_ROWS, MAX_STATEMENT_PARAMETERS // column_count))
+    return min(UPSERT_BATCH_ROWS, MAX_STATEMENT_PARAMETERS // column_count)
 
 
 def make_engine(database_url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:

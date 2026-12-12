@@ -88,7 +88,7 @@ class StationStatus(Base):
 
 
 class WeatherForecast(Base):
-    """One hour of forecast (`target_time`) for one grid point, as fetched on one beat."""
+    """One 15-minute step of forecast (`target_time`) for one grid point, as fetched on one beat."""
 
     __tablename__ = "weather_forecasts"
 

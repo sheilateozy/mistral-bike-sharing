@@ -138,3 +138,14 @@ async def test_a_single_run_that_fails_is_logged_and_does_not_raise() -> None:
 
     [line] = logs
     assert (line["event"], line["job"], line["log_level"]) == ("job_failed", "tidy", "error")
+
+
+async def test_a_timeout_raised_by_the_job_itself_is_a_failure_not_a_cut_off() -> None:
+    async def job(_beat: datetime.datetime) -> None:
+        raise TimeoutError("the bucket took too long")
+
+    with structlog.testing.capture_logs() as logs:
+        await run_job(job, name="tidy", beat=at("14:00:07"), run_limit_seconds=50)
+
+    [line] = logs
+    assert line["event"] == "job_failed"
