@@ -36,7 +36,6 @@ def rows(
     """The flow rows for the marks `first` to `last`, from snapshots written as an archive."""
     write_hugging_face(root, snapshots)
     readings, _ = archives.readings(
-        archives.Archive.HUGGING_FACE,
         root,
         first - flows.WINDOW - flows.CONTEXT_BEFORE,
         last + flows.CONTEXT_AFTER,
@@ -214,9 +213,7 @@ def test_a_days_flows_do_not_depend_on_where_the_day_is_cut_into_slices(
     counts = [5] * 28 + [8, 11, 14, 17, 20, 23, 23, 22] + [22] * 25
     write_hugging_face(tmp_path, minutes(nov(10, 2, 15), counts))
     day = datetime.date(2026, 11, 10)
-    readings, _ = archives.readings(
-        archives.Archive.HUGGING_FACE, tmp_path, nov(9, 23, 0), nov(10, 23, 59)
-    )
+    readings, _ = archives.readings(tmp_path, nov(9, 23, 0), nov(10, 23, 59))
 
     in_slices = backfill_flows.build_day(tmp_path, day, LATER)
 
@@ -234,9 +231,7 @@ def test_a_van_visit_that_ends_four_minutes_after_a_slice_edge_is_still_seen_bef
     # next slice. Only the reading at 02:49 shows that the 02:45 bike came by van.
     counts = [5] * 15 + [6, 6, 6, 6, 15] + [15] * 26
     write_hugging_face(tmp_path, minutes(nov(10, 2, 30), counts))
-    readings, _ = archives.readings(
-        archives.Archive.HUGGING_FACE, tmp_path, nov(9, 23, 0), nov(10, 23, 59)
-    )
+    readings, _ = archives.readings(tmp_path, nov(9, 23, 0), nov(10, 23, 59))
 
     in_slices = backfill_flows.build_day(tmp_path, datetime.date(2026, 11, 10), LATER)
 

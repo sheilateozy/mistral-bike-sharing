@@ -1,9 +1,8 @@
 """Backfill `flows_15min` from the public minute archive, one UTC day at a time.
 
 The rows are built by `velib.flows.flow_rows`, the same function a live job
-would call. Only the Hugging Face archive is used: it has a reading about every
-minute. The GitHub archive has one every 5 minutes at best, which hides most
-single moves, so the days before 27 October 2026 get no flows at all.
+would call. The archive has a reading about every minute, and starts on
+27 October 2026.
 """
 
 import asyncio
@@ -18,7 +17,7 @@ import structlog
 
 from velib import flows
 from velib.backfill import archives, load
-from velib.backfill.stations import FIRST_HUGGING_FACE_MARK
+from velib.backfill.stations import FIRST_MARK
 from velib.collector import tidy
 from velib.models import Flow
 
@@ -39,13 +38,12 @@ def build_day(
     and uses the CPU; touches no database.
     """
     start = datetime.datetime.combine(day, datetime.time(), datetime.UTC)
-    first = max(start, FIRST_HUGGING_FACE_MARK)
+    first = max(start, FIRST_MARK)
     last = min(start + _DAY, before) - tidy.STEP
     rows: list[dict[str, Any]] = []
     while first <= last:
         slice_last = min(first + _SLICE - tidy.STEP, last)
         readings, _ = archives.readings(
-            archives.Archive.HUGGING_FACE,
             root,
             first - flows.WINDOW - flows.CONTEXT_BEFORE,
             slice_last + flows.CONTEXT_AFTER,
@@ -104,7 +102,7 @@ async def backfill_flows(
                 session.add(
                     load.log_entry(
                         dataset=DATASET,
-                        source=archives.Archive.HUGGING_FACE.value,
+                        source=archives.SOURCE,
                         batch=day.isoformat(),
                         times=[row["ts"] for row in rows],
                         rows_inserted=inserted,

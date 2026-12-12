@@ -1,9 +1,8 @@
-"""Small copies of the two public Vélib' archives, in their exact file shapes, for tests.
+"""Small copies of the public Vélib' minute archive, in its exact file shape, for tests.
 
 A snapshot is `(stamp, stations)`: the feed's own timestamp and one `Station` per
-station in it. The writers put each snapshot in the daily file the real archive
-would: the Hugging Face archive cuts days at Paris midnight, the GitHub one at
-UTC midnight.
+station in it. The writer puts each snapshot in the daily file the real archive
+would: it cuts days at Paris midnight.
 """
 
 import dataclasses
@@ -50,21 +49,6 @@ _HUGGING_FACE_SCHEMA = pyarrow.schema(
         ("is_returning", pyarrow.int8()),
     ]
 )
-_UTC_TIME = pyarrow.timestamp("us", tz="UTC")
-_GITHUB_SCHEMA = pyarrow.schema(
-    [
-        ("fetched_at", _UTC_TIME),
-        ("feed_updated_at", _UTC_TIME),
-        ("station_id", pyarrow.int64()),
-        ("mechanical", pyarrow.int16()),
-        ("ebike", pyarrow.int16()),
-        ("docks", pyarrow.int16()),
-        ("is_installed", pyarrow.bool_()),
-        ("is_renting", pyarrow.bool_()),
-        ("is_returning", pyarrow.bool_()),
-        ("last_reported", _UTC_TIME),
-    ]
-)
 
 
 def _write(
@@ -107,50 +91,3 @@ def write_hugging_face(root: pathlib.Path, snapshots: Sequence[Snapshot]) -> Non
                 }
             )
     _write(root / archives.HUGGING_FACE_FOLDER, _HUGGING_FACE_SCHEMA, rows_by_day)
-
-
-def write_github(
-    root: pathlib.Path,
-    snapshots: Sequence[Snapshot],
-    *,
-    fetch_delay: datetime.timedelta = datetime.timedelta(seconds=7),
-) -> None:
-    """Write `snapshots` under `root` as the GitHub archive stores them.
-
-    Each snapshot was downloaded `fetch_delay` after the feed stamped it. Calling
-    this twice with different delays writes the same day file twice, so use
-    `github_rows` and one `write_github_rows` call for a snapshot fetched twice.
-    """
-    write_github_rows(root, github_rows(snapshots, fetch_delay=fetch_delay))
-
-
-def github_rows(
-    snapshots: Sequence[Snapshot], *, fetch_delay: datetime.timedelta
-) -> list[dict[str, object]]:
-    """The GitHub archive's rows for `snapshots`, each downloaded `fetch_delay` after its stamp."""
-    return [
-        {
-            "fetched_at": stamp + fetch_delay,
-            "feed_updated_at": stamp,
-            "station_id": station.station_id,
-            "mechanical": station.mechanical,
-            "ebike": station.ebikes,
-            "docks": station.docks,
-            "is_installed": station.installed,
-            "is_renting": station.renting,
-            "is_returning": station.returning,
-            "last_reported": station.last_reported,
-        }
-        for stamp, stations in snapshots
-        for station in stations
-    ]
-
-
-def write_github_rows(root: pathlib.Path, rows: Sequence[dict[str, object]]) -> None:
-    """Write GitHub-archive rows under `root`, one file per UTC day of `fetched_at`."""
-    rows_by_day: dict[datetime.date, list[dict[str, object]]] = {}
-    for row in rows:
-        fetched_at = row["fetched_at"]
-        assert isinstance(fetched_at, datetime.datetime)
-        rows_by_day.setdefault(fetched_at.astimezone(datetime.UTC).date(), []).append(row)
-    _write(root / archives.GITHUB_FOLDER, _GITHUB_SCHEMA, rows_by_day)

@@ -2,7 +2,7 @@
 
 Steps, in order:
 
-- `stations`: build `station_status_15min` rows from the two archives and load them;
+- `stations`: build `station_status_15min` rows from the minute archive and load them;
 - `weather-fetch`: download past forecast runs from Open-Meteo into a local folder;
 - `weather-load`: load the downloaded runs into the forecast tables;
 - `actuals`: download and load the weather that happened;

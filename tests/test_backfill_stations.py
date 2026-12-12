@@ -11,9 +11,6 @@ import sqlalchemy.ext.asyncio
 from tests.archive_files import (
     Snapshot,
     Station,
-    github_rows,
-    write_github,
-    write_github_rows,
     write_hugging_face,
 )
 from tests.fakes import MemoryObjectStore
@@ -34,7 +31,7 @@ MINUTE = datetime.timedelta(minutes=1)
 
 
 def nov(day: int, hour: int, minute: int, second: int = 0) -> datetime.datetime:
-    """A UTC time in November 2026, when only the Hugging Face archive is used."""
+    """A UTC time in November 2026."""
     return datetime.datetime(2026, 11, day, hour, minute, second, tzinfo=UTC)
 
 
@@ -185,67 +182,27 @@ async def test_a_snapshot_without_the_bike_type_split_is_left_out(
     assert (row["bikes"], row["mechanical"], row["ebikes"]) == (None, None, None)
 
 
-async def test_the_github_archive_gives_bikes_as_the_two_types_added_and_one_reading_per_stamp(
+async def test_marks_before_the_archives_first_whole_window_are_not_built(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
-    first = [(octo(20, 13, 52), [station(GODARD, octo(20, 13, 52), mechanical=2, ebikes=3)])]
-    second = [(octo(20, 13, 57), [station(GODARD, octo(20, 13, 57), mechanical=0, ebikes=0)])]
-    # The archive holds a second download under the 13:57 stamp, with other counts. The
-    # collector saves a stamp once and keeps the first file, so only the first download counts.
-    again = [(octo(20, 13, 57), [station(GODARD, octo(20, 13, 57), mechanical=9, ebikes=9)])]
-    write_github_rows(
-        tmp_path,
-        [
-            *github_rows(first, fetch_delay=datetime.timedelta(seconds=9)),
-            *github_rows(again, fetch_delay=datetime.timedelta(seconds=65)),
-            *github_rows(second, fetch_delay=datetime.timedelta(seconds=5)),
-        ],
-    )
-
-    await backfill(tmp_path, session_factory, datetime.date(2026, 10, 20))
-
-    row = (await table(session_factory))[GODARD, octo(20, 14, 0)]
-    # Stamped by the feed's own time, not the download time.
-    assert row["reading_at"] == octo(20, 13, 57)
-    assert (row["bikes"], row["mechanical"], row["ebikes"], row["docks"]) == (0, 0, 0, 20)
-    assert (row["readings_got"], row["readings_empty"], row["readings_full"]) == (2, 1, 0)
-    assert row["last_reported"] == octo(20, 13, 54)
-
-
-async def test_marks_before_the_switch_come_from_github_and_later_ones_from_hugging_face(
-    session_factory: SessionFactory, tmp_path: pathlib.Path
-) -> None:
-    last_github_window = octo(27, 9, 43)
-    first_hugging_face_window = octo(27, 9, 58)
-    # Each archive says something different about both windows.
-    write_github(
-        tmp_path,
-        [
-            (moment, [station(GODARD, moment, mechanical=1)])
-            for moment in (last_github_window, first_hugging_face_window)
-        ],
-    )
+    # The archive starts at 09:34 UTC on 27 October, so the 09:45 mark would be built
+    # from part of its 15 minutes. The first mark built is 10:00.
     write_hugging_face(
         tmp_path,
         [
             (moment, [station(GODARD, moment, mechanical=11)])
-            for moment in (last_github_window, first_hugging_face_window)
+            for moment in (octo(27, 9, 43), octo(27, 9, 58))
         ],
     )
 
     await backfill(tmp_path, session_factory, datetime.date(2026, 10, 27))
 
-    rows = await table(session_factory)
-    assert octo(27, 10, 0) == stations.FIRST_HUGGING_FACE_MARK
-    assert rows[GODARD, octo(27, 9, 45)]["bikes"] == 1
-    assert rows[GODARD, octo(27, 10, 0)]["bikes"] == 11
+    assert octo(27, 10, 0) == stations.FIRST_MARK
+    assert set(await table(session_factory)) == {(GODARD, octo(27, 10, 0))}
     logged = {
         (row.source, row.first_time, row.last_time) for row in await log_rows(session_factory)
     }
-    assert logged == {
-        (archives.Archive.GITHUB.value, octo(27, 9, 45), octo(27, 9, 45)),
-        (archives.Archive.HUGGING_FACE.value, octo(27, 10, 0), octo(27, 10, 0)),
-    }
+    assert logged == {(archives.SOURCE, octo(27, 10, 0), octo(27, 10, 0))}
 
 
 async def test_a_mark_with_no_snapshot_gets_no_rows(
