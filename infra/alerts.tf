@@ -103,7 +103,10 @@ resource "google_monitoring_alert_policy" "no_station_fetch" {
 # expected lines.
 
 # Alert 2: no 15-minute rows were saved. Each collector copy logs "mark_built"
-# with the number of rows it saved, every 15 minutes.
+# with the number of rows it saved, every 15 minutes. This catches a database or
+# bucket that the tidy job can't reach. It doesn't catch a tidy job stuck on one
+# later mark while it still rewrites the newest saved one; the twice-daily
+# health check (scripts/check_collector.sh) reads the newest mark's age for that.
 resource "google_logging_metric" "status_rows_saved" {
   name        = "velib_status_rows_saved"
   description = "Runs of the tidy job that saved 15-minute station rows, counted from the collector's logs."
@@ -189,7 +192,8 @@ resource "google_logging_metric" "weather_rows_saved" {
 }
 
 # Window: 10 minutes of delay + two hourly runs = 130 minutes at least. We use
-# 175 minutes, then 5 more empty: three missed forecasts before the email.
+# 175 minutes, then 5 more empty: the email goes 3 hours after the last saved
+# forecast, which is two missed runs (the third may still be on its way).
 resource "google_monitoring_alert_policy" "no_weather_rows" {
   display_name = "Velib: no weather forecast saved for 3 hours"
   combiner     = "OR"

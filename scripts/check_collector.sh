@@ -10,8 +10,8 @@
 # Needs: the cloud setup applied, gcloud signed in with the
 # gke-gcloud-auth-plugin installed, kubectl, jq and curl.
 #
-# The project's name is replaced with <project> in everything printed, so the
-# output is safe to paste elsewhere.
+# The project's name is replaced with <project> in everything printed, error
+# messages included, so the output is safe to paste elsewhere.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,6 +29,15 @@ bucket="$(output raw_bucket)"
 scrub() {
   sed "s/${project_id}/<project>/g"
 }
+# Error messages can name the project too (a failed database login names its
+# user, for one), so they go through the same filter.
+exec 2> >(scrub >&2)
+
+# One GET on a Google API. A refused call ends the check with Google's own
+# message; without --fail-with-body it would read as "nothing found".
+google_get() {
+  curl -sS --fail-with-body -H "Authorization: Bearer ${token}" "$1"
+}
 
 # kubectl logs in through Google's plugin, which gcloud installs next to itself
 # and not always on the PATH.
@@ -39,8 +48,12 @@ export PATH
 KUBECONFIG="$(mktemp)"
 export KUBECONFIG
 trap 'rm -f "$KUBECONFIG"' EXIT
-gcloud container clusters get-credentials "$cluster" \
-  --location "$region" --project "$project_id" --dns-endpoint >/dev/null 2>&1
+if ! signed_in="$(gcloud container clusters get-credentials "$cluster" \
+  --location "$region" --project "$project_id" --dns-endpoint 2>&1)"; then
+  echo "Couldn't connect to the cluster:" >&2
+  echo "$signed_in" >&2
+  exit 1
+fi
 
 echo "=== Collector check at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
@@ -56,15 +69,21 @@ echo
 echo "--- Warnings and errors the copies logged in the last 24 hours (event and count)"
 for pod in $(kubectl -n velib get pods -l app.kubernetes.io/name=collector -o name); do
   echo "${pod}:"
+  # A line that isn't JSON (a raw Python traceback) is counted as such, not dropped.
   kubectl -n velib logs "$pod" -c collector --since=24h \
-    | jq -r 'select(.severity != "INFO") | .event' 2>/dev/null | sort | uniq -c || true
+    | jq -R -r '(fromjson? // {severity: "?", event: "(a line that is not JSON)"})
+        | select(.severity != "INFO") | .event' | sort | uniq -c
 done
 
 echo
 echo "--- Database (asked through one collector copy)"
 pod="$(kubectl -n velib get pods -l app.kubernetes.io/name=collector \
-  --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')"
-kubectl -n velib exec -i "$pod" -c collector -- python - <<'PY' | scrub
+  --field-selector=status.phase=Running -o jsonpath='{.items[*].metadata.name}')"
+pod="${pod%% *}"
+if [[ -z "$pod" ]]; then
+  echo "NO COLLECTOR COPY IS RUNNING, so the database can't be asked from here."
+else
+  kubectl -n velib exec -i "$pod" -c collector -- python - <<'PY' | scrub
 """Print what the tables say about the last 24 hours. Reads only."""
 
 import os
@@ -136,15 +155,20 @@ QUESTIONS = {
     """,
     "15-minute marks missing in the last 24 h": """
         with span as (
-          select greatest(now() - interval '24 hours', min(ts)) as first_mark
+          -- Both ends sit on a quarter hour: the first mark inside the last 24
+          -- hours, and the last mark the tidy job has surely had time to build.
+          select greatest(
+                   date_bin('15 minutes', now() - interval '24 hours', timestamptz 'epoch')
+                     + interval '15 minutes',
+                   min(ts)) as first_mark,
+                 date_bin('15 minutes', now(), timestamptz 'epoch') - interval '15 minutes'
+                   as last_mark
           from station_status_15min
         ),
         marks as (
           select generate_series(
-            (select first_mark from span),
-            date_trunc('hour', now()) + floor(extract(minute from now()) / 15) * interval '15 minutes'
-              - interval '15 minutes',
-            interval '15 minutes') as ts
+            (select first_mark from span), (select last_mark from span), interval '15 minutes'
+          ) as ts
         )
         select count(*) from marks
         where not exists (select 1 from station_status_15min rows where rows.ts = marks.ts)
@@ -163,15 +187,15 @@ with engine.connect() as connection:
     for name, sql in QUESTIONS.items():
         print(f"{name}: {connection.execute(sqlalchemy.text(sql)).scalar()}")
 PY
+fi
 
 echo
 echo "--- Alerts (expect 3, enabled) and incidents (expect none open)"
 token="$(gcloud auth print-access-token)"
-curl -sS -H "Authorization: Bearer ${token}" \
-  "https://monitoring.googleapis.com/v3/projects/${project_id}/alertPolicies" \
+google_get "https://monitoring.googleapis.com/v3/projects/${project_id}/alertPolicies" \
   | jq -r '.alertPolicies // [] | .[] | "\(if .enabled then "enabled " else "DISABLED" end)  \(.displayName)"'
-curl -sS -H "Authorization: Bearer ${token}" \
-  "https://monitoring.googleapis.com/v3/projects/${project_id}/alerts" \
+# Only the newest page of incidents is read: plenty for a twice-daily look.
+google_get "https://monitoring.googleapis.com/v3/projects/${project_id}/alerts" \
   | jq -r '(.alerts // []) as $all
       | "incidents on record: \($all | length), open now: \($all | map(select(.state == "OPEN")) | length)",
         ($all | sort_by(.openTime) | reverse | .[0:5][]
@@ -179,7 +203,7 @@ curl -sS -H "Authorization: Bearer ${token}" \
 
 echo
 echo "--- Raw bucket (files and bytes per folder)"
-gcloud storage ls --long --recursive "gs://${bucket}/**" 2>/dev/null \
+gcloud storage ls --long --recursive "gs://${bucket}/**" \
   | awk -v prefix="gs://${bucket}/" '
       index($3, prefix) == 1 {
         split(substr($3, length(prefix) + 1), part, "/")
@@ -190,6 +214,9 @@ gcloud storage ls --long --recursive "gs://${bucket}/**" 2>/dev/null \
       END {
         for (folder in files) {
           printf "%-28s %7d files %9.1f MB\n", folder, files[folder], bytes[folder] / 1048576
+        }
+        if (NR == 0) {
+          print "(the bucket is empty)"
         }
       }' | sort
 
