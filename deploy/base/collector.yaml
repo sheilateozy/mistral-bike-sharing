@@ -13,7 +13,11 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: collector
-  # On a new version, replace one copy at a time, so one is always fetching.
+  # On a new version, replace one copy at a time. The new copy must write its
+  # first heartbeat (the start-up probe below) and then stay up for 90 seconds,
+  # long enough for a first fetch, before the second copy is touched. A release
+  # that crashes at start stops there, with the old copy still fetching.
+  minReadySeconds: 90
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -25,12 +29,15 @@ spec:
         app.kubernetes.io/name: collector
     spec:
       serviceAccountName: collector
-      # Longer than the slowest fetch (about 36 seconds with retries), so a
+      # Longer than the slowest fetch (about 37 seconds with retries), so a
       # shutdown never cuts one off.
       terminationGracePeriodSeconds: 60
       # Never two copies in the same zone: a zone failure must leave one running.
+      # `minDomains: 2` keeps that true when only one zone has machines yet: the
+      # second copy then waits for a machine in another zone.
       topologySpreadConstraints:
         - maxSkew: 1
+          minDomains: 2
           topologyKey: topology.kubernetes.io/zone
           whenUnsatisfiable: DoNotSchedule
           nodeTaintsPolicy: Honor
@@ -109,10 +116,17 @@ spec:
           livenessProbe:
             exec:
               command: ["sh", "-c", 'test -n "$(find /tmp/heartbeat -mmin -5)"']
-            initialDelaySeconds: 30
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 3
+          # "Has it started?" Wait up to 2 minutes for the first heartbeat. Until
+          # then the pod doesn't count as ready and the liveness check is off.
+          startupProbe:
+            exec:
+              command: ["test", "-f", "/tmp/heartbeat"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
           resources:
             requests:
               cpu: 250m

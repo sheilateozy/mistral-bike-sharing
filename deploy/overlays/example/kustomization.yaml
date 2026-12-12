@@ -7,11 +7,11 @@ kind: Kustomization
 resources:
   - ../../base
 
-# The image to run: the image store's address and the Git commit it was built from.
+# The image to run: the image store's address and the exact build (its digest).
 images:
   - name: velib-light
     newName: europe-west9-docker.pkg.dev/your-project-id/velib/light
-    newTag: "0000000"
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 
 configMapGenerator:
   - name: collector-config

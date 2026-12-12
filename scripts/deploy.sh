@@ -4,7 +4,7 @@
 #   scripts/deploy.sh
 #
 # Needs: the cloud setup applied (`terraform -chdir=infra apply`), Docker running,
-# and gcloud signed in with the gke-gcloud-auth-plugin installed.
+# jq, and gcloud signed in with the gke-gcloud-auth-plugin installed.
 #
 # Every project-specific value comes from `terraform output`. They are written to
 # deploy/overlays/live/, which Git ignores, so no project name is ever committed.
@@ -105,23 +105,47 @@ gcloud container clusters get-credentials "$cluster" \
 # Name the cluster on every call, so a different default can't receive this release.
 context="gke_${project_id}_${region}_${cluster}"
 
+cluster() {
+  kubectl --context "$context" "$@"
+}
+
 apply_step() {
-  kubectl --context "$context" apply -k deploy/overlays/live -l "velib/step=$1"
+  cluster apply -k deploy/overlays/live -l "velib/step=$1"
+}
+
+# Wait for the migration job to end, well or badly. `kubectl wait` can only watch
+# for one of the two, and would sit out its whole timeout on the other.
+wait_for_job() {
+  local job="$1" deadline=$((SECONDS + 900)) ended
+  while true; do
+    ended="$(cluster -n velib get job "$job" \
+      -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')"
+    case "$ended" in
+      *Complete*) return 0 ;;
+      *Failed*) return 1 ;;
+    esac
+    if ((SECONDS >= deadline)); then
+      return 1
+    fi
+    sleep 5
+  done
 }
 
 echo "==> Namespace, identity and settings"
 apply_step setup
 
 echo "==> Database changes (job migrate-${tag})"
+# A job can't be changed once created. If this commit was deployed before, remove
+# its old job first: running the same database changes twice does nothing.
+cluster -n velib delete job "migrate-${tag}" --ignore-not-found --wait
 apply_step migrate
-if ! kubectl --context "$context" -n velib wait --for=condition=complete \
-  "job/migrate-${tag}" --timeout=900s; then
+if ! wait_for_job "migrate-${tag}"; then
   echo "The database changes didn't finish. The job's last lines:" >&2
-  kubectl --context "$context" -n velib logs "job/migrate-${tag}" --all-containers --tail=50 >&2 || true
+  cluster -n velib logs "job/migrate-${tag}" --all-containers --tail=50 >&2 || true
   exit 1
 fi
 
 echo "==> Collector"
 apply_step run
-kubectl --context "$context" -n velib rollout status deployment/collector --timeout=900s
-kubectl --context "$context" -n velib get pods -l app.kubernetes.io/name=collector -o wide
+cluster -n velib rollout status deployment/collector --timeout=900s
+cluster -n velib get pods -l app.kubernetes.io/name=collector -o wide
