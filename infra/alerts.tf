@@ -41,9 +41,10 @@ resource "google_monitoring_notification_channel" "email" {
 # fetch succeeds again.
 #
 # Why about 12 minutes and not 5: Google's count of log lines can arrive up to 10
-# minutes late, and its docs say an alert on such a count must look at a window of
-# at least 10 minutes ("If you monitor a log-based metric, then set the Rolling
-# window field to at least 10 minutes"). A shorter window can raise a false alarm
+# minutes late (its page on alerts for log-based metrics: "the ingestion delay,
+# which can be as large as 10 minutes"), and its metric-absence page says "If you
+# monitor a log-based metric, then set the Rolling window field to at least 10
+# minutes". A shorter window can raise a false alarm
 # while fetches are fine. So the rule looks at the last 10 minutes
 # (alignment_period) and fires when that window has stayed empty for 2 more
 # minutes (duration).

@@ -4,7 +4,11 @@
 #   scripts/deploy.sh
 #
 # Needs: the cloud setup applied (`terraform -chdir=infra apply`), Docker running,
-# jq, and gcloud signed in with the gke-gcloud-auth-plugin installed.
+# jq, kubeconform, and gcloud signed in with the gke-gcloud-auth-plugin installed.
+#
+# Before each step changes the cluster, the script checks the files against the
+# Kubernetes API's rules, asks the cluster to check them too (a dry run), and
+# prints what would change. Any error stops the release there.
 #
 # Every project-specific value comes from `terraform output`. They are written to
 # deploy/overlays/live/, which Git ignores, so no project name is ever committed.
@@ -98,6 +102,9 @@ patches:
         value: migrate-${tag}
 EOF
 
+echo "==> Checking the files against the Kubernetes API's rules"
+kubectl kustomize deploy/overlays/live | kubeconform -strict -summary -
+
 echo "==> Connecting to the cluster"
 # kubectl logs in through Google's plugin, which gcloud installs next to itself
 # and not always on the PATH.
@@ -113,13 +120,23 @@ kube() {
   kubectl --context "$context" "$@"
 }
 
-# Apply the objects of one step. With "checked", first ask the cluster to check
-# them without changing anything (a server-side dry run), so a file the cluster
-# would refuse stops the release before any part of that step is applied.
-apply_step() {
-  if [[ "${2:-}" == checked ]]; then
-    kube apply -k deploy/overlays/live -l "velib/step=$1" --dry-run=server >/dev/null
+# Before a step changes anything: ask the cluster to check its objects (a
+# server-side dry run saves nothing), then print what the step would change.
+# A file the cluster would refuse stops the release before any of it is applied.
+preview_step() {
+  local found=0
+  kube apply -k deploy/overlays/live -l "velib/step=$1" --dry-run=server >/dev/null
+  echo "--- what step \"$1\" changes in the cluster (nothing printed = no change):"
+  # diff ends with 1 when it found differences, and with more than 1 on an error.
+  kube diff -k deploy/overlays/live -l "velib/step=$1" || found=$?
+  if ((found > 1)); then
+    echo "The cluster couldn't compare step \"$1\"." >&2
+    exit 1
   fi
+  echo "---"
+}
+
+apply_step() {
   kube apply -k deploy/overlays/live -l "velib/step=$1"
 }
 
@@ -142,13 +159,21 @@ wait_for_job() {
 }
 
 echo "==> Namespace, identity and settings"
+# On the very first release the namespace doesn't exist yet, and the cluster
+# can't check objects for a namespace it doesn't have.
+if kube get namespace velib >/dev/null 2>&1; then
+  preview_step setup
+else
+  echo "First release: no velib namespace yet, so there is nothing to compare with."
+fi
 apply_step setup
 
 echo "==> Database changes (job migrate-${tag})"
 # A job can't be changed once created. If this commit was deployed before, remove
 # its old job and its pods first: running the same database changes twice does nothing.
 kube -n velib delete job "migrate-${tag}" --ignore-not-found --cascade=foreground --wait
-apply_step migrate checked
+preview_step migrate
+apply_step migrate
 if ! wait_for_job "migrate-${tag}"; then
   echo "The database changes didn't finish. The job's last lines:" >&2
   kube -n velib logs "job/migrate-${tag}" --all-containers --tail=50 >&2 || true
@@ -156,7 +181,8 @@ if ! wait_for_job "migrate-${tag}"; then
 fi
 
 echo "==> Collector"
-apply_step run checked
+preview_step run
+apply_step run
 if ! kube -n velib rollout status deployment/collector --timeout=900s; then
   echo "The collector didn't come up. Its pods and their latest events:" >&2
   kube -n velib get pods -l app.kubernetes.io/name=collector -o wide >&2 || true

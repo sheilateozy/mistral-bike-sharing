@@ -120,8 +120,8 @@ def timetable(
 # rebuilds any 15-minute rows that are missing, without waiting for its beat.
 RUN_AT_START = ("station_information", "tidy")
 # After a stop is asked for, jobs in flight get this long to finish. Kubernetes
-# kills the pod 60 seconds after its stop signal, and the slowest fetch takes
-# about 37, so a fetch always finishes. A long rebuild of rows is cut off: it
+# kills the pod 60 seconds after its stop signal. A fetch and its save normally
+# take a few seconds, so they finish. A long rebuild of rows is cut off: it
 # loses nothing, because rows are rebuilt from the raw files on the next run.
 SHUTDOWN_SECONDS = 45.0
 

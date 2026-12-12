@@ -24,6 +24,7 @@ UTC = datetime.UTC
 START = datetime.datetime(2026, 12, 12, 13, 49, 50, tzinfo=UTC)
 BEAT = datetime.datetime(2026, 12, 12, 13, 50, tzinfo=UTC)
 TIDY_BEAT = datetime.datetime(2026, 12, 12, 14, 1, tzinfo=UTC)
+MINUTE = datetime.timedelta(minutes=1)
 GODARD = 213688169
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
@@ -81,9 +82,14 @@ async def test_the_collector_runs_every_job_on_its_beat_and_stops_when_asked(
                 # 13:50 arrives: the heartbeat, the minute fetch and the weather fetch run.
                 clock.advance_to(BEAT)
                 await clock.until_parked(len(jobs))
-                # 14:01 arrives: tidy's beat (and the next minute fetch). Kubernetes
-                # asks for a stop while those jobs are still running.
+                # 14:01 arrives: tidy's beat (and the late 13:51 minute fetch). Once
+                # those are done, check when each loop is due for its second beat.
                 clock.advance_to(TIDY_BEAT)
+                await clock.until_parked(len(jobs))
+                second_beats = clock.wake_times()
+                # 14:02 arrives: Kubernetes asks for a stop while that minute's
+                # fetch is still running.
+                clock.advance_to(TIDY_BEAT + MINUTE)
                 stop.set()
                 await running
 
@@ -96,12 +102,20 @@ async def test_the_collector_runs_every_job_on_its_beat_and_stops_when_asked(
         TIDY_BEAT,
         datetime.datetime(2026, 12, 13, 0, 5, tzinfo=UTC),
     ]
+    # The second beat pins each period: 15 seconds, a minute, 15 minutes, an hour, a day.
+    assert second_beats == [
+        TIDY_BEAT + datetime.timedelta(seconds=15),
+        TIDY_BEAT + MINUTE,
+        TIDY_BEAT + datetime.timedelta(minutes=15),
+        BEAT + datetime.timedelta(hours=1),
+        datetime.datetime(2026, 12, 13, 0, 5, tzinfo=UTC),
+    ]
     events = [line["event"] for line in logs]
     assert events[0] == "collector_started"
     assert events[-1] == "collector_stopped"
     assert not [line for line in logs if line["log_level"] in ("error", "critical")]
-    # Raw files: the earlier status file and the one fetched at 13:50 (the 13:51
-    # fetch got the same copy again), today's station list, and the five parts of
+    # Raw files: the earlier status file and the one fetched at 13:50 (the later
+    # fetches got the same copy again), today's station list, and the five parts of
     # the 13:50 weather fetch.
     assert len(await store.list_names(stations.STATUS_PREFIX)) == 2
     assert len(await store.list_names(stations.INFORMATION_PREFIX)) == 1
@@ -116,7 +130,8 @@ async def test_the_collector_runs_every_job_on_its_beat_and_stops_when_asked(
     assert sorted(outcomes) == [
         ("station_information", START, True),
         ("station_status", BEAT, True),
-        ("station_status", BEAT + datetime.timedelta(minutes=1), True),
+        ("station_status", BEAT + MINUTE, True),
+        ("station_status", TIDY_BEAT + MINUTE, True),
         ("weather", BEAT, True),
     ]
     # Rows: the station list, the forecast, and two marks: 13:45 from the earlier
