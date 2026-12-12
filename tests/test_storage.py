@@ -85,7 +85,8 @@ class ThreadRecordingClient:
     calls_on: ClassVar[list[str]] = []
     second_build_started: ClassVar[threading.Event] = threading.Event()
 
-    def __init__(self) -> None:
+    def __init__(self, project: str | None = None) -> None:
+        self.project = project
         self.made_on.append(threading.current_thread().name)
         if len(self.made_on) > 1:
             self.second_build_started.set()

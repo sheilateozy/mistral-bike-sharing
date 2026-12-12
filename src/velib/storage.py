@@ -81,7 +81,10 @@ class GcsObjectStore:
         """The bucket handle, making the one shared client first if needed (worker thread only)."""
         with self._client_lock:
             if self._client is None:
-                self._client = google.cloud.storage.Client()
+                # Reading and writing objects needs a bucket name, not a project.
+                # `project=None` says so; left out, the client insists on finding
+                # one and fails wherever the environment doesn't name it.
+                self._client = google.cloud.storage.Client(project=None)
             client = self._client
         return client.bucket(self.bucket_name)
 
