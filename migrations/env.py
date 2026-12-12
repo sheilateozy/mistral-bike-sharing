@@ -1,0 +1,56 @@
+"""Alembic's entry point: connect to the collector's database and run the migrations.
+
+The database URL comes from the settings (DATABASE_URL), never from alembic.ini.
+Every table must be defined in velib/models.py, because autogenerate only sees
+tables on `velib.models.Base.metadata`; a missing one looks like a table to drop.
+"""
+
+import logging.config
+
+import alembic.context
+import sqlalchemy
+
+import velib.config
+import velib.models
+
+config = alembic.context.config
+# Tests run migrations in-process and pass configure_logger=False, so Alembic's
+# logging setup doesn't replace pytest's own log handlers.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
+    logging.config.fileConfig(config.config_file_name)
+
+
+def database_url() -> str:
+    """The URL a caller put on the Alembic config, else DATABASE_URL (env or .env).
+
+    Reads only the database part of the settings, so the collector's other
+    required settings needn't be set to run a migration.
+    """
+    return config.attributes.get("database_url") or velib.config.DatabaseSettings().database_url
+
+
+def run_migrations_offline() -> None:
+    """Write the migration SQL to stdout instead of running it (`alembic upgrade --sql`)."""
+    alembic.context.configure(
+        url=database_url(),
+        target_metadata=velib.models.Base.metadata,
+        literal_binds=True,
+        dialect_opts={"paramstyle": "named"},
+    )
+    with alembic.context.begin_transaction():
+        alembic.context.run_migrations()
+
+
+def run_migrations_online() -> None:
+    """Connect to the database and run the migrations in one transaction."""
+    engine = sqlalchemy.create_engine(database_url(), poolclass=sqlalchemy.pool.NullPool)
+    with engine.connect() as connection:
+        alembic.context.configure(connection=connection, target_metadata=velib.models.Base.metadata)
+        with alembic.context.begin_transaction():
+            alembic.context.run_migrations()
+
+
+if alembic.context.is_offline_mode():
+    run_migrations_offline()
+else:
+    run_migrations_online()
