@@ -37,7 +37,14 @@ resource "google_monitoring_notification_channel" "email" {
 }
 
 # Step 3: the rule. The counts of all collector copies are added up, so the alert
-# fires only when no copy at all has succeeded for 5 minutes.
+# fires only when no copy at all has succeeded for 5 minutes. It closes by itself
+# as soon as a fetch succeeds again.
+#
+# Two limits to know. Google only starts watching once the first "fetch succeeded"
+# line has arrived after this rule was created or changed, so a collector that has
+# never succeeded can't set it off. And Google's count of log lines can lag by a few
+# minutes; its docs suggest a 10-minute window for that reason. We keep 5 minutes,
+# because every missed minute is data lost for good, and accept a rare false alarm.
 resource "google_monitoring_alert_policy" "no_station_fetch" {
   display_name = "Velib: no successful station fetch for 5 minutes"
   combiner     = "OR"
@@ -63,11 +70,6 @@ resource "google_monitoring_alert_policy" "no_station_fetch" {
   }
 
   notification_channels = [google_monitoring_notification_channel.email.id]
-
-  # If the alert is still open 30 minutes after fetches are back, close it.
-  alert_strategy {
-    auto_close = "1800s"
-  }
 
   documentation {
     subject   = "Velib collector: no successful station fetch for 5 minutes"

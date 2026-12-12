@@ -7,6 +7,7 @@ locals {
     "compute.googleapis.com",           # the network the cluster and database sit on
     "container.googleapis.com",         # Kubernetes (GKE)
     "iam.googleapis.com",               # service accounts and their permissions
+    "iamcredentials.googleapis.com",    # lets a pod act as its Google service account
     "logging.googleapis.com",           # logs
     "monitoring.googleapis.com",        # alerts
     "servicenetworking.googleapis.com", # the private link between the cluster and the database

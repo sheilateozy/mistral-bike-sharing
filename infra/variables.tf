@@ -15,8 +15,9 @@ variable "region" {
 
 variable "protect_data" {
   description = <<-EOT
-    Guards against deleting the things that hold data: the database, the raw-files
-    bucket and the cluster. While true, `terraform destroy` refuses to remove them.
+    Guards against deleting the things that hold data: the database, the cluster,
+    and the raw-files bucket once it has files in it. While true, `terraform destroy`
+    refuses to remove them.
     To tear everything down, set it to false, run `terraform apply`, then `terraform destroy`.
   EOT
   type        = bool
@@ -26,4 +27,5 @@ variable "protect_data" {
 variable "alert_email" {
   description = "Email address that alerts are sent to. Set it in terraform.tfvars, which Git ignores."
   type        = string
+  sensitive   = true # keeps the address out of plan output and CI logs
 }

@@ -2,6 +2,8 @@
 # It has a private address only, a standby in a second zone, and daily backups.
 
 resource "google_sql_database_instance" "main" {
+  # Google blocks a deleted instance's name for about a week. To rebuild the
+  # database sooner than that after a `terraform destroy`, change this name.
   name             = "velib-db"
   region           = var.region
   database_version = "POSTGRES_17"
@@ -26,7 +28,8 @@ resource "google_sql_database_instance" "main" {
     deletion_protection_enabled = var.protect_data
 
     # Only the Cloud SQL Auth Proxy (or Google's connector libraries) may connect.
-    # Both prove the caller's Google identity and encrypt the link.
+    # Both prove the caller's Google identity and encrypt the link. The proxy runs
+    # next to each collector: see deploy/base/collector.yaml.
     connector_enforcement = "REQUIRED"
 
     ip_configuration {
@@ -72,6 +75,10 @@ resource "google_sql_database_instance" "main" {
 resource "google_sql_database" "velib" {
   name     = "velib"
   instance = google_sql_database_instance.main.name
+
+  # On `terraform destroy`, don't drop the database on its own (that fails while
+  # a collector is still connected). It goes away with the instance.
+  deletion_policy = "ABANDON"
 }
 
 # The collector's database login: its Google service account. The name is the
@@ -83,7 +90,10 @@ resource "google_sql_user" "collector" {
   type     = "CLOUD_IAM_SERVICE_ACCOUNT"
 
   # A new login may do nothing by default. This Cloud SQL role lets it create
-  # and own its tables in the "velib" database.
+  # and own its tables in the "velib" database. It is wider than the collector
+  # needs (it could also create other databases and roles), a trade-off taken on
+  # purpose: it is the one way to grant table rights with no password-holding
+  # admin user existing at all.
   database_roles = ["cloudsqlsuperuser"]
 
   # Google's API refuses to delete a PostgreSQL user that owns tables. On

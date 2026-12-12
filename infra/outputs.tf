@@ -39,3 +39,8 @@ output "collector_database_user" {
   description = "The collector's PostgreSQL user name."
   value       = google_sql_user.collector.name
 }
+
+output "project_id" {
+  description = "The Google Cloud project everything lives in. The deploy script reads it, so no tracked file has to name the project."
+  value       = var.project_id
+}

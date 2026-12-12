@@ -51,6 +51,12 @@ resource "google_service_networking_connection" "google_services" {
   service                 = "servicenetworking.googleapis.com"
   reserved_peering_ranges = [google_compute_global_address.google_services.name]
 
+  # Teardown only. After a database is deleted, Google keeps using this link for
+  # a while and refuses to delete it, which would also block deleting the network.
+  # With this setting `terraform destroy` removes the peering itself in that case.
+  # Terraform always deletes the database before it gets here.
+  deletion_policy = "REMOVE_PEERING"
+
   depends_on = [google_project_service.enabled]
 }
 
