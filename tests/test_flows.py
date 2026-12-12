@@ -208,10 +208,11 @@ def test_a_windows_first_change_starts_from_a_reading_up_to_five_minutes_before_
 def test_a_days_flows_do_not_depend_on_where_the_day_is_cut_into_slices(
     tmp_path: pathlib.Path,
 ) -> None:
-    # A van adds 3 bikes a minute from 02:57 to 03:02, across the 03:00 cut between two
-    # slices, and a rider leaves at 03:04. Readings run from 02:30 to 03:30.
-    counts = [5] * 27 + [8, 11, 14, 17, 20, 23, 23, 22] + [22] * 26
-    write_hugging_face(tmp_path, minutes(nov(10, 2, 30), counts))
+    # A day is read in 3-hour slices of marks, so one slice ends with the 02:45 mark and the
+    # next starts with 03:00. A van adds 3 bikes a minute from 02:43 to 02:48, across that
+    # cut, and a rider leaves at 02:50. Readings run from 02:15 to 03:15.
+    counts = [5] * 28 + [8, 11, 14, 17, 20, 23, 23, 22] + [22] * 25
+    write_hugging_face(tmp_path, minutes(nov(10, 2, 15), counts))
     day = datetime.date(2026, 11, 10)
     readings, _ = archives.readings(
         archives.Archive.HUGGING_FACE, tmp_path, nov(9, 23, 0), nov(10, 23, 59)
@@ -221,5 +222,6 @@ def test_a_days_flows_do_not_depend_on_where_the_day_is_cut_into_slices(
 
     assert in_slices == flows.flow_rows(readings, nov(10, 0, 0), nov(10, 23, 45))
     by_mark = {row["ts"]: row for row in in_slices}
-    assert (by_mark[nov(10, 3, 0)]["truck_in"], by_mark[nov(10, 3, 0)]["returns"]) == (12, 0)
-    assert (by_mark[nov(10, 3, 15)]["truck_in"], by_mark[nov(10, 3, 15)]["pickups"]) == (6, 1)
+    early, late = by_mark[nov(10, 2, 45)], by_mark[nov(10, 3, 0)]
+    assert (early["truck_in"], early["returns"]) == (9, 0)
+    assert (late["truck_in"], late["returns"], late["pickups"]) == (9, 0, 1)
