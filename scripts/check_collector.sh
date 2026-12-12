@@ -27,11 +27,11 @@ cluster="$(output cluster_name)"
 bucket="$(output raw_bucket)"
 
 scrub() {
-  sed "s/${project_id}/<project>/g"
+  sed -u "s/${project_id}/<project>/g"
 }
 # Error messages can name the project too (a failed database login names its
 # user, for one), so they go through the same filter.
-exec 2> >(sed -l "s/${project_id}/<project>/g" >&2)
+exec 2> >(scrub >&2)
 
 # One GET on a Google API. A refused call ends the check and prints Google's
 # own message as an error, so it can never read as "nothing found".
@@ -72,16 +72,20 @@ kubectl get nodes -L topology.kubernetes.io/zone --no-headers \
 
 echo
 echo "--- Warnings and errors the copies logged in the last 24 hours (event and count)"
-for pod in $(kubectl -n velib get pods -l app.kubernetes.io/name=collector -o name); do
+pods="$(kubectl -n velib get pods -l app.kubernetes.io/name=collector -o name)"
+for pod in $pods; do
   echo "${pod}:"
-  # A copy that hasn't started has no logs to read: say so and carry on. A line
-  # that isn't a JSON object (a raw Python traceback) is counted, not dropped.
+  # A copy that hasn't started has no logs to read: say so and carry on.
   if ! lines="$(kubectl -n velib logs "$pod" -c collector --since=24h)"; then
     echo "  (couldn't read this copy's logs)"
     continue
   fi
-  jq -R -r '((fromjson? | objects) // {severity: "?", event: "(a line that is not JSON)"})
-      | select(.severity != "INFO") | .event' <<<"$lines" | sort | uniq -c
+  # Blank lines are skipped. A line that isn't a JSON object (a raw Python
+  # traceback) is counted, not dropped. No lines at all prints nothing.
+  printf '%s' "$lines" \
+    | jq -R -r 'select(length > 0)
+        | ((fromjson? | objects) // {severity: "?", event: "(a line that is not JSON)"})
+        | select(.severity != "INFO") | .event // "(no event name)"' | sort | uniq -c
 done
 
 echo
