@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# A read-only health check of the live collector. It changes nothing.
+#
+#   scripts/check_collector.sh
+#
+# Prints: the collector copies and their zones, what the last 24 hours of the
+# fetch log say (missed minutes, failed fetches), how fresh the saved rows are,
+# the alerts and any open incident, and what the raw bucket holds.
+#
+# Needs: the cloud setup applied, gcloud signed in with the
+# gke-gcloud-auth-plugin installed, kubectl, jq and curl.
+#
+# The project's name is replaced with <project> in everything printed, so the
+# output is safe to paste elsewhere.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+output() {
+  terraform -chdir=infra output -raw "$1"
+}
+
+project_id="$(output project_id)"
+region="$(output region)"
+cluster="$(output cluster_name)"
+bucket="$(output raw_bucket)"
+
+scrub() {
+  sed "s/${project_id}/<project>/g"
+}
+
+# kubectl logs in through Google's plugin, which gcloud installs next to itself
+# and not always on the PATH.
+PATH="$(gcloud info --format='value(installation.sdk_root)')/bin:${PATH}"
+export PATH
+# A kubeconfig of its own, so this check never changes which cluster the
+# user's own kubectl points at.
+KUBECONFIG="$(mktemp)"
+export KUBECONFIG
+trap 'rm -f "$KUBECONFIG"' EXIT
+gcloud container clusters get-credentials "$cluster" \
+  --location "$region" --project "$project_id" --dns-endpoint >/dev/null 2>&1
+
+echo "=== Collector check at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+echo
+echo "--- Collector copies (expect 2, Running, ready, in different zones)"
+kubectl -n velib get pods -l app.kubernetes.io/name=collector \
+  -o 'custom-columns=POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount,STARTED:.status.startTime' \
+  | scrub
+kubectl get nodes -L topology.kubernetes.io/zone --no-headers \
+  -o 'custom-columns=NODE:.metadata.name,ZONE:.metadata.labels.topology\.kubernetes\.io/zone' | scrub
+
+echo
+echo "--- Warnings and errors the copies logged in the last 24 hours (event and count)"
+for pod in $(kubectl -n velib get pods -l app.kubernetes.io/name=collector -o name); do
+  echo "${pod}:"
+  kubectl -n velib logs "$pod" -c collector --since=24h \
+    | jq -r 'select(.severity != "INFO") | .event' 2>/dev/null | sort | uniq -c || true
+done
+
+echo
+echo "--- Database (asked through one collector copy)"
+pod="$(kubectl -n velib get pods -l app.kubernetes.io/name=collector \
+  --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')"
+kubectl -n velib exec -i "$pod" -c collector -- python - <<'PY' | scrub
+"""Print what the tables say about the last 24 hours. Reads only."""
+
+import os
+
+import sqlalchemy
+
+QUESTIONS = {
+    # A minute is missed only when NO copy logged a successful fetch for it.
+    "station feed, last 24 h: minutes expected / missed by every copy": """
+        with span as (
+          select greatest(now() - interval '24 hours', min(scheduled_at)) as first_minute
+          from fetch_log where feed = 'station_status'
+        ),
+        minutes as (
+          select generate_series(
+            date_trunc('minute', (select first_minute from span)),
+            date_trunc('minute', now() - interval '2 minutes'),
+            interval '1 minute') as minute
+        ),
+        fetched as (
+          select distinct scheduled_at as minute
+          from fetch_log where feed = 'station_status' and ok
+        )
+        select count(*) || ' / ' || count(*) filter (where fetched.minute is null)
+        from minutes left join fetched using (minute)
+    """,
+    "the missed minutes (first 20)": """
+        with span as (
+          select greatest(now() - interval '24 hours', min(scheduled_at)) as first_minute
+          from fetch_log where feed = 'station_status'
+        ),
+        minutes as (
+          select generate_series(
+            date_trunc('minute', (select first_minute from span)),
+            date_trunc('minute', now() - interval '2 minutes'),
+            interval '1 minute') as minute
+        ),
+        fetched as (
+          select distinct scheduled_at as minute
+          from fetch_log where feed = 'station_status' and ok
+        )
+        select coalesce(string_agg(to_char(minute at time zone 'UTC', 'MM-DD HH24:MI'), ', '), 'none')
+        from (
+          select minute from minutes left join fetched using (minute)
+          where fetched.minute is null order by minute limit 20
+        ) missed
+    """,
+    "fetch attempts, last 24 h (feed, copy, ok = count)": """
+        select coalesce(string_agg(line, '; '), 'none') from (
+          select feed || ' ' || right(collector, 5) || ' ' || ok || ' = ' || count(*) as line
+          from fetch_log where scheduled_at > now() - interval '24 hours'
+          group by feed, collector, ok order by feed, collector, ok
+        ) lines
+    """,
+    "latest failed fetches (first 5)": """
+        select coalesce(string_agg(line, ' | '), 'none') from (
+          select to_char(scheduled_at at time zone 'UTC', 'MM-DD HH24:MI') || ' ' || feed
+                 || ': ' || left(coalesce(error, ''), 80) as line
+          from fetch_log where not ok and scheduled_at > now() - interval '24 hours'
+          order by scheduled_at desc limit 5
+        ) lines
+    """,
+    "stations": "select count(*) from stations",
+    "15-minute rows: marks / rows / newest mark / minutes since it": """
+        select count(distinct ts) || ' / ' || count(*) || ' / '
+               || coalesce(to_char(max(ts) at time zone 'UTC', 'MM-DD HH24:MI'), 'none') || ' / '
+               || coalesce(round(extract(epoch from now() - max(ts)) / 60)::text, '-')
+        from station_status_15min
+    """,
+    "15-minute marks missing in the last 24 h": """
+        with span as (
+          select greatest(now() - interval '24 hours', min(ts)) as first_mark
+          from station_status_15min
+        ),
+        marks as (
+          select generate_series(
+            (select first_mark from span),
+            date_trunc('hour', now()) + floor(extract(minute from now()) / 15) * interval '15 minutes'
+              - interval '15 minutes',
+            interval '15 minutes') as ts
+        )
+        select count(*) from marks
+        where not exists (select 1 from station_status_15min rows where rows.ts = marks.ts)
+    """,
+    "weather: forecast rows / newest fetch / minutes since it": """
+        select count(*) || ' / '
+               || coalesce(to_char(max(fetched_at) at time zone 'UTC', 'MM-DD HH24:MI'), 'none') || ' / '
+               || coalesce(round(extract(epoch from now() - max(fetched_at)) / 60)::text, '-')
+        from weather_forecasts
+    """,
+    "database size": "select pg_size_pretty(pg_database_size(current_database()))",
+}
+
+engine = sqlalchemy.create_engine(os.environ["DATABASE_URL"])
+with engine.connect() as connection:
+    for name, sql in QUESTIONS.items():
+        print(f"{name}: {connection.execute(sqlalchemy.text(sql)).scalar()}")
+PY
+
+echo
+echo "--- Alerts (expect 3, enabled) and incidents (expect none open)"
+token="$(gcloud auth print-access-token)"
+curl -sS -H "Authorization: Bearer ${token}" \
+  "https://monitoring.googleapis.com/v3/projects/${project_id}/alertPolicies" \
+  | jq -r '.alertPolicies // [] | .[] | "\(if .enabled then "enabled " else "DISABLED" end)  \(.displayName)"'
+curl -sS -H "Authorization: Bearer ${token}" \
+  "https://monitoring.googleapis.com/v3/projects/${project_id}/alerts" \
+  | jq -r '(.alerts // []) as $all
+      | "incidents on record: \($all | length), open now: \($all | map(select(.state == "OPEN")) | length)",
+        ($all | sort_by(.openTime) | reverse | .[0:5][]
+          | "  \(.state)  opened \(.openTime)  closed \(.closeTime // "-")  \(.policy.displayName // "")")'
+
+echo
+echo "--- Raw bucket (files and bytes per folder)"
+gcloud storage ls --long --recursive "gs://${bucket}/**" 2>/dev/null \
+  | awk -v prefix="gs://${bucket}/" '
+      index($3, prefix) == 1 {
+        split(substr($3, length(prefix) + 1), part, "/")
+        folder = part[1] "/" part[2]
+        files[folder] += 1
+        bytes[folder] += $1
+      }
+      END {
+        for (folder in files) {
+          printf "%-28s %7d files %9.1f MB\n", folder, files[folder], bytes[folder] / 1048576
+        }
+      }' | sort
+
+echo
+echo "--- What is running that costs money"
+gcloud sql instances list --project "$project_id" \
+  --format='table[no-heading](name,settings.tier,settings.availabilityType,state)' | scrub
+kubectl get pods -A --field-selector=status.phase=Running --no-headers \
+  -o 'custom-columns=NS:.metadata.namespace' | grep -v -E '^(kube-system|gke-|gmp-)' | sort | uniq -c \
+  | sed 's/^/pods running in namespace: /'
