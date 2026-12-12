@@ -50,3 +50,51 @@ class FakeClock:
             return True
         self.time += datetime.timedelta(seconds=seconds)
         return False
+
+
+class VirtualClock:
+    """A clock for several timer loops at once: time moves only when the test moves it.
+
+    `wait` really waits, until the test moves time past its wake-up or a stop is
+    requested. `FakeClock` above jumps time on every wait, which only makes sense
+    for a single loop.
+    """
+
+    def __init__(self, start: datetime.datetime) -> None:
+        self.time = start
+        self._sleepers: list[tuple[datetime.datetime, asyncio.Future[None]]] = []
+        self._parked = asyncio.Condition()
+
+    def now(self) -> datetime.datetime:
+        """The fake current time."""
+        return self.time
+
+    async def wait(self, stop: asyncio.Event, seconds: float) -> bool:
+        """Wait until time has moved `seconds` on (False), or a stop comes first (True)."""
+        if stop.is_set():
+            return True
+        woken: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        sleeper = (self.time + datetime.timedelta(seconds=seconds), woken)
+        self._sleepers.append(sleeper)
+        async with self._parked:
+            self._parked.notify_all()
+        stopped = asyncio.ensure_future(stop.wait())
+        try:
+            await asyncio.wait({woken, stopped}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stopped.cancel()
+            self._sleepers.remove(sleeper)
+        # Time reaching the beat wins over a stop that arrives at the same moment.
+        return not woken.done()
+
+    async def until_parked(self, count: int) -> None:
+        """Wait until `count` loops are waiting on this clock."""
+        async with self._parked:
+            await self._parked.wait_for(lambda: len(self._sleepers) >= count)
+
+    def advance_to(self, moment: datetime.datetime) -> None:
+        """Move time to `moment` and wake every loop whose beat has arrived."""
+        self.time = moment
+        for wake_at, woken in self._sleepers:
+            if wake_at <= moment and not woken.done():
+                woken.set_result(None)

@@ -13,7 +13,6 @@ import zlib
 from collections.abc import Callable
 from typing import Annotated
 
-import google.api_core.exceptions
 import httpx2
 import pydantic
 import sqlalchemy.ext.asyncio
@@ -22,7 +21,7 @@ import structlog
 from velib import db
 from velib.collector import fetching
 from velib.models import Feed, Station
-from velib.storage import ObjectStore
+from velib.storage import STORE_ERRORS, ObjectStore
 
 log = structlog.get_logger()
 
@@ -32,14 +31,12 @@ INFORMATION_URL = f"{FEED_ROOT}/station_information.json"
 STATUS_PREFIX = "velib/station_status/"
 INFORMATION_PREFIX = "velib/station_information/"
 
-# What a fetch job records as a failed fetch instead of raising. A storage error is
-# a GoogleAPIError from the real bucket, or an OSError (TimeoutError included) on
-# the way there.
+# What a fetch job records as a failed fetch instead of raising: the fetch itself,
+# a body that isn't the expected shape, or the bucket failing.
 _FETCH_JOB_ERRORS = (
     *fetching.FETCH_ERRORS,
     pydantic.ValidationError,
-    google.api_core.exceptions.GoogleAPIError,
-    OSError,
+    *STORE_ERRORS,
 )
 # What a raw file that isn't valid gzip, JSON or the expected shape raises when read.
 RAW_FILE_ERRORS = (pydantic.ValidationError, gzip.BadGzipFile, EOFError, zlib.error)

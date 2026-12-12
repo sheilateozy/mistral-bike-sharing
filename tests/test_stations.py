@@ -5,7 +5,9 @@ import gzip
 import json
 
 import google.api_core.exceptions
+import google.auth.exceptions
 import httpx2
+import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 import structlog.testing
@@ -179,26 +181,45 @@ async def test_a_body_that_is_not_the_feed_is_recorded_as_a_failure(
 
 
 class RefusingStore(MemoryObjectStore):
-    """A bucket whose uploads fail the way Google Cloud Storage reports an outage."""
+    """A bucket whose uploads always fail with the error it was given."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
 
     async def create(self, name: str, data: bytes) -> bool:
-        """Always fail with a Google API error."""
-        raise google.api_core.exceptions.ServiceUnavailable("bucket unavailable")
+        """Always fail."""
+        raise self.error
 
 
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        # Google Cloud Storage reporting an outage.
+        (
+            google.api_core.exceptions.ServiceUnavailable("bucket unavailable"),
+            "ServiceUnavailable: 503 bucket unavailable",
+        ),
+        # Google's login library failing to renew the pod's identity: a different error family.
+        (
+            google.auth.exceptions.RefreshError("token refresh failed"),
+            "RefreshError: token refresh failed",
+        ),
+    ],
+)
 async def test_a_storage_error_is_recorded_as_a_failure_and_does_not_raise(
-    session_factory: SessionFactory,
+    session_factory: SessionFactory, error: Exception, reason: str
 ) -> None:
     client, _ = answering(status_body(STAMP))
 
     async with client:
         await stations.fetch_status(
-            BEAT, client=client, store=RefusingStore(), run_log=run_log_for(session_factory)
+            BEAT, client=client, store=RefusingStore(error), run_log=run_log_for(session_factory)
         )
 
     [row] = await fetch_log_rows(session_factory)
     assert (row.ok, row.saved) == (False, False)
-    assert row.error == "ServiceUnavailable: 503 bucket unavailable"
+    assert row.error == reason
 
 
 def test_status_names_sort_in_time_order_across_a_day_boundary() -> None:
