@@ -167,17 +167,22 @@ QUESTIONS = {
                || coalesce(round(extract(epoch from now() - max(ts)) / 60)::text, '-')
         from station_status_15min
     """,
-    "15-minute marks missing in the last 24 h": """
+    "15-minute marks missing in the last 24 h, since the collector's first fetch": """
         with span as (
           -- Both ends sit on a quarter hour: the first mark inside the last 24
           -- hours, and the last mark the tidy job has surely had time to build.
+          -- The table also holds history loaded from elsewhere, with gaps of its
+          -- own, so the count starts at the first mark the collector could build:
+          -- the one after its first fetch in fetch_log, not the table's oldest row.
           select greatest(
                    date_bin('15 minutes', now() - interval '24 hours', timestamptz 'epoch')
                      + interval '15 minutes',
-                   min(ts)) as first_mark,
+                   date_bin('15 minutes', min(scheduled_at), timestamptz 'epoch')
+                     + interval '15 minutes') as first_mark,
                  date_bin('15 minutes', now(), timestamptz 'epoch') - interval '15 minutes'
                    as last_mark
-          from station_status_15min
+          from fetch_log
+          where feed = 'station_status'
         ),
         marks as (
           select generate_series(
