@@ -6,28 +6,11 @@ import datetime
 import pytest
 import structlog.testing
 
+from tests.fakes import FakeClock
 from velib.collector.schedule import SystemClock, next_beat, run_every
 
 UTC = datetime.UTC
 MINUTE = datetime.timedelta(minutes=1)
-
-
-class FakeClock:
-    """A clock tests control: waiting moves time forward at once, with no real delay."""
-
-    def __init__(self, start: datetime.datetime) -> None:
-        self.time = start
-
-    def now(self) -> datetime.datetime:
-        """The fake current time."""
-        return self.time
-
-    async def wait(self, stop: asyncio.Event, seconds: float) -> bool:
-        """Jump forward by `seconds`, unless a stop was already requested."""
-        if stop.is_set():
-            return True
-        self.time += datetime.timedelta(seconds=seconds)
-        return False
 
 
 def at(clock_time: str) -> datetime.datetime:

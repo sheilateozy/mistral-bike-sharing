@@ -13,6 +13,7 @@ import alembic.config
 import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
+import stamina
 import testcontainers.community.postgres
 import testcontainers.core.config
 
@@ -85,3 +86,10 @@ def settings(database_url: str, tmp_path: pathlib.Path) -> Settings:
         collector_name="test-collector",
         log_level="INFO",
     )
+
+
+@pytest.fixture(autouse=True)
+def no_retry_waits() -> Iterator[None]:
+    """Retries keep their three attempts but don't pause between them, so tests stay fast."""
+    with stamina.set_testing(True, attempts=3):
+        yield
