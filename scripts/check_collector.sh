@@ -4,8 +4,9 @@
 #   scripts/check_collector.sh
 #
 # Prints: the collector copies and their zones, what the last 24 hours of the
-# fetch log say (missed minutes, failed fetches), how fresh the saved rows are,
-# the alerts and any open incident, and what the raw bucket holds.
+# fetch log say (missed minutes, failed fetches), how fresh the saved rows are
+# and what values they hold, the alerts and any open incident, and what the raw
+# bucket holds and when its newest file was saved.
 #
 # Needs: the cloud setup applied, gcloud signed in with the
 # gke-gcloud-auth-plugin installed, kubectl, jq and curl.
@@ -193,6 +194,56 @@ QUESTIONS = {
                || coalesce(round(extract(epoch from now() - max(fetched_at)) / 60)::text, '-')
         from weather_forecasts
     """,
+    # The questions below look at the saved values themselves, not only at how
+    # many rows there are: a table can keep growing while its rows are empty.
+    "newest mark: rows / rows with bike counts / readings per row, fewest-average-most": """
+        select count(*) || ' / ' || count(bikes) || ' / '
+               || coalesce(min(readings_got) || '-' || round(avg(readings_got), 1) || '-'
+                           || max(readings_got), '-')
+        from station_status_15min
+        where ts = (select max(ts) from station_status_15min)
+    """,
+    "newest mark, all stations together: bikes / free docks / stations with 0 bikes": """
+        select coalesce(sum(bikes)::text, '-') || ' / ' || coalesce(sum(docks)::text, '-') || ' / '
+               || count(*) filter (where bikes = 0)
+        from station_status_15min
+        where ts = (select max(ts) from station_status_15min)
+    """,
+    "marks in the last 24 h: how many / fewest rows in one / most rows in one": """
+        select count(*) || ' / ' || coalesce(min(row_count)::text, '-') || ' / '
+               || coalesce(max(row_count)::text, '-')
+        from (
+          select count(*) as row_count from station_status_15min
+          where ts > now() - interval '24 hours' group by ts
+        ) marks
+    """,
+    "weather fetches in the last 24 h: how many / fewest rows in one / most rows in one": """
+        select count(*) || ' / ' || coalesce(min(row_count)::text, '-') || ' / '
+               || coalesce(max(row_count)::text, '-')
+        from (
+          select count(*) as row_count from weather_forecasts
+          where fetched_at > now() - interval '24 hours' group by fetched_at
+        ) fetches
+    """,
+    "newest forecast for central Paris, step nearest to now: time / temperature C / wind km/h": """
+        select coalesce((
+          select to_char(target_time at time zone 'UTC', 'MM-DD HH24:MI') || ' / '
+                 || coalesce(temperature_c::text, 'empty') || ' / '
+                 || coalesce(wind_speed_kmh::text, 'empty')
+          from weather_forecasts
+          where fetched_at = (select max(fetched_at) from weather_forecasts) and point = 4
+          order by abs(extract(epoch from target_time - now()))
+          limit 1
+        ), 'none')
+    """,
+    "weather model runs: rows / newest fetch / models at that fetch / minutes since its newest run": """
+        select count(*) || ' / '
+               || coalesce(to_char(max(fetched_at) at time zone 'UTC', 'MM-DD HH24:MI'), 'none') || ' / '
+               || count(*) filter (where fetched_at = (select max(fetched_at) from weather_model_runs))
+               || ' / '
+               || coalesce(round(extract(epoch from now() - max(run_published_at)) / 60)::text, '-')
+        from weather_model_runs
+    """,
     "database size": "select pg_size_pretty(pg_database_size(current_database()))",
 }
 
@@ -216,7 +267,7 @@ google_get "https://monitoring.googleapis.com/v3/projects/${project_id}/alerts" 
           | "  \(.state)  opened \(.openTime)  closed \(.closeTime // "-")  \(.policy.displayName // "")")'
 
 echo
-echo "--- Raw bucket (files and bytes per folder)"
+echo "--- Raw bucket (files, bytes and the newest file's save time per folder)"
 if listing="$(gcloud storage ls --long --recursive "gs://${bucket}/**" 2>&1)"; then
   awk -v prefix="gs://${bucket}/" '
     index($3, prefix) == 1 {
@@ -224,10 +275,12 @@ if listing="$(gcloud storage ls --long --recursive "gs://${bucket}/**" 2>&1)"; t
       folder = part[1] "/" part[2]
       files[folder] += 1
       bytes[folder] += $1
+      # Times are written like 2026-12-12T10:33:51Z, so the latest one sorts last as text.
+      if ($2 > newest[folder]) newest[folder] = $2
     }
     END {
       for (folder in files) {
-        printf "%-28s %7d files %9.1f MB\n", folder, files[folder], bytes[folder] / 1048576
+        printf "%-28s %7d files %9.1f MB   newest %s\n", folder, files[folder], bytes[folder] / 1048576, newest[folder]
       }
     }' <<<"$listing" | sort
 elif [[ "$listing" == *"matched no objects"* ]]; then
