@@ -102,3 +102,22 @@ dev = [
     "testcontainers[postgres]>=4.15.0",
     "ty>=1.4.0",
 ]
+
+
+[tool.alembic]
+# The database URL comes from velib.config.get_settings() in migrations/env.py, never from here.
+script_location = "%(here)s/migrations"
+
+# Lint and format each new migration as it is written.
+[[tool.alembic.post_write_hooks]]
+name = "ruff_fix"
+type = "module"
+module = "ruff"
+options = "check --fix --quiet REVISION_SCRIPT_FILENAME"
+
+[[tool.alembic.post_write_hooks]]
+name = "ruff_format"
+type = "module"
+module = "ruff"
+options = "format --quiet REVISION_SCRIPT_FILENAME"
+
