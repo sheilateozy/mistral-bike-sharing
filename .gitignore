@@ -3,8 +3,8 @@
 .env.*
 !.env.example
 
-# Downloaded and collected data
-data/
+# Run logs of the one-time history load (the data it downloaded is committed)
+data/backfill/*.log
 
 # Python
 __pycache__/
