@@ -4,6 +4,7 @@ import functools
 import pathlib
 import socket
 import tempfile
+from typing import Literal
 
 import pydantic
 import pydantic_settings
@@ -33,7 +34,7 @@ class Settings(DatabaseSettings):
         default_factory=lambda: pathlib.Path(tempfile.gettempdir()) / "velib-collector-heartbeat"
     )
     collector_name: str = pydantic.Field(default_factory=socket.gethostname)
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
 
 @functools.lru_cache

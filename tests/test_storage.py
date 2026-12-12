@@ -83,9 +83,18 @@ class ThreadRecordingClient:
 
     made_on: ClassVar[list[str]] = []
     calls_on: ClassVar[list[str]] = []
+    second_build_started: ClassVar[threading.Event] = threading.Event()
 
     def __init__(self) -> None:
         self.made_on.append(threading.current_thread().name)
+        if len(self.made_on) > 1:
+            self.second_build_started.set()
+            return
+        # Hold the first build open, as the real client's credential lookup does, so
+        # that without a lock a second worker thread starts building a client too
+        # (and ends this wait at once). With the lock no second build can start, so
+        # the wait runs to its timeout.
+        self.second_build_started.wait(timeout=0.5)
 
     def bucket(self, _name: str) -> Self:
         """Return itself, since the fake bucket and blob behave the same."""
@@ -118,6 +127,7 @@ async def test_gcs_store_builds_one_client_and_calls_google_off_the_event_loop(
     monkeypatch.setattr(google.cloud.storage, "Client", ThreadRecordingClient)
     monkeypatch.setattr(ThreadRecordingClient, "made_on", [])
     monkeypatch.setattr(ThreadRecordingClient, "calls_on", [])
+    monkeypatch.setattr(ThreadRecordingClient, "second_build_started", threading.Event())
     store = GcsObjectStore("any-bucket-name")
     loop_thread = threading.current_thread().name
 

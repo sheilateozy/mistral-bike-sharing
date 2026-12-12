@@ -84,8 +84,11 @@ async def test_upsert_sends_at_most_1000_rows_per_statement(
             inserts.append(statement)
 
     sqlalchemy.event.listen(engine.sync_engine, "before_cursor_execute", record)
-    async with session_factory.begin() as session:
-        await db.upsert(session, StationStatus, status_rows(2500))
+    try:
+        async with session_factory.begin() as session:
+            await db.upsert(session, StationStatus, status_rows(2500))
+    finally:
+        sqlalchemy.event.remove(engine.sync_engine, "before_cursor_execute", record)
 
     assert len(inserts) == 3
     assert len(await read_all_statuses(session_factory)) == 2500

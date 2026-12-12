@@ -25,6 +25,15 @@ def test_missing_database_url_names_the_setting(monkeypatch: pytest.MonkeyPatch)
         Settings()
 
 
+def test_misspelt_log_level_names_the_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://collector@127.0.0.1:5432/velib")
+    monkeypatch.setenv("RAW_BUCKET", "raw-files")
+    monkeypatch.setenv("LOG_LEVEL", "INFOO")
+
+    with pytest.raises(pydantic.ValidationError, match="log_level"):
+        Settings()
+
+
 def test_required_values_from_environment_and_defaults_filled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
