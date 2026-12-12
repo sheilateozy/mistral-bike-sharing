@@ -108,7 +108,8 @@ resource "google_monitoring_alert_policy" "no_station_fetch" {
 # expected lines.
 #
 # Measured in a fire drill on 12 Dec 2026: the "no 15-minute rows" email came 50
-# minutes after the last counted line.
+# minutes after the last counted line. The "no weather forecast" email
+# came 3 hours 5 minutes after the last counted line.
 
 # Alert 2: no 15-minute rows were saved. Each collector copy logs "mark_built"
 # with the number of rows it saved, every 15 minutes. This catches a database or
