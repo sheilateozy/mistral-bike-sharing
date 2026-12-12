@@ -13,6 +13,7 @@ import alembic.config
 import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
+import stamina
 import testcontainers.community.postgres
 import testcontainers.core.config
 
@@ -85,3 +86,14 @@ def settings(database_url: str, tmp_path: pathlib.Path) -> Settings:
         collector_name="test-collector",
         log_level="INFO",
     )
+
+
+@pytest.fixture(autouse=True)
+def no_retry_waits() -> Iterator[None]:
+    """Retries don't pause between tries, so tests stay fast.
+
+    `cap=True` keeps each function's own number of tries (the 100 is only an upper
+    limit), so a test that counts tries proves the real setting.
+    """
+    with stamina.set_testing(True, attempts=100, cap=True):
+        yield

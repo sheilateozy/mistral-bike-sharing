@@ -1,4 +1,7 @@
-"""In-memory stand-ins for outside services, shared by all tests."""
+"""In-memory stand-ins for outside services and the clock, shared by all tests."""
+
+import asyncio
+import datetime
 
 
 class MemoryObjectStore:
@@ -29,3 +32,21 @@ class MemoryObjectStore:
     async def read(self, name: str) -> bytes:
         """The saved bytes; KeyError if there is no such object."""
         return self.objects[name]
+
+
+class FakeClock:
+    """A clock tests control: waiting moves time forward at once, with no real delay."""
+
+    def __init__(self, start: datetime.datetime) -> None:
+        self.time = start
+
+    def now(self) -> datetime.datetime:
+        """The fake current time."""
+        return self.time
+
+    async def wait(self, stop: asyncio.Event, seconds: float) -> bool:
+        """Jump forward by `seconds`, unless a stop was already requested."""
+        if stop.is_set():
+            return True
+        self.time += datetime.timedelta(seconds=seconds)
+        return False
