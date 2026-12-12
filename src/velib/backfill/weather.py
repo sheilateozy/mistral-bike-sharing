@@ -26,15 +26,19 @@ built, so the rows can be rebuilt without asking Open-Meteo again.
 """
 
 import asyncio
+import collections
+import dataclasses
 import datetime
 import gzip
 import json
 import pathlib
+from collections.abc import Hashable, Sequence
 from typing import Any, cast
 
 import httpx2
 import pydantic
 import sqlalchemy
+import sqlalchemy.ext.asyncio
 import structlog
 
 from velib.backfill import load
@@ -197,6 +201,66 @@ def _run_rows(
     return forecasts, runs
 
 
+@dataclasses.dataclass
+class _RunBatch:
+    """The rows of a few runs, ready to load together."""
+
+    forecasts: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    model_runs: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    # Each run's name and row count, by the `fetched_at` its rows carry.
+    built: dict[datetime.datetime, tuple[str, int]] = dataclasses.field(default_factory=dict)
+
+
+def _read_batch(folder: pathlib.Path, runs: Sequence[datetime.datetime]) -> _RunBatch:
+    """Build the rows of the saved `runs`, skipping a run with no file or an invalid one."""
+    batch = _RunBatch()
+    for run in runs:
+        file = run_file(folder, run)
+        if not file.exists():
+            continue
+        try:
+            rows, model_runs = _run_rows(run, gzip.decompress(file.read_bytes()))
+        except pydantic.ValidationError:
+            log.exception("past_run_invalid", file=file.name)
+            continue
+        if rows:
+            batch.forecasts += rows
+            batch.model_runs += model_runs
+            batch.built[rows[0]["fetched_at"]] = (_run_name(run), len(rows))
+    return batch
+
+
+async def _write_batch(
+    session: sqlalchemy.ext.asyncio.AsyncSession, batch: _RunBatch, *, staged: bool
+) -> int:
+    """Add the batch's new rows and one log row per run; returns the forecast rows added."""
+    if staged:
+        new = await load.merge_staged(
+            session, WeatherForecast, expected=len(batch.forecasts), count_by="fetched_at"
+        )
+    else:
+        new = collections.Counter[Hashable]()
+        for known_at in batch.built:
+            new[known_at] = await load.insert_new(
+                session,
+                WeatherForecast,
+                [row for row in batch.forecasts if row["fetched_at"] == known_at],
+            )
+    await load.insert_new(session, WeatherModelRun, batch.model_runs)
+    for known_at, (name, rows_built) in batch.built.items():
+        session.add(
+            load.log_entry(
+                dataset=FORECASTS_DATASET,
+                source=FORECASTS_SOURCE,
+                batch=name,
+                times=[known_at] * rows_built,
+                rows_inserted=new[known_at],
+            )
+        )
+        log.info("past_run_loaded", run=name, rows=rows_built, inserted=new[known_at])
+    return sum(new.values())
+
+
 async def load_runs(
     first: datetime.datetime,
     last: datetime.datetime,
@@ -204,7 +268,9 @@ async def load_runs(
     folder: pathlib.Path,
     session_factory: load.SessionFactory,
     before: datetime.datetime,
+    bulk: load.Bulk | None = None,
     again: bool = False,
+    runs_per_batch: int = 8,
 ) -> int:
     """Load the saved runs from `first` to `last` into the forecast tables; returns rows added.
 
@@ -212,35 +278,27 @@ async def load_runs(
     or after it is not loaded, so backfilled and live forecasts never share a
     period. A run with no saved file, or whose file doesn't validate, is logged and
     skipped. A run an earlier call logged is skipped unless `again` is set. A row
-    already in the table is never changed. Each run is one transaction.
+    already in the table is never changed. Runs are loaded `runs_per_batch` at a
+    time, each batch in one transaction with one log row per run. With `bulk`, a
+    batch's forecast rows travel as one file that the database imports itself.
     """
     done = set() if again else await load.logged_batches(session_factory, FORECASTS_DATASET)
+    wanted = [
+        run
+        for run in _runs(first, last)
+        if _run_name(run) not in done and run + AVAILABLE_AFTER < before
+    ]
     added = 0
-    for run in _runs(first, last):
-        file = run_file(folder, run)
-        if _run_name(run) in done or run + AVAILABLE_AFTER >= before or not file.exists():
+    for start in range(0, len(wanted), runs_per_batch):
+        batch = _read_batch(folder, wanted[start : start + runs_per_batch])
+        if not batch.forecasts:
             continue
-        try:
-            forecasts, runs = _run_rows(run, gzip.decompress(file.read_bytes()))
-        except pydantic.ValidationError:
-            log.exception("past_run_invalid", file=file.name)
-            continue
-        if not forecasts:
-            continue
+        if bulk:
+            await load.stage(bulk, WeatherForecast, batch.forecasts)
         async with session_factory() as session, session.begin():
-            inserted = await load.insert_new(session, WeatherForecast, forecasts)
-            await load.insert_new(session, WeatherModelRun, runs)
-            session.add(
-                load.log_entry(
-                    dataset=FORECASTS_DATASET,
-                    source=FORECASTS_SOURCE,
-                    batch=_run_name(run),
-                    times=[row["fetched_at"] for row in forecasts],
-                    rows_inserted=inserted,
-                )
-            )
-        added += inserted
-        log.info("past_run_loaded", run=_run_name(run), rows=len(forecasts), inserted=inserted)
+            added += await _write_batch(session, batch, staged=bulk is not None)
+    if bulk:
+        await load.drop_stages(session_factory, [WeatherForecast])
     return added
 
 

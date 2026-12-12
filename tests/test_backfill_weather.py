@@ -11,7 +11,9 @@ import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
+from tests.bulk import FileImporter
 from velib import db
+from velib.backfill import load
 from velib.backfill import weather as backfill_weather
 from velib.collector import fetching
 from velib.collector.weather import GRID, MINUTELY_COLUMNS
@@ -373,3 +375,48 @@ async def test_a_saved_answer_that_is_not_a_forecast_is_skipped_not_fatal(
         )
 
     assert added == 0
+
+
+async def test_runs_sent_as_one_file_load_the_same_rows_as_runs_sent_as_inserts(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    await fetch_runs(FakePastWeather(), tmp_path, RUN_03, RUN_09)
+    await backfill_weather.load_runs(
+        RUN_03, RUN_09, folder=tmp_path, session_factory=session_factory, before=LATER
+    )
+    as_inserts = [
+        {column.name: getattr(row, column.name) for column in WeatherForecast.__table__.columns}
+        for row in await forecasts(session_factory)
+    ]
+    async with session_factory() as session, session.begin():
+        await session.execute(sqlalchemy.delete(WeatherForecast))
+        await session.execute(sqlalchemy.delete(BackfillLog))
+    importer = FileImporter(session_factory)
+
+    added = await backfill_weather.load_runs(
+        RUN_03,
+        RUN_09,
+        folder=tmp_path,
+        session_factory=session_factory,
+        before=LATER,
+        bulk=load.Bulk(importer, tmp_path / "stage", session_factory),
+        runs_per_batch=2,
+    )
+
+    assert added == len(as_inserts) == 3 * 200 * 9
+    assert [
+        {column.name: getattr(row, column.name) for column in WeatherForecast.__table__.columns}
+        for row in await forecasts(session_factory)
+    ] == as_inserts
+    # Three runs, two to a file: one import of two runs and one of one.
+    assert importer.files == [
+        ("backfill_stage_weather_forecasts", 3600),
+        ("backfill_stage_weather_forecasts", 1800),
+    ]
+    async with session_factory() as session:
+        logged = (await session.scalars(sqlalchemy.select(BackfillLog))).all()
+    assert sorted((row.batch, row.rows_inserted) for row in logged) == [
+        ("2026-11-10T03:00Z", 1800),
+        ("2026-11-10T06:00Z", 1800),
+        ("2026-11-10T09:00Z", 1800),
+    ]

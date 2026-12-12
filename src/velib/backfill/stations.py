@@ -98,6 +98,7 @@ async def backfill_stations(
     *,
     before: datetime.datetime,
     session_factory: load.SessionFactory,
+    bulk: load.Bulk | None = None,
     again: bool = False,
     executor: concurrent.futures.Executor | None = None,
     build_ahead: int = 4,
@@ -107,10 +108,12 @@ async def backfill_stations(
 
     `before` is the collector's first mark: no mark at or after it is built. It
     must be on a quarter hour (ValueError if not), or the mark before it would be
-    built from part of its 15 minutes. A day that an earlier run logged is skipped unless `again` is set (for a day whose
-    archive file has grown since); loading it again only adds rows that are missing.
-    Each day is one transaction with its log rows, so a stopped run resumes at the
-    day it was on. Days are built on `executor` (a process pool makes a long run
+    built from part of its 15 minutes. A day that an earlier run logged is skipped
+    unless `again` is set (for a day whose archive file has grown since); loading it
+    again only adds rows that are missing. With `bulk`, a day's rows travel as one
+    file that the database imports itself; without it they go in INSERT statements,
+    which only suits small loads. Either way each day is one transaction with its
+    log rows, so a stopped run resumes at the day it was on. Days are built on `executor` (a process pool makes a long run
     faster), at most `build_ahead` of them waiting in memory, and loaded one after
     another, `pause_seconds` apart, so the collector is never starved of the database.
     """
@@ -127,9 +130,25 @@ async def backfill_stations(
         for coming in days[position + len(builds) : position + build_ahead]:
             builds.append(loop.run_in_executor(executor, build_day, root, coming, before))
         batches = await builds.popleft()
+        if bulk and batches:
+            await load.stage(bulk, StationStatus, [row for batch in batches for row in batch.rows])
         async with session_factory() as session, session.begin():
+            new_per_mark = (
+                await load.merge_staged(
+                    session,
+                    StationStatus,
+                    expected=sum(len(batch.rows) for batch in batches),
+                    count_by="ts",
+                )
+                if bulk and batches
+                else None
+            )
             for batch in batches:
-                inserted = await load.insert_new(session, StationStatus, batch.rows)
+                if new_per_mark is None:
+                    inserted = await load.insert_new(session, StationStatus, batch.rows)
+                else:
+                    # The day's two archives never share a mark, so marks tell them apart.
+                    inserted = sum(new_per_mark[mark] for mark in {row["ts"] for row in batch.rows})
                 session.add(
                     load.log_entry(
                         dataset=DATASET,
@@ -151,4 +170,6 @@ async def backfill_stations(
         if not batches:
             log.info("station_day_empty", day=day.isoformat())
         await asyncio.sleep(pause_seconds)
+    if bulk:
+        await load.drop_stages(session_factory, [StationStatus])
     return added

@@ -7,8 +7,13 @@ Steps, in order:
 - `weather-load`: load the downloaded runs into the forecast tables;
 - `actuals`: download and load the weather that happened.
 
-The database is the one in DATABASE_URL. Every step can be run again: it adds only what is missing and
-never changes a row that is already there.
+The database is the one in DATABASE_URL. Every step can be run again: it adds
+only what is missing and never changes a row that is already there.
+
+`stations` and `weather-load` move millions of rows. Give them `--project`,
+`--instance`, `--database` and `--bucket` and the rows travel as files that
+Cloud SQL imports itself from the bucket (see `cloud_sql.py`); only a short
+merge statement then goes over the DATABASE_URL connection.
 """
 
 import argparse
@@ -16,11 +21,12 @@ import asyncio
 import concurrent.futures
 import datetime
 import pathlib
+import tempfile
 
 import structlog
 
 from velib import config, db, logs
-from velib.backfill import stations, weather
+from velib.backfill import cloud_sql, load, stations, weather
 from velib.collector import fetching
 
 log = structlog.get_logger()
@@ -32,6 +38,30 @@ def _moment(text: str) -> datetime.datetime:
     if moment.tzinfo is None:
         raise argparse.ArgumentTypeError(f"{text} has no time zone; end it with Z for UTC")
     return moment
+
+
+def _bulk_arguments(step: argparse.ArgumentParser) -> None:
+    """The bulk path's options: give all four to have Cloud SQL import the rows from a bucket."""
+    bulk = step.add_argument_group(
+        "bulk path", "send rows as files that Cloud SQL imports itself; without these, INSERTs"
+    )
+    bulk.add_argument("--project", help="the Google Cloud project of the instance")
+    bulk.add_argument("--instance", help="the Cloud SQL instance")
+    bulk.add_argument("--database", help="the database in it")
+    bulk.add_argument("--bucket", help="a bucket the instance's service account can read")
+
+
+def _bulk(
+    args: argparse.Namespace, session_factory: load.SessionFactory, folder: str
+) -> load.Bulk | None:
+    """The bulk path the command line asks for, writing its files in `folder`; None for INSERTs."""
+    given = [args.project, args.instance, args.database, args.bucket]
+    if not any(given):
+        return None
+    if not all(given):
+        raise SystemExit("the bulk path needs --project, --instance, --database and --bucket")
+    target = cloud_sql.Target(args.project, args.instance, args.database, args.bucket)
+    return load.Bulk(cloud_sql.CloudSqlImporter(target), pathlib.Path(folder), session_factory)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -51,6 +81,7 @@ def _parser() -> argparse.ArgumentParser:
         "--workers", type=int, default=2, help="days built at once; each needs about 2.5 GB"
     )
     station_step.add_argument("--pause-seconds", type=float, default=1.0)
+    _bulk_arguments(station_step)
 
     for name, text in (
         ("weather-fetch", "download past forecast runs"),
@@ -65,6 +96,7 @@ def _parser() -> argparse.ArgumentParser:
                 "--before", type=_moment, required=True, help="the collector's first weather fetch"
             )
             run_step.add_argument("--again", action="store_true", help="redo runs already logged")
+            _bulk_arguments(run_step)
 
     actuals_step = steps.add_parser("actuals", help="download and load the weather that happened")
     actuals_step.add_argument("--folder", type=pathlib.Path, required=True)
@@ -84,27 +116,33 @@ async def _run(args: argparse.Namespace) -> int:
     session_factory = db.make_session_factory(engine)
     try:
         if args.step == "stations":
-            with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as executor:
+            with (
+                tempfile.TemporaryDirectory() as folder,
+                concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as executor,
+            ):
                 return await stations.backfill_stations(
                     args.archives,
                     args.first,
                     args.last,
                     before=args.before,
                     session_factory=session_factory,
+                    bulk=_bulk(args, session_factory, folder),
                     again=args.again,
                     executor=executor,
                     build_ahead=args.workers,
                     pause_seconds=args.pause_seconds,
                 )
         if args.step == "weather-load":
-            return await weather.load_runs(
-                args.first_run,
-                args.last_run,
-                folder=args.folder,
-                session_factory=session_factory,
-                before=args.before,
-                again=args.again,
-            )
+            with tempfile.TemporaryDirectory() as folder:
+                return await weather.load_runs(
+                    args.first_run,
+                    args.last_run,
+                    folder=args.folder,
+                    session_factory=session_factory,
+                    before=args.before,
+                    bulk=_bulk(args, session_factory, folder),
+                    again=args.again,
+                )
         async with fetching.make_http_client() as client:
             return await weather.backfill_actuals(
                 args.first,

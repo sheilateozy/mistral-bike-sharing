@@ -1,14 +1,32 @@
 """Write backfilled rows: only rows that aren't there yet, and a log of every batch.
 
 The collector writes with an upsert, which overwrites. The backfill must never
-change a row the collector wrote, so it has its own write: the same batched
-INSERT, but a row whose primary key is already in the table is skipped. Loading
-the same batch twice therefore adds nothing the second time.
+change a row the collector wrote, so it has its own write: an INSERT that skips
+a row whose primary key is already in the table. Loading the same batch twice
+therefore adds nothing the second time.
+
+Rows reach the database in one of two ways:
+
+- small batches go in the INSERT itself (`insert_new`);
+- big ones go the bulk way (`stage`, then `merge_staged`): the rows are written
+  to a gzipped CSV file, the database imports that file itself into a staging
+  table, and one INSERT ... SELECT moves the new rows to the real table. This is
+  the usual "bulk copy into staging, then merge" pattern: the import can't skip
+  rows that exist, and the merge can.
+
+A staging table has the real table's columns and no keys, is UNLOGGED (it holds
+nothing that isn't also in the file), and is dropped when the run ends.
 """
 
+import asyncio
+import collections
+import csv
+import dataclasses
 import datetime
-from collections.abc import Mapping, Sequence
-from typing import Any, cast
+import gzip
+import pathlib
+from collections.abc import Hashable, Iterable, Mapping, Sequence
+from typing import Any, Protocol, cast
 
 import sqlalchemy
 import sqlalchemy.dialects.postgresql
@@ -18,6 +36,125 @@ from velib import db
 from velib.models import BackfillLog, Base
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
+
+
+STAGE_PREFIX = "backfill_stage_"
+
+
+class StagedRowsError(Exception):
+    """The staging table doesn't hold exactly the rows that were sent."""
+
+
+class Importer(Protocol):
+    """Something that can make the database import a CSV file into one of its tables."""
+
+    async def import_csv(self, file: pathlib.Path, table: str, columns: Sequence[str]) -> None:
+        """Append the rows of the gzipped CSV `file` to `table`, fields going to `columns`."""
+        ...
+
+
+@dataclasses.dataclass(frozen=True)
+class Bulk:
+    """The bulk path: who imports the files, where they are written, and the database."""
+
+    importer: Importer
+    folder: pathlib.Path
+    session_factory: SessionFactory
+
+
+def _table(model: type[Base]) -> sqlalchemy.Table:
+    """The model's table. Declarative models always map a Table; the base only promises less."""
+    return cast(sqlalchemy.Table, model.__table__)
+
+
+def stage_table(model: type[Base]) -> sqlalchemy.Table:
+    """The staging table for `model`: the same columns, no keys, not written to the WAL."""
+    table = _table(model)
+    return sqlalchemy.Table(
+        STAGE_PREFIX + table.name,
+        sqlalchemy.MetaData(),
+        *(sqlalchemy.Column(column.name, column.type) for column in table.columns),
+        prefixes=["UNLOGGED"],
+    )
+
+
+def _field(value: object) -> object:
+    """A value as Postgres reads it from CSV. None stays None: the writer leaves it unquoted."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, datetime.datetime):
+        return value.isoformat()
+    return value
+
+
+def write_csv(
+    file: pathlib.Path, columns: Sequence[str], rows: Iterable[Mapping[str, Any]]
+) -> None:
+    """Write `rows` as a gzipped CSV that Postgres's COPY reads back without loss.
+
+    No header. Every value is quoted except NULL, which is an empty unquoted
+    field: that is how COPY's CSV format tells NULL from an empty text.
+    """
+    with gzip.open(file, "wt", newline="", encoding="utf-8", compresslevel=6) as out:
+        writer = csv.writer(out, quoting=csv.QUOTE_NOTNULL, lineterminator="\n")
+        writer.writerows([_field(row[name]) for name in columns] for row in rows)
+
+
+async def stage(bulk: Bulk, model: type[Base], rows: Sequence[Mapping[str, Any]]) -> None:
+    """Put `rows` in `model`'s staging table, replacing whatever an earlier try left there."""
+    table = stage_table(model)
+    columns = [column.name for column in table.columns]
+    async with bulk.session_factory() as session, session.begin():
+        connection = await session.connection()
+        await connection.run_sync(table.create, checkfirst=True)
+        await session.execute(sqlalchemy.delete(table))
+    bulk.folder.mkdir(parents=True, exist_ok=True)
+    file = bulk.folder / f"{table.name}.csv.gz"
+    try:
+        await asyncio.to_thread(write_csv, file, columns, rows)
+        await bulk.importer.import_csv(file, table.name, columns)
+    finally:
+        file.unlink(missing_ok=True)
+
+
+async def merge_staged(
+    session: sqlalchemy.ext.asyncio.AsyncSession,
+    model: type[Base],
+    *,
+    expected: int,
+    count_by: str,
+) -> collections.Counter[Hashable]:
+    """Move the staged rows whose primary key isn't in `model`'s table yet, and empty the stage.
+
+    Returns how many rows were added for each value of the column `count_by`. A
+    row whose key exists is skipped, never updated. Raises StagedRowsError,
+    before moving anything, unless the stage holds exactly `expected` rows. Does
+    not commit: the caller owns the transaction.
+    """
+    table = _table(model)
+    staged = stage_table(model)
+    found = await session.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(staged))
+    if found != expected:
+        raise StagedRowsError(f"{staged.name} holds {found} rows, {expected} were sent")
+    names = [column.name for column in table.columns]
+    result = await session.execute(
+        sqlalchemy.dialects.postgresql.insert(table)
+        .from_select(names, sqlalchemy.select(*(staged.columns[name] for name in names)))
+        .on_conflict_do_nothing(index_elements=list(table.primary_key.columns))
+        # RETURNING gives back only the rows Postgres really added, so they can be counted.
+        .returning(table.columns[count_by])
+    )
+    added = collections.Counter(result.scalars().all())
+    await session.execute(sqlalchemy.delete(staged))
+    return added
+
+
+async def drop_stages(session_factory: SessionFactory, models: Iterable[type[Base]]) -> None:
+    """Drop the staging tables of `models`, if they exist."""
+    async with session_factory() as session, session.begin():
+        connection = await session.connection()
+        for model in models:
+            await connection.run_sync(stage_table(model).drop, checkfirst=True)
 
 
 async def insert_new(
@@ -31,8 +168,7 @@ async def insert_new(
     column. Sends the rows in batches of `db.rows_per_statement`. Does not commit:
     the caller owns the transaction.
     """
-    # Declarative models always map a Table; the base class only promises a FromClause.
-    table = cast(sqlalchemy.Table, model.__table__)
+    table = _table(model)
     batch = db.rows_per_statement(len(table.columns))
     key = list(table.primary_key.columns)
     inserted = 0
