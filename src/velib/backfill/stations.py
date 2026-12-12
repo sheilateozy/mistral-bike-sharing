@@ -20,6 +20,7 @@ first mark on are not built at all.
 import asyncio
 import collections
 import concurrent.futures
+import contextlib
 import dataclasses
 import datetime
 import pathlib
@@ -113,63 +114,70 @@ async def backfill_stations(
     again only adds rows that are missing. With `bulk`, a day's rows travel as one
     file that the database imports itself; without it they go in INSERT statements,
     which only suits small loads. Either way each day is one transaction with its
-    log rows, so a stopped run resumes at the day it was on. Days are built on `executor` (a process pool makes a long run
+    log rows, so a stopped run resumes at the day it was on. Only one bulk load of
+    the table may run at a time: a second raises load.AlreadyRunningError. Days are built on `executor` (a process pool makes a long run
     faster), at most `build_ahead` of them waiting in memory, and loaded one after
     another, `pause_seconds` apart, so the collector is never starved of the database.
     """
     if tidy._floor(before) != before:
         raise ValueError(f"{before.isoformat()} is not on a quarter hour")
-    done = set() if again else await load.logged_batches(session_factory, DATASET)
-    days = [first + _DAY * offset for offset in range((last - first).days + 1)]
-    days = [day for day in days if day.isoformat() not in done]
-    loop = asyncio.get_running_loop()
-    builds: collections.deque[asyncio.Future[list[Batch]]] = collections.deque()
-    added = 0
-    for position, day in enumerate(days):
-        # Keep the builders busy with the next few days while this one is loaded.
-        for coming in days[position + len(builds) : position + build_ahead]:
-            builds.append(loop.run_in_executor(executor, build_day, root, coming, before))
-        batches = await builds.popleft()
-        if bulk and batches:
-            await load.stage(bulk, StationStatus, [row for batch in batches for row in batch.rows])
-        async with session_factory() as session, session.begin():
-            new_per_mark = (
-                await load.merge_staged(
-                    session,
-                    StationStatus,
-                    expected=sum(len(batch.rows) for batch in batches),
-                    count_by="ts",
+    lock = load.only_run(session_factory, StationStatus) if bulk else contextlib.nullcontext()
+    async with lock:
+        done = set() if again else await load.logged_batches(session_factory, DATASET)
+        days = [first + _DAY * offset for offset in range((last - first).days + 1)]
+        days = [day for day in days if day.isoformat() not in done]
+        loop = asyncio.get_running_loop()
+        builds: collections.deque[asyncio.Future[list[Batch]]] = collections.deque()
+        added = 0
+        for position, day in enumerate(days):
+            # Keep the builders busy with the next few days while this one is loaded.
+            for coming in days[position + len(builds) : position + build_ahead]:
+                builds.append(loop.run_in_executor(executor, build_day, root, coming, before))
+            batches = await builds.popleft()
+            if bulk and batches:
+                await load.stage(
+                    bulk, StationStatus, [row for batch in batches for row in batch.rows]
                 )
-                if bulk and batches
-                else None
-            )
-            for batch in batches:
-                if new_per_mark is None:
-                    inserted = await load.insert_new(session, StationStatus, batch.rows)
-                else:
-                    # The day's two archives never share a mark, so marks tell them apart.
-                    inserted = sum(new_per_mark[mark] for mark in {row["ts"] for row in batch.rows})
-                session.add(
-                    load.log_entry(
-                        dataset=DATASET,
-                        source=batch.source.value,
-                        batch=day.isoformat(),
-                        times=[row["ts"] for row in batch.rows],
-                        rows_inserted=inserted,
+            async with session_factory() as session, session.begin():
+                new_per_mark = (
+                    await load.merge_staged(
+                        session,
+                        StationStatus,
+                        expected=sum(len(batch.rows) for batch in batches),
+                        count_by="ts",
                     )
+                    if bulk and batches
+                    else None
                 )
-                added += inserted
-                log.info(
-                    "station_day_loaded",
-                    day=day.isoformat(),
-                    source=batch.source.value,
-                    rows=len(batch.rows),
-                    inserted=inserted,
-                    refused_entries=batch.refused,
-                )
-        if not batches:
-            log.info("station_day_empty", day=day.isoformat())
-        await asyncio.sleep(pause_seconds)
-    if bulk:
-        await load.drop_stages(session_factory, [StationStatus])
+                for batch in batches:
+                    if new_per_mark is None:
+                        inserted = await load.insert_new(session, StationStatus, batch.rows)
+                    else:
+                        # The day's two archives never share a mark, so marks tell them apart.
+                        inserted = sum(
+                            new_per_mark[mark] for mark in {row["ts"] for row in batch.rows}
+                        )
+                    session.add(
+                        load.log_entry(
+                            dataset=DATASET,
+                            source=batch.source.value,
+                            batch=day.isoformat(),
+                            times=[row["ts"] for row in batch.rows],
+                            rows_inserted=inserted,
+                        )
+                    )
+                    added += inserted
+                    log.info(
+                        "station_day_loaded",
+                        day=day.isoformat(),
+                        source=batch.source.value,
+                        rows=len(batch.rows),
+                        inserted=inserted,
+                        refused_entries=batch.refused,
+                    )
+            if not batches:
+                log.info("station_day_empty", day=day.isoformat())
+            await asyncio.sleep(pause_seconds)
+        if bulk:
+            await load.drop_stages(session_factory, [StationStatus])
     return added

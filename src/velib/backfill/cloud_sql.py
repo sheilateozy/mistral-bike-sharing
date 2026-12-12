@@ -8,7 +8,8 @@ to a bucket, and the database server reads it from there over Google's network.
 What Google's docs say, and what this code does about it:
 
 - only one import runs at a time on an instance, and none while a backup or
-  another operation runs: the import is retried while the API answers 409;
+  another operation runs: the request is sent again while the API answers 409,
+  up to a limit;
 - an import is one transaction: a file is imported whole or not at all;
 - the instance's own service account must be able to read the file
   (`roles/storage.objectViewer` on the bucket is enough);
@@ -114,18 +115,24 @@ class CloudSqlImporter:
         api: AdminApi | None = None,
         bucket: Bucket | None = None,
         poll_seconds: float = 2.0,
+        busy_tries: int = 180,
     ) -> None:
         self._target = target
         self._api = api or signed_session()
         self._bucket = bucket or GcsBucket(target.project, target.bucket)
         self._poll_seconds = poll_seconds
+        # With the default pause, half an hour: longer than a backup of this database takes.
+        self._busy_tries = busy_tries
 
     async def import_csv(self, file: pathlib.Path, table: str, columns: Sequence[str]) -> None:
         """Append the rows of `file` to `table`; the file's fields are `columns`, in order.
 
         Uploads the file, waits until Cloud SQL has imported it, and deletes the
         upload whether the import worked or not. Raises ImportFailedError with
-        the database's own message when it didn't.
+        the database's own message when it didn't, or when the instance stays
+        busy with other operations. If this process is stopped while it waits,
+        the import may still finish on the server; the next load of the table
+        empties the staging table first, so those rows are never merged.
         """
         name = f"{table}/{file.name}"
         await asyncio.to_thread(self._bucket.upload, file, name)
@@ -133,9 +140,8 @@ class CloudSqlImporter:
             operation = await self._start(name, table, columns)
             while operation["status"] != "DONE":
                 await asyncio.sleep(self._poll_seconds)
-                operation = await self._call(
-                    "GET", f"{_API}/projects/{self._target.project}/operations/{operation['name']}"
-                )
+                url = f"{_API}/projects/{self._target.project}/operations/{operation['name']}"
+                operation = self._body("GET", await self._send("GET", url))
             if "error" in operation:
                 raise ImportFailedError(str(operation["error"]))
         finally:
@@ -158,24 +164,23 @@ class CloudSqlImporter:
             }
         }
         url = f"{_API}/projects/{target.project}/instances/{target.instance}/import"
-        while True:
-            try:
-                return await self._call("POST", url, json=body)
-            except _BusyError:
-                log.info("import_waits_for_another_operation", table=table)
-                await asyncio.sleep(self._poll_seconds * 5)
+        for _ in range(self._busy_tries):
+            answer = await self._send("POST", url, json=body)
+            if answer.status_code != http.HTTPStatus.CONFLICT:
+                return self._body("POST", answer)
+            log.info("import_waits_for_another_operation", table=table)
+            await asyncio.sleep(self._poll_seconds * 5)
+        raise ImportFailedError(f"the instance stayed busy for {self._busy_tries} tries")
 
-    async def _call(self, method: str, url: str, **options: Any) -> dict[str, Any]:
-        """One Admin API call; its JSON answer, or an error for anything but a 200."""
-        answer = await asyncio.to_thread(
+    async def _send(self, method: str, url: str, **options: Any) -> Response:
+        """One Admin API call, off the event loop."""
+        return await asyncio.to_thread(
             self._api.request, method, url, timeout=_ANSWER_SECONDS, **options
         )
-        if answer.status_code == http.HTTPStatus.CONFLICT:
-            raise _BusyError
+
+    @staticmethod
+    def _body(method: str, answer: Response) -> dict[str, Any]:
+        """The answer's JSON, or ImportFailedError for anything but a 200."""
         if answer.status_code != http.HTTPStatus.OK:
             raise ImportFailedError(f"{method} answered {answer.status_code}: {answer.text}")
         return answer.json()
-
-
-class _BusyError(Exception):
-    """The instance is running another operation; only one may run at a time."""

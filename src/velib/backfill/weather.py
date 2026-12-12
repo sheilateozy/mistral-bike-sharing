@@ -27,6 +27,7 @@ built, so the rows can be rebuilt without asking Open-Meteo again.
 
 import asyncio
 import collections
+import contextlib
 import dataclasses
 import datetime
 import gzip
@@ -282,23 +283,25 @@ async def load_runs(
     time, each batch in one transaction with one log row per run. With `bulk`, a
     batch's forecast rows travel as one file that the database imports itself.
     """
-    done = set() if again else await load.logged_batches(session_factory, FORECASTS_DATASET)
-    wanted = [
-        run
-        for run in _runs(first, last)
-        if _run_name(run) not in done and run + AVAILABLE_AFTER < before
-    ]
-    added = 0
-    for start in range(0, len(wanted), runs_per_batch):
-        batch = _read_batch(folder, wanted[start : start + runs_per_batch])
-        if not batch.forecasts:
-            continue
+    lock = load.only_run(session_factory, WeatherForecast) if bulk else contextlib.nullcontext()
+    async with lock:
+        done = set() if again else await load.logged_batches(session_factory, FORECASTS_DATASET)
+        wanted = [
+            run
+            for run in _runs(first, last)
+            if _run_name(run) not in done and run + AVAILABLE_AFTER < before
+        ]
+        added = 0
+        for start in range(0, len(wanted), runs_per_batch):
+            batch = _read_batch(folder, wanted[start : start + runs_per_batch])
+            if not batch.forecasts:
+                continue
+            if bulk:
+                await load.stage(bulk, WeatherForecast, batch.forecasts)
+            async with session_factory() as session, session.begin():
+                added += await _write_batch(session, batch, staged=bulk is not None)
         if bulk:
-            await load.stage(bulk, WeatherForecast, batch.forecasts)
-        async with session_factory() as session, session.begin():
-            added += await _write_batch(session, batch, staged=bulk is not None)
-    if bulk:
-        await load.drop_stages(session_factory, [WeatherForecast])
+            await load.drop_stages(session_factory, [WeatherForecast])
     return added
 
 

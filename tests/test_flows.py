@@ -191,3 +191,35 @@ async def test_no_flows_are_built_before_the_minute_archive_starts(
     )
 
     assert added == 0
+
+
+def test_a_windows_first_change_starts_from_a_reading_up_to_five_minutes_before_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    # The last reading before the window is at 11:56; the next is at 12:01, three bikes lower.
+    early = minutes(nov(10, 11, 56), [10])
+    later = minutes(nov(10, 12, 1), [7] * 15)
+
+    (row,) = rows(tmp_path, early + later)
+
+    assert (row["pickups"], row["steps"]) == (3, 15)
+
+
+def test_a_days_flows_do_not_depend_on_where_the_day_is_cut_into_slices(
+    tmp_path: pathlib.Path,
+) -> None:
+    # A van adds 3 bikes a minute from 02:57 to 03:02, across the 03:00 cut between two
+    # slices, and a rider leaves at 03:04. Readings run from 02:30 to 03:30.
+    counts = [5] * 27 + [8, 11, 14, 17, 20, 23, 23, 22] + [22] * 26
+    write_hugging_face(tmp_path, minutes(nov(10, 2, 30), counts))
+    day = datetime.date(2026, 11, 10)
+    readings, _ = archives.readings(
+        archives.Archive.HUGGING_FACE, tmp_path, nov(9, 23, 0), nov(10, 23, 59)
+    )
+
+    in_slices = backfill_flows.build_day(tmp_path, day, LATER)
+
+    assert in_slices == flows.flow_rows(readings, nov(10, 0, 0), nov(10, 23, 45))
+    by_mark = {row["ts"]: row for row in in_slices}
+    assert (by_mark[nov(10, 3, 0)]["truck_in"], by_mark[nov(10, 3, 0)]["returns"]) == (12, 0)
+    assert (by_mark[nov(10, 3, 15)]["truck_in"], by_mark[nov(10, 3, 15)]["pickups"]) == (6, 1)

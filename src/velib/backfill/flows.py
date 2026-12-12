@@ -9,6 +9,7 @@ single moves, so the days before 27 October 2026 get no flows at all.
 import asyncio
 import collections
 import concurrent.futures
+import contextlib
 import datetime
 import pathlib
 from typing import Any
@@ -75,38 +76,40 @@ async def backfill_flows(
     """
     if tidy._floor(before) != before:
         raise ValueError(f"{before.isoformat()} is not on a quarter hour")
-    done = set() if again else await load.logged_batches(session_factory, DATASET)
-    days = [first + _DAY * offset for offset in range((last - first).days + 1)]
-    days = [day for day in days if day.isoformat() not in done]
-    loop = asyncio.get_running_loop()
-    builds: collections.deque[asyncio.Future[list[dict[str, Any]]]] = collections.deque()
-    added = 0
-    for position, day in enumerate(days):
-        for coming in days[position + len(builds) : position + build_ahead]:
-            builds.append(loop.run_in_executor(executor, build_day, root, coming, before))
-        rows = await builds.popleft()
-        if not rows:
-            log.info("flow_day_empty", day=day.isoformat())
-            continue
-        if bulk:
-            await load.stage(bulk, Flow, rows)
-        async with session_factory() as session, session.begin():
+    lock = load.only_run(session_factory, Flow) if bulk else contextlib.nullcontext()
+    async with lock:
+        done = set() if again else await load.logged_batches(session_factory, DATASET)
+        days = [first + _DAY * offset for offset in range((last - first).days + 1)]
+        days = [day for day in days if day.isoformat() not in done]
+        loop = asyncio.get_running_loop()
+        builds: collections.deque[asyncio.Future[list[dict[str, Any]]]] = collections.deque()
+        added = 0
+        for position, day in enumerate(days):
+            for coming in days[position + len(builds) : position + build_ahead]:
+                builds.append(loop.run_in_executor(executor, build_day, root, coming, before))
+            rows = await builds.popleft()
+            if not rows:
+                log.info("flow_day_empty", day=day.isoformat())
+                continue
             if bulk:
-                new = await load.merge_staged(session, Flow, expected=len(rows), count_by="ts")
-                inserted = sum(new.values())
-            else:
-                inserted = await load.insert_new(session, Flow, rows)
-            session.add(
-                load.log_entry(
-                    dataset=DATASET,
-                    source=archives.Archive.HUGGING_FACE.value,
-                    batch=day.isoformat(),
-                    times=[row["ts"] for row in rows],
-                    rows_inserted=inserted,
+                await load.stage(bulk, Flow, rows)
+            async with session_factory() as session, session.begin():
+                if bulk:
+                    new = await load.merge_staged(session, Flow, expected=len(rows), count_by="ts")
+                    inserted = sum(new.values())
+                else:
+                    inserted = await load.insert_new(session, Flow, rows)
+                session.add(
+                    load.log_entry(
+                        dataset=DATASET,
+                        source=archives.Archive.HUGGING_FACE.value,
+                        batch=day.isoformat(),
+                        times=[row["ts"] for row in rows],
+                        rows_inserted=inserted,
+                    )
                 )
-            )
-        added += inserted
-        log.info("flow_day_loaded", day=day.isoformat(), rows=len(rows), inserted=inserted)
-    if bulk:
-        await load.drop_stages(session_factory, [Flow])
+            added += inserted
+            log.info("flow_day_loaded", day=day.isoformat(), rows=len(rows), inserted=inserted)
+        if bulk:
+            await load.drop_stages(session_factory, [Flow])
     return added

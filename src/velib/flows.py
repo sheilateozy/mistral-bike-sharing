@@ -40,10 +40,11 @@ WINDOW = tidy.STEP
 MAX_GAP = datetime.timedelta(minutes=5)
 TRUCK_BIKES = 10
 TRUCK_WITHIN = datetime.timedelta(minutes=5)
-# Readings the caller must also pass, around the marks it wants. Before: the reading
-# a window's first change starts from (up to MAX_GAP earlier), plus the start of a
-# truck visit that ends in the window. After: the rest of a visit that starts in it.
-CONTEXT_BEFORE = MAX_GAP + TRUCK_WITHIN
+# Readings the caller must also pass, around the marks it wants. Before: the reading a
+# window's first change starts from (up to MAX_GAP earlier) and the start of a truck
+# visit that reaches into the window (up to TRUCK_WITHIN earlier). After: the rest of a
+# visit that starts in the window.
+CONTEXT_BEFORE = max(MAX_GAP, TRUCK_WITHIN)
 CONTEXT_AFTER = TRUCK_WITHIN
 
 _COLUMNS = ("pickups", "returns", "truck_in", "truck_out", "steps")

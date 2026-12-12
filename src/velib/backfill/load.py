@@ -15,17 +15,24 @@ Rows reach the database in one of two ways:
   rows that exist, and the merge can.
 
 A staging table has the real table's columns and no keys, is UNLOGGED (it holds
-nothing that isn't also in the file), and is dropped when the run ends.
+nothing that isn't also in the file), and is dropped when the run ends well. After
+a failure it is kept, rows and all, for a look; the next try empties it first.
+
+Each table has one staging table, so two loads of the same table must never run
+at once: the second would empty the stage under the first. `only_run` holds a
+database lock for the length of a run and refuses a second one.
 """
 
 import asyncio
 import collections
+import contextlib
 import csv
 import dataclasses
 import datetime
 import gzip
 import pathlib
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+import zlib
+from collections.abc import AsyncGenerator, Hashable, Iterable, Mapping, Sequence
 from typing import Any, Protocol, cast
 
 import sqlalchemy
@@ -43,6 +50,10 @@ STAGE_PREFIX = "backfill_stage_"
 
 class StagedRowsError(Exception):
     """The staging table doesn't hold exactly the rows that were sent."""
+
+
+class AlreadyRunningError(Exception):
+    """Another bulk load of the same table is running."""
 
 
 class Importer(Protocol):
@@ -76,6 +87,29 @@ def stage_table(model: type[Base]) -> sqlalchemy.Table:
         *(sqlalchemy.Column(column.name, column.type) for column in table.columns),
         prefixes=["UNLOGGED"],
     )
+
+
+@contextlib.asynccontextmanager
+async def only_run(session_factory: SessionFactory, model: type[Base]) -> AsyncGenerator[None]:
+    """Hold the right to bulk-load `model`'s table until the block ends.
+
+    Raises AlreadyRunningError, at once, if another run holds it. It is a
+    Postgres advisory lock on a connection of its own, so it is also let go if
+    this process dies.
+    """
+    key = zlib.crc32(stage_table(model).name.encode())
+    engine = cast(sqlalchemy.ext.asyncio.AsyncEngine, session_factory.kw["bind"])
+    # Autocommit: the lock must outlive every transaction, and an open one would sit idle.
+    async with engine.connect() as held:
+        connection = await held.execution_options(isolation_level="AUTOCOMMIT")
+        if not await connection.scalar(
+            sqlalchemy.select(sqlalchemy.func.pg_try_advisory_lock(key))
+        ):
+            raise AlreadyRunningError(f"another load of {_table(model).name} is running")
+        try:
+            yield
+        finally:
+            await connection.execute(sqlalchemy.select(sqlalchemy.func.pg_advisory_unlock(key)))
 
 
 def _field(value: object) -> object:

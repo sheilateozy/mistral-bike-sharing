@@ -13,7 +13,7 @@ from tests.bulk import FileImporter, SessionFactory
 from tests.test_backfill_stations import GODARD, LATER, NATION, log_rows, nov, station, table
 from velib import db
 from velib.backfill import cloud_sql, load, stations
-from velib.models import StationStatus
+from velib.models import StationStatus, WeatherForecast
 
 DAY = datetime.date(2026, 11, 10)
 
@@ -231,3 +231,42 @@ async def test_an_import_waits_its_turn_when_the_instance_is_busy_with_another_o
     await importer(api, FakeBucket()).import_csv(file, "backfill_stage_x", ["a"])
 
     assert [call[0] for call in api.calls] == ["POST", "POST"]
+
+
+async def test_a_second_load_of_the_same_table_is_refused_while_the_first_is_running(
+    session_factory: SessionFactory,
+) -> None:
+    async with load.only_run(session_factory, StationStatus):
+        with pytest.raises(load.AlreadyRunningError):
+            async with load.only_run(session_factory, StationStatus):
+                pass
+        # Another table's load is free to run at the same time.
+        async with load.only_run(session_factory, WeatherForecast):
+            pass
+
+    # Once the first has ended, the table is free again.
+    async with load.only_run(session_factory, StationStatus):
+        pass
+
+
+async def test_an_instance_that_stays_busy_fails_the_import_instead_of_waiting_for_ever(
+    tmp_path: pathlib.Path,
+) -> None:
+    file = tmp_path / "rows.csv.gz"
+    file.write_bytes(b"x")
+    busy = {"error": {"code": 409, "message": "operation in progress"}}
+    api = FakeAdminApi([FakeResponse(busy, status=409) for _ in range(5)])
+    bucket = FakeBucket()
+    stuck = cloud_sql.CloudSqlImporter(
+        cloud_sql.Target(project="a-project", instance="a-db", database="velib", bucket="a-bucket"),
+        api=api,
+        bucket=bucket,
+        poll_seconds=0.0,
+        busy_tries=3,
+    )
+
+    with pytest.raises(cloud_sql.ImportFailedError, match="busy"):
+        await stuck.import_csv(file, "backfill_stage_x", ["a"])
+
+    assert len(api.calls) == 3
+    assert bucket.deleted == ["backfill_stage_x/rows.csv.gz"]
