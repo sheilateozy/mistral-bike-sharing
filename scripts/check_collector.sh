@@ -31,12 +31,17 @@ scrub() {
 }
 # Error messages can name the project too (a failed database login names its
 # user, for one), so they go through the same filter.
-exec 2> >(scrub >&2)
+exec 2> >(sed -l "s/${project_id}/<project>/g" >&2)
 
-# One GET on a Google API. A refused call ends the check with Google's own
-# message; without --fail-with-body it would read as "nothing found".
+# One GET on a Google API. A refused call ends the check and prints Google's
+# own message as an error, so it can never read as "nothing found".
 google_get() {
-  curl -sS --fail-with-body -H "Authorization: Bearer ${token}" "$1"
+  local body
+  if ! body="$(curl -sS --fail-with-body -H "Authorization: Bearer ${token}" "$1")"; then
+    printf '%s\n' "$body" >&2
+    return 1
+  fi
+  printf '%s\n' "$body"
 }
 
 # kubectl logs in through Google's plugin, which gcloud installs next to itself
@@ -48,10 +53,10 @@ export PATH
 KUBECONFIG="$(mktemp)"
 export KUBECONFIG
 trap 'rm -f "$KUBECONFIG"' EXIT
-if ! signed_in="$(gcloud container clusters get-credentials "$cluster" \
+if ! connect_output="$(gcloud container clusters get-credentials "$cluster" \
   --location "$region" --project "$project_id" --dns-endpoint 2>&1)"; then
   echo "Couldn't connect to the cluster:" >&2
-  echo "$signed_in" >&2
+  echo "$connect_output" >&2
   exit 1
 fi
 
@@ -69,10 +74,14 @@ echo
 echo "--- Warnings and errors the copies logged in the last 24 hours (event and count)"
 for pod in $(kubectl -n velib get pods -l app.kubernetes.io/name=collector -o name); do
   echo "${pod}:"
-  # A line that isn't JSON (a raw Python traceback) is counted as such, not dropped.
-  kubectl -n velib logs "$pod" -c collector --since=24h \
-    | jq -R -r '(fromjson? // {severity: "?", event: "(a line that is not JSON)"})
-        | select(.severity != "INFO") | .event' | sort | uniq -c
+  # A copy that hasn't started has no logs to read: say so and carry on. A line
+  # that isn't a JSON object (a raw Python traceback) is counted, not dropped.
+  if ! lines="$(kubectl -n velib logs "$pod" -c collector --since=24h)"; then
+    echo "  (couldn't read this copy's logs)"
+    continue
+  fi
+  jq -R -r '((fromjson? | objects) // {severity: "?", event: "(a line that is not JSON)"})
+      | select(.severity != "INFO") | .event' <<<"$lines" | sort | uniq -c
 done
 
 echo
@@ -171,7 +180,8 @@ QUESTIONS = {
           ) as ts
         )
         select count(*) from marks
-        where not exists (select 1 from station_status_15min rows where rows.ts = marks.ts)
+        where exists (select 1 from station_status_15min)
+          and not exists (select 1 from station_status_15min rows where rows.ts = marks.ts)
     """,
     "weather: forecast rows / newest fetch / minutes since it": """
         select count(*) || ' / '
@@ -203,22 +213,26 @@ google_get "https://monitoring.googleapis.com/v3/projects/${project_id}/alerts" 
 
 echo
 echo "--- Raw bucket (files and bytes per folder)"
-gcloud storage ls --long --recursive "gs://${bucket}/**" \
-  | awk -v prefix="gs://${bucket}/" '
-      index($3, prefix) == 1 {
-        split(substr($3, length(prefix) + 1), part, "/")
-        folder = part[1] "/" part[2]
-        files[folder] += 1
-        bytes[folder] += $1
+if listing="$(gcloud storage ls --long --recursive "gs://${bucket}/**" 2>&1)"; then
+  awk -v prefix="gs://${bucket}/" '
+    index($3, prefix) == 1 {
+      split(substr($3, length(prefix) + 1), part, "/")
+      folder = part[1] "/" part[2]
+      files[folder] += 1
+      bytes[folder] += $1
+    }
+    END {
+      for (folder in files) {
+        printf "%-28s %7d files %9.1f MB\n", folder, files[folder], bytes[folder] / 1048576
       }
-      END {
-        for (folder in files) {
-          printf "%-28s %7d files %9.1f MB\n", folder, files[folder], bytes[folder] / 1048576
-        }
-        if (NR == 0) {
-          print "(the bucket is empty)"
-        }
-      }' | sort
+    }' <<<"$listing" | sort
+elif [[ "$listing" == *"matched no objects"* ]]; then
+  echo "(the bucket is empty)"
+else
+  echo "Couldn't list the bucket:" >&2
+  echo "$listing" >&2
+  exit 1
+fi
 
 echo
 echo "--- What is running that costs money"
