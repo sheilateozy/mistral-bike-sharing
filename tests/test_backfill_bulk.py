@@ -11,11 +11,15 @@ import sqlalchemy
 from tests.archive_files import Snapshot, write_hugging_face
 from tests.bulk import FileImporter, SessionFactory
 from tests.test_backfill_stations import GODARD, LATER, NATION, log_rows, nov, station, table
+from tests.test_backfill_weather import FakePastWeather as weather_fake
 from velib import db
 from velib.backfill import cloud_sql, load, stations
-from velib.models import StationStatus, WeatherForecast
+from velib.backfill import flows as backfill_flows
+from velib.backfill import weather as backfill_weather
+from velib.models import Flow, StationStatus, WeatherForecast
 
 DAY = datetime.date(2026, 11, 10)
+RUN = datetime.datetime(2026, 11, 10, 3, 0, tzinfo=datetime.UTC)
 
 
 def snapshots() -> list[Snapshot]:
@@ -270,3 +274,44 @@ async def test_an_instance_that_stays_busy_fails_the_import_instead_of_waiting_f
 
     assert len(api.calls) == 3
     assert bucket.deleted == ["backfill_stage_x/rows.csv.gz"]
+
+
+@pytest.mark.parametrize("loader", ["stations", "flows", "weather"])
+async def test_each_bulk_loader_refuses_to_start_while_another_load_of_its_table_runs(
+    loader: str, session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    write_hugging_face(tmp_path, snapshots())
+    async with weather_fake().client() as client:
+        await backfill_weather.fetch_runs(RUN, RUN, client=client, folder=tmp_path, pause_seconds=0)
+    importer = FileImporter(session_factory)
+    bulk = load.Bulk(importer, tmp_path / "stage", session_factory)
+    runs = {
+        "stations": (
+            StationStatus,
+            lambda: stations.backfill_stations(
+                tmp_path, DAY, DAY, before=LATER, session_factory=session_factory, bulk=bulk
+            ),
+        ),
+        "flows": (
+            Flow,
+            lambda: backfill_flows.backfill_flows(
+                tmp_path, DAY, DAY, before=LATER, session_factory=session_factory, bulk=bulk
+            ),
+        ),
+        "weather": (
+            WeatherForecast,
+            lambda: backfill_weather.load_runs(
+                RUN, RUN, folder=tmp_path, session_factory=session_factory, before=LATER, bulk=bulk
+            ),
+        ),
+    }
+    model, run = runs[loader]
+
+    async with load.only_run(session_factory, model):
+        with pytest.raises(load.AlreadyRunningError):
+            await run()
+
+    # It stopped before sending or logging anything, and runs normally once the table is free.
+    assert importer.files == []
+    assert await log_rows(session_factory) == []
+    assert await run() > 0

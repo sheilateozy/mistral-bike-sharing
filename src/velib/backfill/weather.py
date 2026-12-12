@@ -281,7 +281,9 @@ async def load_runs(
     skipped. A run an earlier call logged is skipped unless `again` is set. A row
     already in the table is never changed. Runs are loaded `runs_per_batch` at a
     time, each batch in one transaction with one log row per run. With `bulk`, a
-    batch's forecast rows travel as one file that the database imports itself.
+    batch's forecast rows travel as one file that the database imports itself. Only
+    one bulk load of the table may run at a time: a second raises
+    load.AlreadyRunningError.
     """
     lock = load.only_run(session_factory, WeatherForecast) if bulk else contextlib.nullcontext()
     async with lock:

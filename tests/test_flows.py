@@ -225,3 +225,22 @@ def test_a_days_flows_do_not_depend_on_where_the_day_is_cut_into_slices(
     early, late = by_mark[nov(10, 2, 45)], by_mark[nov(10, 3, 0)]
     assert (early["truck_in"], early["returns"]) == (9, 0)
     assert (late["truck_in"], late["returns"], late["pickups"]) == (9, 0, 1)
+
+
+def test_a_van_visit_that_ends_four_minutes_after_a_slice_edge_is_still_seen_before_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    # One bike arrives at 02:45, the last minute of a slice, and nine more at 02:49, in the
+    # next slice. Only the reading at 02:49 shows that the 02:45 bike came by van.
+    counts = [5] * 15 + [6, 6, 6, 6, 15] + [15] * 26
+    write_hugging_face(tmp_path, minutes(nov(10, 2, 30), counts))
+    readings, _ = archives.readings(
+        archives.Archive.HUGGING_FACE, tmp_path, nov(9, 23, 0), nov(10, 23, 59)
+    )
+
+    in_slices = backfill_flows.build_day(tmp_path, datetime.date(2026, 11, 10), LATER)
+
+    assert in_slices == flows.flow_rows(readings, nov(10, 0, 0), nov(10, 23, 45))
+    by_mark = {row["ts"]: row for row in in_slices}
+    assert (by_mark[nov(10, 2, 45)]["truck_in"], by_mark[nov(10, 2, 45)]["returns"]) == (1, 0)
+    assert by_mark[nov(10, 3, 0)]["truck_in"] == 9

@@ -131,8 +131,9 @@ class CloudSqlImporter:
         upload whether the import worked or not. Raises ImportFailedError with
         the database's own message when it didn't, or when the instance stays
         busy with other operations. If this process is stopped while it waits,
-        the import may still finish on the server; the next load of the table
-        empties the staging table first, so those rows are never merged.
+        the import may still finish on the server. Its rows are never merged:
+        the next load empties the staging table, and the merge refuses to run
+        unless the stage holds exactly the rows that load sent.
         """
         name = f"{table}/{file.name}"
         await asyncio.to_thread(self._bucket.upload, file, name)

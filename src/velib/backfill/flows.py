@@ -72,7 +72,9 @@ async def backfill_flows(
     `before` is the first mark a live job covers: no mark at or after it is built.
     A day an earlier run logged is skipped unless `again` is set. A row already in
     the table is never changed. With `bulk`, a day's rows travel as one file that
-    the database imports itself. Each day is one transaction with its log row.
+    the database imports itself. Each day is one transaction with its log row. Only
+    one bulk load of the table may run at a time: a second raises
+    load.AlreadyRunningError.
     """
     if tidy._floor(before) != before:
         raise ValueError(f"{before.isoformat()} is not on a quarter hour")

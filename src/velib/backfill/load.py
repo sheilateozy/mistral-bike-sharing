@@ -37,10 +37,14 @@ from typing import Any, Protocol, cast
 
 import sqlalchemy
 import sqlalchemy.dialects.postgresql
+import sqlalchemy.exc
 import sqlalchemy.ext.asyncio
+import structlog
 
 from velib import db
 from velib.models import BackfillLog, Base
+
+log = structlog.get_logger()
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -109,7 +113,12 @@ async def only_run(session_factory: SessionFactory, model: type[Base]) -> AsyncG
         try:
             yield
         finally:
-            await connection.execute(sqlalchemy.select(sqlalchemy.func.pg_advisory_unlock(key)))
+            try:
+                await connection.execute(sqlalchemy.select(sqlalchemy.func.pg_advisory_unlock(key)))
+            except sqlalchemy.exc.DBAPIError:
+                # The connection died during the run, and the lock died with it: nothing
+                # to let go. Say so, because a second run could have started meanwhile.
+                log.warning("load_lock_was_lost", table=_table(model).name)
 
 
 def _field(value: object) -> object:
