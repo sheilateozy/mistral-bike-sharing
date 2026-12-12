@@ -4,7 +4,7 @@ A fetch can't be redone later, so the rules here are strict. Each try gets a har
 10-second limit and there are at most three tries, with pauses of about 2 and 4
 seconds between them: the worst case is 37 seconds, so one minute's fetch never
 runs into the next. The outcome of every fetch is written twice: as a log
-line, which the "no fetch for 5 minutes" alert counts, and as a `fetch_log` row,
+line, which the "no successful fetch" alert counts, and as a `fetch_log` row,
 which is the week's reliability record.
 """
 

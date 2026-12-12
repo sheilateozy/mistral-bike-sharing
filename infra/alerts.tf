@@ -1,4 +1,4 @@
-# The alert: an email when no fetch of the station feed has succeeded for 5 minutes.
+# The alert: an email when no fetch of the station feed has succeeded for about 12 minutes.
 # It watches the result we care about, not whether a container is running: a
 # collector that is up but failing every fetch still sets it off.
 
@@ -37,28 +37,34 @@ resource "google_monitoring_notification_channel" "email" {
 }
 
 # Step 3: the rule. The counts of all collector copies are added up, so the alert
-# fires only when no copy at all has succeeded for 5 minutes. It closes by itself
-# as soon as a fetch succeeds again.
+# fires only when no copy at all has succeeded. It closes by itself as soon as a
+# fetch succeeds again.
 #
-# Two limits to know. Google only starts watching once the first "fetch succeeded"
-# line has arrived after this rule was created or changed, so a collector that has
-# never succeeded can't set it off. And Google's count of log lines can lag by a few
-# minutes; its docs suggest a 10-minute window for that reason. We keep 5 minutes,
-# because every missed minute is data lost for good, and accept a rare false alarm.
+# Why about 12 minutes and not 5: Google's count of log lines can arrive up to 10
+# minutes late, and its docs say an alert on such a count must look at a window of
+# at least 10 minutes ("If you monitor a log-based metric, then set the Rolling
+# window field to at least 10 minutes"). A shorter window can raise a false alarm
+# while fetches are fine. So the rule looks at the last 10 minutes
+# (alignment_period) and fires when that window has stayed empty for 2 more
+# minutes (duration).
+#
+# One more limit: Google only starts watching once the first "fetch succeeded"
+# line has arrived after this rule was created or changed, so a collector that
+# has never succeeded can't set it off.
 resource "google_monitoring_alert_policy" "no_station_fetch" {
-  display_name = "Velib: no successful station fetch for 5 minutes"
+  display_name = "Velib: no successful station fetch for over 10 minutes"
   combiner     = "OR"
   severity     = "CRITICAL"
 
   conditions {
-    display_name = "No \"fetch succeeded\" log line for 5 minutes"
+    display_name = "No \"fetch succeeded\" log line for over 10 minutes"
 
     condition_absent {
       filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.station_fetch_succeeded.name}\" AND resource.type=\"k8s_container\""
-      duration = "300s"
+      duration = "120s"
 
       aggregations {
-        alignment_period     = "60s"
+        alignment_period     = "600s"
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
       }
@@ -72,10 +78,10 @@ resource "google_monitoring_alert_policy" "no_station_fetch" {
   notification_channels = [google_monitoring_notification_channel.email.id]
 
   documentation {
-    subject   = "Velib collector: no successful station fetch for 5 minutes"
+    subject   = "Velib collector: no successful station fetch for over 10 minutes"
     mime_type = "text/markdown"
     content   = <<-EOT
-      No collector copy has logged `fetch_succeeded` for the station status feed in the last 5 minutes.
+      No collector copy has logged `fetch_succeeded` for the station status feed for over 10 minutes.
       Every minute without a fetch is data lost for good.
 
       Check, in order:
