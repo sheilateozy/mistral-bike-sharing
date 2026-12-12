@@ -225,6 +225,11 @@ QUESTIONS = {
           where fetched_at > now() - interval '24 hours' group by fetched_at
         ) fetches
     """,
+    "newest weather fetch: rows / rows with a temperature / rows with a wind speed": """
+        select count(*) || ' / ' || count(temperature_c) || ' / ' || count(wind_speed_kmh)
+        from weather_forecasts
+        where fetched_at = (select max(fetched_at) from weather_forecasts)
+    """,
     "newest forecast for central Paris, step nearest to now: time / temperature C / wind km/h": """
         select coalesce((
           select to_char(target_time at time zone 'UTC', 'MM-DD HH24:MI') || ' / '
@@ -236,7 +241,7 @@ QUESTIONS = {
           limit 1
         ), 'none')
     """,
-    "weather model runs: rows / newest fetch / models at that fetch / minutes since its newest run": """
+    "weather model runs: rows / newest fetch / models at that fetch / minutes since the newest run was published": """
         select count(*) || ' / '
                || coalesce(to_char(max(fetched_at) at time zone 'UTC', 'MM-DD HH24:MI'), 'none') || ' / '
                || count(*) filter (where fetched_at = (select max(fetched_at) from weather_model_runs))
@@ -267,7 +272,7 @@ google_get "https://monitoring.googleapis.com/v3/projects/${project_id}/alerts" 
           | "  \(.state)  opened \(.openTime)  closed \(.closeTime // "-")  \(.policy.displayName // "")")'
 
 echo
-echo "--- Raw bucket (files, bytes and the newest file's save time per folder)"
+echo "--- Raw bucket (files, bytes and the newest file's save time per folder; it is $(date -u +%Y-%m-%dT%H:%M:%SZ) now)"
 if listing="$(gcloud storage ls --long --recursive "gs://${bucket}/**" 2>&1)"; then
   awk -v prefix="gs://${bucket}/" '
     index($3, prefix) == 1 {
