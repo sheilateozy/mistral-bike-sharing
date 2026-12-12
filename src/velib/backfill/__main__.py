@@ -7,8 +7,7 @@ Steps, in order:
 - `weather-load`: load the downloaded runs into the forecast tables;
 - `actuals`: download and load the weather that happened.
 
-The database is the one in DATABASE_URL (see docs/backfill for how a laptop
-reaches it). Every step can be run again: it adds only what is missing and
+The database is the one in DATABASE_URL. Every step can be run again: it adds only what is missing and
 never changes a row that is already there.
 """
 
@@ -48,7 +47,9 @@ def _parser() -> argparse.ArgumentParser:
         "--before", type=_moment, required=True, help="the collector's first mark"
     )
     station_step.add_argument("--again", action="store_true", help="redo days already logged")
-    station_step.add_argument("--workers", type=int, default=4, help="days built at once")
+    station_step.add_argument(
+        "--workers", type=int, default=2, help="days built at once; each needs about 2.5 GB"
+    )
     station_step.add_argument("--pause-seconds", type=float, default=1.0)
 
     for name, text in (
@@ -60,6 +61,9 @@ def _parser() -> argparse.ArgumentParser:
         run_step.add_argument("--first-run", type=_moment, required=True)
         run_step.add_argument("--last-run", type=_moment, required=True)
         if name == "weather-load":
+            run_step.add_argument(
+                "--before", type=_moment, required=True, help="the collector's first weather fetch"
+            )
             run_step.add_argument("--again", action="store_true", help="redo runs already logged")
 
     actuals_step = steps.add_parser("actuals", help="download and load the weather that happened")
@@ -89,6 +93,7 @@ async def _run(args: argparse.Namespace) -> int:
                     session_factory=session_factory,
                     again=args.again,
                     executor=executor,
+                    build_ahead=args.workers,
                     pause_seconds=args.pause_seconds,
                 )
         if args.step == "weather-load":
@@ -97,6 +102,7 @@ async def _run(args: argparse.Namespace) -> int:
                 args.last_run,
                 folder=args.folder,
                 session_factory=session_factory,
+                before=args.before,
                 again=args.again,
             )
         async with fetching.make_http_client() as client:

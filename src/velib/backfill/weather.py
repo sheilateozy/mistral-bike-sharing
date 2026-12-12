@@ -62,7 +62,11 @@ _ARPEGE = "meteofrance_arpege_europe"
 _ARPEGE_EVERY_HOURS = 6
 # Open-Meteo's free limit is 5,000 calls an hour, and it counts one request for nine
 # points and twelve variables as about 11 calls. One request every 9 seconds is 4,300.
+# The daily limit of 10,000 calls is not enforced here: it allows about 900 runs
+# (112 days of history) in one day, so fetch a longer range over several days.
 PAUSE_SECONDS = 9.0
+# The Historical Forecast series for the newest days can still change as later runs arrive.
+_ACTUALS_SETTLE_DAYS = 2
 # Longer date ranges count as more calls; two weeks is the longest that counts once.
 _ACTUALS_DAYS = 14
 _DAY = datetime.timedelta(days=1)
@@ -132,7 +136,7 @@ async def fetch_runs(
 
     Returns how many were saved. A run Open-Meteo doesn't have, or a fetch that
     fails, is logged and skipped: run this again to retry it. Waits
-    `pause_seconds` after each request to stay inside the free limits.
+    `pause_seconds` after each request to stay inside the free hourly limit.
     """
     saved = 0
     for run in _runs(first, last):
@@ -193,11 +197,14 @@ async def load_runs(
     *,
     folder: pathlib.Path,
     session_factory: load.SessionFactory,
+    before: datetime.datetime,
     again: bool = False,
 ) -> int:
     """Load the saved runs from `first` to `last` into the forecast tables; returns rows added.
 
-    A run with no saved file, or whose file doesn't validate, is logged and
+    `before` is the collector's first weather fetch: a run that was only known at
+    or after it is not loaded, so backfilled and live forecasts never share a
+    period. A run with no saved file, or whose file doesn't validate, is logged and
     skipped. A run an earlier call logged is skipped unless `again` is set. A row
     already in the table is never changed. Each run is one transaction.
     """
@@ -205,7 +212,7 @@ async def load_runs(
     added = 0
     for run in _runs(first, last):
         file = run_file(folder, run)
-        if _run_name(run) in done or not file.exists():
+        if _run_name(run) in done or run + AVAILABLE_AFTER >= before or not file.exists():
             continue
         try:
             forecasts, runs = _run_rows(run, gzip.decompress(file.read_bytes()))
@@ -242,39 +249,42 @@ async def backfill_actuals(
     """Fetch and load the weather that happened on the UTC days `first` to `last`; returns rows added.
 
     Works two weeks at a time. An answer already saved under `folder` is not
-    fetched again. Raises ValueError if `last` isn't over yet: the answer for an
-    unfinished day would hold forecasts, not what happened.
+    fetched again, and one that doesn't validate is logged and skipped. Raises
+    ValueError unless `last` ended at least two full days ago (UTC): the answer for
+    a newer day can still hold forecasts, and a saved answer is never refreshed.
     """
-    if last >= datetime.datetime.now(datetime.UTC).date():
-        raise ValueError(f"{last.isoformat()} is not over yet (UTC)")
+    if last > datetime.datetime.now(datetime.UTC).date() - _DAY * (_ACTUALS_SETTLE_DAYS + 1):
+        raise ValueError(f"{last.isoformat()} did not end two full days ago (UTC)")
     added = 0
-    start = first
-    while start <= last:
+    for start in (first + _DAY * days for days in range(0, (last - first).days + 1, _ACTUALS_DAYS)):
         end = min(start + _DAY * (_ACTUALS_DAYS - 1), last)
         batch = f"{start.isoformat()}..{end.isoformat()}"
         file = folder / "actuals" / f"{start.isoformat()}_{end.isoformat()}.json.gz"
         params = {**_SERIES_PARAMS, "start_date": start.isoformat(), "end_date": end.isoformat()}
-        if file.exists() or await _fetch_to(file, client, HISTORICAL_FORECAST_URL, params):
-            # The collector's row builder stamps a fetch time on every row; the
-            # actuals table has no such column, so it is dropped again here.
-            unused_fetch_time = datetime.datetime.combine(start, datetime.time(), datetime.UTC)
-            body = gzip.decompress(file.read_bytes())
-            rows = [
-                {column: row[column] for column in _ACTUAL_COLUMNS}
-                for row in _series_rows(unused_fetch_time, body)
-            ]
-            async with session_factory() as session, session.begin():
-                inserted = await load.insert_new(session, WeatherActual, rows)
-                session.add(
-                    load.log_entry(
-                        dataset=ACTUALS_DATASET,
-                        source=ACTUALS_SOURCE,
-                        batch=batch,
-                        times=[row["target_time"] for row in rows],
-                        rows_inserted=inserted,
-                    )
+        if not (file.exists() or await _fetch_to(file, client, HISTORICAL_FORECAST_URL, params)):
+            continue
+        # The collector's row builder stamps a fetch time on every row; the actuals
+        # table has no such column, so it is dropped again here.
+        unused_fetch_time = datetime.datetime.combine(start, datetime.time(), datetime.UTC)
+        try:
+            series = _series_rows(unused_fetch_time, gzip.decompress(file.read_bytes()))
+        except pydantic.ValidationError:
+            log.exception("actuals_invalid", file=file.name)
+            continue
+        rows = [{column: row[column] for column in _ACTUAL_COLUMNS} for row in series]
+        if not rows:
+            continue
+        async with session_factory() as session, session.begin():
+            inserted = await load.insert_new(session, WeatherActual, rows)
+            session.add(
+                load.log_entry(
+                    dataset=ACTUALS_DATASET,
+                    source=ACTUALS_SOURCE,
+                    batch=batch,
+                    times=[row["target_time"] for row in rows],
+                    rows_inserted=inserted,
                 )
-            added += inserted
-            log.info("actuals_loaded", batch=batch, rows=len(rows), inserted=inserted)
-        start = end + _DAY
+            )
+        added += inserted
+        log.info("actuals_loaded", batch=batch, rows=len(rows), inserted=inserted)
     return added

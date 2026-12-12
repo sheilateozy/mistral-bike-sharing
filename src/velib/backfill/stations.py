@@ -93,14 +93,17 @@ async def backfill_stations(
 ) -> int:
     """Load the UTC days `first` to `last` into `station_status_15min`; returns the rows added.
 
-    `before` is the collector's first mark: no mark at or after it is built. A day
-    that an earlier run logged is skipped unless `again` is set (for a day whose
+    `before` is the collector's first mark: no mark at or after it is built. It
+    must be on a quarter hour (ValueError if not), or the mark before it would be
+    built from part of its 15 minutes. A day that an earlier run logged is skipped unless `again` is set (for a day whose
     archive file has grown since); loading it again only adds rows that are missing.
     Each day is one transaction with its log rows, so a stopped run resumes at the
     day it was on. Days are built on `executor` (a process pool makes a long run
     faster), at most `build_ahead` of them waiting in memory, and loaded one after
     another, `pause_seconds` apart, so the collector is never starved of the database.
     """
+    if tidy._floor(before) != before:
+        raise ValueError(f"{before.isoformat()} is not on a quarter hour")
     done = set() if again else await load.logged_batches(session_factory, DATASET)
     days = [first + _DAY * offset for offset in range((last - first).days + 1)]
     days = [day for day in days if day.isoformat() not in done]

@@ -46,10 +46,11 @@ def _day_files(
 ) -> list[pathlib.Path]:
     """The daily files that can hold a snapshot stamped after `after` and up to `until`.
 
-    One day more on each side, because a file's day is not always a UTC day and a
-    snapshot can be saved a little after it was stamped.
+    One day more at the end: a Paris day starts before the UTC day of the same
+    date, and the GitHub archive files a snapshot by its download time, which can
+    fall just after midnight for a stamp just before it.
     """
-    day = after.astimezone(datetime.UTC).date() - _DAY
+    day = after.astimezone(datetime.UTC).date()
     last = until.astimezone(datetime.UTC).date() + _DAY
     files = []
     while day <= last:

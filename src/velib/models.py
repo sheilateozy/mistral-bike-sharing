@@ -200,10 +200,11 @@ class WeatherActual(Base):
 class BackfillLog(Base):
     """One batch of history the one-time backfill loaded: which table, which source, which times.
 
-    The live collector never writes here. A row of `dataset` whose time (`ts` for
-    station rows, `fetched_at` for forecasts, `target_time` for actuals) lies from
-    `first_time` to `last_time` of a batch that inserted it came from `source`,
-    not from the collector.
+    The live collector never writes here. `first_time` and `last_time` are the
+    earliest and latest row time in the batch (`ts` for station rows, `fetched_at`
+    for forecasts, `target_time` for actuals). When `rows_inserted` equals
+    `rows_built`, every row of `dataset` in that range came from `source`. When it
+    is lower, some rows in the range were already there, and the log can't say which.
     """
 
     __tablename__ = "backfill_log"

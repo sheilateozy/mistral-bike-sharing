@@ -4,6 +4,7 @@ import datetime
 import pathlib
 from typing import Any
 
+import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
@@ -361,3 +362,33 @@ async def test_a_day_with_no_archive_file_is_skipped_and_not_logged(
     assert await backfill(tmp_path, session_factory, datetime.date(2026, 11, 20)) == 0
 
     assert await log_rows(session_factory) == []
+
+
+async def test_a_cut_off_that_is_not_on_a_quarter_hour_is_refused(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # A cut-off inside a window would build that window's mark from only part of its readings.
+    with pytest.raises(ValueError, match="quarter hour"):
+        await backfill(
+            tmp_path, session_factory, datetime.date(2026, 11, 10), before=nov(10, 14, 7)
+        )
+
+
+async def test_the_midnight_mark_belongs_to_the_new_day_and_uses_the_old_days_last_readings(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    write_hugging_face(
+        tmp_path,
+        [
+            (nov(10, 23, 50), [station(GODARD, nov(10, 23, 50), mechanical=4)]),
+            (nov(10, 23, 58), [station(GODARD, nov(10, 23, 58), mechanical=5)]),
+        ],
+    )
+
+    assert await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10)) == 0
+    assert await backfill(tmp_path, session_factory, datetime.date(2026, 11, 11)) == 1
+
+    row = (await table(session_factory))[GODARD, nov(11, 0, 0)]
+    assert (row["bikes"], row["readings_got"]) == (5, 2)
+    (logged,) = await log_rows(session_factory)
+    assert logged.batch == "2026-11-11"

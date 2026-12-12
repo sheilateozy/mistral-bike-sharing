@@ -7,6 +7,7 @@ import pathlib
 from typing import Any
 
 import httpx2
+import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
@@ -24,6 +25,7 @@ QUARTER = datetime.timedelta(minutes=15)
 RUN_03 = datetime.datetime(2026, 11, 10, 3, 0, tzinfo=UTC)
 RUN_06 = datetime.datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
 RUN_09 = datetime.datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
+LATER = datetime.datetime(2026, 12, 12, 10, 50, tzinfo=UTC)  # after every test run
 STEPS = 216  # 54 hours of 15-minute steps, what one run is asked for
 
 
@@ -160,7 +162,7 @@ async def test_a_run_becomes_the_forecast_that_was_known_six_hours_after_it_star
     await fetch_runs(FakePastWeather(), tmp_path, RUN_03, RUN_03)
 
     added = await backfill_weather.load_runs(
-        RUN_03, RUN_03, folder=tmp_path, session_factory=session_factory
+        RUN_03, RUN_03, folder=tmp_path, session_factory=session_factory, before=LATER
     )
 
     rows = await forecasts(session_factory)
@@ -188,7 +190,7 @@ async def test_the_model_runs_table_names_the_runs_behind_each_backfilled_foreca
     await fetch_runs(FakePastWeather(), tmp_path, RUN_03, RUN_06)
 
     await backfill_weather.load_runs(
-        RUN_03, RUN_06, folder=tmp_path, session_factory=session_factory
+        RUN_03, RUN_06, folder=tmp_path, session_factory=session_factory, before=LATER
     )
 
     async with session_factory() as session:
@@ -235,13 +237,13 @@ async def test_loading_runs_twice_adds_nothing_and_never_changes_a_row_already_t
     await fetch_runs(FakePastWeather(), tmp_path, RUN_03, RUN_03)
 
     first = await backfill_weather.load_runs(
-        RUN_03, RUN_03, folder=tmp_path, session_factory=session_factory
+        RUN_03, RUN_03, folder=tmp_path, session_factory=session_factory, before=LATER
     )
     second = await backfill_weather.load_runs(
-        RUN_03, RUN_03, folder=tmp_path, session_factory=session_factory
+        RUN_03, RUN_03, folder=tmp_path, session_factory=session_factory, before=LATER
     )
     third = await backfill_weather.load_runs(
-        RUN_03, RUN_03, folder=tmp_path, session_factory=session_factory, again=True
+        RUN_03, RUN_03, folder=tmp_path, session_factory=session_factory, before=LATER, again=True
     )
 
     assert (first, second, third) == (200 * 9 - 1, 0, 0)
@@ -272,7 +274,7 @@ async def test_a_run_with_no_saved_file_is_skipped_when_loading(
     await fetch_runs(FakePastWeather(missing=frozenset({RUN_06})), tmp_path)
 
     await backfill_weather.load_runs(
-        RUN_03, RUN_09, folder=tmp_path, session_factory=session_factory
+        RUN_03, RUN_09, folder=tmp_path, session_factory=session_factory, before=LATER
     )
 
     assert {row.fetched_at for row in await forecasts(session_factory)} == {
@@ -313,3 +315,59 @@ async def test_the_weather_that_happened_goes_to_its_own_table_not_the_forecasts
     assert (noon.temperature_c, noon.cloud_cover_pct) == (8 + 4.8 + 100.0, 8 + 12)
     assert (noon.latitude, noon.longitude) == (48.94, 2.5)
     assert await forecasts(session_factory) == []
+
+
+async def test_a_run_known_only_after_the_collector_started_is_not_loaded(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    await fetch_runs(FakePastWeather(), tmp_path)
+
+    # The collector's first weather fetch was at 12:50: the 03:00 run (known at 09:00) is
+    # history, the 06:00 run (known at 12:00) too, the 09:00 run (known at 15:00) is not.
+    await backfill_weather.load_runs(
+        RUN_03,
+        RUN_09,
+        folder=tmp_path,
+        session_factory=session_factory,
+        before=datetime.datetime(2026, 11, 10, 12, 50, tzinfo=UTC),
+    )
+
+    assert {row.fetched_at for row in await forecasts(session_factory)} == {
+        RUN_03 + 6 * HOUR,
+        RUN_06 + 6 * HOUR,
+    }
+
+
+async def test_the_weather_that_happened_is_refused_for_a_day_that_may_not_be_final(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    fake = FakePastWeather()
+    yesterday = datetime.datetime.now(UTC).date() - datetime.timedelta(days=1)
+
+    async with fake.client() as client:
+        with pytest.raises(ValueError, match="two full days"):
+            await backfill_weather.backfill_actuals(
+                yesterday,
+                yesterday,
+                client=client,
+                folder=tmp_path,
+                session_factory=session_factory,
+            )
+
+    assert fake.requests == []
+
+
+async def test_a_saved_answer_that_is_not_a_forecast_is_skipped_not_fatal(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    file = tmp_path / "actuals" / "2026-11-10_2026-11-10.json.gz"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(gzip.compress(b'{"error": true}'))
+    day = datetime.date(2026, 11, 10)
+
+    async with FakePastWeather().client() as client:
+        added = await backfill_weather.backfill_actuals(
+            day, day, client=client, folder=tmp_path, session_factory=session_factory
+        )
+
+    assert added == 0
