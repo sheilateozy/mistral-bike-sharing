@@ -90,6 +90,10 @@ def settings(database_url: str, tmp_path: pathlib.Path) -> Settings:
 
 @pytest.fixture(autouse=True)
 def no_retry_waits() -> Iterator[None]:
-    """Retries keep their three attempts but don't pause between them, so tests stay fast."""
-    with stamina.set_testing(True, attempts=3):
+    """Retries don't pause between tries, so tests stay fast.
+
+    `cap=True` keeps each function's own number of tries (the 100 is only an upper
+    limit), so a test that counts tries proves the real setting.
+    """
+    with stamina.set_testing(True, attempts=100, cap=True):
         yield

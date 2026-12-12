@@ -2,8 +2,8 @@
 
 A fetch can't be redone later, so the rules here are strict. Each try gets a hard
 10-second limit and there are at most three tries, with pauses of about 2 and 4
-seconds between them: the worst case is about 36 seconds, so one minute's fetch
-never runs into the next. The outcome of every fetch is written twice: as a log
+seconds between them: the worst case is 37 seconds, so one minute's fetch never
+runs into the next. The outcome of every fetch is written twice: as a log
 line, which the "no fetch for 5 minutes" alert counts, and as a `fetch_log` row,
 which is the week's reliability record.
 """
@@ -28,8 +28,10 @@ USER_AGENT = "velib-collector/0.1"
 TRY_SECONDS = 10.0
 FETCH_LOG_WRITE_SECONDS = 10.0
 
-# What `get` raises once its tries are used up; callers catch these as "the fetch failed".
+# What `get` raises when a fetch fails; callers catch these as "the fetch failed".
 FETCH_ERRORS = (httpx2.HTTPError, TimeoutError)
+# The first status code that means "the server had a problem", which a retry can outlast.
+FIRST_SERVER_ERROR = 500
 
 
 def make_http_client(
@@ -43,14 +45,36 @@ def make_http_client(
     )
 
 
-@stamina.retry(on=FETCH_ERRORS, attempts=3, wait_initial=2.0, wait_max=4.0, wait_jitter=0.5)
+def _worth_retrying(error: BaseException) -> bool:
+    """Whether trying again in a few seconds could help.
+
+    Yes for network trouble, a try that ran out of time, and a server-side (5xx)
+    error. No for any other error status: a wrong address (404) or "slow down"
+    (429) is not fixed by asking again at once, and the next beat asks anyway.
+    """
+    if isinstance(error, httpx2.HTTPStatusError):
+        return error.response.status_code >= FIRST_SERVER_ERROR
+    return isinstance(error, FETCH_ERRORS)
+
+
+# Worst case: 3 tries x 10 s + pauses of at most 2.5 s and 4.5 s = 37 s. `timeout`
+# is a second guard on the same budget: no new try starts after 40 s.
+@stamina.retry(
+    on=_worth_retrying,
+    attempts=3,
+    timeout=40.0,
+    wait_initial=2.0,
+    wait_max=4.5,
+    wait_jitter=0.5,
+)
 async def get(client: httpx2.AsyncClient, url: str, params: dict[str, str] | None = None) -> bytes:
     """The body of `url`, exactly as the server sent it.
 
     Tries up to three times. A try fails on a network error, an HTTP error status,
-    or taking longer than 10 seconds in total. The pauses carry a little randomness,
-    so the two collector copies don't retry in step. Raises one of `FETCH_ERRORS`
-    when the last try fails too.
+    or taking longer than 10 seconds in total; only failures that `_worth_retrying`
+    accepts are tried again. The pauses carry a little randomness, so the two
+    collector copies don't retry in step. Raises one of `FETCH_ERRORS` when a fetch
+    fails for good.
     """
     async with asyncio.timeout(TRY_SECONDS):
         response = await client.get(url, params=params)
@@ -94,7 +118,7 @@ class RunLog:
         """
         finished_at = self._clock.now()
         data_age_seconds = (
-            (finished_at - data_timestamp).total_seconds() if data_timestamp else None
+            (finished_at - data_timestamp).total_seconds() if data_timestamp is not None else None
         )
         log.info(
             "fetch_succeeded",

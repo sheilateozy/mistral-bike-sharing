@@ -67,6 +67,21 @@ async def test_get_gives_up_after_three_tries() -> None:
     assert len(calls) == 3
 
 
+async def test_get_does_not_retry_an_answer_that_a_retry_cannot_fix() -> None:
+    calls: list[httpx2.Request] = []
+
+    def feed(request: httpx2.Request) -> httpx2.Response:
+        """Say the address is wrong: asking again in two seconds won't change that."""
+        calls.append(request)
+        return httpx2.Response(404)
+
+    async with client_answering(httpx2.MockTransport(feed)) as client:
+        with pytest.raises(httpx2.HTTPStatusError):
+            await fetching.get(client, URL)
+
+    assert len(calls) == 1
+
+
 async def test_a_try_that_hangs_is_cut_off_and_counts_as_a_failed_try(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -154,3 +169,23 @@ async def test_a_database_outage_never_stops_a_fetch_from_being_logged() -> None
     await engine.dispose()
 
     assert [line["event"] for line in logs] == ["fetch_succeeded", "fetch_log_write_failed"]
+
+
+async def test_a_database_that_hangs_is_given_up_on_and_the_fetch_is_still_logged(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    session_factory: SessionFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fetching, "FETCH_LOG_WRITE_SECONDS", 0.2)
+    run_log = fetching.RunLog(session_factory, "collector-a", FakeClock(BEAT))
+
+    # Another connection holds the table, so the write can connect but never finish.
+    async with engine.connect() as blocker:
+        await blocker.execute(sqlalchemy.text("LOCK TABLE fetch_log IN ACCESS EXCLUSIVE MODE"))
+        with structlog.testing.capture_logs() as logs:
+            await run_log.succeeded(Feed.STATION_STATUS, BEAT, saved=True, data_timestamp=None)
+        await blocker.rollback()
+
+    assert [line["event"] for line in logs] == ["fetch_succeeded", "fetch_log_write_failed"]
+    assert logs[0]["data_age_seconds"] is None
+    assert await fetch_log_rows(session_factory) == []
