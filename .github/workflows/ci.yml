@@ -1,0 +1,85 @@
+# CI: the same commit gate as a local commit (pre-commit run --all-files) on a clean
+# machine, plus checks that need the internet. Written by the coding skill.
+# setup_checks.py keeps this file in step with the gate while the checksum below
+# matches. Once you edit the file it's yours, and setup_checks.py leaves it alone.
+# coding-skill-checksum: eb96c3cf0920ac52
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Commit gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: Install the gate's tools (pinned versions, checksums checked)
+        run: |
+          bin="$HOME/.local/bin"
+          mkdir -p "$bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          file="$RUNNER_TEMP/betterleaks_1.10.1_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$file" https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_linux_x64.tar.gz
+          echo "c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e  $file" | sha256sum -c -
+          tar -xzf "$file" -C "$bin" betterleaks
+          file="$RUNNER_TEMP/actionlint_1.7.12_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$file" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $file" | sha256sum -c -
+          tar -xzf "$file" -C "$bin" actionlint
+          file="$RUNNER_TEMP/shellcheck-v0.12.0.linux.x86_64.tar.xz"
+          curl -fsSL --retry 3 -o "$file" https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+          echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $file" | sha256sum -c -
+          tar -xJf "$file" -C "$bin" --strip-components=1 shellcheck-v0.12.0/shellcheck
+          file="$RUNNER_TEMP/tflint_linux_amd64.zip"
+          curl -fsSL --retry 3 -o "$file" https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip
+          echo "22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e  $file" | sha256sum -c -
+          unzip -q -o "$file" tflint -d "$bin"
+          file="$RUNNER_TEMP/trivy_0.77.0_Linux-64bit.tar.gz"
+          curl -fsSL --retry 3 -o "$file" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $file" | sha256sum -c -
+          tar -xzf "$file" -C "$bin" trivy
+      - name: Set up Terraform folders and tflint plugins
+        run: python3 scripts/check_infra.py init
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Run the commit gate on every file
+        run: uvx pre-commit@4.7.0 run --all-files --show-diff-on-failure --color always
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Known vulnerabilities in .'s locked Python packages
+        run: |
+          uv export --project . --frozen --format requirements.txt --no-emit-project --quiet --output-file "$RUNNER_TEMP/.-requirements.txt"
+          uvx pip-audit@2.10.1 --disable-pip --require-hashes --strict -r "$RUNNER_TEMP/.-requirements.txt"

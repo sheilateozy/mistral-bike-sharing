@@ -1,0 +1,116 @@
+# Commit gate: lint, format and type checks, tests and the coding skill's own rules.
+# Written by the coding skill.
+# Fixers change files and fail the commit: re-add the files and commit again.
+repos:
+  - repo: local
+    hooks:
+      - id: check-yaml
+        name: "YAML files parse"
+        entry: "check-yaml --allow-multiple-documents"
+        language: python
+        types: [yaml]
+        additional_dependencies: [pre-commit-hooks==6.0.0]
+      - id: check-toml
+        name: "TOML files parse"
+        entry: "check-toml"
+        language: python
+        types: [toml]
+        additional_dependencies: [pre-commit-hooks==6.0.0]
+      - id: check-json
+        name: "JSON files parse"
+        entry: "check-json"
+        language: python
+        exclude: "(^|/)(tsconfig[^/]*|jsconfig[^/]*|\\.vscode/.*|\\.devcontainer/.*)\\.json$"
+        types: [json]
+        additional_dependencies: [pre-commit-hooks==6.0.0]
+      - id: uv-lock
+        name: "uv.lock matches pyproject.toml"
+        entry: "bash -c 'uv lock --check --project . || { echo \"uv.lock is out of date. Run: uv lock --project ., then git add uv.lock\"; exit 1; }'"
+        language: system
+        files: "^(pyproject\\.toml|uv\\.lock)$"
+        pass_filenames: false
+      - id: ruff-check
+        name: "ruff lint, auto-fixes what it safely can"
+        entry: "uv run --project . python -m ruff check --fix --exit-non-zero-on-fix --force-exclude"
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: "ruff format"
+        entry: "uv run --project . python -m ruff format --force-exclude"
+        language: system
+        types_or: [python, pyi]
+      - id: ty
+        name: "ty type check, whole project"
+        entry: "bash -c 'cd . && uv run python -m ty check'"
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+      - id: tests
+        name: "tests pass, with no internet"
+        entry: "bash -c 'cd . && uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost'"
+        language: system
+        types_or: [python, toml]
+        pass_filenames: false
+      - id: rules
+        name: "Python code follows the coding skill's rules"
+        entry: "python3 scripts/check_rules.py"
+        language: system
+        types_or: [python, pyi]
+      - id: terraform-fmt
+        name: "terraform fmt (fixes files)"
+        entry: "bash -c 'command -v terraform >/dev/null || { echo \"terraform is missing. Install it with: brew install hashicorp/tap/terraform\"; exit 1; } && terraform fmt -list=true \"$@\"' --"
+        language: system
+        files: "\\.tf(vars)?$"
+        exclude: "(^|/)\\.terraform/"
+      - id: terraform-validate
+        name: "terraform validate (every root module)"
+        entry: "python3 scripts/check_infra.py terraform"
+        language: system
+        files: "\\.tf(vars)?$|(^|/)\\.terraform\\.lock\\.hcl$"
+        exclude: "(^|/)\\.terraform/"
+        pass_filenames: false
+      - id: tflint
+        name: "tflint: Terraform mistakes, plus Google Cloud rules if it's used"
+        entry: "python3 scripts/check_infra.py tflint"
+        language: system
+        files: "\\.tf(vars)?$|^\\.tflint\\.hcl$"
+        exclude: "(^|/)\\.terraform/"
+        pass_filenames: false
+      - id: terraform-state
+        name: "no Terraform state or .terraform folder in Git"
+        entry: "Keep Terraform state out of Git: it can hold secrets. Add it to .gitignore"
+        language: fail
+        files: "(^|/)\\.terraform/|\\.tfstate(\\.[^/]*)?$"
+      - id: trivy
+        name: "trivy: no high-risk settings in Terraform or Dockerfiles"
+        entry: "python3 scripts/check_infra.py trivy"
+        language: system
+        files: "\\.tf$|^\\.trivyignore\\.yaml$"
+        exclude: "(^|/)\\.terraform/"
+        pass_filenames: false
+      - id: actionlint
+        name: "actionlint: GitHub workflow mistakes"
+        entry: "bash -c 'command -v actionlint >/dev/null || { echo \"actionlint is missing. Install it with: brew install actionlint\"; exit 1; } && actionlint -no-color \"$@\"' --"
+        language: system
+        files: "^\\.github/workflows/[^/]+\\.ya?ml$"
+      - id: zizmor
+        name: "zizmor: GitHub workflow security"
+        entry: "zizmor --offline --no-progress"
+        language: python
+        files: "^\\.github/workflows/[^/]+\\.ya?ml$"
+        additional_dependencies: [zizmor==1.33.1]
+      - id: ignore-reasons
+        name: "every ignore comment names its rule and says why"
+        entry: "python3 scripts/check_infra.py reasons"
+        language: system
+        types_or: [terraform, dockerfile, shell, yaml]
+      - id: secrets
+        name: "no API keys or passwords in any file"
+        entry: "betterleaks dir --no-banner --no-color --log-level error --verbose --redact"
+        language: system
+        types_or: [text]
+      - id: private-files
+        name: "no .env files or databases"
+        entry: "Keep .env files and databases out of Git"
+        language: fail
+        files: "(^|/)\\.env(\\.(?!example$)[^/]*)?$|\\.(db|sqlite3?)$"

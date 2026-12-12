@@ -1,0 +1,98 @@
+[project]
+name = "velib"
+version = "0.1.0"
+description = "Data collector for the Vélib' Métropole bike-share network."
+# Mistral Workflows, which the forecasting worker will use, supports Python up to 3.14.
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "structlog>=26.1.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+strict_config = true
+strict_markers = true
+strict_xfail = true
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Ruff's default rules plus rules that catch mistakes coding agents repeat.
+extend-select = [
+  "I",       # import order
+  "B",       # likely bugs, e.g. mutable default arguments
+  "UP",      # outdated syntax for this Python version
+  "FAST",    # FastAPI mistakes, e.g. redundant response_model
+  "ASYNC",   # blocking calls inside async functions (stalls every request)
+  "S",       # security problems
+  "BLE001",  # catch-all `except Exception`
+  "T201",    # leftover print()
+  "PGH004",  # blanket `# noqa` with no rule code
+  "ARG001",  # unused function arguments
+  "ANN",     # missing type annotations
+  "G",       # f-strings in log calls
+  "LOG",     # logging mistakes
+  "TRY400",  # an error logged without its traceback
+  "RUF",     # Ruff's own checks, e.g. a background task that can vanish, a stale `# noqa`
+  "PLW0603", # `global` variables
+  "ERA001",  # commented-out code
+  "TID251",  # APIs this project bans (listed below, if any)
+  "D1",      # a module, class, function or method with no docstring
+  "D419",    # an empty docstring
+  "PT",      # pytest mistakes, e.g. a too-broad pytest.raises
+  "DTZ",     # datetimes with no time zone
+  "SIM",     # code that has a simpler, clearer form
+  "C4",      # needless list(), dict() and comprehension wrappers
+  "PIE",     # needless pass, duplicate class fields, and similar
+  "FIX",     # leftover TODO, FIXME, XXX and HACK comments
+  "C901",    # a function too complex to follow (more than 10 paths)
+  "PLR0915", # a function too long to follow (more than 50 statements)
+  "NPY",     # deprecated NumPy calls, e.g. the legacy np.random API
+]
+ignore = [
+  # S603 flags every subprocess call, even with fixed argument lists (Ruff documents
+  # it as false-positive heavy). Shell injection is still caught by S602/S604-S607.
+  "S603",
+  "ANN401",  # bans Any, which untyped libraries force
+  "D104",    # __init__.py: the folder name says what the package is; it's usually empty
+  "D105",    # __eq__, __repr__ and other magic methods: Python already defines what they do
+  "D107",    # __init__: document the arguments in the class docstring instead
+  # Rewrites `import alembic.op as op` into `from alembic import op`, which check_rules.py
+  # bans: third-party imports stay qualified.
+  "PLR0402",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use plain assert and fake secrets. A test's name says what it checks, so test
+# functions and classes need no docstring (helpers in test files still do: check_rules.py).
+"**/tests/**" = ["S101", "S105", "S106"]
+"**/test_*.py" = ["S101", "S105", "S106", "D101", "D102", "D103"]
+"**/conftest.py" = ["S101", "S105", "S106"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"  # only matters if a docstring has sections (Args:, Raises:)
+
+[tool.ruff.lint.flake8-bandit]
+check-typed-exception = true  # `except ValueError: pass` hides errors too
+
+[tool.ty.analysis]
+# Only `# ty: ignore[<rule>]` turns a ty check off, so every suppression names its rule.
+respect-type-ignore-comments = false
+
+[tool.ty.terminal]
+error-on-warning = true  # also makes an unused `# ty: ignore` an error
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-socket>=0.8.1",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]
