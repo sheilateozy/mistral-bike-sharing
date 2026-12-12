@@ -342,19 +342,21 @@ async def test_the_weather_that_happened_is_refused_for_a_day_that_may_not_be_fi
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
     fake = FakePastWeather()
-    yesterday = datetime.datetime.now(UTC).date() - datetime.timedelta(days=1)
+    today = datetime.datetime.now(UTC).date()
+    too_new = today - datetime.timedelta(days=2)
+    settled = today - datetime.timedelta(days=3)
 
     async with fake.client() as client:
         with pytest.raises(ValueError, match="two full days"):
             await backfill_weather.backfill_actuals(
-                yesterday,
-                yesterday,
-                client=client,
-                folder=tmp_path,
-                session_factory=session_factory,
+                too_new, too_new, client=client, folder=tmp_path, session_factory=session_factory
             )
+        assert fake.requests == []
+        added = await backfill_weather.backfill_actuals(
+            settled, settled, client=client, folder=tmp_path, session_factory=session_factory
+        )
 
-    assert fake.requests == []
+    assert added == 96 * 9
 
 
 async def test_a_saved_answer_that_is_not_a_forecast_is_skipped_not_fatal(

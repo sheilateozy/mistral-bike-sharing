@@ -38,7 +38,7 @@ import sqlalchemy
 import structlog
 
 from velib.backfill import load
-from velib.collector import fetching, weather
+from velib.collector import weather
 from velib.models import WeatherActual, WeatherForecast, WeatherModelRun
 
 log = structlog.get_logger()
@@ -77,7 +77,11 @@ _SERIES_PARAMS = {
     "minutely_15": ",".join(weather.MINUTELY_COLUMNS.values()),
     "hourly": "precipitation_probability,cloud_cover",
 }
-_ANSWER_ERRORS = (*fetching.FETCH_ERRORS, json.JSONDecodeError, UnicodeDecodeError)
+# A past run is read from Open-Meteo's cold archive: an answer for nine points took 5 to
+# 60 seconds when measured. The collector's 10-second, three-try fetch gives up too soon and
+# its retries add load, so the backfill asks once and waits; a failed run is retried on rerun.
+ANSWER_SECONDS = 180.0
+_ANSWER_ERRORS = (httpx2.HTTPError, json.JSONDecodeError, UnicodeDecodeError)
 _ACTUAL_COLUMNS = tuple(
     column.name for column in cast(sqlalchemy.Table, WeatherActual.__table__).columns
 )
@@ -112,7 +116,9 @@ async def _fetch_to(
     The file appears only once it is complete, so a stopped run never leaves half a file.
     """
     try:
-        body = await fetching.get(client, url, params)
+        response = await client.get(url, params=params, timeout=ANSWER_SECONDS)
+        response.raise_for_status()
+        body = response.content
         json.loads(body)
     except _ANSWER_ERRORS as error:
         log.warning("past_weather_fetch_failed", file=file.name, error=repr(error))
