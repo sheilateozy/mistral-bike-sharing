@@ -4,10 +4,15 @@ Runs against the in-memory fake always. Runs against a real bucket too when
 VELIB_TEST_BUCKET names one (manual only: the commit gate blocks the internet).
 """
 
+import asyncio
 import os
+import pathlib
+import threading
 import uuid
 from collections.abc import AsyncIterator
+from typing import ClassVar, Self
 
+import google.cloud.storage
 import pytest
 
 from tests.fakes import MemoryObjectStore
@@ -62,6 +67,67 @@ async def test_list_names_filters_by_prefix_and_range_sorted(
     assert await store.list_names(f"{prefix}c/") == []
 
 
-def test_gcs_store_builds_without_credentials_or_network() -> None:
+def test_gcs_store_builds_without_credentials_or_network(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    # An eager google.cloud.storage.Client() would fail here, even on a machine with gcloud set up.
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(tmp_path / "missing.json"))
+
     store = GcsObjectStore("any-bucket-name")
+
     assert store.bucket_name == "any-bucket-name"
+
+
+class ThreadRecordingClient:
+    """Stands in for google.cloud.storage.Client; notes the thread of every call into Google."""
+
+    made_on: ClassVar[list[str]] = []
+    calls_on: ClassVar[list[str]] = []
+
+    def __init__(self) -> None:
+        self.made_on.append(threading.current_thread().name)
+
+    def bucket(self, _name: str) -> Self:
+        """Return itself, since the fake bucket and blob behave the same."""
+        self.calls_on.append(threading.current_thread().name)
+        return self
+
+    def blob(self, _name: str) -> Self:
+        """Return itself as the blob."""
+        self.calls_on.append(threading.current_thread().name)
+        return self
+
+    def upload_from_string(self, _data: bytes, **_options: object) -> None:
+        """Pretend to upload."""
+        self.calls_on.append(threading.current_thread().name)
+
+    def download_as_bytes(self, **_options: object) -> bytes:
+        """Pretend to download."""
+        self.calls_on.append(threading.current_thread().name)
+        return GZIP_BYTES
+
+    def list_blobs(self, **_options: object) -> list[object]:
+        """Pretend the bucket is empty."""
+        self.calls_on.append(threading.current_thread().name)
+        return []
+
+
+async def test_gcs_store_builds_one_client_and_calls_google_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(google.cloud.storage, "Client", ThreadRecordingClient)
+    monkeypatch.setattr(ThreadRecordingClient, "made_on", [])
+    monkeypatch.setattr(ThreadRecordingClient, "calls_on", [])
+    store = GcsObjectStore("any-bucket-name")
+    loop_thread = threading.current_thread().name
+
+    await asyncio.gather(
+        *(store.read(f"name-{i}") for i in range(10)),
+        *(store.create(f"name-{i}", GZIP_BYTES) for i in range(10)),
+        *(store.list_names("name-") for _ in range(10)),
+    )
+
+    assert len(ThreadRecordingClient.made_on) == 1
+    assert loop_thread not in ThreadRecordingClient.made_on
+    assert ThreadRecordingClient.calls_on
+    assert loop_thread not in ThreadRecordingClient.calls_on

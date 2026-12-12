@@ -105,7 +105,8 @@ dev = [
 
 
 [tool.alembic]
-# The database URL comes from velib.config.get_settings() in migrations/env.py, never from here.
+# The database URL comes from DATABASE_URL via velib.config.DatabaseSettings() in
+# migrations/env.py, never from here.
 script_location = "%(here)s/migrations"
 
 # Lint and format each new migration as it is written.

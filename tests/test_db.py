@@ -4,6 +4,7 @@ import datetime
 import zoneinfo
 
 import sqlalchemy
+import sqlalchemy.event
 import sqlalchemy.ext.asyncio
 
 from velib import db
@@ -13,54 +14,81 @@ PARIS = zoneinfo.ZoneInfo("Europe/Paris")
 MARK = datetime.datetime(2026, 12, 12, 15, 0, tzinfo=PARIS)  # 14:00 UTC
 
 
-def status_rows(count: int, bikes: int) -> list[dict[str, object]]:
-    """`count` station rows at the same 15-minute mark, all holding `bikes` bikes."""
+def status_rows(count: int, *, later: bool = False) -> list[dict[str, object]]:
+    """`count` station rows at the same 15-minute mark.
+
+    The `later` version differs from the first in every non-key column, so a test
+    can tell which version each column holds.
+    """
     return [
         {
             "station_id": station_id,
             "ts": MARK,
-            "reading_at": MARK - datetime.timedelta(minutes=1),
-            "bikes": bikes,
-            "docks": 20 - bikes,
-            "mechanical": bikes,
-            "ebikes": 0,
-            "is_installed": True,
-            "is_renting": True,
-            "is_returning": True,
-            "last_reported": None,
-            "is_dead": False,
-            "readings_got": 15,
-            "readings_empty": 0,
-            "readings_full": 0,
+            "reading_at": MARK - datetime.timedelta(minutes=1 if later else 9),
+            "bikes": 7 if later else 3,
+            "docks": 13 if later else 17,
+            "mechanical": 5 if later else 3,
+            "ebikes": 2 if later else 0,
+            "is_installed": not later,
+            "is_renting": not later,
+            "is_returning": not later,
+            "last_reported": MARK - datetime.timedelta(minutes=2) if later else None,
+            "is_dead": later,
+            "readings_got": 15 if later else 14,
+            "readings_empty": 4 if later else 0,
+            "readings_full": 1 if later else 0,
         }
         for station_id in range(count)
     ]
 
 
-async def test_upsert_inserts_then_overwrites_more_than_one_batch(
+async def read_all_statuses(
+    session_factory: sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
+) -> list[dict[str, object]]:
+    """Every station_status_15min row as a plain dict, in station order."""
+    async with session_factory() as session:
+        result = await session.execute(
+            sqlalchemy.select(StationStatus.__table__).order_by(StationStatus.station_id)
+        )
+        return [dict(row) for row in result.mappings()]
+
+
+async def test_upsert_inserts_then_overwrites_every_column(
     session_factory: sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
 ) -> None:
     async with session_factory.begin() as session:
-        await db.upsert(session, StationStatus, status_rows(1500, bikes=3))
+        await db.upsert(session, StationStatus, status_rows(1500))
+    assert await read_all_statuses(session_factory) == status_rows(1500)
+
     async with session_factory.begin() as session:
-        await db.upsert(session, StationStatus, status_rows(1500, bikes=7))
+        await db.upsert(session, StationStatus, status_rows(1500, later=True))
+    rows = await read_all_statuses(session_factory)
 
-    async with session_factory() as session:
-        count, low, high = (
-            await session.execute(
-                sqlalchemy.select(
-                    sqlalchemy.func.count(),
-                    sqlalchemy.func.min(StationStatus.bikes),
-                    sqlalchemy.func.max(StationStatus.docks),
-                )
-            )
-        ).one()
-        first = await session.get(StationStatus, (0, MARK))
+    assert rows == status_rows(1500, later=True)
+    first_ts = rows[0]["ts"]
+    assert isinstance(first_ts, datetime.datetime)
+    assert first_ts.tzinfo is not None
+    assert first_ts == datetime.datetime(2026, 12, 12, 14, 0, tzinfo=datetime.UTC)
 
-    assert (count, low, high) == (1500, 7, 13)
-    assert first is not None
-    assert first.ts == datetime.datetime(2026, 12, 12, 14, 0, tzinfo=datetime.UTC)
-    assert first.ts.tzinfo is not None
+
+async def test_upsert_sends_at_most_1000_rows_per_statement(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    session_factory: sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
+) -> None:
+    inserts: list[str] = []
+
+    def record(*args: object) -> None:
+        """Keep each INSERT statement the engine sends (args[2] is the SQL text)."""
+        statement = str(args[2])
+        if statement.startswith("INSERT"):
+            inserts.append(statement)
+
+    sqlalchemy.event.listen(engine.sync_engine, "before_cursor_execute", record)
+    async with session_factory.begin() as session:
+        await db.upsert(session, StationStatus, status_rows(2500))
+
+    assert len(inserts) == 3
+    assert len(await read_all_statuses(session_factory)) == 2500
 
 
 async def test_upsert_with_no_rows_does_nothing(
@@ -77,7 +105,7 @@ async def test_upsert_leaves_the_commit_to_the_caller(
     session_factory: sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
 ) -> None:
     async with session_factory() as session:
-        await db.upsert(session, StationStatus, status_rows(2, bikes=1))
+        await db.upsert(session, StationStatus, status_rows(2))
         await session.rollback()
 
     async with session_factory() as session:

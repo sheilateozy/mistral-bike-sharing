@@ -39,7 +39,10 @@ def test_one_event_is_one_json_line_cloud_logging_understands(
     assert entry["event"] == "fetch_saved"
     assert entry["feed"] == "station_status"
     assert entry["collector"] == "collector-0"
-    stamp = datetime.datetime.fromisoformat(entry["timestamp"])
+    # Cloud Logging reads a string time only from `time`; a string `timestamp` is ignored.
+    assert "timestamp" not in entry
+    assert entry["time"].endswith("Z")
+    stamp = datetime.datetime.fromisoformat(entry["time"])
     assert stamp.utcoffset() == datetime.timedelta(0)
 
 

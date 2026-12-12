@@ -1,8 +1,10 @@
 """Structured logs: one JSON line per event on stdout, shaped for Google Cloud Logging.
 
-Cloud Logging turns a JSON line into a structured entry by itself when it finds
-`severity`, `message` and `timestamp`. We keep structlog's `event` key as well,
-because alerts filter on `jsonPayload.event`.
+Cloud Logging turns a JSON line into a structured entry by itself and lifts out
+`severity`, `message` and `time` (an RFC 3339 UTC string, such as
+2026-12-12T09:15:42.123456Z). It reads `timestamp` only as a {seconds, nanos}
+object, so a string time must go in `time`. We keep structlog's `event` key as
+well, because alerts filter on `jsonPayload.event`.
 """
 
 import sys
@@ -21,7 +23,7 @@ def _cloud_logging_fields(
     event_dict: structlog.typing.EventDict,
 ) -> MutableMapping[str, Any]:
     """Add `severity` (from the log method's name) and `message` (a copy of `event`)."""
-    event_dict["severity"] = "WARNING" if method_name == "warn" else method_name.upper()
+    event_dict["severity"] = method_name.upper()
     event_dict["message"] = event_dict.get("event")
     return event_dict
 
@@ -36,7 +38,7 @@ def configure_logging(level: str) -> None:
         processors=[
             structlog.contextvars.merge_contextvars,
             _cloud_logging_fields,
-            structlog.processors.TimeStamper(fmt="iso", utc=True, key="timestamp"),
+            structlog.processors.TimeStamper(fmt="iso", utc=True, key="time"),
             structlog.processors.format_exc_info,
             structlog.processors.JSONRenderer(),
         ],
