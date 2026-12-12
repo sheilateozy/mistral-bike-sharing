@@ -76,8 +76,8 @@ class Bucket(Protocol):
 class GcsBucket:
     """A Cloud Storage bucket, reached with the credentials of whoever runs the command."""
 
-    def __init__(self, name: str) -> None:
-        self._bucket = google.cloud.storage.Client().bucket(name)
+    def __init__(self, project: str, name: str) -> None:
+        self._bucket = google.cloud.storage.Client(project=project).bucket(name)
 
     def upload(self, file: pathlib.Path, name: str) -> None:
         """Put `file` in the bucket as `name`, replacing an older upload of the same name."""
@@ -117,7 +117,7 @@ class CloudSqlImporter:
     ) -> None:
         self._target = target
         self._api = api or signed_session()
-        self._bucket = bucket or GcsBucket(target.bucket)
+        self._bucket = bucket or GcsBucket(target.project, target.bucket)
         self._poll_seconds = poll_seconds
 
     async def import_csv(self, file: pathlib.Path, table: str, columns: Sequence[str]) -> None:
