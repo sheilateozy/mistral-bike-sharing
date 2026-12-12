@@ -1,0 +1,41 @@
+# Values the deploy step needs: scripts/deploy.sh reads them with `terraform output`.
+
+output "region" {
+  description = "Region everything runs in."
+  value       = var.region
+}
+
+output "cluster_name" {
+  description = "Name of the Kubernetes cluster."
+  value       = google_container_cluster.main.name
+}
+
+output "image_repository" {
+  description = "Where to push container images: <this>/<image name>:<tag>."
+  value       = "${google_artifact_registry_repository.images.location}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}"
+}
+
+output "raw_bucket" {
+  description = "Name of the bucket that holds the raw files."
+  value       = google_storage_bucket.raw.name
+}
+
+output "collector_service_account" {
+  description = "Email of the collector's Google service account."
+  value       = google_service_account.collector.email
+}
+
+output "database_connection_name" {
+  description = "The database's connection name, which the Cloud SQL Auth Proxy takes: project:region:instance."
+  value       = google_sql_database_instance.main.connection_name
+}
+
+output "database_name" {
+  description = "Name of the PostgreSQL database inside the instance."
+  value       = google_sql_database.velib.name
+}
+
+output "collector_database_user" {
+  description = "The collector's PostgreSQL user name."
+  value       = google_sql_user.collector.name
+}

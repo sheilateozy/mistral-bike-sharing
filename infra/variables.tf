@@ -22,3 +22,8 @@ variable "protect_data" {
   type        = bool
   default     = true
 }
+
+variable "alert_email" {
+  description = "Email address that alerts are sent to. Set it in terraform.tfvars, which Git ignores."
+  type        = string
+}
