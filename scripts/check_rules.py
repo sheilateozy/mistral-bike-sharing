@@ -4,13 +4,17 @@ Usage: python3 scripts/check_rules.py FILE.py...   (paths relative to the repo r
 
 App code, tests and proof-video scripts each get their own rules; imports,
 check-skipping comments and docstrings that Ruff can't see are checked everywhere.
+Only one rule here can be turned off for a line: SQL001 (raw SQL), with
+`# noqa: SQL001 - <why>`.
 """
 
 import ast
+import functools
 import io
 import re
 import sys
 import tokenize
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -29,6 +33,32 @@ EXPLAINED = re.compile(
 )
 # ty is set to ignore these (respect-type-ignore-comments = false), so they do nothing.
 TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore", re.IGNORECASE)
+# Raw SQL in a repo that has an ORM. The only check_rules.py rule with an ignore comment,
+# because a few jobs (COPY bulk loads) have no ORM form. Ruff keeps the code: lint.external.
+RAW_SQL = "SQL001"
+ORM_PACKAGES = {"sqlalchemy", "sqlmodel", "flask-sqlalchemy"}
+SQL_BUILDERS = {
+    "sqlalchemy.text",
+    "sqlalchemy.sql.text",
+    "sqlalchemy.sql.expression.text",
+    "sqlmodel.text",
+}
+# Calls flagged when their first argument is a statement written as a string. psycopg's
+# sql.SQL is here, not above, so pieces such as SQL(", ") aren't flagged.
+TAKES_SQL = {"execute", "executemany", "executescript", "copy", "SQL"}
+# The first word of a statement passed straight to a database call.
+SQL_START = re.compile(
+    r"\s*(SELECT|INSERT|UPDATE|DELETE|WITH|COPY|TRUNCATE|MERGE|CREATE|ALTER|DROP|UPSERT|"
+    r"VACUUM|ANALYZE|REFRESH|LOCK|GRANT|SET|CALL)\b",
+    re.IGNORECASE,
+)
+# A whole statement in any other string. Uppercase only, so prose such as
+# "delete from cache failed" in a log message isn't mistaken for SQL.
+SQL_STATEMENT = re.compile(
+    r"^\s*(SELECT\s.+?\sFROM\s|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|"
+    r"COPY\s+\S+.*\s(FROM|TO)\s|TRUNCATE\s|MERGE\s+INTO\s|WITH\s+\w+\s+AS\s*\()",
+    re.DOTALL,
+)
 
 
 def call_name(node: ast.AST) -> str:
@@ -237,6 +267,98 @@ def check_libraries(tree: ast.Module) -> Iterator[Problem]:
                     yield node.lineno, 'a model_validator(mode="after") takes self, not cls'
 
 
+@functools.cache
+def declared_packages(folder: Path) -> frozenset[str]:
+    """The runtime dependencies in the nearest pyproject.toml at or above `folder`."""
+    for base in (folder, *folder.parents):
+        pyproject = base / "pyproject.toml"
+        if pyproject.is_file():
+            project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
+            extras = project.get("optional-dependencies", {}).values()
+            specs = [*project.get("dependencies", []), *(s for group in extras for s in group)]
+            names = (re.match(r"[\w.-]+", spec) for spec in specs)
+            return frozenset(n[0].lower().replace("_", "-") for n in names if n)
+    return frozenset()
+
+
+def uses_orm(tree: ast.Module, file: Path) -> bool:
+    """True if the project depends on SQLAlchemy or SQLModel, or this file imports one."""
+    if declared_packages(file.resolve().parent) & ORM_PACKAGES:
+        return True
+    imported = (
+        alias.name if isinstance(node, ast.Import) else node.module or ""
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    )
+    return any(name.split(".")[0] in {"sqlalchemy", "sqlmodel"} for name in imported)
+
+
+def literal_text(node: ast.expr) -> str | None:
+    """The text of a string, f-string, `"..." % x`, `"..." + x` or `"...".format(x)`."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(str(v.value) if isinstance(v, ast.Constant) else "x" for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add | ast.Mod):
+        return literal_text(node.left)
+    if isinstance(node, ast.Call) and call_name(node) == "format":
+        return literal_text(getattr(node.func, "value", node.func))
+    return None
+
+
+def check_raw_sql(tree: ast.Module, source: str) -> Iterator[Problem]:
+    """No SQL written as strings: build statements with SQLAlchemy, like the rest of the repo."""
+    flagged: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = call_name(node)
+        first = literal_text(node.args[0]) if node.args else None
+        if (
+            ast.unparse(node.func) in SQL_BUILDERS
+            or name == "exec_driver_sql"
+            or (name in TAKES_SQL and first is not None and SQL_START.match(first))
+        ):
+            flagged.append(node)
+    inside = {id(child) for node in flagged for child in ast.walk(node)}
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+        and ast.get_docstring(node) is not None
+        and isinstance(node.body[0], ast.Expr)
+    }
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Constant | ast.JoinedStr):
+            continue
+        if id(node) in inside or id(node) in docstrings:
+            continue
+        text = literal_text(node)
+        if text is not None and SQL_STATEMENT.match(text):
+            flagged.append(node)
+            inside |= {id(child) for child in ast.walk(node)}
+    comments = {
+        token.start[0]: token.string
+        for token in tokenize.generate_tokens(io.StringIO(source).readline)
+        if token.type == tokenize.COMMENT
+    }
+    allowed = re.compile(rf"noqa:[^#]*\b{RAW_SQL}\b", re.IGNORECASE)
+    for node in flagged:
+        lines = range(node.lineno, (node.end_lineno or node.lineno) + 1)
+        if any(allowed.search(comments.get(line, "")) for line in lines):
+            continue
+        yield (
+            node.lineno,
+            (
+                f"{RAW_SQL}: SQL written as a string in a SQLAlchemy repo; build it with "
+                "SQLAlchemy, e.g. sqlalchemy.select() or "
+                "sqlalchemy.dialects.postgresql.insert(...).on_conflict_do_nothing(). If it "
+                f"truly can't (e.g. COPY), add `# noqa: {RAW_SQL} - <why>`"
+            ),
+        )
+
+
 # --- Tests and proof videos ---
 
 
@@ -337,6 +459,9 @@ def find_problems(file: Path) -> list[Problem]:
         problems += check_settings(tree, file)
         problems += check_http(tree)
         problems += check_libraries(tree)
+        # Migrations run SQL by design (op.execute); tests may TRUNCATE in fixtures.
+        if not {"migrations", "alembic"} & set(file.parts) and uses_orm(tree, file):
+            problems += check_raw_sql(tree, source)
     return sorted(problems)
 
 
