@@ -5,6 +5,11 @@ description = "Data collector for the Vélib' Métropole bike-share network."
 # Mistral Workflows, which the forecasting worker will use, supports Python up to 3.14.
 requires-python = ">=3.14,<3.15"
 dependencies = [
+    "alembic>=1.20.1",
+    "google-cloud-storage>=3.18.1",
+    "psycopg[binary]>=3.3.10",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy[asyncio]>=2.1.10",
     "structlog>=26.1.0",
 ]
 
@@ -94,5 +99,6 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-socket>=0.8.1",
     "ruff>=0.17.7",
+    "testcontainers[postgres]>=4.15.0",
     "ty>=1.4.0",
 ]
