@@ -58,9 +58,43 @@ def information_name(day: datetime.date) -> str:
     return f"{INFORMATION_PREFIX}{day:%Y%m%d}.json.gz"
 
 
-# Epoch seconds that `feed_time` can turn into a datetime: from 1970 up to the end of
-# year 9999. A feed that switched to milliseconds fails this check instead of crashing.
-type FeedEpoch = Annotated[int, pydantic.Field(ge=0, lt=253_402_300_800)]
+# The feed types below accept only what the database columns can store, so an odd
+# value is skipped at validation instead of making an upsert fail on every rerun.
+# They are strict: JSON `true` or "222" is not silently read as a number.
+_END_OF_9999 = 253_402_300_800
+_INT32_MAX = 2**31 - 1
+
+# Epoch seconds that `feed_time` can turn into a datetime (up to the end of year 9999).
+# A feed that switched to milliseconds fails this check instead of crashing.
+type FeedEpoch = Annotated[int, pydantic.Field(strict=True, ge=0, lt=_END_OF_9999)]
+# A feed file's own timestamp: from 2020 on, so a broken "0" can't name a 1970 file.
+type FileEpoch = Annotated[int, pydantic.Field(strict=True, ge=1_577_836_800, lt=_END_OF_9999)]
+# A station id: fits the BIGINT column.
+type StationId = Annotated[int, pydantic.Field(strict=True, ge=0, lt=2**63)]
+# A count of bikes, docks or capacity: fits the INTEGER column, never negative.
+type Count = Annotated[int, pydantic.Field(strict=True, ge=0, le=_INT32_MAX)]
+
+
+def _storable(text: str) -> str:
+    """`text` unchanged if Postgres can store it: no NUL character.
+
+    Invalid UTF-8 (a lone surrogate) never gets this far: pydantic's JSON parser
+    already rejects the whole file.
+    """
+    if "\x00" in text:
+        raise ValueError("contains a NUL character")
+    return text
+
+
+# Text that fits a VARCHAR column.
+type Text = Annotated[str, pydantic.Field(strict=True), pydantic.AfterValidator(_storable)]
+
+
+def int32_total(value: int) -> int:
+    """`value` unchanged if it fits an INTEGER column; for sums of `Count`s."""
+    if value > _INT32_MAX:
+        raise ValueError(f"{value} does not fit a 32-bit integer")
+    return value
 
 
 def feed_time(epoch_seconds: int) -> datetime.datetime:
@@ -80,7 +114,7 @@ class _FeedEnvelope(pydantic.BaseModel):
     Deliberately loose about the stations, so a parser bug can never cost a raw file.
     """
 
-    last_updated_other: FeedEpoch = pydantic.Field(alias="lastUpdatedOther", strict=True)
+    last_updated_other: FileEpoch = pydantic.Field(alias="lastUpdatedOther")
     data: _AnyStations
 
 
@@ -96,7 +130,7 @@ class RawFeedFile(pydantic.BaseModel):
     So one odd station entry costs that station's reading, not the whole file.
     """
 
-    last_updated_other: FeedEpoch = pydantic.Field(alias="lastUpdatedOther")
+    last_updated_other: FileEpoch = pydantic.Field(alias="lastUpdatedOther")
     data: _RawStations
 
 
@@ -115,14 +149,17 @@ def validate_each[Model: pydantic.BaseModel](
 
 
 class _StationListing(pydantic.BaseModel):
-    """One station in `station_information.json`; unknown fields are ignored."""
+    """One station in `station_information.json`, as the `stations` table can store it.
 
-    station_id: int
-    station_code: str = pydantic.Field(alias="stationCode")
-    name: str
-    lat: float
-    lon: float
-    capacity: int
+    Unknown fields are ignored.
+    """
+
+    station_id: StationId
+    station_code: Text = pydantic.Field(alias="stationCode")
+    name: Text
+    lat: float = pydantic.Field(strict=True, ge=-90, le=90, allow_inf_nan=False)
+    lon: float = pydantic.Field(strict=True, ge=-180, le=180, allow_inf_nan=False)
+    capacity: Count
 
 
 def _reason(error: Exception) -> str:
@@ -187,8 +224,9 @@ async def fetch_information(
     """Save the station list once per UTC day (whichever copy is first), then sync the table.
 
     Safe to run again on the same day, as it is at start-up: the save is then
-    skipped and the sync still runs from the newest saved list. Database errors
-    from the sync propagate.
+    skipped and the sync still runs from the newest saved list. The sync runs
+    after a failed fetch too. Store and database errors from the sync propagate;
+    the fetch outcome is already recorded by then.
     """
     await _fetch_and_save(
         Feed.STATION_INFORMATION,

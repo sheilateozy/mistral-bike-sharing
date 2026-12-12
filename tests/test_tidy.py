@@ -395,3 +395,62 @@ async def test_an_object_whose_name_is_not_a_stamp_is_skipped_with_a_warning(
         (oldest_junk, "warning"),
         (in_window_junk, "warning"),
     }
+
+
+def entry_with(station_id: object = NATION, **fields: object) -> dict[str, object]:
+    """A status entry for another station, with `fields` overriding what the feed sent."""
+    entry = status_entry(1, mechanical=1, ebikes=0, docks=3, last_reported=at(14, 10))
+    return {**entry, "station_id": station_id, **fields}
+
+
+async def test_entries_the_database_would_refuse_are_skipped_and_later_marks_still_build(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    await put_status(store, at(13, 58), [godard(mechanical=4)])
+    await build(store, session_factory, MARK)
+    refused = [
+        entry_with(num_bikes_available=2**31),
+        entry_with(num_docks_available=10**30),
+        entry_with(num_docks_available=-5),
+        entry_with(station_id=2**63),
+        entry_with(station_id=-1),
+        entry_with(station_id=True),
+        entry_with(station_id="222"),
+        entry_with(num_bikes_available_types=[{"mechanical": 2**31}]),
+        entry_with(num_bikes_available_types=[{"mechanical": -1}]),
+        entry_with(num_bikes_available_types=[{"ebike": 2**31 - 1}, {"ebike": 1}]),
+        "not a station",
+        None,
+        [GODARD],
+    ]
+    await put_status(store, at(14, 10), [godard(mechanical=5), *refused])
+    await put_status(store, at(14, 28), [godard(mechanical=6), entry_with(num_docks_available=0)])
+
+    with structlog.testing.capture_logs() as logs:
+        await tidy.tidy(at(14, 31), store=store, session_factory=session_factory)
+
+    built = await rows(session_factory)
+    assert sorted(built) == [
+        (GODARD, MARK),
+        (GODARD, at(14, 15)),
+        (GODARD, at(14, 30)),
+        (NATION, at(14, 30)),
+    ]
+    assert built[GODARD, at(14, 15)].readings_got == 1
+    assert (built[NATION, at(14, 30)].docks, built[NATION, at(14, 30)].readings_full) == (0, 1)
+    [line] = [line for line in logs if line["event"] == "status_entry_invalid"]
+    assert (line["name"], line["skipped"]) == (status_name(at(14, 10)), len(refused))
+
+
+async def test_rebuilding_a_mark_whose_raw_files_are_gone_leaves_its_rows_untouched(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    await put_status(store, at(13, 58), [godard(mechanical=4)])
+    await build(store, session_factory, MARK)
+    store.objects.clear()
+
+    await tidy.tidy(at(14, 1), store=store, session_factory=session_factory)
+
+    built = await rows(session_factory)
+    assert list(built) == [(GODARD, MARK)]
+    assert (built[GODARD, MARK].bikes, built[GODARD, MARK].readings_got) == (4, 1)

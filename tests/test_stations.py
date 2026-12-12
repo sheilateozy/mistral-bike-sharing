@@ -392,3 +392,50 @@ async def test_one_bad_station_entry_skips_only_that_station_and_duplicates_keep
     assert synced[213688169].capacity == 36
     [line] = [line for line in logs if line["event"] == "station_entry_invalid"]
     assert (line["log_level"], line["name"], line["skipped"]) == ("warning", name, 1)
+
+
+async def test_station_entries_the_database_would_refuse_are_skipped(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    def nation(**fields: object) -> dict[str, object]:
+        """The Nation station with `fields` overriding what the feed sent."""
+        return {**information_entry(4294967301, name="Place de la Nation", capacity=20), **fields}
+
+    refused = [
+        nation(capacity=2**31),
+        nation(capacity=-1),
+        nation(station_id=2**63),
+        nation(station_id=True),
+        nation(station_id="222"),
+        nation(lat=91.0),
+        nation(lon=-180.5),
+        nation(name="Nation\x00"),
+        nation(stationCode="12\x0034"),
+        "not a station",
+        None,
+    ]
+    good = information_entry(213688169, name="Benjamin Godard - Victor Hugo", capacity=35)
+    name = stations.information_name(BEAT.date())
+    await store.create(name, gzip.compress(feed_body(STAMP, [good, *refused]), mtime=0))
+
+    with structlog.testing.capture_logs() as logs:
+        await stations.sync_stations(store=store, session_factory=session_factory)
+
+    assert list(await station_rows(session_factory)) == [213688169]
+    [line] = [line for line in logs if line["event"] == "station_entry_invalid"]
+    assert line["skipped"] == len(refused)
+
+
+async def test_a_file_timestamp_before_2020_is_recorded_as_a_failure(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    client, _ = answering(feed_body(datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC), [{}]))
+
+    async with client:
+        await stations.fetch_status(
+            BEAT, client=client, store=store, run_log=run_log_for(session_factory)
+        )
+
+    assert store.objects == {}
+    [row] = await fetch_log_rows(session_factory)
+    assert (row.ok, row.saved) == (False, False)

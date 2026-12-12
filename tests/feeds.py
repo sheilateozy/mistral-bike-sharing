@@ -7,6 +7,7 @@ file's own timestamp in `lastUpdatedOther` (epoch seconds), like the real one.
 import datetime
 import gzip
 import json
+from collections.abc import Sequence
 
 from velib.collector.stations import status_name
 from velib.storage import ObjectStore
@@ -61,15 +62,19 @@ def information_entry(
     }
 
 
-def feed_body(stamp: datetime.datetime, stations: list[dict[str, object]]) -> bytes:
-    """A whole feed file, stamped `stamp`, as the server sends it."""
+def feed_body(stamp: datetime.datetime, stations: Sequence[object]) -> bytes:
+    """A whole feed file, stamped `stamp`, as the server sends it.
+
+    `stations` are usually entries from the builders above; tests pass odd values
+    too, to check they are skipped.
+    """
     return json.dumps(
-        {"lastUpdatedOther": epoch(stamp), "ttl": 3600, "data": {"stations": stations}}
+        {"lastUpdatedOther": epoch(stamp), "ttl": 3600, "data": {"stations": list(stations)}}
     ).encode()
 
 
 async def put_status(
-    store: ObjectStore, stamp: datetime.datetime, stations: list[dict[str, object]]
+    store: ObjectStore, stamp: datetime.datetime, stations: Sequence[object]
 ) -> None:
     """Save a raw status file straight into the store, as the fetch job would."""
     await store.create(status_name(stamp), gzip.compress(feed_body(stamp, stations), mtime=0))

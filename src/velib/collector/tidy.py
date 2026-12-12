@@ -25,9 +25,12 @@ from velib.collector.schedule import EPOCH
 from velib.collector.stations import (
     RAW_FILE_ERRORS,
     STATUS_PREFIX,
+    Count,
     FeedEpoch,
     RawFeedFile,
+    StationId,
     feed_time,
+    int32_total,
     status_name,
     validate_each,
 )
@@ -47,16 +50,24 @@ type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.a
 class _StationReading(pydantic.BaseModel):
     """One station in a raw `station_status.json` file; unknown fields are ignored."""
 
-    station_id: int
-    num_bikes_available: int
-    num_docks_available: int
+    station_id: StationId
+    num_bikes_available: Count
+    num_docks_available: Count
     # A list of one-key dicts, e.g. [{"mechanical": 7}, {"ebike": 2}].
-    num_bikes_available_types: list[dict[str, int]]
+    num_bikes_available_types: list[dict[str, Count]]
     is_installed: bool
     is_renting: bool
     is_returning: bool
     # Epoch seconds; 0 or missing means the station never said.
     last_reported: FeedEpoch | None = None
+
+    @pydantic.field_validator("num_bikes_available_types")
+    @classmethod
+    def _totals_fit(cls, types: list[dict[str, int]]) -> list[dict[str, int]]:
+        """Reject a list whose total for a bike type wouldn't fit its INTEGER column."""
+        for bike_type in ("mechanical", "ebike"):
+            int32_total(sum(entry.get(bike_type, 0) for entry in types))
+        return types
 
     def bikes_of_type(self, bike_type: str) -> int:
         """How many bikes of `bike_type` are available; a type not listed is 0."""
@@ -197,7 +208,8 @@ async def tidy(
     file, so after a restart or a database outage the missing marks are rebuilt
     from the bucket. `beat` can be any instant (it is the current time at
     start-up). Store and database errors propagate; the next run picks up where
-    this one stopped.
+    this one stopped. During a long fetch outage each run re-lists every mark
+    since the newest row (one list call per mark) until new rows arrive.
     """
     async with session_factory() as session:
         mark = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationStatus.ts)))
