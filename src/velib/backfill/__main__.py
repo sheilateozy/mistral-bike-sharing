@@ -5,12 +5,13 @@ Steps, in order:
 - `stations`: build `station_status_15min` rows from the two archives and load them;
 - `weather-fetch`: download past forecast runs from Open-Meteo into a local folder;
 - `weather-load`: load the downloaded runs into the forecast tables;
-- `actuals`: download and load the weather that happened.
+- `actuals`: download and load the weather that happened;
+- `flows`: build `flows_15min` rows from the minute archive and load them.
 
 The database is the one in DATABASE_URL. Every step can be run again: it adds
 only what is missing and never changes a row that is already there.
 
-`stations` and `weather-load` move millions of rows. Give them `--project`,
+`stations`, `flows` and `weather-load` move millions of rows. Give them `--project`,
 `--instance`, `--database` and `--bucket` and the rows travel as files that
 Cloud SQL imports itself from the bucket (see `cloud_sql.py`); only a short
 merge statement then goes over the DATABASE_URL connection.
@@ -26,7 +27,7 @@ import tempfile
 import structlog
 
 from velib import config, db, logs
-from velib.backfill import cloud_sql, load, stations, weather
+from velib.backfill import cloud_sql, flows, load, stations, weather
 from velib.collector import fetching
 
 log = structlog.get_logger()
@@ -69,19 +70,24 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m velib.backfill", description=__doc__)
     steps = parser.add_subparsers(dest="step", required=True)
 
-    station_step = steps.add_parser("stations", help="load station history from the archives")
-    station_step.add_argument("--archives", type=pathlib.Path, required=True)
-    station_step.add_argument("--first", type=datetime.date.fromisoformat, required=True)
-    station_step.add_argument("--last", type=datetime.date.fromisoformat, required=True)
-    station_step.add_argument(
-        "--before", type=_moment, required=True, help="the collector's first mark"
-    )
-    station_step.add_argument("--again", action="store_true", help="redo days already logged")
-    station_step.add_argument(
-        "--workers", type=int, default=2, help="days built at once; each needs about 2.5 GB"
-    )
-    station_step.add_argument("--pause-seconds", type=float, default=1.0)
-    _bulk_arguments(station_step)
+    for name, text in (
+        ("stations", "load station history from the archives"),
+        ("flows", "load rider movements worked out from the minute archive"),
+    ):
+        day_step = steps.add_parser(name, help=text)
+        day_step.add_argument("--archives", type=pathlib.Path, required=True)
+        day_step.add_argument("--first", type=datetime.date.fromisoformat, required=True)
+        day_step.add_argument("--last", type=datetime.date.fromisoformat, required=True)
+        day_step.add_argument(
+            "--before", type=_moment, required=True, help="the collector's first mark"
+        )
+        day_step.add_argument("--again", action="store_true", help="redo days already logged")
+        day_step.add_argument(
+            "--workers", type=int, default=2, help="days built at once; each needs about 2 GB"
+        )
+        if name == "stations":
+            day_step.add_argument("--pause-seconds", type=float, default=1.0)
+        _bulk_arguments(day_step)
 
     for name, text in (
         ("weather-fetch", "download past forecast runs"),
@@ -131,6 +137,22 @@ async def _run(args: argparse.Namespace) -> int:
                     executor=executor,
                     build_ahead=args.workers,
                     pause_seconds=args.pause_seconds,
+                )
+        if args.step == "flows":
+            with (
+                tempfile.TemporaryDirectory() as folder,
+                concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as executor,
+            ):
+                return await flows.backfill_flows(
+                    args.archives,
+                    args.first,
+                    args.last,
+                    before=args.before,
+                    session_factory=session_factory,
+                    bulk=_bulk(args, session_factory, folder),
+                    again=args.again,
+                    executor=executor,
+                    build_ahead=args.workers,
                 )
         if args.step == "weather-load":
             with tempfile.TemporaryDirectory() as folder:

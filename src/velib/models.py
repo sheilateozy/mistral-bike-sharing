@@ -197,6 +197,98 @@ class WeatherActual(Base):
     is_day: sqlalchemy.orm.Mapped[bool | None]
 
 
+class Flow(Base):
+    """Bikes taken from and brought to one station in the 15 minutes up to a mark.
+
+    Worked out from the change in the bike count between one minute reading and
+    the next (see `velib.flows` for the exact rule). `pickups` and `returns` are
+    riders; `truck_in` and `truck_out` are bikes moved by the operator's vans and
+    are in neither rider column. All four are lower bounds: a bike taken and one
+    returned between two readings cancel out. `steps` is how many pairs of
+    readings were compared, about 15 when no reading is missing; a station-mark
+    with none has no row. Same UTC marks and window as `station_status_15min`.
+    """
+
+    __tablename__ = "flows_15min"
+
+    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
+    )
+    ts: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        TIMESTAMPTZ, primary_key=True, index=True
+    )
+    pickups: sqlalchemy.orm.Mapped[int]
+    returns: sqlalchemy.orm.Mapped[int]
+    truck_in: sqlalchemy.orm.Mapped[int]
+    truck_out: sqlalchemy.orm.Mapped[int]
+    steps: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.SmallInteger)
+
+
+class DayType(enum.StrEnum):
+    """The kind of day people ride on; stored as plain text in `calendar_days.day_type`."""
+
+    WORKING_DAY = "working_day"
+    SATURDAY = "saturday"
+    SUNDAY_OR_HOLIDAY = "sunday_or_holiday"
+
+
+class CalendarDay(Base):
+    """One calendar day in Paris: what kind of day it is, for past and future days alike.
+
+    `day` is a local Europe/Paris date. A 15-minute UTC mark belongs to the
+    Paris date of the moment it names, so the mark 2026-12-24T23:00Z, which is
+    00:00 on 25 December in Paris, belongs to 25 December.
+
+    `day_type` is `sunday_or_holiday` on a Sunday or a public holiday (even one
+    that falls on a Saturday), else `saturday` on a Saturday, else `working_day`.
+    School holidays are those of the Paris school zone (zone C) and do not change
+    `day_type`. A day is a school holiday from the day after classes end to the
+    day before they start again, weekends included.
+    """
+
+    __tablename__ = "calendar_days"
+
+    day: sqlalchemy.orm.Mapped[datetime.date] = sqlalchemy.orm.mapped_column(primary_key=True)
+    day_type: sqlalchemy.orm.Mapped[str]
+    is_public_holiday: sqlalchemy.orm.Mapped[bool]
+    is_school_holiday: sqlalchemy.orm.Mapped[bool]
+    # The public holiday's French name, as the official list gives it.
+    holiday_name: sqlalchemy.orm.Mapped[str | None]
+    # The school holiday's French name, as the ministry's calendar gives it.
+    school_holiday_name: sqlalchemy.orm.Mapped[str | None]
+
+
+class StationFacts(Base):
+    """Where a station is: the Paris arrondissement or the town its coordinates fall in.
+
+    `area_code` is the INSEE code of the official boundary that contains the
+    station (75101 to 75120 for the Paris arrondissements, the commune's code
+    elsewhere). Worked out once from the coordinates in `stations`.
+    """
+
+    __tablename__ = "station_facts"
+
+    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
+    )
+    area_code: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(index=True)
+    area_name: sqlalchemy.orm.Mapped[str]
+
+
+class StationNeighbour(Base):
+    """A station within 600 metres of another, as the crow flies; each pair is stored both ways."""
+
+    __tablename__ = "station_neighbours"
+
+    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
+    )
+    neighbour_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
+    )
+    distance_m: sqlalchemy.orm.Mapped[float]
+
+
 class BackfillLog(Base):
     """One batch of history the one-time backfill loaded: which table, which source, which times.
 

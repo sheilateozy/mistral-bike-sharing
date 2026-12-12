@@ -1,0 +1,193 @@
+"""Rider movements per station per 15 minutes, worked out from the minute readings."""
+
+import datetime
+import pathlib
+from collections.abc import Sequence
+
+import sqlalchemy
+
+from tests.archive_files import Snapshot, write_hugging_face
+from tests.bulk import SessionFactory
+from tests.test_backfill_stations import GODARD, LATER, NATION, nov, station
+from velib import flows
+from velib.backfill import archives
+from velib.backfill import flows as backfill_flows
+from velib.models import BackfillLog, Flow
+
+MINUTE = datetime.timedelta(minutes=1)
+MARK = nov(10, 12, 15)
+
+
+def minutes(start: datetime.datetime, counts: Sequence[int | None]) -> list[Snapshot]:
+    """One snapshot a minute from `start`, GODARD holding each of `counts`; None skips a minute."""
+    return [
+        (start + MINUTE * index, [station(GODARD, start + MINUTE * index, mechanical=bikes)])
+        for index, bikes in enumerate(counts)
+        if bikes is not None
+    ]
+
+
+def rows(
+    root: pathlib.Path,
+    snapshots: list[Snapshot],
+    first: datetime.datetime = MARK,
+    last: datetime.datetime = MARK,
+) -> list[dict[str, object]]:
+    """The flow rows for the marks `first` to `last`, from snapshots written as an archive."""
+    write_hugging_face(root, snapshots)
+    readings, _ = archives.readings(
+        archives.Archive.HUGGING_FACE,
+        root,
+        first - flows.WINDOW - flows.CONTEXT_BEFORE,
+        last + flows.CONTEXT_AFTER,
+    )
+    return flows.flow_rows(readings, first, last)
+
+
+def test_falls_are_pickups_and_rises_are_returns_in_the_marks_own_fifteen_minutes(
+    tmp_path: pathlib.Path,
+) -> None:
+    # 12:00 is the last reading of the mark before; 12:01 to 12:15 belong to 12:15.
+    counts = [10, 9, 9, 7, 8, 8, 8, 13, 13, 13, 13, 13, 13, 13, 13, 12, 11]
+    snapshots = minutes(nov(10, 12, 0), counts)
+
+    (row,) = rows(tmp_path, snapshots)
+
+    # Falls: 10→9, 9→7, 13→12 (the 12:16 fall is the next mark's). Rises: 7→8, 8→13.
+    assert row == {
+        "station_id": GODARD,
+        "ts": MARK,
+        "pickups": 4,
+        "returns": 6,
+        "truck_in": 0,
+        "truck_out": 0,
+        "steps": 15,
+    }
+
+
+def test_a_station_that_did_not_move_still_gets_a_row_of_zeros(tmp_path: pathlib.Path) -> None:
+    (row,) = rows(tmp_path, minutes(nov(10, 12, 0), [5] * 16))
+
+    assert (row["pickups"], row["returns"], row["steps"]) == (0, 0, 15)
+
+
+def test_ten_or_more_bikes_within_five_minutes_is_a_truck_whatever_the_step_sizes(
+    tmp_path: pathlib.Path,
+) -> None:
+    # A van unloads 12 bikes in steps of 3 from 12:03 to 12:06; one rider leaves at 12:10.
+    counts = [2, 2, 2, 5, 8, 11, 14, 14, 14, 14, 13, 13, 13, 13, 13, 13]
+
+    (row,) = rows(tmp_path, minutes(nov(10, 12, 0), counts))
+
+    assert (row["pickups"], row["returns"], row["truck_in"], row["truck_out"]) == (1, 0, 12, 0)
+
+
+def test_one_jump_of_ten_is_a_truck_and_a_jump_of_nine_is_riders(tmp_path: pathlib.Path) -> None:
+    emptied = minutes(nov(10, 12, 0), [20, 20, 10] + [10] * 13)
+    busy = minutes(nov(10, 12, 0), [20, 20, 11] + [11] * 13)
+
+    truck, riders = rows(tmp_path, emptied), rows(tmp_path / "other", busy)
+
+    assert (truck[0]["pickups"], truck[0]["truck_out"]) == (0, 10)
+    assert (riders[0]["pickups"], riders[0]["truck_out"]) == (9, 0)
+
+
+def test_a_rider_going_the_other_way_during_a_truck_visit_is_still_a_rider(
+    tmp_path: pathlib.Path,
+) -> None:
+    counts = [0, 0, 6, 5, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11]
+
+    (row,) = rows(tmp_path, minutes(nov(10, 12, 0), counts))
+
+    assert (row["pickups"], row["returns"], row["truck_in"]) == (1, 0, 12)
+
+
+def test_ten_bikes_spread_over_more_than_five_minutes_are_riders(tmp_path: pathlib.Path) -> None:
+    # One bike a minute for 12 minutes: no two readings 5 minutes apart differ by 10.
+    slow = [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 8, 8, 8]
+
+    (row,) = rows(tmp_path, minutes(nov(10, 12, 0), slow))
+
+    assert (row["pickups"], row["truck_out"]) == (12, 0)
+
+
+def test_a_truck_visit_that_straddles_two_marks_is_a_truck_in_both(tmp_path: pathlib.Path) -> None:
+    # 4 bikes at 12:14, 4 at 12:15 (mark 12:15), 4 at 12:16 (mark 12:30).
+    counts = [0] * 14 + [4, 8, 12] + [12] * 14
+    snapshots = minutes(nov(10, 12, 0), counts)
+
+    first, second = rows(tmp_path, snapshots, MARK, MARK + 15 * MINUTE)
+
+    assert (first["ts"], first["truck_in"], first["returns"]) == (MARK, 8, 0)
+    assert (second["ts"], second["truck_in"], second["returns"]) == (MARK + 15 * MINUTE, 4, 0)
+
+
+def test_a_change_across_a_gap_of_more_than_five_minutes_is_not_counted(
+    tmp_path: pathlib.Path,
+) -> None:
+    # Readings stop after 12:03 and come back at 12:10, 6 bikes lower: nobody saw when.
+    counts = [10, 10, 10, 9, None, None, None, None, None, None, 3, 3, 3, 3, 3, 2]
+
+    (row,) = rows(tmp_path, minutes(nov(10, 12, 0), counts))
+
+    assert (row["pickups"], row["steps"]) == (2, 8)
+
+
+def test_a_change_across_a_short_gap_is_counted_in_the_mark_of_the_later_reading(
+    tmp_path: pathlib.Path,
+) -> None:
+    counts = [10, 10, 10, 10, None, None, None, 7] + [7] * 8
+
+    (row,) = rows(tmp_path, minutes(nov(10, 12, 0), counts))
+
+    assert (row["pickups"], row["steps"]) == (3, 12)
+
+
+def test_a_station_with_no_two_readings_close_enough_gets_no_row(tmp_path: pathlib.Path) -> None:
+    lone = [(nov(10, 12, 7), [station(NATION, nov(10, 12, 7), mechanical=4)])]
+
+    found = rows(tmp_path, minutes(nov(10, 12, 0), [5] * 16) + lone)
+
+    assert [row["station_id"] for row in found] == [GODARD]
+
+
+async def test_the_history_step_loads_a_days_flows_from_the_minute_archive_once(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # Readings from 23:50 the evening before, across midnight, to 00:20.
+    counts = [10] * 10 + [9, 9, 9, 8, 8, 8, 8, 8, 8, 8] + [8, 9] + [9] * 9
+    write_hugging_face(tmp_path, minutes(nov(9, 23, 50), counts))
+    day = datetime.date(2026, 11, 10)
+
+    first = await backfill_flows.backfill_flows(
+        tmp_path, day, day, before=LATER, session_factory=session_factory
+    )
+    second = await backfill_flows.backfill_flows(
+        tmp_path, day, day, before=LATER, session_factory=session_factory
+    )
+
+    async with session_factory() as session:
+        found = (await session.scalars(sqlalchemy.select(Flow).order_by(Flow.ts))).all()
+        logged = (await session.scalars(sqlalchemy.select(BackfillLog))).all()
+    # The 00:00 mark is the new day's: its window is 23:45 to 00:00, read from the old day's file.
+    assert [(row.ts, row.pickups, row.returns, row.steps) for row in found] == [
+        (nov(10, 0, 0), 1, 0, 10),
+        (nov(10, 0, 15), 1, 1, 15),
+        (nov(10, 0, 30), 0, 0, 5),
+    ]
+    assert (first, second) == (3, 0)
+    assert [(row.dataset, row.batch, row.rows_inserted) for row in logged] == [
+        ("flows_15min", "2026-11-10", 3)
+    ]
+
+
+async def test_no_flows_are_built_before_the_minute_archive_starts(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    day = datetime.date(2026, 10, 20)
+
+    added = await backfill_flows.backfill_flows(
+        tmp_path, day, day, before=LATER, session_factory=session_factory
+    )
+
+    assert added == 0

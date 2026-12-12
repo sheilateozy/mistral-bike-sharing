@@ -20,6 +20,10 @@ TABLES = {
     "fetch_log",
     "weather_actuals",
     "backfill_log",
+    "flows_15min",
+    "calendar_days",
+    "station_facts",
+    "station_neighbours",
 }
 
 
