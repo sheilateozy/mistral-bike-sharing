@@ -1,10 +1,9 @@
 """The weather job also keeps `weather_actuals` current, from the past steps of its main answer."""
 
-import asyncio
 import datetime
 import gzip
 import json
-from typing import Any, Self, cast
+from typing import Any
 
 import pytest
 import sqlalchemy
@@ -22,10 +21,8 @@ from velib.models import WeatherActual
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
 UTC = datetime.UTC
-STEP = datetime.timedelta(minutes=15)
 MAIN = "forecast_meteofrance_seamless"
-# The step the 13:50 beat falls in. The fake's steps up to it: 13:00, 13:15, 13:30, 13:45.
-BEAT_STEP = datetime.datetime(2026, 12, 12, 13, 45, tzinfo=UTC)
+# The fake's steps up to the 13:50 beat: 13:00, 13:15, 13:30, 13:45.
 PAST_STEPS = STEP_TIMES[:4]
 ACTUAL_COLUMNS = tuple(column.name for column in sqlalchemy.inspect(WeatherActual).columns)
 
@@ -48,12 +45,6 @@ async def seed_actual(session_factory: SessionFactory, target_time: datetime.dat
     row.update(point=0, target_time=target_time, is_day=True)
     async with session_factory() as session, session.begin():
         await db.upsert(session, WeatherActual, [row])
-
-
-def main_params(fake: FakeOpenMeteo) -> dict[str, str]:
-    """The query parameters of the one main-forecast request the fake received."""
-    [request] = [r for r in fake.requests if FakeOpenMeteo.part(r) == MAIN]
-    return dict(request.url.params)
 
 
 async def test_a_fetch_saves_the_weather_that_happened_for_every_point_and_past_step(
@@ -182,36 +173,24 @@ async def test_older_past_steps_never_land_in_the_forecast_table(
     assert len(await actual_rows(session_factory)) == POINTS * len(STEP_TIMES)
 
 
-@pytest.mark.parametrize(
-    ("newest_saved_step", "past_steps", "past_hours"),
-    [
-        # Nothing newer than two days is missing: ask for two days.
-        (BEAT_STEP - STEP, "192", "48"),
-        (BEAT_STEP - 192 * STEP, "192", "48"),
-        # A longer hole: ask back to the newest saved step, so one fetch closes it.
-        (BEAT_STEP - 193 * STEP, "193", "49"),
-        (BEAT_STEP - 288 * STEP, "288", "72"),
-        (BEAT_STEP - 1344 * STEP, "1344", "336"),
-        # Never more than two weeks, which Open-Meteo still counts as one request.
-        (BEAT_STEP - 1345 * STEP, "1344", "336"),
-        (BEAT_STEP - 5000 * STEP, "1344", "336"),
-    ],
-)
-async def test_the_request_reaches_back_to_the_newest_saved_step(
-    newest_saved_step: datetime.datetime,
-    past_steps: str,
-    past_hours: str,
-    store: MemoryObjectStore,
-    session_factory: SessionFactory,
+async def test_a_step_older_than_two_days_is_filled_if_missing_and_never_rewritten(
+    store: MemoryObjectStore, session_factory: SessionFactory
 ) -> None:
-    await seed_actual(session_factory, newest_saved_step)
-    fake = FakeOpenMeteo(all_bodies())
+    # Two days before this beat is 12 Dec 13:15: the 13:00 step is older, 13:15 is not.
+    beat = datetime.datetime(2026, 12, 14, 13, 15, tzinfo=UTC)
+    await seed_actual(session_factory, STEP_TIMES[0])
+    await seed_actual(session_factory, STEP_TIMES[1])
+    [old_before, _] = await actual_rows(session_factory)
 
-    await run_fetch(fake, store, session_factory)
+    await run_fetch(FakeOpenMeteo(all_bodies()), store, session_factory, beat=beat)
 
-    params = main_params(fake)
-    assert (params["past_minutely_15"], params["past_hours"]) == (past_steps, past_hours)
-    assert (params["forecast_minutely_15"], params["forecast_hours"]) == ("192", "1")
+    rows = await actual_rows(session_factory)
+    # Every step of the answer is there: the missing ones were filled, old or not.
+    assert len(rows) == POINTS * len(STEP_TIMES)
+    assert rows[0] == old_before
+    assert (rows[1]["target_time"], rows[1]["temperature_c"]) == (STEP_TIMES[1], 11.0)
+    # Point 1 had no row at 13:00, so the old step was filled from the answer.
+    assert (rows[6]["target_time"], rows[6]["temperature_c"]) == (STEP_TIMES[0], 11.0)
 
 
 async def test_a_database_outage_never_stops_the_answers_from_being_saved(
@@ -221,69 +200,11 @@ async def test_a_database_outage_never_stops_the_answers_from_being_saved(
     engine = db.make_engine("postgresql+psycopg://nobody@127.0.0.1:1/nothing")
     fake = FakeOpenMeteo(all_bodies())
 
-    with structlog.testing.capture_logs() as logs, pytest.raises(sqlalchemy.exc.OperationalError):
+    with pytest.raises(sqlalchemy.exc.OperationalError):
         await run_fetch(fake, store, db.make_session_factory(engine))
     await engine.dispose()
 
     assert len(store.objects) == 5
-    assert main_params(fake)["past_minutely_15"] == "192"
-    assert "newest_actual_read_failed" in [line["event"] for line in logs]
-
-
-async def test_a_database_that_hangs_is_given_up_on_and_two_days_are_asked_for(
-    engine: sqlalchemy.ext.asyncio.AsyncEngine,
-    session_factory: SessionFactory,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(weather, "NEWEST_ACTUAL_READ_SECONDS", 0.2)
-    await seed_actual(session_factory, BEAT_STEP - 288 * STEP)
-
-    # Another connection holds the table, so the read can connect but never finish.
-    async with engine.connect() as blocker:
-        await blocker.execute(
-            sqlalchemy.text("LOCK TABLE weather_actuals IN ACCESS EXCLUSIVE MODE")
-        )
-        with structlog.testing.capture_logs() as logs:
-            past_steps = await weather._past_steps(BEAT, session_factory)
-        await blocker.rollback()
-
-    assert past_steps == 192
-    assert [line["event"] for line in logs] == ["newest_actual_read_failed"]
-
-
-class SessionsThatFail:
-    """A session factory whose sessions never open: they raise `error`, or hang if there is none."""
-
-    def __init__(self, error: Exception | None) -> None:
-        self.error = error
-
-    def __call__(self) -> Self:
-        """Stand in for a new session."""
-        return self
-
-    async def __aenter__(self) -> Self:
-        """Fail the way the database driver would while connecting."""
-        if self.error is None:
-            # Never set: only the caller's own time limit ends the wait.
-            await asyncio.Event().wait()
-            raise AssertionError("the read was never given up on")
-        raise self.error
-
-    async def __aexit__(self, *_: object) -> None:
-        """Nothing to close."""
-
-
-@pytest.mark.parametrize("error", [ConnectionResetError("connection reset by peer"), None])
-async def test_a_connection_that_breaks_or_hangs_means_two_days_are_asked_for(
-    error: Exception | None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(weather, "NEWEST_ACTUAL_READ_SECONDS", 0.05)
-
-    with structlog.testing.capture_logs() as logs:
-        past_steps = await weather._past_steps(BEAT, cast(SessionFactory, SessionsThatFail(error)))
-
-    assert past_steps == 192
-    assert [line["event"] for line in logs] == ["newest_actual_read_failed"]
 
 
 async def test_a_main_file_without_the_cloud_series_gives_forecasts_but_no_actuals(

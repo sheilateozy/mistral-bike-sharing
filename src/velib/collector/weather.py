@@ -12,13 +12,16 @@ beat it was fetched on (`fetched_at`). A later fetch adds new rows and never
 overwrites an earlier one, so a backtest can hand a model exactly the forecast it
 would have had at that moment.
 
-The main answer also reaches two days back. Its steps up to the beat are the
-weather that happened, as best known so far, and go to `weather_actuals`: one row
-per point and step, which a later fetch overwrites. Open-Meteo builds those past
-steps the way its Historical Forecast API does (the first hours of each model run,
-joined), which is where the table's older rows came from: on 13 Dec 2026 the two
-gave the same value in every column for all of 9 to 12 Dec. Past steps older than
-two hours never become forecast rows.
+The main answer also reaches seven days back. Its steps up to the beat are the
+weather that happened, as best known so far, and go to `weather_actuals`, one row
+per point and step. A step from the last two days is overwritten by each fetch,
+because Open-Meteo can still revise it; an older step is only filled in if it is
+missing, so a row older than two days never changes and a hole of up to seven days
+closes by itself. Open-Meteo builds those past steps the way its Historical
+Forecast API does (the first hours of each model run, joined), which is where the
+table's older rows came from: on 13 Dec 2026 the two gave the same value in every
+column for all of 9 to 12 Dec. Past steps older than two hours never become
+forecast rows.
 """
 
 import asyncio
@@ -31,12 +34,11 @@ from typing import Annotated, Any, Self
 
 import httpx2
 import pydantic
-import sqlalchemy
-import sqlalchemy.exc
 import sqlalchemy.ext.asyncio
 import structlog
 
 from velib import db
+from velib.backfill import load
 from velib.collector import fetching
 from velib.collector.stations import FeedEpoch
 from velib.models import Feed, WeatherActual, WeatherForecast, WeatherModelRun
@@ -89,14 +91,15 @@ _EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 # Past steps that stay forecast rows: the two hours before the step the beat falls in,
 # which is what every fetch asked for until 14 Dec 2026.
 FORECAST_PAST_STEPS = 8
-# Past steps asked for, for the weather that happened: two days, the time after which
-# Open-Meteo's past values are taken as final (the history load waits as long).
-ACTUALS_PAST_STEPS = 2 * 24 * 4
-# The most past steps one request asks for: two weeks. Open-Meteo counts a longer span
-# as more than one call (https://open-meteo.com/en/pricing, read 13 Dec 2026).
-MAX_PAST_STEPS = 14 * 24 * 4
-# How long the read of the newest saved step may take before two days are asked for.
-NEWEST_ACTUAL_READ_SECONDS = 5.0
+# Past steps the main request asks for, for the weather that happened: seven days. With
+# the two days ahead the answer spans nine days. Open-Meteo counts a span over two weeks,
+# or more than 10 variables, as more than one call; this request has 11 (the 10 above
+# and cloud cover), so it counts as about 1.1 calls a point
+# (https://open-meteo.com/en/pricing, read 13 Dec 2026).
+ACTUALS_PAST_STEPS = 7 * 24 * 4
+# How long a step that happened is still rewritten by each fetch. After that it is taken
+# as final (the history load waits as long) and is only filled in if it is missing.
+ACTUALS_REWRITTEN_FOR = datetime.timedelta(days=2)
 
 # What makes one request fail without stopping the others: the fetch itself, a body that
 # isn't JSON, or the bucket refusing the save.
@@ -205,45 +208,20 @@ def _floor(moment: datetime.datetime) -> datetime.datetime:
     return _EPOCH + (moment - _EPOCH) // STEP * STEP
 
 
-async def _past_steps(
-    beat: datetime.datetime,
-    session_factory: sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
-) -> int:
-    """How many past 15-minute steps the beat's main request asks for.
-
-    Two days as a rule. When the newest step in `weather_actuals` is older than
-    that (a first run, or a long outage), back to that step, so one fetch closes
-    the hole; never more than two weeks. If the table is empty or can't be read in
-    time, two days: the fetch must carry on through a database outage.
-    """
-    try:
-        async with asyncio.timeout(NEWEST_ACTUAL_READ_SECONDS), session_factory() as session:
-            newest = await session.scalar(
-                sqlalchemy.select(sqlalchemy.func.max(WeatherActual.target_time))
-            )
-    # OSError covers the timeout too: TimeoutError is one.
-    except sqlalchemy.exc.SQLAlchemyError, OSError:
-        log.exception("newest_actual_read_failed", beat=beat.isoformat())
-        return ACTUALS_PAST_STEPS
-    if newest is None:
-        return ACTUALS_PAST_STEPS
-    return min(max((beat - newest) // STEP, ACTUALS_PAST_STEPS), MAX_PAST_STEPS)
-
-
-def _requests(past_steps: int) -> list[tuple[str, str, dict[str, str] | None]]:
+def _requests() -> list[tuple[str, str, dict[str, str] | None]]:
     """The five requests of one fetch, as (part name, URL, query parameters).
 
-    The main request reaches `past_steps` 15-minute steps back, and as many whole
-    hours of the model's own cloud cover as cover those steps.
+    The main request also asks for the model's own hourly cloud cover, for as many
+    past hours as its past 15-minute steps cover.
     """
     main = {
         **_GRID_PARAMS,
         "models": "meteofrance_seamless",
         "minutely_15": ",".join(MINUTELY_COLUMNS.values()),
-        "past_minutely_15": str(past_steps),
+        "past_minutely_15": str(ACTUALS_PAST_STEPS),
         "forecast_minutely_15": "192",
         "hourly": "cloud_cover",
-        "past_hours": str(-(-past_steps // 4)),
+        "past_hours": str(ACTUALS_PAST_STEPS // 4),
         "forecast_hours": "1",
     }
     probability = {
@@ -298,8 +276,6 @@ async def fetch_weather(
 ) -> None:
     """Fetch and save the beat's five answers at once, record one outcome, then build the rows.
 
-    First reads how far back the weather that happened is missing, to size the main
-    request (see `_past_steps`).
     The five parts run side by side, so the run-times answers are read at nearly the
     same moment as the forecast they describe; a part that fails doesn't stop the
     others. The outcome is a success only if this call fetched all five and each is
@@ -307,11 +283,10 @@ async def fetch_weather(
     whatever happened, because the other copy may have saved what this one missed.
     A bucket error while building is logged; only a database error raises.
     """
-    requests = _requests(await _past_steps(beat, session_factory))
     async with asyncio.TaskGroup() as group:
         tasks = {
             part: group.create_task(_fetch_and_save(beat, part, url, params, client, store))
-            for part, url, params in requests
+            for part, url, params in _requests()
         }
     results = {part: task.result() for part, task in tasks.items()}
     saved = {part: result for part, result in results.items() if isinstance(result, _Saved)}
@@ -464,9 +439,10 @@ async def build_weather_rows(
     treated as missing. Without the main forecast there are no forecast rows, but
     the model-run rows are still written. The main file gives `weather_actuals`
     rows only if it also carries the model's cloud cover; if it doesn't, that is
-    logged and the forecast rows are built all the same. Writes everything in one
-    transaction, so building a beat again gives the same rows. Returns the number
-    of forecast rows.
+    logged and the forecast rows are built all the same. A `weather_actuals` step
+    from the two days before the beat is overwritten; an older one is inserted only
+    if it is missing. Writes everything in one transaction, so building a beat
+    again gives the same rows. Returns the number of forecast rows.
     """
     names = set(await store.list_names(_folder(beat)))
     main = await _load(store, names, weather_name(beat, MAIN_PART), _MAIN)
@@ -493,7 +469,13 @@ async def build_weather_rows(
     async with session_factory() as session, session.begin():
         await db.upsert(session, WeatherForecast, forecasts)
         await db.upsert(session, WeatherModelRun, runs)
-        await db.upsert(session, WeatherActual, actuals)
+        rewritten_from = beat - ACTUALS_REWRITTEN_FOR
+        await db.upsert(
+            session, WeatherActual, [r for r in actuals if r["target_time"] >= rewritten_from]
+        )
+        await load.insert_new(
+            session, WeatherActual, [r for r in actuals if r["target_time"] < rewritten_from]
+        )
     log.info(
         "weather_rows_built",
         beat=beat.isoformat(),
