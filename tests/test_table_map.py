@@ -47,3 +47,18 @@ def test_the_table_map_says_which_hours_the_model_view_hides() -> None:
     ]
     assert "The same for returns" in returns_model
     assert "NULL in the same closed hours" in returns_model
+
+
+def test_the_table_map_says_the_weather_that_happened_is_kept_current() -> None:
+    table_map = (importlib.resources.files("velib") / "table_map.md").read_text()
+    [actuals] = [
+        line for line in table_map.splitlines() if line.startswith("`weather_actuals_hourly`")
+    ]
+
+    assert "not kept up to date" not in actuals
+    assert "refreshes it every hour at 50 past" in actuals
+    assert "up to the 15-minute step just before the fetch" in actuals
+    assert "the newest hour is usually not complete: keep `steps = 4`" in actuals
+    assert "The last two days can still change with each fetch" in actuals
+    assert "because the weather service revises them" in actuals
+    assert "an older hour never changes once it is there" in actuals
