@@ -51,11 +51,8 @@ def test_a_query_that_does_not_ask_the_time_runs_exactly_as_written(query: str) 
         ("select current_timestamp", f"select {NOW}"),
         ("select CURRENT_TIMESTAMP(3)", "select ('2026-12-12 00:30:00+00'::timestamptz(3))"),
         ("select current_date", "select ('2026-12-12'::date)"),
-        ("select current_time", "select ('00:30:00+00'::timetz)"),
-        ("select current_time(0)", "select ('00:30:00+00'::timetz(0))"),
         ("select localtimestamp", "select ('2026-12-12 00:30:00'::timestamp)"),
         ("select localtimestamp(2)", "select ('2026-12-12 00:30:00'::timestamp(2))"),
-        ("select localtime", "select ('00:30:00'::time)"),
         ("select timeofday()", "select ('Sat Dec 12 00:30:00.000000 2026 UTC'::text)"),
         ("select 'now'::timestamptz", "select '2026-12-12 00:30:00+00'::timestamptz"),
         ("select timestamp 'today'", "select timestamp '2026-12-12'"),
@@ -331,10 +328,60 @@ def test_a_text_holding_a_clock_word_is_refused_outside_the_three_allowed_shapes
         "select * from rides where note between 'now a'::text and 'now z'::text",
         "select * from rides where note is distinct from 'closed today'::text",
         # The other special inputs are fixed values, not the clock.
-        "select 'epoch'::timestamptz, 'infinity'::date, '-infinity'::date, 'allballs'::time",
+        "select 'epoch'::timestamptz, 'infinity'::date, '-infinity'::date, note = 'allballs' from rides",
         # A word that only contains one of the four.
         "select 'snowy', 'nowadays', 'knows', 'todays' from rides",
     ],
 )
 def test_the_allowed_shapes_and_other_words_run_exactly_as_written(query: str) -> None:
     assert statement.prepare(query, CLOCK) == statement.Prepared(query, ())
+
+
+# A time of day with a named zone takes its summer or winter offset from the real date,
+# so the two time-of-day types are refused wherever they appear.
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select current_time",
+        "select CURRENT_TIME(0)",
+        "select localtime",
+        "select localtime(2)",
+        "select current_time at time zone 'Europe/Paris'",
+        "select timezone('Europe/Paris', localtime)",
+        "select now()::time",
+        "select (now()::time) at time zone 'Europe/Paris'",
+        "select 'now'::time",
+        "select time '12:00' at time zone 'Europe/Paris'",
+        "select timetz '12:00+00' at time zone 'Europe/Paris'",
+        "select time with time zone '12:00+00'",
+        "select time without time zone '12:00'",
+        "select time(3) '12:00'",
+        "select cast(seen as time) from rides",
+        "select seen::pg_catalog.timetz from rides",
+        'select seen::"time" from rides',
+        "select '{12:00}'::time[]",
+        "select null::timetz",
+        "select * from json_to_record('{}') as x(at time)",
+        "select * from rides where seen::time > '08:00'",
+        'select "time"(seen), timetz(seen) from rides',
+        "select pg_catalog.time(seen) from rides",
+        "select make_time(8, 0, 0)",
+    ],
+)
+def test_a_time_of_day_type_is_refused_wherever_it_appears(query: str) -> None:
+    with pytest.raises(statement.Refused) as refused:
+        statement.prepare(query, CLOCK)
+    told = str(refused.value)
+    assert "paris_hour" in told
+    assert "extract(hour from" in told
+    assert "AT TIME ZONE 'Europe/Paris'" in told
+
+
+def test_an_hour_taken_from_a_moment_is_how_to_ask_the_time_of_day() -> None:
+    asked = (
+        "select extract(hour from now() at time zone 'Europe/Paris'), seen::timestamp from rides"
+    )
+    assert statement.prepare(asked, CLOCK).sql == (
+        "select extract(hour from ('2026-12-12 00:30:00+00'::timestamptz) "
+        "at time zone 'Europe/Paris'), seen::timestamp from rides"
+    )

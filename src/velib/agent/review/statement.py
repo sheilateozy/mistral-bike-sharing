@@ -19,8 +19,8 @@ special inputs, 'epoch', 'infinity', '-infinity' and 'allballs', are fixed
 values and are left alone). A text that holds one of the four, next to anything
 that is not a letter, is refused unless it has one of three shapes:
 
-1. It is exactly the word, cast straight to `timestamptz`, `timestamp`, `date`,
-   `time` or `timetz`. It is replaced by the run's clock.
+1. It is exactly the word, cast straight to `timestamptz`, `timestamp` or
+   `date`. It is replaced by the run's clock.
 2. It is the pattern of LIKE, ILIKE, SIMILAR TO or a regular expression (`~`),
    and more than the word itself. A pattern is always read as text.
 3. It is more than the word itself and cast straight to a text type, as one
@@ -29,6 +29,12 @@ that is not a letter, is refused unless it has one of three shapes:
 
 Nothing guesses what a text "looks like": a shape the parser doesn't show
 exactly is refused, and the refusal tells the LLM what to write.
+
+A time of day with no date is refused altogether: CURRENT_TIME, LOCALTIME, and
+the types `time` and `timetz` wherever they are named. With a named zone such a
+value takes its summer or winter offset from the real date, and the tables have
+no column of these types, so nothing is lost. The refusal points to the hour
+columns and to `extract(hour from ... AT TIME ZONE ...)` on a full moment.
 
 What this guard is: the correctness guard for "what time is it" in the LLM's
 SQL, so every query of a run agrees on one clock. What it is not: the data
@@ -88,7 +94,11 @@ _SPECIAL_NOW: Final = "now"
 _SPECIAL_WORD: Final = re.compile(
     r"(?<![A-Za-z])(now|today|tomorrow|yesterday)(?![A-Za-z])", re.IGNORECASE
 )
-_TIME_TYPES: Final = frozenset({"timestamptz", "timestamp", "date", "time", "timetz"})
+_TIME_TYPES: Final = frozenset({"timestamptz", "timestamp", "date"})
+# The two types that hold a time of day with no date. With a named zone, such a value
+# takes its summer or winter offset from the real date, so both are refused everywhere.
+_TIME_OF_DAY_TYPES: Final = frozenset({"time", "timetz"})
+_TIME_OF_DAY_FUNCTIONS: Final = frozenset({"time", "timetz", "make_time"})
 # A cast to one of these keeps a text a text, so the words in it are only words.
 _TEXT_TYPES: Final = frozenset({"text", "varchar", "bpchar", "char", "name"})
 _Kind = pglast.enums.A_Expr_Kind
@@ -155,10 +165,6 @@ class _Clock:
             "%Y-%m-%d %H:%M:%S.%f" if self.moment.microsecond else "%Y-%m-%d %H:%M:%S"
         )
 
-    @property
-    def _time(self) -> str:
-        return self._local.split(" ")[1]
-
     def day(self, offset: int = 0) -> str:
         """The clock's date in UTC, moved by `offset` days."""
         return (self.moment.date() + datetime.timedelta(days=offset)).isoformat()
@@ -179,12 +185,15 @@ class _Clock:
         match op:
             case _Op.SVFOP_CURRENT_DATE:
                 return f"('{self.day()}'::date)"
-            case _Op.SVFOP_CURRENT_TIME | _Op.SVFOP_CURRENT_TIME_N:
-                return f"('{self._time}+00'::timetz{digits})"
+            case (
+                _Op.SVFOP_CURRENT_TIME
+                | _Op.SVFOP_CURRENT_TIME_N
+                | _Op.SVFOP_LOCALTIME
+                | _Op.SVFOP_LOCALTIME_N
+            ):
+                raise self.time_of_day_refusal()
             case _Op.SVFOP_CURRENT_TIMESTAMP | _Op.SVFOP_CURRENT_TIMESTAMP_N:
                 return f"('{self.stamp}'::timestamptz{digits})"
-            case _Op.SVFOP_LOCALTIME | _Op.SVFOP_LOCALTIME_N:
-                return f"('{self._time}'::time{digits})"
             case _Op.SVFOP_LOCALTIMESTAMP | _Op.SVFOP_LOCALTIMESTAMP_N:
                 return f"('{self._local}'::timestamp{digits})"
             case _:
@@ -199,6 +208,16 @@ class _Clock:
         return Refused(
             f"{what} would read the real time, and this run's clock is fixed at {self.stamp}. "
             f"Write timestamptz '{self.stamp}' or date '{self.day()}' in the query yourself."
+        )
+
+    def time_of_day_refusal(self) -> Refused:
+        """The refusal for a time of day with no date: CURRENT_TIME, LOCALTIME, `time`, `timetz`."""
+        return Refused(
+            "A time of day with no date (CURRENT_TIME, LOCALTIME, or the types time and timetz) "
+            "is refused: with a time zone it would follow the real date, not this run's. For the "
+            "hour in Paris, use the hour columns the tables have, such as paris_hour, or "
+            "extract(hour from now() AT TIME ZONE 'Europe/Paris'). This run's clock is fixed at "
+            f"{self.stamp}."
         )
 
     def text_refusal(self, text: str) -> Refused:
@@ -289,6 +308,8 @@ class _Finder(pglast.visitors.Visitor):
         name = _built_in(node.funcname)
         if name is None:
             return
+        if name in _TIME_OF_DAY_FUNCTIONS:
+            raise self._clock.time_of_day_refusal()
         if name in _MOMENT_FUNCTIONS or name == _TIMEOFDAY:
             if node.args or node.agg_star or node.over is not None:
                 raise self._clock.refusal(f"{name}() written this way")
@@ -306,6 +327,14 @@ class _Finder(pglast.visitors.Visitor):
         replacement = None if node.op is None else self._clock.keyword(node.op, node.typmod)
         if replacement is not None:
             self._note(node.location, replacement, "")
+
+    def visit_TypeName(
+        self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.TypeName
+    ) -> None:
+        """Refuse the time-of-day types wherever one is named: a cast, a literal, a column list."""
+        del ancestors
+        if node.names and node.names[-1].sval in _TIME_OF_DAY_TYPES:
+            raise self._clock.time_of_day_refusal()
 
     def visit_RangeVar(
         self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.RangeVar

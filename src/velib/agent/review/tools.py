@@ -52,6 +52,9 @@ LOOKUP_TOOLS: Final = (
         "time, write the run time as timestamptz '...' or date '...'; to compare texts, use a "
         "LIKE pattern such as note LIKE '%now%', or cast the text inside the comparison, such as "
         "note = 'open now'::text. "
+        "A time of day with no date (CURRENT_TIME, LOCALTIME, the types time and timetz) is "
+        "refused too: for the hour in Paris use the hour columns the tables have, or "
+        "extract(hour from now() AT TIME ZONE 'Europe/Paris'). "
         "All times are in UTC.",
         {
             "query": {"type": "string", "description": "One SQL SELECT statement."},
