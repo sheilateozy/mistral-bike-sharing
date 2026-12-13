@@ -77,10 +77,10 @@ async def test_rows_are_filtered_by_the_runs_clock_not_the_real_one(
 async def test_a_word_inside_a_text_and_a_column_named_now_are_left_alone(
     clocked: queries.ClockedQueries,
 ) -> None:
-    query = "select 'now and then' as now, note from rides where note like '%full%' limit 1"
+    query = "select note <> 'now and then'::text as now, note from rides where note like '%full%' limit 1"
     prepared = clocked.prepare(query)
     assert prepared.sql == query
-    assert (await clocked.run(prepared)).rows == [["now and then", "50% full"]]
+    assert (await clocked.run(prepared)).rows == [[True, "50% full"]]
 
 
 @pytest.mark.parametrize(
@@ -160,3 +160,23 @@ async def test_a_clock_with_a_fraction_of_a_second_keeps_it_or_rounds_it_as_aske
 ) -> None:
     exact = queries.ClockedQueries(runner, CLOCK.replace(second=5, microsecond=678_912))
     assert await ask(exact, f"select {asked}") == [answer]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # The allowed shapes keep a text a text: next to a date column the database
+        # refuses the comparison, it does not read the word as today.
+        "select count(*) from rides where day = '_today'::text",
+        "select count(*) from rides where day in ('!today'::varchar, 'now.'::text)",
+        "select count(*) from rides where day like '%today%'",
+        "select count(*) from rides where day ~ 'today|now'",
+    ],
+)
+async def test_an_allowed_text_shape_is_never_read_as_a_time_by_the_database(
+    clocked: queries.ClockedQueries, query: str
+) -> None:
+    prepared = clocked.prepare(query)
+    assert prepared.sql == query
+    with pytest.raises(sql.QueryFailed, match="operator does not exist"):
+        await clocked.run(prepared)

@@ -20,7 +20,7 @@ def fixed(query: str) -> str:
     [
         "select day, pickups from rides where station_id = 7 order by day limit 5",
         "SELECT  count(*)\n  FROM rides -- how many?\n  WHERE note LIKE '%now%' LIMIT 1",
-        "select 'now and then' as phrase, 'today''s plan' as other limit 1",
+        "select note = 'now and then'::text as same, note <> 'today''s plan'::text from rides",
         "with late as (select * from rides where day > date '2026-11-25') select * from late",
         "select note as now, pickups as today from rides limit 1",
         # A function of the project's own that happens to share a clock word's name.
@@ -72,11 +72,11 @@ def test_every_way_of_asking_the_time_becomes_the_runs_clock(written: str, run: 
 def test_the_rest_of_the_query_is_left_as_written_around_a_replacement() -> None:
     written = (
         "select é.day, now() - interval '1 day' as since -- né\n"
-        "from rides é where é.day < current_date and note <> 'now and then' limit 3"
+        "from rides é where é.day < current_date and note <> 'now and then'::text limit 3"
     )
     assert fixed(written) == (
         f"select é.day, {NOW} - interval '1 day' as since -- né\n"
-        "from rides é where é.day < ('2026-12-12'::date) and note <> 'now and then' limit 3"
+        "from rides é where é.day < ('2026-12-12'::date) and note <> 'now and then'::text limit 3"
     )
 
 
@@ -243,12 +243,98 @@ def test_a_special_word_inside_a_longer_value_is_refused_with_the_run_time(query
 @pytest.mark.parametrize(
     "query",
     [
-        "select 'see you tomorrow'::text, 'now or never'::varchar(20)",
-        "select * from rides where note in ('open now', 'closed today')",
+        "select * from rides where 'see you tomorrow'::text > note or note = 'now or never'::varchar(20)",
         "select * from rides where note ilike '%today%' or note ~ '^now'",
-        "select * from rides where note = 'today: 3 bikes (now 5)'",
-        """select * from rides where note = '{"status": "open now"}'""",
+        "select * from rides where note = 'today: 3 bikes (now 5)'::text",
     ],
 )
 def test_a_special_word_in_plain_words_is_left_alone(query: str) -> None:
+    assert statement.prepare(query, CLOCK) == statement.Prepared(query, ())
+
+
+# The strict rule: a text that holds one of the four words PostgreSQL reads as the
+# current time is refused, unless it has one of three exact shapes.
+@pytest.mark.parametrize(
+    "query",
+    [
+        # Next to punctuation, which PostgreSQL skips when it reads a date.
+        "select '_now'::timestamptz",
+        "select 'now_'::timestamptz",
+        "select date '_today'",
+        "select '{_now}'::timestamptz[]",
+        "select '[_today,_tomorrow)'::daterange",
+        "select * from rides where day = '_today'",
+        "select * from rides where day = '!today'",
+        "select * from rides where day = 'today;'",
+        "select * from rides where seen < 'now!'",
+        "select * from rides where seen < '%now%'",
+        "select * from rides where day between '_yesterday' and '_tomorrow'",
+        "select * from rides where day > 'now5'",
+        "select * from rides where day > 'TODAY+1'",
+        # Plain words too: the code does not guess what a text will be read as.
+        "select * from rides where note = 'open now'",
+        "select * from rides where note in ('closed today', 'x')",
+        "select 'now and then'",
+        # Not the pattern itself, or not a pattern operator.
+        "select * from rides where 'open now' like note",
+        "select * from rides where note like any (array['%now%'])",
+        "select * from rides where note like '%a%' escape 'now'",
+        "select * from rides where note = lower('NOW')",
+        "select * from rides where note like lower('%NOW%')",
+        "select * from rides where day = '_today'::date",
+        "select ~ '5 now'",
+        # A text cast that is cast on.
+        "select 'now'::text::date",
+        "select ('today 10:00'::text)::timestamptz",
+        "select cast(cast('tomorrow!' as varchar) as date)",
+        "select 'now'::text",
+        # A text cast that is not straight inside a comparison may become a time later.
+        "select 'see you tomorrow'::text",
+        "select array['_now'::text]::timestamptz[]",
+        "select coalesce('_today'::text)::date",
+        "select ('_now'::text || '')::timestamptz",
+        "select (select '_today'::text)::date",
+        "select date('_today'::text)",
+        "select * from rides where day = any (array['_today'::text]::date[])",
+        "select * from rides where note = 'open now'::text[]",
+        "select * from rides where note = 'open now'::public.text",
+        "select * from rides where note operator(pg_catalog.~) 'open now'",
+        # Only the word itself, even as a pattern.
+        "select * from rides where note like 'now'",
+        "select * from rides where note ~ ' Today '",
+    ],
+)
+def test_a_text_holding_a_clock_word_is_refused_outside_the_three_allowed_shapes(
+    query: str,
+) -> None:
+    with pytest.raises(statement.Refused) as refused:
+        statement.prepare(query, CLOCK)
+    told = str(refused.value)
+    assert "timestamptz '2026-12-12 00:30:00+00'" in told
+    assert "date '2026-12-12'" in told
+    assert "::text" in told
+    assert "LIKE" in told
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # Shape 2: the pattern of LIKE, ILIKE, SIMILAR TO or a regular expression.
+        "select * from rides where note like '%now%'",
+        "select * from rides where note not ilike 'Today%' escape '!'",
+        "select * from rides where note similar to '%(today|tomorrow)%'",
+        "select * from rides where note ~ '^now' or note !~* 'yesterday$'",
+        # Shape 3: a longer text cast straight to a text type.
+        "select * from rides where note = 'open now'::text",
+        "select * from rides where note = 'open now'::pg_catalog.text",
+        "select * from rides where note in ('see you tomorrow'::varchar(20), cast('now and then' as text))",
+        "select * from rides where note between 'now a'::text and 'now z'::text",
+        "select * from rides where note is distinct from 'closed today'::text",
+        # The other special inputs are fixed values, not the clock.
+        "select 'epoch'::timestamptz, 'infinity'::date, '-infinity'::date, 'allballs'::time",
+        # A word that only contains one of the four.
+        "select 'snowy', 'nowadays', 'knows', 'todays' from rides",
+    ],
+)
+def test_the_allowed_shapes_and_other_words_run_exactly_as_written(query: str) -> None:
     assert statement.prepare(query, CLOCK) == statement.Prepared(query, ())

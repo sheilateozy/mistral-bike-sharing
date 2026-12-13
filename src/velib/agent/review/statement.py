@@ -13,15 +13,30 @@ clock words change: the rest of the query runs exactly as the LLM wrote it. A
 way to the real time that can't be replaced safely is refused, with the run
 time to write in its place.
 
-A text is refused when it holds 'now', 'today', 'tomorrow' or 'yesterday' and
-could be read as a time: on its own, inside a range, an array, a row or JSON, or
-under a cast to any type that is not text. A text of plain words, such as
-'open now', is left alone. The check errs on the side of refusing.
+The rule for quoted texts is one allow-list. PostgreSQL reads four words inside a
+text as the current time: 'now', 'today', 'tomorrow' and 'yesterday' (its other
+special inputs, 'epoch', 'infinity', '-infinity' and 'allballs', are fixed
+values and are left alone). A text that holds one of the four, next to anything
+that is not a letter, is refused unless it has one of three shapes:
 
-This makes "now" the same for every query of a run. It does not hide the
-present: a text built while the query runs, such as `('to' || 'day')::date`,
-still reads the real date, and so do the newest rows of a live table. What a
-replayed night may see is fenced by the database login and its schemas.
+1. It is exactly the word, cast straight to `timestamptz`, `timestamp`, `date`,
+   `time` or `timetz`. It is replaced by the run's clock.
+2. It is the pattern of LIKE, ILIKE, SIMILAR TO or a regular expression (`~`),
+   and more than the word itself. A pattern is always read as text.
+3. It is more than the word itself and cast straight to a text type, as one
+   side of a comparison (`=`, `<`, IN, BETWEEN and the like). A comparison
+   gives only true or false, so the text can't become a time later.
+
+Nothing guesses what a text "looks like": a shape the parser doesn't show
+exactly is refused, and the refusal tells the LLM what to write.
+
+What this guard is: the correctness guard for "what time is it" in the LLM's
+SQL, so every query of a run agrees on one clock. What it is not: the data
+cutoff for a replayed night. It does not hide the present. A text built while
+the query runs, such as `('to' || 'day')::date`, still reads the real date, and
+so do the newest rows of a live table. Keeping a replayed night from seeing
+later rows is the job of per-run views and an eval-only database login, which
+are not built yet.
 """
 
 import dataclasses
@@ -63,25 +78,38 @@ _REFUSED_FUNCTIONS: Final = frozenset(
 )
 _REFUSED_RELATIONS: Final = frozenset({"pg_cursors", "pg_prepared_statements", "pg_prepared_xacts"})
 _STATISTICS_PREFIX: Final = "pg_stat"
-# The text inputs that mean a moment relative to today (section 8.5.1.4), as days from today.
+# The text inputs PostgreSQL reads as the current time (table 8.13 of its manual, and
+# `datetktbl` in its datetime.c), as days from today. Its other special inputs, 'epoch',
+# 'infinity', '-infinity' and 'allballs', are fixed values and are left alone.
 _SPECIAL_DAYS: Final = {"today": 0, "tomorrow": 1, "yesterday": -1}
 _SPECIAL_NOW: Final = "now"
-_SPECIAL_WORD: Final = re.compile(r"\b(now|today|tomorrow|yesterday)\b", re.IGNORECASE)
+# PostgreSQL reads a date word by word, a word being a run of letters, and skips the
+# punctuation between words. So '_now', 'now!' and 'now5' all hold the word "now".
+_SPECIAL_WORD: Final = re.compile(
+    r"(?<![A-Za-z])(now|today|tomorrow|yesterday)(?![A-Za-z])", re.IGNORECASE
+)
 _TIME_TYPES: Final = frozenset({"timestamptz", "timestamp", "date", "time", "timetz"})
 # A cast to one of these keeps a text a text, so the words in it are only words.
 _TEXT_TYPES: Final = frozenset({"text", "varchar", "bpchar", "char", "name"})
-# A special word as a whole JSON value, which a function may turn into a time.
-_JSON_SPECIAL: Final = re.compile(r'"\s*(now|today|tomorrow|yesterday)\s*"', re.IGNORECASE)
-# What a time, a range, an array or a row of times is written with, besides words.
-_VALUE_MARKS: Final = re.compile(r"""[\s\w\[\](){},:.+\-/"]*""")
-_ZONE_LETTERS: Final = 5
-_WORD: Final = re.compile(r"[A-Za-z_]+(?:/[A-Za-z_]+)*")
-# Words PostgreSQL reads or skips inside a date or time: zones, AM and PM, day and month names.
-_TIME_WORD: Final = re.compile(
-    r"utc|gmt|zulu|z|t|am|pm|at|on|bc|ad|allballs|[a-z_]+/[a-z_/]+"
-    r"|(mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*",
-    re.IGNORECASE,
+_Kind = pglast.enums.A_Expr_Kind
+# Operators whose right side is a pattern, which is always read as text.
+_PATTERN_KINDS: Final = frozenset({_Kind.AEXPR_LIKE, _Kind.AEXPR_ILIKE, _Kind.AEXPR_SIMILAR})
+_REGEX_OPERATORS: Final = frozenset({"~", "~*", "!~", "!~*"})
+# Operators that compare two values and give only true or false.
+_COMPARISONS: Final = frozenset({"=", "<>", "<", ">", "<=", ">="})
+_COMPARING_KINDS: Final = frozenset(
+    {
+        _Kind.AEXPR_IN,
+        _Kind.AEXPR_BETWEEN,
+        _Kind.AEXPR_NOT_BETWEEN,
+        _Kind.AEXPR_BETWEEN_SYM,
+        _Kind.AEXPR_NOT_BETWEEN_SYM,
+        _Kind.AEXPR_DISTINCT,
+        _Kind.AEXPR_NOT_DISTINCT,
+    }
 )
+# What the parser wraps a pattern in when the query gives an ESCAPE, or uses SIMILAR TO.
+_PATTERN_WRAPPERS: Final = frozenset({"like_escape", "similar_to_escape"})
 _WRITES: Final = (
     pglast.ast.InsertStmt,
     pglast.ast.UpdateStmt,
@@ -173,26 +201,35 @@ class _Clock:
             f"Write timestamptz '{self.stamp}' or date '{self.day()}' in the query yourself."
         )
 
+    def text_refusal(self, text: str) -> Refused:
+        """The refusal for a text that holds a clock word in a place the code can't vouch for."""
+        return Refused(
+            f"The text '{text}' holds a word that the database can read as the real time, and "
+            f"this run's clock is fixed at {self.stamp}. For a time, write "
+            f"timestamptz '{self.stamp}' or date '{self.day()}' yourself. To compare texts, "
+            "use a LIKE pattern such as note LIKE '%now%', or cast the text inside the comparison, "
+            "such as note = 'open now'::text. A text that is only the word itself is refused."
+        )
 
-def _may_read_the_clock(text: str) -> bool:
-    """Whether `text` holds a special word and could be read as a time, not as plain words.
 
-    True for '[now,tomorrow)', 'today 10:00 UTC' and '{"t": "now"}'. False for
-    'now and then' and '%now%': a word no date holds, or a mark none is written with.
-    """
-    if not _SPECIAL_WORD.search(text):
-        return False
-    if _JSON_SPECIAL.search(text):
-        return True
-    rest = _SPECIAL_WORD.sub(" ", text)
-    if not _VALUE_MARKS.fullmatch(rest):
-        return False
-    words = _WORD.findall(rest)
-    # A short word in capitals may be a time zone, such as CET.
-    return all(
-        _TIME_WORD.fullmatch(word) or (word.isupper() and len(word) <= _ZONE_LETTERS)
-        for word in words
-    )
+def _text(node: object) -> str | None:
+    """The value of `node` if it is a quoted text in the query."""
+    if isinstance(node, pglast.ast.A_Const) and isinstance(node.val, pglast.ast.String):
+        return node.val.sval
+    return None
+
+
+def _cast_to_text(node: object) -> pglast.ast.A_Const | None:
+    """The quoted text under `node`, if `node` is that text cast straight to a text type."""
+    if not isinstance(node, pglast.ast.TypeCast) or _text(node.arg) is None:
+        return None
+    kind = node.typeName
+    if kind is None or not kind.names or kind.arrayBounds:
+        return None
+    # Only PostgreSQL's own text types: a type named "text" in another schema could be anything.
+    names = [name.sval for name in kind.names]
+    built_in = len(names) == 1 or names[:-1] == ["pg_catalog"]
+    return node.arg if built_in and names[-1] in _TEXT_TYPES else None
 
 
 def _special(text: str) -> str | None:
@@ -217,9 +254,12 @@ class _Finder(pglast.visitors.Visitor):
         self._clock = clock
         # Where a clock word starts in the query, with its replacement and its name.
         self.at: dict[int, tuple[str, str]] = {}
-        # Special texts under a cast to a date or time type, and all special texts.
+        # Every text that holds a clock word, by the identity of its node.
+        self.held: dict[int, str] = {}
+        # Those that are exactly a clock word under a cast to a date or time type.
         self.cast_specials: set[int] = set()
-        self.all_specials: set[int] = set()
+        # Those that are a pattern, or a longer text cast to text inside a comparison.
+        self.allowed: set[int] = set()
 
     def _note(self, location: int | None, replacement: str, name: str) -> None:
         """Remember a clock word to replace; one the parser gave no place for is refused."""
@@ -279,31 +319,55 @@ class _Finder(pglast.visitors.Visitor):
     def visit_TypeCast(
         self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.TypeCast
     ) -> None:
-        """Note a special text such as 'today' cast to a date or time type."""
+        """Note a clock word such as 'today' cast to a date or time type."""
         del ancestors
         text = node.arg
         if not (isinstance(text, pglast.ast.A_Const) and isinstance(text.val, pglast.ast.String)):
             return
         kind = node.typeName
         name = kind.names[-1].sval if kind is not None and kind.names else None
-        if _special(text.val.sval) is not None:
-            if name in _TIME_TYPES:
-                self.cast_specials.add(id(text))
-        elif name not in _TEXT_TYPES and _SPECIAL_WORD.search(text.val.sval):
-            # A time, a range, an array, a row, JSON, a type of the project's own:
-            # any of them may read the word as the real time.
-            raise self._clock.refusal(f"The text '{text.val.sval}' cast to a type that is not text")
+        if _special(text.val.sval) is not None and name in _TIME_TYPES:
+            self.cast_specials.add(id(text))
+
+    def visit_A_Expr(self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.A_Expr) -> None:
+        """Allow a text that is a pattern, or is cast to text, where two values are compared.
+
+        A comparison gives only true or false, so a text in it can't become a time
+        later. The right side of LIKE, ILIKE, SIMILAR TO and of a regular expression
+        is always read as text.
+        """
+        del ancestors
+        operator = node.name[0].sval if node.name and len(node.name) == 1 else None
+        plain = node.kind == _Kind.AEXPR_OP and node.lexpr is not None
+        matching = node.kind in _PATTERN_KINDS or (plain and operator in _REGEX_OPERATORS)
+        comparing = node.kind in _COMPARING_KINDS or (plain and operator in _COMPARISONS)
+        if not (matching or comparing):
+            return
+        right = node.rexpr
+        if isinstance(right, pglast.ast.FuncCall) and right.args:
+            # LIKE with ESCAPE, and SIMILAR TO: the pattern is the first argument.
+            wrapped = matching and _built_in(right.funcname) in _PATTERN_WRAPPERS
+            right = right.args[0] if wrapped else None
+        sides = (node.lexpr, *(right if isinstance(right, tuple) else (right,)))
+        for side in sides:
+            text = _cast_to_text(side)
+            if text is not None:
+                self.allowed.add(id(text))
+        if matching and _text(right) is not None:
+            self.allowed.add(id(right))
 
     def visit_A_Const(self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.A_Const) -> None:
         """Note every special text, cast or not."""
         del ancestors
-        if not isinstance(node.val, pglast.ast.String):
-            return
-        if _special(node.val.sval) is not None:
-            self.all_specials.add(id(node))
-        elif _may_read_the_clock(node.val.sval):
-            # With no cast, the database may still read it as a time, a range or JSON.
-            raise self._clock.refusal(f"The text '{node.val.sval}', which could be read as a time,")
+        if isinstance(node.val, pglast.ast.String) and _SPECIAL_WORD.search(node.val.sval):
+            self.held[id(node)] = node.val.sval
+
+    def refuse_unvouched_texts(self) -> None:
+        """Refuse a text that holds a clock word unless it has one of the three allowed shapes."""
+        for text, value in self.held.items():
+            exact = _special(value) is not None
+            if not (text in self.cast_specials if exact else text in self.allowed):
+                raise self._clock.text_refusal(value)
 
 
 def _find(query: str, clock: _Clock) -> _Finder:
@@ -319,9 +383,7 @@ def _find(query: str, clock: _Clock) -> _Finder:
         raise Refused(ONE_SELECT)
     finder = _Finder(clock)
     finder(statements[0])
-    if finder.all_specials - finder.cast_specials:
-        # A bare 'today' may be compared with a date column, which reads the real date.
-        raise clock.refusal("A text such as 'now' or 'today' with no cast to a date or time type")
+    finder.refuse_unvouched_texts()
     return finder
 
 
