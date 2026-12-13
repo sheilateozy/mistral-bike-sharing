@@ -106,7 +106,10 @@ def readings(
 
 
 def newest_stamp(root: pathlib.Path) -> datetime.datetime | None:
-    """The stamp of the archive's newest snapshot; None when the archive has no snapshot."""
+    """The stamp of the archive's newest snapshot; None when the archive has no snapshot.
+
+    Trusts the file names to sort by date: it reads the last-named file that has rows.
+    """
     for file in sorted((root / HUGGING_FACE_FOLDER).glob("*.parquet"), reverse=True):
         stamps = pyarrow.parquet.read_table(file, columns=["src_ts"])["src_ts"].to_pylist()
         if stamps:

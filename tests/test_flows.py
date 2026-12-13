@@ -307,8 +307,35 @@ async def test_the_minutes_after_the_last_mark_must_all_be_in_the_archive(
             tmp_path, day, day, before=nov(10, 23, 0), session_factory=session_factory
         )
 
-    write_hugging_face(tmp_path, minutes(nov(10, 22, 40), [5] * 12), goes_on=False)
+    one_second_later = (nov(10, 22, 50, 1), [station(GODARD, nov(10, 22, 50, 1), mechanical=5)])
+    write_hugging_face(
+        tmp_path, [*minutes(nov(10, 22, 40), [5] * 11), one_second_later], goes_on=False
+    )
     added = await backfill_flows.backfill_flows(
         tmp_path, day, day, before=nov(10, 23, 0), session_factory=session_factory
     )
     assert added == 1
+
+
+async def test_the_days_before_a_refused_day_stay_loaded(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # 9 November is whole. The archive stops at 22:59 on the 10th, before that day's end.
+    whole = minutes(nov(9, 12, 0), [5, 4] + [4] * 14)
+    cut_off = minutes(nov(10, 22, 40), [5] * 20)
+    write_hugging_face(tmp_path, whole + cut_off, goes_on=False)
+
+    with pytest.raises(archives.ArchiveEndsEarlyError):
+        await backfill_flows.backfill_flows(
+            tmp_path,
+            datetime.date(2026, 11, 9),
+            datetime.date(2026, 11, 10),
+            before=LATER,
+            session_factory=session_factory,
+        )
+
+    async with session_factory() as session:
+        found = (await session.scalars(sqlalchemy.select(Flow))).all()
+        logged = (await session.scalars(sqlalchemy.select(BackfillLog))).all()
+    assert [(row.ts, row.pickups) for row in found] == [(nov(9, 12, 15), 1)]
+    assert [row.batch for row in logged] == ["2026-11-09"]
