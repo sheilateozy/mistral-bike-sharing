@@ -1,11 +1,13 @@
 """The collector program: every job on its own timer, until Kubernetes says stop.
 
-One always-on process runs six small loops side by side:
+One always-on process runs seven small loops side by side:
 
 - every minute: fetch the Vélib' station feed and save the raw file;
 - one minute after each quarter hour: build the 15-minute rows from the raw files;
 - seven minutes after each quarter hour: build the 15-minute flow rows (pickups and
   returns) from the same raw files, once the minutes after the mark are in;
+- every minute, at 30 seconds past: bring the hourly tables up to the 15-minute
+  tables, which builds each new hour once its last flow rows are in;
 - once an hour at 50 past: fetch the weather forecast;
 - once a day: fetch the station list;
 - every 15 seconds: touch the heartbeat file, which the liveness probe checks.
@@ -27,7 +29,7 @@ import sqlalchemy.ext.asyncio
 import structlog
 
 from velib import config, db, logs
-from velib.collector import fetching, live_flows, stations, tidy, weather
+from velib.collector import fetching, hourly, live_flows, stations, tidy, weather
 from velib.collector.schedule import Clock, SystemClock, run_every, run_job
 from velib.storage import GcsObjectStore, ObjectStore
 
@@ -96,6 +98,19 @@ def timetable(
             period=15 * MINUTE,
             offset=7 * MINUTE,
             run_limit_seconds=600,
+        ),
+        # Every minute, not once an hour: the job only reads how far the 15-minute
+        # tables have got, so an hour is built within a minute of its last flow rows
+        # (at 7 past, about 6 seconds on 13 Dec 2026) however late those are. Half a
+        # minute off the other jobs' beats, so it finds their rows already saved.
+        # The first run on an empty table fills the whole history a slice at a time:
+        # a run cut off by its limit keeps the days it finished.
+        Timed(
+            "hourly",
+            functools.partial(hourly.keep_up, session_factory=session_factory),
+            period=MINUTE,
+            offset=30 * SECOND,
+            run_limit_seconds=55,
         ),
         Timed(
             "weather",

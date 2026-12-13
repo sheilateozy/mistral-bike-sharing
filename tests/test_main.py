@@ -30,6 +30,7 @@ FLOWS_BEAT = datetime.datetime(2026, 12, 12, 13, 52, tzinfo=UTC)
 TIDY_BEAT = datetime.datetime(2026, 12, 12, 14, 1, tzinfo=UTC)
 STATION_LIST_BEAT = datetime.datetime(2026, 12, 13, 0, 5, tzinfo=UTC)
 MINUTE = datetime.timedelta(minutes=1)
+HALF_A_MINUTE = datetime.timedelta(seconds=30)
 GODARD = 213688169
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
@@ -106,12 +107,14 @@ async def test_the_collector_runs_every_job_on_its_beat_and_stops_when_asked(
                 await running
 
     # The first beat of each loop: three at 13:50 (heartbeat, minute fetch, weather),
-    # flows seven minutes after the last quarter hour, tidy one minute after the
-    # next one, the station list early next day.
+    # the hourly roll-up half a minute into a minute, flows seven minutes after the
+    # last quarter hour, tidy one minute after the next one, the station list early
+    # next day.
     assert first_beats == [
         BEAT,
         BEAT,
         BEAT,
+        BEAT + HALF_A_MINUTE,
         FLOWS_BEAT,
         TIDY_BEAT,
         STATION_LIST_BEAT,
@@ -120,6 +123,7 @@ async def test_the_collector_runs_every_job_on_its_beat_and_stops_when_asked(
     # The station list's loop hasn't woken yet, so its entry is still its first beat.
     assert second_beats == [
         TIDY_BEAT + datetime.timedelta(seconds=15),
+        TIDY_BEAT + HALF_A_MINUTE,
         TIDY_BEAT + MINUTE,
         FLOWS_BEAT + datetime.timedelta(minutes=15),
         TIDY_BEAT + datetime.timedelta(minutes=15),
