@@ -16,9 +16,11 @@ from collections.abc import Sequence
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.models import TIMESTAMPTZ, DayType
+from velib.agent.plan import StationFacts
+from velib.models import TIMESTAMPTZ, DayType, StationStatus
 
 HOUR = datetime.timedelta(hours=1)
+QUARTER_MINUTES = 15
 
 _MODEL_HOURS = sqlalchemy.table(
     "station_hourly_model",
@@ -61,6 +63,41 @@ class CalendarHour:
 def last_hour_end(as_of: datetime.datetime) -> datetime.datetime:
     """The end of the last whole hour that had ended at `as_of`: `as_of` cut to the hour."""
     return as_of.replace(minute=0, second=0, microsecond=0)
+
+
+def last_quarter_mark(as_of: datetime.datetime) -> datetime.datetime:
+    """The quarter-hour mark at or before `as_of`: the stamp of the newest 15-minute rows."""
+    return as_of.replace(
+        minute=as_of.minute - as_of.minute % QUARTER_MINUTES, second=0, microsecond=0
+    )
+
+
+async def station_facts(
+    session: sqlalchemy.ext.asyncio.AsyncSession,
+    station_ids: Sequence[int],
+    mark: datetime.datetime,
+) -> dict[int, StationFacts]:
+    """What each station reported at the quarter-hour `mark`, from `station_status_15min`.
+
+    A station with no row stamped exactly `mark` is absent: an older row is not
+    used in its place, because a station that skipped a mark has stopped reporting.
+    """
+    found = await session.scalars(
+        sqlalchemy.select(StationStatus).where(
+            StationStatus.station_id.in_(station_ids), StationStatus.ts == mark
+        )
+    )
+    return {
+        row.station_id: StationFacts(
+            bikes=row.bikes,
+            free_docks=row.docks,
+            is_installed=row.is_installed,
+            is_renting=row.is_renting,
+            is_returning=row.is_returning,
+            is_dead=row.is_dead,
+        )
+        for row in found
+    }
 
 
 async def usual_hours(

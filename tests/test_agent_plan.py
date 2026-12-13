@@ -180,6 +180,8 @@ def test_a_station_that_stopped_reporting_gets_no_truck_and_no_target(
 
     assert draft.station_state == StationState.SILENT
     assert (draft.draft_move, draft.draft_rule) == (0, DraftRule.SILENT)
+    # Its last numbers are stale, so the plan keeps none of them.
+    assert (draft.docks, draft.count) == (None, None)
     assert draft.target is None
     assert draft.curve is None
 

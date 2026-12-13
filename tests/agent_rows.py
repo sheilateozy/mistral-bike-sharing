@@ -1,12 +1,23 @@
 """Row builders the agent's tests share: collector rows as the live jobs would have written them."""
 
 import datetime
-from collections.abc import Callable, Sequence
+import decimal
+import uuid
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import sqlalchemy.ext.asyncio
 
 from velib import db
+from velib.agent.tables import (
+    MIDDLE,
+    Forecast,
+    ForecastRun,
+    ForecastRunStatus,
+    RunKind,
+    Source,
+    Target,
+)
 from velib.models import Base, CalendarDay, DayType
 
 UTC = datetime.UTC
@@ -109,3 +120,75 @@ def stepping_clock(start: datetime.datetime) -> Callable[[], datetime.datetime]:
     """A clock for tests: each call returns a time one second after the last."""
     ticks = iter(range(1_000_000))
     return lambda: start + datetime.timedelta(seconds=next(ticks))
+
+
+def forecast_run(run_id: uuid.UUID, as_of: datetime.datetime, **changed: object) -> Row:
+    """An `agent.forecast_runs` row of a baseline run that ended well."""
+    return {
+        "forecast_run_id": run_id,
+        "source": Source.BASELINE,
+        "model": "same_hour_same_kind_of_day",
+        "settings": {},
+        "as_of": as_of,
+        "run_kind": RunKind.LIVE,
+        "label": None,
+        "started_at": as_of,
+        "finished_at": as_of,
+        "status": ForecastRunStatus.OK,
+    } | changed
+
+
+def forecast_rows(
+    run: Row,
+    station_id: int,
+    target: Target,
+    values: Mapping[datetime.datetime, float],
+    level: decimal.Decimal = MIDDLE,
+) -> list[Row]:
+    """The `agent.forecasts` rows of one station, target and level: hour end -> value."""
+    last_ended = run["as_of"].replace(minute=0, second=0, microsecond=0)
+    return [
+        {
+            "forecast_run_id": run["forecast_run_id"],
+            "source": run["source"],
+            "as_of": run["as_of"],
+            "run_kind": run["run_kind"],
+            "station_id": station_id,
+            "target": target,
+            "target_ts": hour_end,
+            "hours_ahead": (hour_end - last_ended) // HOUR,
+            "level": level,
+            "value": value,
+        }
+        for hour_end, value in values.items()
+    ]
+
+
+async def save_forecast(
+    session_factory: SessionFactory,
+    run: Row,
+    riders: Mapping[int, tuple[Sequence[float], Sequence[float]]],
+    hour_ends: Sequence[datetime.datetime],
+    level: decimal.Decimal = MIDDLE,
+) -> None:
+    """Save `run` and, per station, its (pickups, returns) for `hour_ends` at `level`."""
+    rows = []
+    for station_id, (pickups, returns) in riders.items():
+        rows += forecast_rows(
+            run, station_id, Target.PICKUPS, dict(zip(hour_ends, pickups, strict=True)), level
+        )
+        rows += forecast_rows(
+            run, station_id, Target.RETURNS, dict(zip(hour_ends, returns, strict=True)), level
+        )
+    await save(session_factory, ForecastRun, [run])
+    await save(session_factory, Forecast, rows)
+
+
+def day(
+    first_pickups: Sequence[float], first_returns: Sequence[float], hours: int = 14
+) -> tuple[list[float], list[float]]:
+    """A day's (pickups, returns) per hour: the given first hours, then quiet hours."""
+    return (
+        [*first_pickups, *[0.0] * (hours - len(first_pickups))],
+        [*first_returns, *[0.0] * (hours - len(first_returns))],
+    )

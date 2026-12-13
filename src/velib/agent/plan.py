@@ -179,12 +179,18 @@ def draft_plan(
     point. Raises ValueError for an open station with no forecast.
     """
     state = station_state(facts)
-    if facts is None or facts.bikes is None or facts.free_docks is None:
-        return _no_truck(state, DraftRule.SILENT, docks=None, count=None)
+    if (
+        state is StationState.SILENT
+        or facts is None
+        or facts.bikes is None
+        or facts.free_docks is None
+    ):
+        # Whatever numbers a silent station last gave are stale: the plan keeps none.
+        return _no_truck(StationState.SILENT, DraftRule.SILENT, docks=None, count=None)
     docks = facts.bikes + facts.free_docks
     count = facts.bikes
-    if state is not StationState.OPEN:
-        return _no_truck(state, DraftRule(state.value), docks=docks, count=count)
+    if state is StationState.SHUT:
+        return _no_truck(state, DraftRule.SHUT, docks=docks, count=count)
     if middle is None:
         raise ValueError("an open station has no forecast to plan from")
 
