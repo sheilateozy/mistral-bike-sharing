@@ -138,6 +138,7 @@ COLUMNS = {
         "output_tokens",
         "cost_usd",
         "messages",
+        "task",
     ],
     "tool_calls": [
         "agent_run_id",
@@ -306,6 +307,7 @@ def agent_run(**changed: object) -> Row:
         "output_tokens": 800,
         "cost_usd": decimal.Decimal("0.031250"),
         "messages": [{"role": "system", "content": "rules"}, {"role": "user", "content": "brief"}],
+        "task": "plan_review",
     } | changed
 
 
@@ -534,6 +536,60 @@ async def test_a_row_whose_parent_does_not_exist_is_refused(
 
     with pytest.raises(sqlalchemy.exc.IntegrityError, match="violates foreign key constraint"):
         await save(session_factory, model, [row])
+
+
+async def test_an_anomaly_triage_run_saves_with_no_plan_and_a_plan_review_never_does(
+    session_factory: SessionFactory,
+) -> None:
+    triage = agent_run(task="anomaly_triage", plan_run_id=None, decision=None, move=None)
+
+    # No plan row exists at all: a triage run needs none.
+    await save(session_factory, AgentRun, [triage])
+
+    async with session_factory() as session:
+        saved = await session.get_one(AgentRun, triage["agent_run_id"])
+    assert (saved.task, saved.plan_run_id) == ("anomaly_triage", None)
+    with pytest.raises(sqlalchemy.exc.IntegrityError, match="plan_review_has_a_plan"):
+        await save(session_factory, AgentRun, [agent_run(plan_run_id=None)])
+    with pytest.raises(sqlalchemy.exc.IntegrityError, match="task_known"):
+        await save(session_factory, AgentRun, [agent_run(task="chat")])
+
+
+async def test_a_run_saved_without_a_task_is_a_plan_review(
+    session_factory: SessionFactory,
+) -> None:
+    await save_parents_of(session_factory, AgentRun)
+    row = agent_run()
+    del row["task"]
+
+    async with session_factory() as session, session.begin():
+        await session.execute(sqlalchemy.insert(AgentRun).values(row))
+
+    async with session_factory() as session:
+        assert (await session.get_one(AgentRun, row["agent_run_id"])).task == "plan_review"
+
+
+def test_the_task_revision_can_be_undone_and_applied_again(database_url: str) -> None:
+    config = alembic_config(database_url)
+
+    config.output_buffer = io.StringIO()
+    alembic.command.upgrade(config, f"{AGENT_REVISION}:head", sql=True)
+    upgrade = config.output_buffer.getvalue()
+    assert upgrade.index("SET LOCAL lock_timeout = '5s'") < upgrade.index("ALTER TABLE agent.")
+
+    alembic.command.downgrade(config, AGENT_REVISION)
+    try:
+        engine = sqlalchemy.create_engine(database_url)
+        with engine.connect() as connection:
+            columns = sqlalchemy.inspect(connection).get_columns("agent_runs", schema="agent")
+        engine.dispose()
+        nullable = {column["name"]: column["nullable"] for column in columns}
+        assert "task" not in nullable
+        assert nullable["plan_run_id"] is False
+    finally:
+        alembic.command.upgrade(config, "head")
+
+    assert agent_columns(database_url) == COLUMNS
 
 
 async def test_a_run_can_save_all_five_levels_of_one_hour(
