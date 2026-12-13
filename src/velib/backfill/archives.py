@@ -28,6 +28,10 @@ HUGGING_FACE_FOLDER = "hf_angelosaadeh_velib/snapshots"
 _DAY = datetime.timedelta(days=1)
 
 
+class ArchiveEndsEarlyError(Exception):
+    """The archive's files stop before the last reading a load needs."""
+
+
 def _day_files(
     folder: pathlib.Path, after: datetime.datetime, until: datetime.datetime
 ) -> list[pathlib.Path]:
@@ -70,7 +74,8 @@ def readings(
 
     `root` is the folder holding the archive. Also returns how many station
     entries the collector's validator refused (they are in no reading). A day with
-    no file simply gives no readings.
+    no file simply gives no readings, so a caller whose rows depend on the last
+    readings calls `require_past` first.
     """
     snapshots: dict[int, list[dict[str, Any]]] = {}
     for file in _day_files(root / HUGGING_FACE_FOLDER, after, until):
@@ -98,3 +103,29 @@ def readings(
                 ]
             snapshots.setdefault(row["src_ts"], []).append(entry)
     return _readings(snapshots)
+
+
+def newest_stamp(root: pathlib.Path) -> datetime.datetime | None:
+    """The stamp of the archive's newest snapshot; None when the archive has no snapshot."""
+    for file in sorted((root / HUGGING_FACE_FOLDER).glob("*.parquet"), reverse=True):
+        stamps = pyarrow.parquet.read_table(file, columns=["src_ts"])["src_ts"].to_pylist()
+        if stamps:
+            return datetime.datetime.fromtimestamp(max(stamps), datetime.UTC)
+    return None
+
+
+def require_past(root: pathlib.Path, until: datetime.datetime) -> None:
+    """Raise ArchiveEndsEarlyError unless the archive has a snapshot stamped after `until`.
+
+    Only a later snapshot shows that every reading up to `until` has been
+    published. Without this check a load would build its last marks from the
+    readings that happen to be there, and a stored row is never corrected. It
+    can't see a file missing from the middle of the archive.
+    """
+    newest = newest_stamp(root)
+    if newest is None or newest <= until:
+        found = "has no reading" if newest is None else f"ends at {newest.isoformat()}"
+        raise ArchiveEndsEarlyError(
+            f"the archive {found}, but this load needs every reading up to "
+            f"{until.isoformat()}: download the next day's file, or stop earlier with `before`"
+        )

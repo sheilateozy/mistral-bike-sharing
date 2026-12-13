@@ -4,6 +4,7 @@ import datetime
 import pathlib
 from collections.abc import Sequence
 
+import pytest
 import sqlalchemy
 
 from tests.archive_files import Snapshot, write_hugging_face
@@ -239,3 +240,75 @@ def test_a_van_visit_that_ends_four_minutes_after_a_slice_edge_is_still_seen_bef
     by_mark = {row["ts"]: row for row in in_slices}
     assert (by_mark[nov(10, 2, 45)]["truck_in"], by_mark[nov(10, 2, 45)]["returns"]) == (1, 0)
     assert by_mark[nov(10, 3, 0)]["truck_in"] == 9
+
+
+async def test_a_day_is_refused_while_the_archive_stops_before_the_minutes_its_last_mark_needs(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # A van brings 4 bikes at 22:58 and 8 more at 23:01. The archive cuts its files at
+    # Paris midnight (23:00 UTC) and the next file is not there yet. Built now, the 4
+    # bikes would be stored as rider returns, and a stored row is never changed.
+    counts = [5] * 18 + [9, 9]
+    write_hugging_face(tmp_path, minutes(nov(10, 22, 40), counts), goes_on=False)
+    day = datetime.date(2026, 11, 10)
+
+    with pytest.raises(archives.ArchiveEndsEarlyError, match="2026-11-10T22:59"):
+        await backfill_flows.backfill_flows(
+            tmp_path, day, day, before=LATER, session_factory=session_factory
+        )
+
+    async with session_factory() as session:
+        assert (await session.scalars(sqlalchemy.select(Flow))).all() == []
+        assert (await session.scalars(sqlalchemy.select(BackfillLog))).all() == []
+
+    # The next file arrives: the same day now loads, and the 4 bikes are the van's.
+    write_hugging_face(tmp_path, minutes(nov(10, 22, 40), [*counts, 9, 17, 17, 17]))
+    await backfill_flows.backfill_flows(
+        tmp_path, day, day, before=LATER, session_factory=session_factory
+    )
+
+    async with session_factory() as session:
+        found = (await session.scalars(sqlalchemy.select(Flow).order_by(Flow.ts))).all()
+    assert [(row.ts, row.returns, row.truck_in) for row in found] == [
+        (nov(10, 22, 45), 0, 0),
+        (nov(10, 23, 0), 0, 4),
+        (nov(10, 23, 15), 0, 8),
+    ]
+
+
+async def test_the_marks_the_archive_does_cover_load_when_before_stops_at_them(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # The archive stops at 22:59. The 22:45 mark needs readings up to 22:50, which exist.
+    counts = [5] * 4 + [4] * 16
+    write_hugging_face(tmp_path, minutes(nov(10, 22, 40), counts), goes_on=False)
+    day = datetime.date(2026, 11, 10)
+
+    added = await backfill_flows.backfill_flows(
+        tmp_path, day, day, before=nov(10, 23, 0), session_factory=session_factory
+    )
+
+    async with session_factory() as session:
+        found = (await session.scalars(sqlalchemy.select(Flow))).all()
+    assert added == 1
+    assert [(row.ts, row.pickups) for row in found] == [(nov(10, 22, 45), 1)]
+
+
+async def test_the_minutes_after_the_last_mark_must_all_be_in_the_archive(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # `before` stops at the 22:45 mark, which needs every reading up to 22:50. A newest
+    # reading at 22:50 does not prove that: only a later one shows 22:50 is complete.
+    day = datetime.date(2026, 11, 10)
+    write_hugging_face(tmp_path, minutes(nov(10, 22, 40), [5] * 11), goes_on=False)
+
+    with pytest.raises(archives.ArchiveEndsEarlyError):
+        await backfill_flows.backfill_flows(
+            tmp_path, day, day, before=nov(10, 23, 0), session_factory=session_factory
+        )
+
+    write_hugging_face(tmp_path, minutes(nov(10, 22, 40), [5] * 12), goes_on=False)
+    added = await backfill_flows.backfill_flows(
+        tmp_path, day, day, before=nov(10, 23, 0), session_factory=session_factory
+    )
+    assert added == 1

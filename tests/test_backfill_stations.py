@@ -378,3 +378,39 @@ async def test_a_day_is_read_in_slices_without_losing_or_doubling_a_reading_at_a
     assert (rows[GODARD, edge]["readings_got"], rows[GODARD, edge]["bikes"]) == (3, 3)
     after = rows[GODARD, nov(10, 3, 15)]
     assert (after["readings_got"], after["bikes"], after["reading_at"]) == (2, 5, nov(10, 3, 14))
+
+
+async def test_a_day_is_refused_while_the_archive_stops_before_its_last_mark(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # The archive cuts its files at Paris midnight (23:00 UTC) and the next file is not
+    # there yet. Built now, the day would be logged as done with its last marks missing.
+    write_hugging_face(
+        tmp_path,
+        [(nov(10, 22, 59, 30), [station(GODARD, nov(10, 22, 59, 30), mechanical=5)])],
+        goes_on=False,
+    )
+
+    with pytest.raises(archives.ArchiveEndsEarlyError, match="2026-11-10T22:59:30"):
+        await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10))
+
+    assert await table(session_factory) == {}
+    assert await log_rows(session_factory) == []
+
+
+async def test_the_marks_the_archive_covers_load_when_before_stops_at_them(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # The archive stops at 22:59:30, so the 22:45 mark has all of its readings.
+    write_hugging_face(
+        tmp_path,
+        [
+            (moment, [station(GODARD, moment, mechanical=5)])
+            for moment in (nov(10, 22, 44), nov(10, 22, 59, 30))
+        ],
+        goes_on=False,
+    )
+
+    await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10), before=nov(10, 23, 0))
+
+    assert set(await table(session_factory)) == {(GODARD, nov(10, 22, 45))}

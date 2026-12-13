@@ -17,6 +17,9 @@ import pyarrow.parquet
 from velib.backfill import archives
 
 PARIS = zoneinfo.ZoneInfo("Europe/Paris")
+# The real archive has later days by the time a day is loaded. The copies get one
+# snapshot here, after every day a test loads, unless a test says the archive stops.
+LATER_DAY = datetime.datetime(2027, 1, 1, 12, 0, tzinfo=datetime.UTC)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -64,13 +67,20 @@ def _write(
         )
 
 
-def write_hugging_face(root: pathlib.Path, snapshots: Sequence[Snapshot]) -> None:
+def write_hugging_face(
+    root: pathlib.Path, snapshots: Sequence[Snapshot], *, goes_on: bool = True
+) -> None:
     """Write `snapshots` under `root` as the Hugging Face archive stores them.
 
     Its `bikes` column is the two bike types added up; without the split it is
     written as the number of docks, so a test can tell the snapshot was not used.
+    With `goes_on`, the archive also has one snapshot at LATER_DAY, as the real one
+    has later days; without it, the archive stops at the last of `snapshots`.
     """
     rows_by_day: dict[datetime.date, list[dict[str, object]]] = {}
+    if goes_on:
+        later = Station(1, mechanical=1, ebikes=0, docks=1, last_reported=LATER_DAY)
+        snapshots = [*snapshots, (LATER_DAY, [later])]
     for stamp, stations in snapshots:
         for station in stations:
             split = station.mechanical is not None and station.ebikes is not None
