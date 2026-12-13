@@ -3,7 +3,10 @@
 import argparse
 import asyncio
 import datetime
+import sys
 import uuid
+
+import sqlalchemy
 
 from velib import db
 from velib.agent import tables
@@ -21,6 +24,17 @@ async def _main(plan_run_id: uuid.UUID) -> None:
     query_engine = sql.make_query_engine(settings.llm_database_url.get_secret_value())
     exa = search.make_exa_client(settings.exa_api_key)
     try:
+        async with engine.connect() as connection:
+            kinds = set(
+                await connection.scalars(
+                    sqlalchemy.select(tables.Plan.run_kind).where(
+                        tables.Plan.plan_run_id == plan_run_id
+                    )
+                )
+            )
+        if kinds - {tables.RunKind.LIVE}:
+            # The tools below read the present, which a replayed night must not see.
+            sys.exit("This command reviews live plan runs only.")
         await review_plan_run(
             plan_run_id,
             engine=engine,

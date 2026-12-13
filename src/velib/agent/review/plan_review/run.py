@@ -7,13 +7,14 @@ the draft marked "not reviewed" if it did not.
 
 import asyncio
 import datetime
+import pathlib
+import traceback
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Final
 
 import pydantic
 import sqlalchemy
-import sqlalchemy.exc
 import sqlalchemy.ext.asyncio
 import structlog
 
@@ -37,6 +38,7 @@ NOT_REVIEWED_REASON: Final = (
     "The review did not finish, so the draft is published as it is, not reviewed."
 )
 UNPUBLISHED: Final = "unpublished"
+ALREADY_PUBLISHED: Final = "already_published"
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -45,7 +47,8 @@ class ReviewSummary(pydantic.BaseModel):
     """What one call did: how many stations ended in each state, and what it cost.
 
     `unpublished` lists the stations whose result could not be saved at all; their
-    plan rows still say "pending".
+    plan rows still say "pending". `already_published` lists the stations another
+    process published while their run was going; their rows were left alone.
     """
 
     model_config = pydantic.ConfigDict(frozen=True)
@@ -55,11 +58,29 @@ class ReviewSummary(pydantic.BaseModel):
     changed: int
     not_reviewed: int
     unpublished: list[int]
+    already_published: list[int]
     cost_usd: float
 
 
 class _AlreadyPublished(Exception):
     """Another process published this station first, so this run's result is dropped."""
+
+
+def _log_failure(event: str, plan: tables.Plan, error: BaseException) -> None:
+    """Log an error's kind and the code lines it passed through, never its text.
+
+    The text of a database error can hold the database's address.
+    """
+    frames = traceback.extract_tb(error.__traceback__)
+    logger.error(
+        event,
+        station_id=plan.station_id,
+        error_type=type(error).__name__,
+        at=[
+            f"{pathlib.Path(frame.filename).name}:{frame.lineno} {frame.name}"
+            for frame in frames[-6:]
+        ],
+    )
 
 
 def _failed(
@@ -162,11 +183,11 @@ async def _review(
         return _failed(
             agent_run_id, model.name, started_at, f"No brief could be built: {missing}.", clock
         )
-    except Exception as error:
-        # One station's bug must not stop the other nine: it is logged with its
-        # traceback, and the draft is published as not reviewed.
-        logger.exception("plan_review_run_crashed", station_id=plan.station_id)
-        # Only the error's kind is saved: its text can hold connection details.
+    except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others; it is logged and the draft is published as not reviewed
+        # One station's bug must not stop the other nine: the draft is published
+        # as not reviewed. Only the error's kind is logged and saved, because its
+        # text can hold connection details.
+        _log_failure("plan_review_run_crashed", plan, error)
         return _failed(
             agent_run_id,
             model.name,
@@ -196,17 +217,27 @@ async def _review_and_publish(
         return await _publish(sessions, plan, record, clock), record.cost_usd
     except _AlreadyPublished:
         logger.warning("plan_review_already_published", station_id=plan.station_id)
-        return tables.Review.NOT_REVIEWED, record.cost_usd
-    except sqlalchemy.exc.SQLAlchemyError:
-        logger.exception("plan_review_save_failed", station_id=plan.station_id)
+        return ALREADY_PUBLISHED, record.cost_usd
+    except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others; it is logged and the draft is published as not reviewed
+        # Any failure to save, a lost connection included, falls back to the bare row.
+        _log_failure("plan_review_save_failed", plan, error)
     bare = _failed(
         record.agent_run_id, record.model, record.started_at, "The run could not be saved.", clock
     )
     try:
         return await _publish(sessions, plan, bare, clock), record.cost_usd
-    except _AlreadyPublished, sqlalchemy.exc.SQLAlchemyError:
-        logger.exception("plan_review_not_published", station_id=plan.station_id)
+    except _AlreadyPublished:
+        logger.warning("plan_review_already_published", station_id=plan.station_id)
+        return ALREADY_PUBLISHED, record.cost_usd
+    except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others; it is logged and the draft is published as not reviewed
+        # Raising here would cancel the other stations' runs, so it is reported instead.
+        _log_failure("plan_review_not_published", plan, error)
         return UNPUBLISHED, record.cost_usd
+
+
+def _stations(plans: Sequence[tables.Plan], states: Sequence[str], state: str) -> list[int]:
+    """The stations whose run ended in `state`."""
+    return [plan.station_id for plan, ended in zip(plans, states, strict=True) if ended == state]
 
 
 async def review_plan_run(
@@ -254,11 +285,8 @@ async def review_plan_run(
         kept=states.count(tables.Review.KEPT),
         changed=states.count(tables.Review.CHANGED),
         not_reviewed=states.count(tables.Review.NOT_REVIEWED),
-        unpublished=[
-            plan.station_id
-            for plan, state in zip(plans, states, strict=True)
-            if state == UNPUBLISHED
-        ],
+        unpublished=_stations(plans, states, UNPUBLISHED),
+        already_published=_stations(plans, states, ALREADY_PUBLISHED),
         cost_usd=sum(cost for _, cost in results),
     )
     logger.info("plan_review_finished", **summary.model_dump(mode="json"))

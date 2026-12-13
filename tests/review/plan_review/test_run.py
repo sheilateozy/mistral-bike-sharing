@@ -3,6 +3,8 @@
 import datetime
 import decimal
 import uuid
+from collections.abc import Sequence
+from typing import Any
 
 import pytest
 import sqlalchemy
@@ -430,3 +432,46 @@ def test_closure_nights_are_counted_by_label_and_by_night() -> None:
 
 def test_no_closure_night_gives_no_record() -> None:
     assert facts.closure_record([]) is None
+
+
+class PublishedMeanwhile(ScriptedModel):
+    """A model during whose first call another process publishes the station."""
+
+    def __init__(self, session_factory: SessionFactory, *replies: model.ModelReply) -> None:
+        super().__init__(*replies)
+        self._sessions = session_factory
+
+    async def complete(
+        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
+    ) -> model.ModelReply:
+        """Publish the station as another process would, then answer as scripted."""
+        if not self.seen:
+            async with self._sessions() as session, session.begin():
+                await session.execute(
+                    sqlalchemy.update(tables.Plan)
+                    .where(tables.Plan.plan_run_id == TONIGHT, tables.Plan.station_id == GODARD)
+                    .values(review="kept", final_move=-20, reason="Published elsewhere.")
+                )
+        return await super().complete(messages, tools, cache_key)
+
+
+@pytest.mark.usefixtures("night")
+async def test_a_station_someone_else_published_meanwhile_is_left_as_they_published_it(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    query_engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    session_factory: SessionFactory,
+) -> None:
+    scripted = PublishedMeanwhile(session_factory, says(SEARCH), says(KEEP))
+
+    summary = await review(scripted, engine, query_engine)
+
+    assert summary.already_published == [GODARD]
+    assert (summary.kept, summary.not_reviewed, summary.unpublished) == (0, 0, [])
+    (published,) = await rows(
+        session_factory,
+        tables.Plan,
+        tables.Plan.plan_run_id == TONIGHT,
+        tables.Plan.station_id == GODARD,
+    )
+    assert (published.reason, published.agent_run_id) == ("Published elsewhere.", None)
+    assert await rows(session_factory, tables.AgentRun) == []
