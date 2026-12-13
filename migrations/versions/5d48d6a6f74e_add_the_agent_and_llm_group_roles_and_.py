@@ -65,6 +65,7 @@ LLM_READS = (
     "stations",
     "flows_15min",
     "station_status_15min",
+    "station_neighbours",
 )
 GROUP_ROLES = ("agent_rw", "llm_ro")
 # `GRANT ... ON DATABASE` needs the database's name, which differs between live and tests.

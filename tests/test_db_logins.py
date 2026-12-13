@@ -1,5 +1,7 @@
 """The two extra database roles: what a login in `agent_rw` or `llm_ro` can and cannot do."""
 
+import pathlib
+import re
 import secrets
 from collections.abc import Iterator
 
@@ -10,6 +12,7 @@ import sqlalchemy
 import sqlalchemy.exc
 import testcontainers.community.postgres
 
+import velib
 from tests.conftest import alembic_config
 
 BEFORE_ROLES = "3ef84ff0b581"
@@ -26,6 +29,7 @@ LLM_READS = (
     "stations",
     "flows_15min",
     "station_status_15min",
+    "station_neighbours",
 )
 # Collected tables the table map never names: the LLM's login must not read them.
 LLM_HIDDEN = (
@@ -116,6 +120,25 @@ def test_the_llm_login_reads_the_table_map_and_the_agent_tables_and_nothing_else
         run(llm, f"SELECT * FROM agent.{name} LIMIT 1")
     for name in LLM_HIDDEN:
         assert refused(llm, f"SELECT * FROM {name} LIMIT 1"), name
+
+
+def test_the_llm_login_reads_exactly_the_tables_the_table_map_names(
+    owner: sqlalchemy.Engine,
+) -> None:
+    table_map = (pathlib.Path(velib.__file__).parent / "table_map.md").read_text()
+    with owner.connect() as connection:
+        rows = connection.execute(
+            sqlalchemy.text(
+                "SELECT relname, has_table_privilege('llm_ro', oid, 'SELECT') FROM pg_class"
+                " WHERE relnamespace = 'public'::regnamespace"
+                " AND relkind IN ('r', 'v', 'm', 'p')"
+            )
+        ).all()
+    readable = {row[0]: row[1] for row in rows}
+    named = {name for name in readable if re.search(rf"\b{name}\b", table_map)}
+
+    assert named == set(LLM_READS)
+    assert {name for name, can_read in readable.items() if can_read} == named
 
 
 def test_the_llm_login_can_write_nothing_and_create_nothing(llm: sqlalchemy.Engine) -> None:
