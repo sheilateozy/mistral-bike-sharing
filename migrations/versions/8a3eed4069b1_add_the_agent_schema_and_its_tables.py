@@ -8,7 +8,7 @@ constraints are written out here, not imported from the application, so this
 file keeps meaning the same thing when the application changes.
 
 Revision ID: 8a3eed4069b1
-Revises: acd15b51044b
+Revises: c105ed40a7b2
 Create Date: 2026-12-14 00:11:18.663557
 """
 
@@ -20,7 +20,7 @@ import sqlalchemy.dialects.postgresql as postgresql
 
 # Revision identifiers, used by Alembic.
 revision: str = "8a3eed4069b1"
-down_revision: str | Sequence[str] | None = "acd15b51044b"
+down_revision: str | Sequence[str] | None = "c105ed40a7b2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
