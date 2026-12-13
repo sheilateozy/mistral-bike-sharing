@@ -43,6 +43,11 @@ _SCORE_NAMES: Final = (
     ("final", "the final plan"),
     ("perfect", "the best start count, known only afterwards"),
 )
+# The plan code's rule names, in words. A name not listed here is shown as it is.
+_RULES: Final = (
+    ("move", "the count at 01:30 is outside the good range, so the draft moves it to the target"),
+    ("in_good_range", "the count at 01:30 is already in the good range, so the draft is no truck"),
+)
 _KNOWS: Final = """\
 Given to the forecast: this station's past pick-ups, returns and bikes available; the weekend \
 and holiday rows of the calendar; tomorrow's weather forecast, shown above; and whether this \
@@ -181,7 +186,7 @@ class ForecastMiss(_Fact):
 class PlanScoreLine(_Fact):
     """What one start count of a past plan cost: riders turned away from 06:00 to 20:00."""
 
-    which: Literal["as_it_was", "draft", "final", "perfect"]
+    which: str
     start_count: int
     turned_away: float
 
@@ -415,7 +420,7 @@ def _draft(station: StationFacts, draft: DraftFacts) -> str:
     return (
         f"- Bikes at 01:30: {station.count_at_0130}. Target at 06:00: {_whole(draft.target)}. "
         f"Good range: {_whole(draft.good_low)} to {_whole(draft.good_high)}.\n"
-        f"- Draft move: {move_words(draft.draft_move)}. Rule: {draft.draft_rule}.\n"
+        f"- Draft move: {move_words(draft.draft_move)}. Rule: {dict(_RULES).get(draft.draft_rule, draft.draft_rule)}.\n"
         f"- Riders turned away from {_hour(FIRST_HOUR)} to {_hour(LAST_HOUR)} if the forecast is "
         f"right, with the {station.count_at_0130} bikes it holds now: "
         f"{_number(draft.turned_away_at_count)}. And at the target of {_whole(draft.target)}: "
@@ -505,11 +510,13 @@ def _closures(record: ClosureRecord | None) -> str:
     """What nights with a shut station nearby did to the planned stations."""
     if record is None:
         return f"No night with a shut station within {NEIGHBOUR_METRES} m has been scored yet."
+    stations = "1 station-night" if record.stations == 1 else f"{record.stations} station-nights"
+    nights = "1 night" if record.nights == 1 else f"{record.nights} nights"
     return (
-        f"On {record.nights} past nights with a shut station within {NEIGHBOUR_METRES} m, "
-        f"{record.stations} planned stations were scored: {record.fine} were fine with the draft, "
-        f"{record.fewer} needed fewer bikes and {record.more} needed more. Check this station's "
-        "own past closure days in SQL before you pick a direction."
+        f"{stations} over {nights} with a shut station within {NEIGHBOUR_METRES} m: "
+        f"{record.fine} fine with the draft, {record.fewer} needed fewer bikes, {record.more} "
+        "needed more bikes. A station-night is one planned station on one past night. Check "
+        "this station's own past closure days in SQL before you pick a direction."
     )
 
 

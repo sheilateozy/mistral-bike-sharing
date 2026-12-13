@@ -5,7 +5,7 @@ from typing import Final
 
 # Saved with every run. Change it whenever the text below changes, so runs made
 # under different instructions can be told apart.
-PROMPT_VERSION: Final = "2026-12-14.1"
+PROMPT_VERSION: Final = "2026-12-14.2"
 
 _INSTRUCTIONS: Final = """\
 You review the stocking plan of one bike-share station for tomorrow. You are one step of a \
@@ -86,6 +86,8 @@ cite it.
 
 
 def system_prompt() -> str:
-    """The whole fixed prompt: the instructions, then the map of the hourly tables."""
-    table_map = (importlib.resources.files("velib") / "table_map.md").read_text(encoding="utf-8")
-    return _INSTRUCTIONS + table_map
+    """The whole fixed prompt: the instructions, then the two table maps as they are."""
+    velib = importlib.resources.files("velib")
+    hourly = (velib / "table_map.md").read_text(encoding="utf-8")
+    agent = (velib / "agent" / "table_map_agent.md").read_text(encoding="utf-8")
+    return _INSTRUCTIONS + hourly + "\n" + agent

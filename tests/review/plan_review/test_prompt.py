@@ -8,10 +8,14 @@ from velib.agent.review.plan_review.decision import SUBMIT_DECISION_TOOL
 from velib.agent.review.tools import LOOKUP_TOOLS
 
 
-def test_the_prompt_ends_with_the_hourly_table_map_as_it_is() -> None:
-    table_map = (importlib.resources.files("velib") / "table_map.md").read_text(encoding="utf-8")
-    assert prompt.system_prompt().endswith(table_map)
-    assert "station_hourly_model" in table_map
+def test_the_prompt_ends_with_both_table_maps_as_they_are() -> None:
+    velib = importlib.resources.files("velib")
+    hourly = (velib / "table_map.md").read_text(encoding="utf-8")
+    agent = (velib / "agent" / "table_map_agent.md").read_text(encoding="utf-8")
+
+    assert prompt.system_prompt().endswith(hourly + "\n" + agent)
+    assert "station_hourly_model" in hourly
+    assert "agent.plans" in agent
 
 
 def test_the_prompt_has_seven_rules_and_three_things_to_look_for() -> None:
