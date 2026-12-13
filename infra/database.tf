@@ -61,7 +61,8 @@ resource "google_sql_database_instance" "main" {
       update_track = "stable"
     }
 
-    # Programs log in with their Google identity. No database password exists.
+    # The collector logs in with its Google identity and has no password. Two
+    # other logins, "agent" and "llm", do have one: see logins.tf for why.
     database_flags {
       name  = "cloudsql.iam_authentication"
       value = "on"

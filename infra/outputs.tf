@@ -44,3 +44,8 @@ output "project_id" {
   description = "The Google Cloud project everything lives in. The deploy script reads it, so no tracked file has to name the project."
   value       = var.project_id
 }
+
+output "login_password_secrets" {
+  description = "Login name => name of the Secret Manager secret that holds its database password. Names only, never a password."
+  value       = { for login, secret in google_secret_manager_secret.login_password : login => secret.secret_id }
+}
