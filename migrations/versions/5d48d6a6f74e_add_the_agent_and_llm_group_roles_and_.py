@@ -13,11 +13,20 @@ its rights by being a member of one:
 The logins themselves are made outside this file (Terraform, `infra/logins.tf`),
 each as a member of one of these roles and of nothing else.
 
-What guards the data is the missing privileges. Two more doors are closed for
-every login that does not own the database: temporary tables (PostgreSQL lets
-everyone make them by default) and running functions that are created later.
-The login that runs the migrations owns the tables and the database, so it
-keeps all its rights.
+What guards the tables is the missing privileges. Two more doors are closed for
+every login outside the role that owns the database: temporary tables
+(PostgreSQL lets everyone make them by default) and running functions that are
+created later. The login that runs the migrations owns the tables and is a
+member of the role that owns the database, so it keeps all its rights.
+
+What privileges cannot stop, for any login: creating "large objects"
+(`lo_create`, `lo_from_bytea`), which need no privilege and stay in the
+database, changing its own settings with `ALTER ROLE`, and taking advisory
+locks. PostgreSQL refuses the first two inside a read-only transaction. So
+the code that runs an LLM's SQL as the `llm` login must run each statement on
+its own inside `BEGIN READ ONLY`, on a connection it then closes. The
+read-only default on the login is a convenience, not the guard: a session can
+switch it off.
 
 Every statement can run again over itself, so this revision is safe to re-apply.
 The privileges for tables "created later" cover tables made by the login that
@@ -68,8 +77,8 @@ END $$
 
 def upgrade() -> None:
     """Create the two group roles and give each exactly its privileges."""
-    # Grants take a short lock on each table they name. If a writer holds one, give up
-    # after 5 seconds instead of queueing in front of the collector.
+    # A grant changes only the catalog row of each table it names and does not wait for
+    # the collector's writes. The limit is for whatever else might hold one of those rows.
     op.execute("SET LOCAL lock_timeout = '5s'")
     for role in GROUP_ROLES:
         op.execute(
@@ -106,10 +115,19 @@ def downgrade() -> None:
     """Take every privilege back, drop the two roles, and reopen the two default doors.
 
     A login that was a member stays, with no rights left beyond PostgreSQL's defaults.
+    Every privilege is revoked by name: `DROP OWNED BY` would be shorter, but a login
+    that is not a superuser may not run it on roles it created (PostgreSQL 16 and later).
     """
     op.execute("SET LOCAL lock_timeout = '5s'")
-    # Revokes everything granted to the roles here, default privileges included.
-    op.execute("DROP OWNED BY agent_rw, llm_ro")
-    op.execute("DROP ROLE agent_rw, llm_ro")
+    roles = ", ".join(GROUP_ROLES)
+    for schema in ("public", "agent"):
+        op.execute(f"ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} REVOKE ALL ON TABLES FROM {roles}")
+        op.execute(
+            f"ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} REVOKE ALL ON SEQUENCES FROM {roles}"
+        )
+        op.execute(f"REVOKE ALL ON ALL TABLES IN SCHEMA {schema} FROM {roles}")
+        op.execute(f"REVOKE ALL ON ALL SEQUENCES IN SCHEMA {schema} FROM {roles}")
+        op.execute(f"REVOKE ALL ON SCHEMA {schema} FROM {roles}")
+    op.execute(f"DROP ROLE {roles}")
     op.execute("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO PUBLIC")
     op.execute(_ON_THIS_DATABASE.format(verb="GRANT", whom="TO"))

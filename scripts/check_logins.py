@@ -38,7 +38,7 @@ def role_facts(connection: psycopg.Connection) -> str:
     """The login's own role flags and the roles it is a member of, as one line."""
     row = connection.execute(
         """
-        SELECT rolsuper, rolcreaterole, rolcreatedb,
+        SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls,
                coalesce((SELECT string_agg(g.rolname, ',' ORDER BY g.rolname)
                          FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
                          WHERE m.member = r.oid), ''),
@@ -49,7 +49,10 @@ def role_facts(connection: psycopg.Connection) -> str:
     connection.rollback()
     if row is None:
         raise RuntimeError("the login has no row in pg_roles")
-    return f"superuser={row[0]} createrole={row[1]} createdb={row[2]} member_of=[{row[3]}] defaults=[{row[4]}]"
+    return (
+        f"superuser={row[0]} createrole={row[1]} createdb={row[2]} replication={row[3]}"
+        f" bypassrls={row[4]} member_of=[{row[5]}] defaults=[{row[6]}]"
+    )
 
 
 def main() -> int:

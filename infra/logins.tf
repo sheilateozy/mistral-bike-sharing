@@ -8,7 +8,10 @@
 # (migrations/versions/5d48d6a6f74e_*.py), because only the login that owns the
 # tables can grant rights on them. That migration must have run before these
 # logins are created: a login is made as a member of its role, and the role
-# must exist.
+# must exist. In a brand-new environment that takes two applies: first
+# everything but the logins (`terraform plan -out=FILE` with a `-target` for
+# each other file's resources, or simply before this file is added), then the
+# deploy, which runs the migrations, then the logins.
 #
 # Why passwords, when the collector uses its Google identity: one agent process
 # needs both logins at once, and a program has only one Google identity. With
@@ -82,8 +85,10 @@ resource "google_sql_user" "login" {
   name     = each.key
   instance = google_sql_database_instance.main.name
 
-  password_wo         = ephemeral.google_secret_manager_secret_version.login_password[each.key].secret_data
-  password_wo_version = local.password_version
+  password_wo = ephemeral.google_secret_manager_secret_version.login_password[each.key].secret_data
+  # Follows the secret's own version number, so whenever Secret Manager gets a
+  # new password, for any reason, the login gets the same one.
+  password_wo_version = tonumber(google_secret_manager_secret_version.login_password[each.key].version)
 
   # Without this, Cloud SQL makes every new password login a member of
   # cloudsqlsuperuser, which may create roles and databases. Naming a role here

@@ -44,19 +44,30 @@ pod="$(kubectl -n velib get pods -l app.kubernetes.io/name=collector \
   --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')"
 
 port=15432
-kubectl -n velib port-forward "pod/${pod}" "${port}:5432" >/dev/null 2>&1 &
+# The passwords go to whatever answers on this port, so it must be our own forward.
+if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+  echo "Port ${port} on this machine is already in use. Free it and run again." >&2
+  exit 1
+fi
+forward_log="$(mktemp)"
+kubectl -n velib port-forward "pod/${pod}" "${port}:5432" >"$forward_log" 2>&1 &
 forward=$!
-trap 'kill "$forward" 2>/dev/null || true' EXIT
-for _ in $(seq 1 50); do
-  if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
-    break
-  fi
+trap 'kill "$forward" 2>/dev/null || true; rm -f "$forward_log"' EXIT
+for _ in $(seq 1 100); do
   if ! kill -0 "$forward" 2>/dev/null; then
-    echo "The port-forward to ${pod} stopped. Is port ${port} already in use?" >&2
+    echo "The port-forward to ${pod} stopped:" >&2
+    cat "$forward_log" >&2
     exit 1
+  fi
+  if grep -q "Forwarding from 127.0.0.1:${port}" "$forward_log"; then
+    break
   fi
   sleep 0.2
 done
+if ! grep -q "Forwarding from 127.0.0.1:${port}" "$forward_log"; then
+  echo "The port-forward to ${pod} did not start within 20 seconds." >&2
+  exit 1
+fi
 
 # Two lines on the pipe: the agent's password, then the llm's.
 {

@@ -8,6 +8,7 @@ import psycopg.errors
 import pytest
 import sqlalchemy
 import sqlalchemy.exc
+import testcontainers.community.postgres
 
 from tests.conftest import alembic_config
 
@@ -138,6 +139,20 @@ def test_the_llm_login_can_write_nothing_and_create_nothing(llm: sqlalchemy.Engi
         assert refused(llm, statement), statement
 
 
+def test_a_read_only_transaction_stops_what_privileges_cannot(llm: sqlalchemy.Engine) -> None:
+    # No privilege stops these two, so whoever runs an LLM's SQL must run it like this.
+    for statement in (
+        "SELECT lo_from_bytea(0, 'kept for ever')",
+        "ALTER ROLE CURRENT_USER RESET ALL",
+    ):
+        with llm.connect() as connection:
+            connection.execute(sqlalchemy.text("SET TRANSACTION READ ONLY"))
+            with pytest.raises(sqlalchemy.exc.InternalError) as refusal:
+                connection.execute(sqlalchemy.text(statement))
+            assert isinstance(refusal.value.orig, psycopg.errors.ReadOnlySqlTransaction), statement
+            connection.rollback()
+
+
 def test_the_agent_login_reads_everything_but_writes_only_its_own_schema(
     agent: sqlalchemy.Engine,
 ) -> None:
@@ -236,3 +251,63 @@ def test_the_roles_revision_can_be_undone_and_applied_again(
     alembic.command.stamp(config, BEFORE_ROLES)
     alembic.command.upgrade(config, "head")
     assert group_roles() == ["agent_rw", "llm_ro"]
+
+
+@pytest.fixture(scope="module")
+def live_like_url() -> Iterator[str]:
+    """An empty database set up like live, with a URL that logs in as its migration login.
+
+    On live no login is a superuser: a role that cannot log in owns the database, and
+    the login that runs the migrations is a member of it and may create roles. A
+    superuser skips every permission check, so only a login like this one shows
+    whether a migration may really run there. Roles are shared by every database of
+    a server, so this needs a server of its own.
+    """
+    with testcontainers.community.postgres.PostgresContainer(
+        "postgres:17", driver="psycopg"
+    ) as postgres:
+        password = secrets.token_hex(16)
+        superuser = sqlalchemy.create_engine(postgres.get_connection_url())
+        with superuser.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            for statement in (
+                "CREATE ROLE database_owner NOLOGIN",
+                f"CREATE ROLE migrator LOGIN CREATEROLE PASSWORD '{password}' IN ROLE database_owner",
+                "CREATE DATABASE live_like OWNER database_owner",
+            ):
+                connection.execute(sqlalchemy.text(statement))
+        url = superuser.url.set(username="migrator", password=password, database="live_like")
+        superuser.dispose()
+        yield url.render_as_string(hide_password=False)
+
+
+def test_the_roles_revision_can_be_undone_by_a_login_like_the_live_one(live_like_url: str) -> None:
+    config = alembic_config(live_like_url)
+    alembic.command.upgrade(config, "head")
+    migrator = sqlalchemy.create_engine(live_like_url)
+    try:
+        with migrator.begin() as connection:
+            # A member login, as Terraform makes on live.
+            connection.execute(sqlalchemy.text("CREATE ROLE member LOGIN IN ROLE llm_ro"))
+
+        alembic.command.downgrade(config, BEFORE_ROLES)
+
+        with migrator.connect() as connection:
+            left = connection.scalars(
+                sqlalchemy.text(
+                    "SELECT rolname FROM pg_roles"
+                    " WHERE rolname IN ('agent_rw', 'llm_ro', 'member') ORDER BY 1"
+                )
+            ).all()
+            temporary = connection.scalar(
+                sqlalchemy.text(
+                    "SELECT has_database_privilege('member', current_database(), 'TEMPORARY')"
+                )
+            )
+        assert left == ["member"]
+        assert temporary is True
+        alembic.command.upgrade(config, "head")
+        # Once more over itself, as the same login: nothing fails.
+        alembic.command.stamp(config, BEFORE_ROLES)
+        alembic.command.upgrade(config, "head")
+    finally:
+        migrator.dispose()
