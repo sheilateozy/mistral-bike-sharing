@@ -33,9 +33,9 @@ ALL_GROUPS: Final = frozenset(CovariateGroup)
 # 7 and 9). So it is off.
 SYMMETRIC_AVERAGING: Final = False
 _KNOWN_GROUPS: Final = (CovariateGroup.CALENDAR, CovariateGroup.WEATHER, CovariateGroup.CLOSURES)
-# What a forecast is given unless told otherwise: the covariates whose values for the
-# hours ahead are known when the forecast is made. The past group stays switchable.
-DEFAULT_GROUPS: Final = frozenset(_KNOWN_GROUPS)
+# What a forecast is given unless told otherwise: every group. On 24 past nights the
+# past group carried most of what the covariates added, so it is in.
+DEFAULT_GROUPS: Final = ALL_GROUPS
 
 
 class Target(enum.StrEnum):
@@ -119,8 +119,8 @@ def forecast(
 ) -> Forecast:
     """Forecast every station's three targets for the 24 hours after the inputs end.
 
-    `groups` names the covariate groups to give the model. The default is the known
-    ones; the evals switch groups on and off to measure what each adds. This call computes
+    `groups` names the covariate groups to give the model. The default is all of
+    them; the evals switch groups off to measure what each adds. This call computes
     for seconds and holds the CPU: from async code, run it in a thread.
 
     Raises:

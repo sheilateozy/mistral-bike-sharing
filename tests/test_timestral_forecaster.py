@@ -148,7 +148,7 @@ def test_the_demand_call_forecasts_pickups_and_returns_together_with_every_covar
         numpy.testing.assert_array_equal(demand.past_covariates[:, row], inputs.past[name])
 
 
-def test_a_forecast_is_given_the_known_covariates_only_unless_told_otherwise() -> None:
+def test_a_forecast_is_given_every_covariate_group_unless_told_otherwise() -> None:
     model = FakeModel()
 
     result = forecaster.forecast(model, make_inputs())
@@ -156,12 +156,11 @@ def test_a_forecast_is_given_the_known_covariates_only_unless_told_otherwise() -
     demand, availability = model.calls
     assert demand.known_covariates is not None
     assert demand.known_covariates.shape[1] == 8
-    assert availability.known_covariates is not None
-    assert demand.past_covariates is None
-    assert availability.past_covariates is None
-    assert result.covariate_groups == frozenset(
-        {CovariateGroup.CALENDAR, CovariateGroup.WEATHER, CovariateGroup.CLOSURES}
-    )
+    assert demand.past_covariates is not None
+    assert demand.past_covariates.shape[1] == 4
+    assert availability.past_covariates is not None
+    assert availability.past_covariates.shape[1] == 3
+    assert result.covariate_groups == frozenset(CovariateGroup)
 
 
 def test_the_availability_call_forecasts_bikes_on_their_own() -> None:

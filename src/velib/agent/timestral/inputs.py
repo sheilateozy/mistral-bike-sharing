@@ -83,7 +83,6 @@ class CovariateGroup(enum.StrEnum):
 
 # The rows of each group, by name. The first three groups are "known" covariates: they
 # have values for the hours to forecast too. The last is "past": it stops at `as_of`.
-# The past group is built but a forecast leaves it out unless asked (see the forecaster).
 GROUP_ROWS: Final[Mapping[CovariateGroup, tuple[str, ...]]] = {
     CovariateGroup.CALENDAR: ("is_weekend", "is_public_holiday", "is_school_holiday"),
     CovariateGroup.WEATHER: ("precipitation_mm", "temperature_c", "wind_speed_kmh"),
