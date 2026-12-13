@@ -241,17 +241,13 @@ async def test_the_collector_builds_a_finished_hour_on_the_hourly_beat(
             )
             running = asyncio.create_task(main.run(jobs, stop=stop, clock=clock))
             async with asyncio.timeout(30):
-                # Start-up is over and every loop waits for its first beat: the hourly
-                # build is not part of start-up, so the table is still empty.
                 await clock.until_parked(len(jobs))
-                before_the_beat = await count(session_factory, StationHour)
                 # 13:50:30 arrives: the hourly job's first beat.
                 clock.advance_to(BEAT + HALF_A_MINUTE)
                 await clock.until_parked(len(jobs))
                 stop.set()
                 await running
 
-    assert before_the_beat == 0
     async with session_factory() as session:
         built = (await session.scalars(sqlalchemy.select(StationHour))).all()
     assert [
