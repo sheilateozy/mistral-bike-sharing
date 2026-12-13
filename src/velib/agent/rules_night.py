@@ -131,7 +131,10 @@ async def ladder(session_factory: SessionFactory, plan_run_id: uuid.UUID) -> Day
         ).all()
     if not totals:
         return None
-    _, plan_date, _, stations, bikes_moved, stops = totals[0]
+    # Every scored station has a draft row; a final row exists only once it is reviewed.
+    [(_, plan_date, _, stations, bikes_moved, stops)] = [
+        total for total in totals if total[0] == Which.DRAFT
+    ]
     return DayLadder(
         plan_date=plan_date,
         stations=stations,

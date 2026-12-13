@@ -67,13 +67,14 @@ class CalendarHour:
 
 def last_hour_end(as_of: datetime.datetime) -> datetime.datetime:
     """The end of the last whole hour that had ended at `as_of`: `as_of` cut to the hour."""
-    return as_of.replace(minute=0, second=0, microsecond=0)
+    return as_of.astimezone(datetime.UTC).replace(minute=0, second=0, microsecond=0)
 
 
 def last_quarter_mark(as_of: datetime.datetime) -> datetime.datetime:
     """The quarter-hour mark at or before `as_of`: the stamp of the newest 15-minute rows."""
-    return as_of.replace(
-        minute=as_of.minute - as_of.minute % QUARTER_MINUTES, second=0, microsecond=0
+    in_utc = as_of.astimezone(datetime.UTC)
+    return in_utc.replace(
+        minute=in_utc.minute - in_utc.minute % QUARTER_MINUTES, second=0, microsecond=0
     )
 
 
