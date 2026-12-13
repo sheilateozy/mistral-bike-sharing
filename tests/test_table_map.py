@@ -30,3 +30,15 @@ def test_the_table_map_names_every_column_of_the_hourly_tables_and_views(
         for column in columns
         if column not in words
     ] == []
+
+
+def test_the_table_map_says_which_hours_the_model_view_hides() -> None:
+    table_map = (importlib.resources.files("velib") / "table_map.md").read_text()
+    [pickups_model] = [
+        line for line in table_map.splitlines() if line.startswith("| `pickups_model` |")
+    ]
+
+    assert "at least 45 minutes" in pickups_model
+    assert "`flow_marks = 4`" in pickups_model
+    assert "out of service at half or more of the hour's status checks" in pickups_model
+    assert "`marks_out_of_service * 2 >= status_marks`" in pickups_model
