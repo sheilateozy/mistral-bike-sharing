@@ -1,5 +1,14 @@
-"""`query_data`: runs one SQL query the LLM wrote, read-only and with a time limit."""
+"""`query_data`: runs one SQL query the LLM wrote, read-only and with a time limit.
 
+What the code here guarantees on any login: the query can't change a row, can't
+outlive the time limit, and can't leave a setting or a lock behind. What only
+the read-only login guarantees: which tables can be read at all (the schemas a
+runner is given only say where a bare table name is looked up), and that
+commands which change no rows, such as LOCK TABLE or pg_terminate_backend, are
+refused.
+"""
+
+import asyncio
 import datetime
 import decimal
 import math
@@ -19,6 +28,9 @@ logger = structlog.get_logger()
 QUERY_TIMEOUT: Final = datetime.timedelta(seconds=30)
 # How long to wait for the database to accept a connection.
 CONNECT_SECONDS: Final = 10
+# The database enforces the time limit. If the database itself goes silent, the
+# runner gives up this long after the connect wait and the time limit have passed.
+GRACE_SECONDS: Final = 5.0
 # Postgres's code for "query cancelled", which is what its time limit raises
 # (https://www.postgresql.org/docs/17/errcodes-appendix.html).
 QUERY_CANCELLED: Final = "57014"
@@ -70,28 +82,41 @@ class QueryRunner:
         """The rows `query` returns, all of them.
 
         Raises `QueryFailed` with a text for the LLM if the database refuses the
-        query, stops it at the time limit, or can't be reached.
+        query, stops it at the time limit, can't be reached, or goes silent.
         """
+        give_up_after = CONNECT_SECONDS + self._timeout.total_seconds() + GRACE_SECONDS
         try:
-            async with self._engine.connect() as connection:
-                await connection.execute(self._limits())
-                try:
-                    result = await connection.exec_driver_sql(  # noqa: SQL001 - the LLM wrote this query; the limits above and the read-only login bound it
-                        query,
-                        # Without this the driver reads a % in the query as a placeholder.
-                        execution_options={"no_parameters": True},
-                    )
-                except sqlalchemy.exc.DBAPIError as error:
-                    raise QueryFailed(self._refusal(error)) from error
-                if not result.returns_rows:
-                    return QueryResult(columns=[], rows=[])
-                return QueryResult(
-                    columns=list(result.keys()),
-                    rows=[[_plain(value) for value in row] for row in result],
-                )
-        except sqlalchemy.exc.OperationalError as error:
+            async with asyncio.timeout(give_up_after):
+                return await self._run(query)
+        except TimeoutError as error:
+            logger.warning("review_query_database_silent", seconds=give_up_after)
+            raise QueryFailed(
+                "The database did not answer in time. Try the query again."
+            ) from error
+        except sqlalchemy.exc.DBAPIError as error:
+            # The connection itself failed. The driver's text can hold the address, so
+            # only the kind of error is logged and the LLM gets a plain sentence.
             logger.warning("review_query_database_unreachable", error=type(error.orig).__name__)
             raise QueryFailed("The database could not be reached. Try the query again.") from error
+
+    async def _run(self, query: str) -> QueryResult:
+        """Run `query` on a fresh connection, inside the limits."""
+        async with self._engine.connect() as connection:
+            await connection.execute(self._limits())
+            try:
+                result = await connection.exec_driver_sql(  # noqa: SQL001 - the LLM wrote this query; the limits above and the read-only login bound it
+                    query,
+                    # Without this the driver reads a % in the query as a placeholder.
+                    execution_options={"no_parameters": True},
+                )
+            except sqlalchemy.exc.DBAPIError as error:
+                raise QueryFailed(self._refusal(error)) from error
+            if not result.returns_rows:
+                return QueryResult(columns=[], rows=[])
+            return QueryResult(
+                columns=list(result.keys()),
+                rows=[[_plain(value) for value in row] for row in result],
+            )
 
     def _limits(self) -> sqlalchemy.Executable:
         """The statement that bounds the transaction the LLM's query runs in.

@@ -202,3 +202,10 @@ async def test_a_try_that_hangs_is_cut_and_tried_again(monkeypatch: pytest.Monke
     with pytest.raises(search.SearchFailed, match="TimeoutError"):
         await backend.search("q", "o")
     assert len(tries) == 3
+
+
+def test_a_cutoff_with_no_time_zone_is_refused() -> None:
+    """A cutoff read in the machine's own time zone could let later pages through."""
+    client = search.make_exa_client(KEY, httpx2.MockTransport(Exa()))
+    with pytest.raises(ValueError, match="time zone"):
+        search.ExaSearch(client, published_before=datetime.datetime(2026, 11, 28, 0, 30))  # noqa: DTZ001 - the naive datetime is the input under test

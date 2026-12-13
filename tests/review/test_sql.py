@@ -1,5 +1,6 @@
 """`query_data` on a real Postgres: it reads, it can't write, and a slow query is cut."""
 
+import asyncio
 import datetime
 import time
 
@@ -220,3 +221,28 @@ async def test_a_database_that_cannot_be_reached_is_reported_without_its_address
         await sql.QueryRunner(engine, schemas=("public",)).run("select 1")
     await engine.dispose()
     assert str(failure.value) == "The database could not be reached. Try the query again."
+
+
+async def test_a_database_that_goes_silent_is_given_up_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server that accepts the connection and never answers can't hold a run for ever."""
+
+    async def say_nothing(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()
+        writer.close()
+
+    server = await asyncio.start_server(say_nothing, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    engine = sql.make_query_engine(f"postgresql+psycopg://reader:secret-pw@127.0.0.1:{port}/velib")
+    monkeypatch.setattr(sql, "CONNECT_SECONDS", 0)
+    monkeypatch.setattr(sql, "GRACE_SECONDS", 0.2)
+    silent = sql.QueryRunner(engine, (SCRATCH,), timeout=datetime.timedelta(milliseconds=100))
+    started = time.monotonic()
+    try:
+        with pytest.raises(sql.QueryFailed, match="did not answer in time") as failure:
+            await silent.run("select 1")
+    finally:
+        await engine.dispose()
+        server.close()
+    assert time.monotonic() - started < 5
+    assert "secret-pw" not in str(failure.value)
+    assert "127.0.0.1" not in str(failure.value)
