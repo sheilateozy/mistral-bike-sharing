@@ -35,7 +35,7 @@ def build_day(
     """The flow rows of every mark in the UTC day (00:00 to 23:45) that is before `before`.
 
     Marks before the minute archive's first whole window get none. Raises
-    archives.ArchiveEndsEarlyError when the archive stops before the minutes the
+    archives.ArchiveEndsEarlyError when the archive stops at or before the last minute the
     day's last mark needs (the 5 minutes after it included): a van visit cut off
     there would be stored as riders. Reads files and uses the CPU; touches no
     database.

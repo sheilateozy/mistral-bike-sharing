@@ -472,3 +472,13 @@ async def test_a_day_before_the_archive_starts_is_not_checked_against_the_archiv
     assert await backfill(tmp_path, session_factory, datetime.date(2026, 10, 20)) == 0
 
     assert await log_rows(session_factory) == []
+
+
+async def test_a_day_is_refused_when_the_archive_folder_holds_no_reading(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # A wrong folder must not look like a clean run that found nothing.
+    with pytest.raises(archives.ArchiveEndsEarlyError, match="has no reading"):
+        await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10))
+
+    assert await log_rows(session_factory) == []
