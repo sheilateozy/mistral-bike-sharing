@@ -14,9 +14,13 @@ SCRATCH = "review_scratch"
 REPLAY = "review_replay"
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def scratch_tables(database_url: str) -> Iterator[None]:
-    """A small `rides` table in each of the two scratch schemas, removed at the end."""
+    """A small `rides` table in each of the two scratch schemas.
+
+    Removed when the test file is done: the migration tests share this database
+    and compare every schema in it with the models.
+    """
     engine = sqlalchemy.create_engine(database_url)
     with engine.begin() as connection:
         for schema, days in ((SCRATCH, 3), (REPLAY, 2)):
