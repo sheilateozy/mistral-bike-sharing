@@ -1,11 +1,19 @@
-"""`query_data`: runs one SQL query the LLM wrote, read-only and with a time limit.
+"""`query_data`, the database side: runs one SQL statement read-only, with a time limit.
 
-What the code here guarantees on any login: the query can't change a row, can't
-outlive the time limit, and can't leave a setting or a lock behind. What only
-the read-only login guarantees: which tables can be read at all (the schemas a
-runner is given only say where a bare table name is looked up), and that
-commands which change no rows, such as LOCK TABLE or pg_terminate_backend, are
-refused.
+This runner is the guard, not the login. A session logged in as the LLM's login
+can switch off that login's own read-only default, so nothing here relies on it.
+Each query gets a fresh connection that is closed afterwards, and runs in a
+transaction that code makes read-only before the query is sent. Inside it the
+database refuses a write, a large object, ALTER ROLE and a switch back to
+read-write, and it refuses two statements sent as one. Whatever a statement may
+still set or lock is gone with its connection.
+
+The LLM's text never comes here directly: `queries.ClockedQueries` first lets
+only one SELECT through and fixes its clock (see `statement`). The tests try
+every way out on this layer alone, as a login that is no superuser.
+
+What only the login's own rights decide: which tables can be read at all. The
+schemas a runner is given only say where a bare table name is looked up.
 """
 
 import asyncio
@@ -34,6 +42,11 @@ GRACE_SECONDS: Final = 5.0
 # Postgres's code for "query cancelled", which is what its time limit raises
 # (https://www.postgresql.org/docs/17/errcodes-appendix.html).
 QUERY_CANCELLED: Final = "57014"
+
+
+# How many of the LLM's queries one process runs at the same time. The database
+# has one CPU, and the collector that shares it must never be starved.
+QUERIES_AT_ONCE: Final = 4
 
 
 class QueryFailed(Exception):
@@ -72,11 +85,17 @@ class QueryRunner:
         engine: sqlalchemy.ext.asyncio.AsyncEngine,
         schemas: Sequence[str],
         timeout: datetime.timedelta = QUERY_TIMEOUT,
+        at_once: int = QUERIES_AT_ONCE,
     ) -> None:
-        """`schemas` is where a table name with no schema is looked up, first match wins."""
+        """`schemas` is where a table name with no schema is looked up, first match wins.
+
+        At most `at_once` queries of this runner hold a connection at the same
+        time; the others wait their turn. A process makes one runner and shares it.
+        """
         self._engine = engine
         self._schemas = tuple(schemas)
         self._timeout = timeout
+        self._turns = asyncio.Semaphore(at_once)
 
     async def run(self, query: str) -> QueryResult:
         """The rows `query` returns, all of them.
@@ -86,7 +105,8 @@ class QueryRunner:
         """
         give_up_after = CONNECT_SECONDS + self._timeout.total_seconds() + GRACE_SECONDS
         try:
-            async with asyncio.timeout(give_up_after):
+            # The wait for a turn is not counted: each query ahead is itself bounded.
+            async with self._turns, asyncio.timeout(give_up_after):
                 return await self._run(query)
         except TimeoutError as error:
             logger.warning("review_query_database_silent", seconds=give_up_after)

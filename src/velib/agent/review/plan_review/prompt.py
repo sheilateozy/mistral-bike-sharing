@@ -5,7 +5,7 @@ from typing import Final
 
 # Saved with every run. Change it whenever the text below changes, so runs made
 # under different instructions can be told apart.
-PROMPT_VERSION: Final = "2026-12-14.2"
+PROMPT_VERSION: Final = "2026-12-14.3"
 
 _INSTRUCTIONS: Final = """\
 You review the stocking plan of one bike-share station for tomorrow. You are one step of a \

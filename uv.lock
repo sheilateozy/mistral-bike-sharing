@@ -683,6 +683,32 @@ wheels = [
 ]
 
 [[package]]
+name = "pglast"
+version = "7.25"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/44/b9/5ac500978d803a866899f2580822bca2ac8f6f62e7c0066a4caa14f78fc2/pglast-7.25.tar.gz", hash = "sha256:6db237d2b0619b6bfe17ba4d2d6edb7c71538017f84c50a0f28289964c3e19c2", size = 3435406, upload-time = "2026-11-24T08:43:10.089Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9d/c5/7cb8f350eb1a978dbc8be105d928e09eebed34bfd94f619dea6457e5ced7/pglast-7.25-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:2a7f03bdca124e4bbf3d91140894eb03765d1f7d13b6559c18caae9a9d735733", size = 1607529, upload-time = "2026-11-24T09:06:04.128Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/c6/e01d94bed192077618bfa813b90e273812267ddbf2517e7f6dee6a7e2600/pglast-7.25-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:3c695b06333b7bac18be3ddc45f5f9f59587925d8381650b949aead02b476ead", size = 1549477, upload-time = "2026-11-24T09:06:05.216Z" },
+    { url = "https://files.pythonhosted.org/packages/31/02/97faa0e61eca88658f39dae3f75fc3e8b543b40f3f9efe4987b92ed9111e/pglast-7.25-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9d0d5c9a1fe71fe52a3c779df26cb5b591c203a91c7ad4b4000b64531f1b1ca1", size = 6193499, upload-time = "2026-11-24T09:06:06.383Z" },
+    { url = "https://files.pythonhosted.org/packages/10/f3/f3c0b513f749cc514c8b75d284ccb27eb19deafc8822d24c27034a6cf40a/pglast-7.25-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:854f8d13a97e5beea45dcb601044948a4fbde14a15409a214682548d73d90970", size = 6280190, upload-time = "2026-11-24T09:06:07.721Z" },
+    { url = "https://files.pythonhosted.org/packages/43/a6/26f73c350fdc1df8d209e007e18d75f256917b8d1b000875ebc9dbc90b45/pglast-7.25-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:271f0eb29a6a65639c3a74de776c3a5c7a737ac2e1f284741d6262dfe15757c5", size = 5990624, upload-time = "2026-11-24T09:06:09Z" },
+    { url = "https://files.pythonhosted.org/packages/a1/9c/d0700cfbe2c82759663841db15b1cc395ea30199dfb75b4d36d2ae92c488/pglast-7.25-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:aabf2f5e64fe9ea718483f06b48d52434b1650a1908e8f335f57605b5105a84a", size = 6074801, upload-time = "2026-11-24T09:06:10.962Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/bb/d684acc5cd39590ff98b9ff3c4a346b86644a6466fc0dfe08473826dbdc9/pglast-7.25-cp314-cp314-win32.whl", hash = "sha256:cb68bd6cee0cba41090c00f73fdf6e94c113ac1d171d343022f8bf4ce24177fc", size = 1327004, upload-time = "2026-11-24T09:06:12.157Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/8d/346d0ba85e04ed82f6acec708d4ab0a4039150b727f62a1279096e1c4224/pglast-7.25-cp314-cp314-win_amd64.whl", hash = "sha256:6af650a89e352375844385d2ebf2236b262d5d44bf9f2e2dbdf8a48f1a87fe39", size = 1409414, upload-time = "2026-11-24T09:06:13.193Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/f7/7a78b70a80297991ed4796787fcd1ab2fc84d1d6e2a8fca20bdc6280e1fc/pglast-7.25-cp314-cp314-win_arm64.whl", hash = "sha256:441181adac25a6a59ef2ce5f2c932de9143e37fb9ff59b66d6d3fc44206c620c", size = 1317253, upload-time = "2026-11-24T09:06:14.397Z" },
+    { url = "https://files.pythonhosted.org/packages/83/c5/4c705fd9eea1cd69ab2fef8ec26304dddfebe5862d630c21a1aeb56d0eaa/pglast-7.25-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:e5fd5548228d37be20add1d139391c34ed5b063f372e1d3f08067b32e2335a19", size = 1655932, upload-time = "2026-11-24T09:06:15.456Z" },
+    { url = "https://files.pythonhosted.org/packages/05/bc/3bb62f21628e3de970fe3568a82ba2c6b74b869e88f0ec61148e95b0debb/pglast-7.25-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:ae7ecd446458d03688816502395ef2e911adbfa3bb2ff1baba29c102c02dab07", size = 1588012, upload-time = "2026-11-24T09:06:16.621Z" },
+    { url = "https://files.pythonhosted.org/packages/84/5e/49adef2b32ad01662fa715fe65488a7165d36c802c3b90396d5bdf195a7d/pglast-7.25-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:307fd97299ccd11f38aab4839cc04281fae923c31e3bc322fbc54b4b1c48f186", size = 6615195, upload-time = "2026-11-24T09:06:17.826Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/2c/78fa5c4fe33eda0c3cf9d4af45263dcdc0d5bf9fde14093a9f380ed2ee7e/pglast-7.25-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:27f0e8633879cc41bf99fde4a40ebe003564b16ab5aa57fd8945ae056affe600", size = 6627306, upload-time = "2026-11-24T09:06:19.071Z" },
+    { url = "https://files.pythonhosted.org/packages/46/47/7d51e2a04b0c45bc6d9ed3d3d77cfb780a21f7173c43bb04e701afae8fd5/pglast-7.25-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:f0e7da023b42af31c31447ed1d23585170c896215e35bb22a3d466fc70882df1", size = 6328499, upload-time = "2026-11-24T09:06:20.694Z" },
+    { url = "https://files.pythonhosted.org/packages/91/97/34b41419ca2ac36c7ae9220261a0265e99bef898f8da85c3beba81bcafc3/pglast-7.25-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:834c6e09a2b777ada4815824a368aa7814ed59e32b7d946feb3cd71297578f13", size = 6384879, upload-time = "2026-11-24T09:06:22.176Z" },
+    { url = "https://files.pythonhosted.org/packages/84/46/ab2cee87b102c0e879707bb11b53b26d58424ff89b9ba4ae3dd260c90e3d/pglast-7.25-cp314-cp314t-win32.whl", hash = "sha256:4cff74ad489ee2d4acd5c6e5ed12c153eb2a8c325b8d4ec969d83d947dd90738", size = 1401613, upload-time = "2026-11-24T09:06:23.635Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/c8/4e4905b384d95ce776dd883ba4cbd80cbb4f20bdea921dc6907ecccdc125/pglast-7.25-cp314-cp314t-win_amd64.whl", hash = "sha256:c79ffe4549787f66f71c5d64cf2d258471e7945b0f06fcd0e8fafe037f753acd", size = 1491891, upload-time = "2026-11-24T09:06:25.035Z" },
+    { url = "https://files.pythonhosted.org/packages/96/18/ac0ba21fa199dc245f5fbdd7c109c3a22e824bbf536961717212bfb23ed4/pglast-7.25-cp314-cp314t-win_arm64.whl", hash = "sha256:4d8424dea3b744ee3eda2ee5870144764bd92167a106357b2c5867e4b451e3d0", size = 1348411, upload-time = "2026-11-24T09:06:26.298Z" },
+]
+
+[[package]]
 name = "pluggy"
 version = "1.7.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1305,6 +1331,7 @@ dependencies = [
     { name = "google-cloud-storage" },
     { name = "httpx2" },
     { name = "mistralai" },
+    { name = "pglast" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1343,6 +1370,7 @@ requires-dist = [
     { name = "google-cloud-storage", specifier = ">=3.18.1" },
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "mistralai", specifier = ">=3.11.0" },
+    { name = "pglast", specifier = ">=7.25,<8" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },

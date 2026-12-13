@@ -1,0 +1,181 @@
+"""The LLM's SQL before it runs: one SELECT only, and "now" always means the run's clock."""
+
+import datetime
+
+import pytest
+
+from velib.agent.review import sql, statement
+
+CLOCK = datetime.datetime(2026, 12, 12, 0, 30, tzinfo=datetime.UTC)
+NOW = "('2026-12-12 00:30:00+00'::timestamptz)"
+
+
+def fixed(query: str) -> str:
+    """The query as it would run."""
+    return statement.prepare(query, CLOCK).sql
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select day, pickups from rides where station_id = 7 order by day limit 5",
+        "SELECT  count(*)\n  FROM rides -- how many?\n  WHERE note LIKE '%now%' LIMIT 1",
+        "select 'now and then' as phrase, 'today''s plan' as other limit 1",
+        "with late as (select * from rides where day > date '2026-11-25') select * from late",
+        "select note as now, pickups as today from rides limit 1",
+        # A function of the project's own that happens to share a clock word's name.
+        "select reports.now(), reports.age(day), reports.pg_stat_x() from rides limit 1",
+        'select \'é\', "now" from (select 1 as "now") t',
+    ],
+)
+def test_a_query_that_does_not_ask_the_time_runs_exactly_as_written(query: str) -> None:
+    prepared = statement.prepare(query, CLOCK)
+    assert prepared.sql == query
+    assert prepared.replaced == ()
+
+
+@pytest.mark.parametrize(
+    ("written", "run"),
+    [
+        ("select now()", f"select {NOW}"),
+        ("select NOW ( )", f"select {NOW}"),
+        ("select now /* when? */ ()", f"select {NOW}"),
+        ("select current_timestamp /* p */ (3)", f"select {NOW}"),
+        ("select pg_catalog.now()", f"select {NOW}"),
+        ("select transaction_timestamp()", f"select {NOW}"),
+        ("select statement_timestamp()", f"select {NOW}"),
+        ("select clock_timestamp()", f"select {NOW}"),
+        ("select current_timestamp", f"select {NOW}"),
+        ("select CURRENT_TIMESTAMP(3)", f"select {NOW}"),
+        ("select current_date", "select ('2026-12-12'::date)"),
+        ("select current_time", "select ('00:30:00+00'::timetz)"),
+        ("select current_time(0)", "select ('00:30:00+00'::timetz)"),
+        ("select localtimestamp", "select ('2026-12-12 00:30:00'::timestamp)"),
+        ("select localtimestamp(2)", "select ('2026-12-12 00:30:00'::timestamp)"),
+        ("select localtime", "select ('00:30:00'::time)"),
+        ("select timeofday()", "select ('Sat Dec 12 00:30:00.000000 2026 UTC'::text)"),
+        ("select 'now'::timestamptz", "select '2026-12-12 00:30:00+00'::timestamptz"),
+        ("select timestamp 'today'", "select timestamp '2026-12-12'"),
+        ("select cast('tomorrow' as date)", "select cast('2026-12-13' as date)"),
+        ("select ' Yesterday '::date", "select '2026-12-11'::date"),
+        ("select E'now'::timestamptz", "select '2026-12-12 00:30:00+00'::timestamptz"),
+        ("select $$today$$::date", "select '2026-12-12'::date"),
+    ],
+)
+def test_every_way_of_asking_the_time_becomes_the_runs_clock(written: str, run: str) -> None:
+    assert fixed(written) == run
+
+
+def test_the_rest_of_the_query_is_left_as_written_around_a_replacement() -> None:
+    written = (
+        "select é.day, now() - interval '1 day' as since -- né\n"
+        "from rides é where é.day < current_date and note <> 'now and then' limit 3"
+    )
+    assert fixed(written) == (
+        f"select é.day, {NOW} - interval '1 day' as since -- né\n"
+        "from rides é where é.day < ('2026-12-12'::date) and note <> 'now and then' limit 3"
+    )
+
+
+def test_a_replacement_is_named_so_the_model_can_be_told() -> None:
+    prepared = statement.prepare("select now(), current_date, 'today'::date", CLOCK)
+    assert prepared.replaced == ("now()", "current_date", "'today'")
+
+
+def test_a_clock_with_microseconds_keeps_them() -> None:
+    clock = CLOCK.replace(microsecond=250_000)
+    assert statement.prepare("select now()", clock).sql == (
+        "select ('2026-12-12 00:30:00.250000+00'::timestamptz)"
+    )
+
+
+def test_a_clock_in_another_zone_is_written_in_utc() -> None:
+    paris = datetime.timezone(datetime.timedelta(hours=1))
+    clock = datetime.datetime(2026, 12, 12, 0, 30, tzinfo=paris)
+    assert statement.prepare("select now(), current_date", clock).sql == (
+        "select ('2026-12-11 23:30:00+00'::timestamptz), ('2026-12-11'::date)"
+    )
+
+
+def test_a_clock_with_no_time_zone_is_refused() -> None:
+    with pytest.raises(ValueError, match="time zone"):
+        statement.prepare("select 1", datetime.datetime(2026, 12, 12, 0, 30))  # noqa: DTZ001 - the test needs a time with no zone
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # A clock word the code can't safely replace is refused, never let through.
+        "select * from rides where day >= 'yesterday'",
+        "select date('today')",
+        "select 'today 10:00'::timestamp",
+        "select 'now'::text::date",
+        "select '{now}'::timestamptz[]",
+        "select 'no'\n'w'::date",
+        "select age(day) from rides",
+        "select pg_postmaster_start_time()",
+        "select pg_conf_load_time()",
+        "select max(query_start) from pg_stat_activity",
+        "select max(query_start) from pg_catalog.pg_stat_activity",
+        "select pg_stat_get_db_stat_reset_time(1)",
+        "select now(1)",
+    ],
+)
+def test_a_way_to_the_real_time_that_cannot_be_replaced_is_refused_with_the_run_time(
+    query: str,
+) -> None:
+    with pytest.raises(statement.Refused, match=r"2026-12-12 00:30:00\+00"):
+        statement.prepare(query, CLOCK)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select 1; select 2",
+        "select 1; delete from rides",
+        "commit; create table escaped (n int)",
+        "begin; select 1",
+        "insert into rides values (7, '2026-12-01', 1, 'x')",
+        "update rides set pickups = 0",
+        "delete from rides",
+        "with gone as (delete from rides returning 1) select count(*) from gone",
+        "with new as (insert into rides values (1, '2026-12-01', 1, 'x') returning 1) select 1",
+        "select * into escaped from rides",
+        "select * from rides for update",
+        "create table made_by_the_llm (n int)",
+        "drop table rides",
+        "truncate rides",
+        "set transaction read write",
+        "set transaction_read_only = off",
+        "set local statement_timeout = 0",
+        "reset all",
+        "alter role current_user set default_transaction_read_only = off",
+        "commit",
+        "begin",
+        "explain analyze select 1",
+        "copy rides to stdout",
+        "do $$ begin perform 1; end $$",
+        "call something()",
+        "lock table rides",
+        "notify hello",
+        "",
+        "   ",
+        "-- only a comment",
+    ],
+)
+def test_anything_but_one_select_is_refused_before_it_reaches_the_database(query: str) -> None:
+    with pytest.raises(statement.Refused, match="one SELECT"):
+        statement.prepare(query, CLOCK)
+
+
+def test_sql_the_parser_cannot_read_is_refused_with_the_parsers_words() -> None:
+    with pytest.raises(statement.Refused, match="syntax error"):
+        statement.prepare("select from where", CLOCK)
+
+
+def test_a_trailing_semicolon_is_fine() -> None:
+    assert fixed("select 1;") == "select 1;"
+
+
+def test_a_refusal_is_a_failed_query_the_loop_can_show_the_model() -> None:
+    assert issubclass(statement.Refused, sql.QueryFailed)

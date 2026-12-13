@@ -26,6 +26,7 @@ from velib.agent.review.plan_review import prompt
 from velib.agent.review.plan_review.brief import render_brief
 from velib.agent.review.plan_review.decision import TASK_NAME, PlanReviewTask, StationDraft
 from velib.agent.review.plan_review.facts import FactsMissing, load_facts
+from velib.agent.review.queries import ClockedQueries
 from velib.agent.review.search import SearchBackend
 from velib.agent.review.sql import QueryRunner
 
@@ -174,7 +175,8 @@ async def _review(
             PlanReviewTask(station, render_brief(facts)),
             agent_run_id=agent_run_id,
             model=model,
-            queries=queries,
+            # Every query of this station's run reads "now" as the plan's run time.
+            queries=ClockedQueries(queries, plan.as_of),
             search=search,
             clock=clock,
         )

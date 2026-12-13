@@ -45,8 +45,10 @@ LOOKUP_TOOLS: Final = (
         "Run one read-only SQL query (a single SELECT) on the project's tables. The rows come "
         "back with an id, such as q3, that you cite in your final answer. Ask one question per call. "
         "End every query with a LIMIT, and ask for sums and counts, not raw rows. The database "
-        "stops a query after 30 seconds. Never use now(): write the run time from your brief "
-        "into the query. All times are in UTC.",
+        "stops a query after 30 seconds. The clock is fixed at the run time in your brief: now(), "
+        "current_date and the like give that time, never the real one, and the result tells you "
+        "when one was replaced. Write the run time into the query yourself where you can. "
+        "All times are in UTC.",
         {
             "query": {"type": "string", "description": "One SQL SELECT statement."},
             "explanation": {

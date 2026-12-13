@@ -34,7 +34,16 @@ API_MESSAGE = {
     ],
 }
 # Retries that don't make a test wait: at most three tries a few milliseconds apart.
+# Pauses of 1 ms between tries. The budget is a whole minute, so a busy machine
+# never runs out of it before the second try: these tests end when the stand-in
+# server answers, not when a timer fires.
 QUICK_RETRIES = mistralai.client.utils.RetryConfig(
+    "backoff",
+    mistralai.client.utils.BackoffStrategy(1, 2, 1.0, max_elapsed_time=60_000, jitter_ms=0),
+    retry_connection_errors=True,
+)
+# For trouble that never passes: give up 40 ms after the first try began.
+SOON_GIVES_UP = mistralai.client.utils.RetryConfig(
     "backoff",
     mistralai.client.utils.BackoffStrategy(1, 2, 1.0, max_elapsed_time=40, jitter_ms=0),
     retry_connection_errors=True,
@@ -90,10 +99,12 @@ class Mistral:
         return json.loads(self.requests[index].content)
 
 
-def chat_model(server: Mistral) -> model.MistralChatModel:
+def chat_model(
+    server: Mistral, retries: mistralai.client.utils.RetryConfig = QUICK_RETRIES
+) -> model.MistralChatModel:
     """The adapter, wired to the stand-in server with quick retries."""
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(server))
-    client = model.make_mistral_client(pydantic.SecretStr("mistral-test-key"), http, QUICK_RETRIES)
+    client = model.make_mistral_client(pydantic.SecretStr("mistral-test-key"), http, retries)
     return model.MistralChatModel(client)
 
 
@@ -169,15 +180,15 @@ async def test_passing_trouble_is_tried_again(trouble: httpx2.Response | Excepti
 async def test_a_server_error_that_stays_fails_with_its_status() -> None:
     server = Mistral(*[httpx2.Response(500, json={"message": "boom"})] * 200)
     with pytest.raises(model.ModelCallFailed, match="500") as failure:
-        await chat_model(server).complete(CONVERSATION, TOOL_SPECS, "run-1")
-    assert len(server.requests) > 1
+        await chat_model(server, SOON_GIVES_UP).complete(CONVERSATION, TOOL_SPECS, "run-1")
+    # That it tries again is proved above; how often it tried here depends on the machine.
     assert "mistral-test-key" not in str(failure.value)
 
 
 async def test_a_network_failure_that_stays_fails_cleanly() -> None:
     server = Mistral(*[httpx2.ConnectError("no route")] * 200)
     with pytest.raises(model.ModelCallFailed, match="ConnectError"):
-        await chat_model(server).complete(CONVERSATION, TOOL_SPECS, "run-1")
+        await chat_model(server, SOON_GIVES_UP).complete(CONVERSATION, TOOL_SPECS, "run-1")
 
 
 async def test_a_refused_request_is_not_tried_again() -> None:
