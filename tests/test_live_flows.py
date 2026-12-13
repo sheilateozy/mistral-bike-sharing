@@ -1,6 +1,7 @@
 """Live flows: the collector keeps `flows_15min` growing from the raw minute files."""
 
 import datetime
+import random as random_module
 from collections.abc import Sequence
 
 import pytest
@@ -127,9 +128,8 @@ async def test_a_van_visit_that_began_before_the_window_is_still_seen(
     ("beat", "built"),
     [
         (MARK + MINUTE, False),  # tidy's beat: the five minutes after the mark aren't over
-        (MARK + 5 * MINUTE + datetime.timedelta(seconds=59), False),
-        (MARK + 6 * MINUTE, True),  # five minutes after, plus one for the last file to land
-        (BEAT, True),
+        (MARK + 6 * MINUTE + datetime.timedelta(seconds=59), False),
+        (BEAT, True),  # five minutes after, plus two for the last file to land
     ],
 )
 async def test_a_mark_is_built_only_once_the_minutes_after_it_have_been_fetched(
@@ -311,3 +311,125 @@ async def test_a_failure_on_a_later_mark_keeps_the_marks_already_built(
         await run(store, session_factory, BEAT)
 
     assert await table(session_factory) == {(GODARD, at(13, 45)): (1, 0, 0, 0, 1)}
+
+
+async def test_a_van_visit_that_ends_at_the_far_end_of_the_minutes_after_is_seen(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    # The longest visit that reaches back into the mark: it starts one second
+    # before 14:00 and its last reading is exactly five minutes later.
+    await put_status(store, at(13, 59, 59), [holding(20)])
+    await put_status(store, at(14, 0, 0), [holding(14)])
+    await put_status(store, at(14, 4, 59), [holding(8)])
+
+    await run(store, session_factory, BEAT)
+
+    assert await table(session_factory) == {(GODARD, MARK): (0, 0, 0, 6, 1)}
+
+
+async def test_a_change_from_a_reading_five_minutes_before_the_window_counts(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    # The first reading of the 14:00 window, compared with one exactly 5 minutes
+    # older: the oldest reading a mark can need.
+    await put_status(store, at(13, 40, 1), [holding(9)])
+    await put_status(store, at(13, 45, 1), [holding(7)])
+    async with session_factory() as session, session.begin():
+        session.add(
+            Flow(
+                station_id=GODARD,
+                ts=at(13, 45),
+                pickups=0,
+                returns=0,
+                truck_in=0,
+                truck_out=0,
+                steps=1,
+            )
+        )
+
+    await run(store, session_factory, BEAT)
+
+    assert (await table(session_factory))[GODARD, MARK] == (2, 0, 0, 0, 1)
+
+
+async def test_a_van_visit_that_began_five_minutes_before_the_window_is_seen(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    # 12 bikes arrive between 13:40:02 and 13:45:01, one second under five minutes.
+    await put_status(store, at(13, 40, 2), [holding(3)])
+    await put_status(store, at(13, 44, 0), [holding(9)])
+    await put_status(store, at(13, 45, 1), [holding(15)])
+    async with session_factory() as session, session.begin():
+        session.add(
+            Flow(
+                station_id=GODARD,
+                ts=at(13, 45),
+                pickups=0,
+                returns=0,
+                truck_in=6,
+                truck_out=0,
+                steps=1,
+            )
+        )
+
+    await run(store, session_factory, BEAT)
+
+    assert (await table(session_factory))[GODARD, MARK] == (0, 0, 6, 0, 1)
+
+
+@pytest.mark.parametrize("seed", range(8))
+async def test_random_readings_give_the_same_rows_as_one_call_over_all_of_them(
+    store: MemoryObjectStore, session_factory: SessionFactory, seed: int
+) -> None:
+    # Two hours of readings at uneven gaps, with rider changes, van-sized jumps and
+    # stations that skip readings. Built one mark at a time from the store, the
+    # rows must equal one `flow_rows` call that sees every reading at once.
+    random = random_module.Random(seed)  # noqa: S311 - test data, not a secret
+    stamp = at(12, 0)
+    bikes = dict.fromkeys((GODARD, NATION, 77), 30)
+    while stamp < at(14, 5):
+        stamp += datetime.timedelta(seconds=random.choice([1, 30, 58, 60, 61, 120, 299, 300, 301]))
+        for station_id in bikes:
+            change = random.choice([0, 0, 0, 1, -1, 2, -3, 5, -6, 11, -12])
+            bikes[station_id] = max(0, bikes[station_id] + change)
+        entries = [holding(count, station_id) for station_id, count in bikes.items()]
+        await put_status(store, stamp, random.sample(entries, random.choice([2, 3, 3, 3])))
+    names = await store.list_names("")
+    readings = [
+        reading for name in names if (reading := await tidy._read_reading(store, name)) is not None
+    ]
+    expected = flows.flow_rows(readings, at(12, 15), MARK)
+
+    await run(store, session_factory, BEAT)
+
+    assert await table(session_factory) == {
+        (row["station_id"], row["ts"]): tuple(
+            row[column] for column in ("pickups", "returns", "truck_in", "truck_out", "steps")
+        )
+        for row in expected
+    }
+
+
+async def test_a_row_too_big_for_its_column_is_dropped_and_later_marks_still_build(
+    store: MemoryObjectStore, session_factory: SessionFactory
+) -> None:
+    # A broken station swings between 0 and the biggest count the feed may send,
+    # twice in one mark: the total doesn't fit the column.
+    most = 2**31 - 1
+    for index, godard_bikes in enumerate([0, most, 0, most, 0]):
+        await put_status(
+            store, at(13, 50) + MINUTE * index, [holding(godard_bikes), holding(5 + index, NATION)]
+        )
+    await put_status(store, at(14, 5), [holding(4), holding(9, NATION)])
+    await put_status(store, at(14, 6), [holding(3), holding(9, NATION)])
+
+    with structlog.testing.capture_logs() as logs:
+        await run(store, session_factory, BEAT + QUARTER)
+
+    assert await table(session_factory) == {
+        (NATION, MARK): (0, 4, 0, 0, 4),
+        (GODARD, MARK + QUARTER): (1, 0, 0, 0, 1),
+        (NATION, MARK + QUARTER): (0, 0, 0, 0, 1),
+    }
+    dropped = [line for line in logs if line["event"] == "flow_row_unstorable"]
+    assert [(line["station_id"], line["mark"]) for line in dropped] == [(GODARD, str(MARK))]

@@ -181,9 +181,11 @@ resource "google_monitoring_alert_policy" "no_status_rows" {
 # Alert 4: no 15-minute flow rows were saved. Each collector copy logs
 # "flows_built" with the number of rows it saved, every 15 minutes (7 minutes
 # after each quarter hour). The flows job is separate from the tidy job, so it
-# can stop while alert 2 stays quiet; this alert is what notices that. Like alert
-# 2, it doesn't catch a job stuck on one later mark; check the newest flow mark's
-# age in the database for that.
+# can stop while alert 2 stays quiet; this alert is what notices that. A run
+# that fails on a mark logs nothing for it, and a mark with no rows logs rows=0,
+# so a job stuck on one mark sets this off too. Unlike alert 2, it also fires
+# when the station feed itself has been down for 45 minutes: with no new
+# readings there are no flow rows to save.
 resource "google_logging_metric" "flow_rows_saved" {
   name        = "velib_flow_rows_saved"
   description = "Runs of the flows job that saved 15-minute flow rows, counted from the collector's logs."

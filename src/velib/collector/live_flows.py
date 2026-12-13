@@ -5,7 +5,7 @@ called, so a live row and a history row mean the same thing.
 
 A mark's rows are built once, when they can no longer change. The van rule looks
 5 minutes past the mark (`flows.CONTEXT_AFTER`): a fall of 6 bikes at 13:59 is
-riders, unless 6 more go at 14:01. So the 14:00 mark is built from 14:06 on, and
+riders, unless 6 more go at 14:01. So the 14:00 mark is built from 14:07 on, and
 the job's own beat is 7 minutes after each quarter hour.
 
 Each run starts at the mark after the newest one in the table and builds every
@@ -31,12 +31,37 @@ from velib.storage import ObjectStore
 
 log = structlog.get_logger()
 
-# A raw file is named after the feed's own timestamp and is saved by the fetch
-# that got it, within that fetch's one-minute run limit. One minute past the end
-# of the minutes the van rule needs, the last of those files has landed.
-LANDING_TIME = datetime.timedelta(minutes=1)
+# A raw file is named after the feed's own timestamp, not the time it was fetched,
+# and the feed can hand out a snapshot up to a minute after that timestamp. So a
+# file can land up to a minute late, plus the fetch itself (under a minute). Two
+# minutes past the end of the minutes the van rule needs, those files have landed.
+# Measured on 13 Dec 2026: 243 files landed 0 to 61 seconds after their timestamp.
+LANDING_TIME = datetime.timedelta(minutes=2)
 SETTLED_AFTER = flows.CONTEXT_AFTER + LANDING_TIME
 _ONE_SECOND = datetime.timedelta(seconds=1)  # raw file names have whole seconds
+# What the table's columns can hold: INTEGER for the four counts, SMALLINT for `steps`.
+_INT32_MAX = 2**31 - 1
+_INT16_MAX = 2**15 - 1
+_COUNTS = ("pickups", "returns", "truck_in", "truck_out")
+
+
+def _storable(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The rows the table can hold; a row with a number too big for its column is dropped.
+
+    The feed may send any bike count up to the INTEGER limit, so two absurd swings
+    at one station add up to more than a column holds. Storing that row would fail
+    the whole mark on every run, and no later mark would ever be built. Each
+    dropped row is logged as `flow_row_unstorable`.
+    """
+    kept = []
+    for row in rows:
+        counts = [value for column in _COUNTS if isinstance(value := row[column], int)]
+        steps = row["steps"]
+        if max(counts) > _INT32_MAX or not isinstance(steps, int) or steps > _INT16_MAX:
+            log.warning("flow_row_unstorable", station_id=row["station_id"], mark=str(row["ts"]))
+        else:
+            kept.append(row)
+    return kept
 
 
 async def _readings(
@@ -65,13 +90,14 @@ async def keep_up(
 ) -> None:
     """The timer job: build the flow rows of every mark after the newest one in the table.
 
-    A mark is ready `SETTLED_AFTER` (6 minutes) after it. With an empty table the
+    A mark is ready `SETTLED_AFTER` (7 minutes) after it. With an empty table the
     first mark is the one of the oldest raw file. `beat` can be any instant (it is
     the current time at start-up). Each mark is one transaction, so a run that
     fails or is cut off keeps the marks it finished and the next run carries on
     after them. A mark with no pair of readings gets no rows and is looked at
     again on every run until a later mark has rows. Invalid raw files are logged
-    and skipped. Store and database errors propagate.
+    and skipped, and so is a row with a number too big for its column. Store and
+    database errors propagate.
 
     The limit: a raw file that lands after its mark was built is not picked up,
     because a built mark is never rebuilt.
@@ -91,7 +117,7 @@ async def keep_up(
     seen: dict[str, tidy._Reading | None] = {}
     while mark <= latest:
         readings = await _readings(mark, store=store, seen=seen)
-        rows = flows.flow_rows(readings, mark, mark)
+        rows = _storable(flows.flow_rows(readings, mark, mark))
         if rows:
             async with session_factory() as session, session.begin():
                 await db.upsert(session, Flow, rows)
