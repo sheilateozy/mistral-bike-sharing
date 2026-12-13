@@ -303,7 +303,9 @@ async def test_weather_is_read_at_the_stations_own_grid_point_and_skips_part_hou
         for row in issued(fetched_at, FIRST_HOUR, 53, point=1, latitude=48.95, temperature_c=3.0)
     ]
     part = issued(at(11, 6), at(11, 9), 1, temperature_c=20.0)[:3]
-    await save(session_factory, WeatherForecast, north + part)
+    # A third point, far to the south, that neither station reads.
+    south = issued(at(11, 6), FIRST_HOUR, 53, point=2, latitude=48.70, temperature_c=30.0)
+    await save(session_factory, WeatherForecast, north + part + south)
 
     built = await build(session_factory)
 
