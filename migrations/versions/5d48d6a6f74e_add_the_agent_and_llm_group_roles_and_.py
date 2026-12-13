@@ -28,7 +28,7 @@ PRIVILEGES", "DROP OWNED" and "Schemas" (since version 15 nobody but the owner
 may create objects in schema public).
 
 Revision ID: 5d48d6a6f74e
-Revises: 8a3eed4069b1
+Revises: 3ef84ff0b581
 Create Date: 2026-12-14 01:06:33.575975
 """
 
@@ -38,7 +38,7 @@ import alembic.op as op
 
 # Revision identifiers, used by Alembic.
 revision: str = "5d48d6a6f74e"
-down_revision: str | Sequence[str] | None = "8a3eed4069b1"
+down_revision: str | Sequence[str] | None = "3ef84ff0b581"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

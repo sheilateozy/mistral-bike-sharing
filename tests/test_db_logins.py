@@ -11,7 +11,7 @@ import sqlalchemy.exc
 
 from tests.conftest import alembic_config
 
-BEFORE_ROLES = "8a3eed4069b1"
+BEFORE_ROLES = "3ef84ff0b581"
 # What the LLM's login may read in the default schema: the table map's tables and views.
 LLM_READS = (
     "station_hourly",
