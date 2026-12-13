@@ -1,0 +1,427 @@
+"""One review run, end to end: a scripted model, the real tools, a real Postgres."""
+
+import datetime
+import json
+import uuid
+from typing import Any
+
+import pytest
+
+from tests.review.fakes import ListedSearch, ScriptedModel, call, pages, says
+from velib.agent.review import loop, model, search, sql
+from velib.agent.review.plan_review.decision import (
+    SUBMIT_DECISION_TOOL,
+    PlanReviewTask,
+    StationDraft,
+)
+from velib.agent.review.tools import LOOKUP_TOOLS
+
+RUN_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
+# 24 bikes in 25 docks; the draft takes 4 away.
+STATION = StationDraft(station_id=7, docks=25, count_at_0130=24, draft_move=-4)
+SYSTEM = "You review one station's draft."
+BRIEF = "Station 7: 25 docks, 24 bikes at 01:30. Draft: take 4 away."
+BALANCE = "select sum(pickups) as total from rides where station_id = 7 limit 1"
+T0 = datetime.datetime(2026, 11, 28, 0, 30, tzinfo=datetime.UTC)
+
+
+def ticking_clock() -> loop.Clock:
+    """A clock that reads T0 first, and one minute later each time after."""
+    ticks = iter(range(1000))
+    return lambda: T0 + datetime.timedelta(minutes=next(ticks))
+
+
+async def run(
+    scripted: ScriptedModel, runner: sql.QueryRunner, web: search.SearchBackend | None = None
+) -> loop.RunRecord:
+    """Review the station above with `scripted` as the model."""
+    return await loop.run_task(
+        PlanReviewTask(STATION, BRIEF, system_prompt=SYSTEM, prompt_version="test-1"),
+        agent_run_id=RUN_ID,
+        model=scripted,
+        queries=runner,
+        search=web or ListedSearch(pages("Marche du 28 novembre")),
+        clock=ticking_clock(),
+    )
+
+
+def answered(record: loop.RunRecord, field: str) -> Any:
+    """One field of the accepted final answer; None if the run has none."""
+    return (record.answer or {}).get(field)
+
+
+def tool_content(message: dict[str, Any]) -> dict[str, Any]:
+    """The JSON a tool message carries."""
+    assert message["role"] == "tool"
+    return json.loads(message["content"])
+
+
+async def test_a_run_searches_queries_and_keeps_the_draft(runner: sql.QueryRunner) -> None:
+    web = ListedSearch(pages("Marche du 28 novembre", "Trafic"))
+    scripted = ScriptedModel(
+        says(call("web_search", "c1", query="manifestation Paris", objective="Find the route.")),
+        says(call("query_data", "c2", query=BALANCE, explanation="Total pick-ups so far?")),
+        says(
+            call(
+                "submit_decision",
+                "c3",
+                decision="keep",
+                reason="A march starts at 14h [w1]. Pick-ups total 60 [q1], so 4 away stands.",
+            )
+        ),
+    )
+    record = await run(scripted, runner, web)
+
+    assert (
+        record.status,
+        answered(record, "decision"),
+        answered(record, "move"),
+        record.error,
+    ) == ("ok", "keep", None, None)
+    assert (
+        answered(record, "reason")
+        == "A march starts at 14h [w1]. Pick-ups total 60 [q1], so 4 away stands."
+    )
+    assert (record.agent_run_id, record.task) == (RUN_ID, "plan_review")
+    assert (record.model, record.prompt_version, record.turns) == ("scripted-model", "test-1", 3)
+    assert (record.started_at, record.finished_at) == (T0, T0 + datetime.timedelta(minutes=1))
+    # Three calls of 1,000 input tokens (100 of them cached) and 50 output tokens, plus one search.
+    assert (record.input_tokens, record.output_tokens) == (3000, 150)
+    one_call = (900 * 0.70 + 100 * 0.07 + 50 * 2.10) / 1_000_000
+    assert record.cost_usd == pytest.approx(3 * one_call + 0.007)
+
+    # The search got the model's own words, and each tool result reached the model.
+    assert web.asked == [("manifestation Paris", "Find the route.")]
+    assert [message["role"] for message in record.messages] == [
+        "system", "user", "assistant", "tool", "assistant", "tool", "assistant", "tool",
+    ]  # fmt: skip
+    assert record.messages[:2] == [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": BRIEF},
+    ]
+    assert tool_content(record.messages[3]) == {
+        "results": [
+            {
+                "id": "w1",
+                "title": "Marche du 28 novembre",
+                "url": "https://example.org/1",
+                "publishedDate": "2026-11-27T09:00:00.000Z",
+                "highlights": ["Départ à 14h de République."],
+            },
+            {
+                "id": "w2",
+                "title": "Trafic",
+                "url": "https://example.org/2",
+                "publishedDate": "2026-11-27T09:00:00.000Z",
+                "highlights": ["Départ à 14h de République."],
+            },
+        ]
+    }
+    assert record.messages[3]["tool_call_id"] == "c1"
+    assert record.messages[3]["name"] == "web_search"
+    assert tool_content(record.messages[5]) == {
+        "id": "q1",
+        "row_count": 1,
+        "columns": ["total"],
+        "rows": [[60]],
+    }
+    assert tool_content(record.messages[7]) == {"accepted": True}
+    # On its third call the model saw its own two replies, unchanged, and both results.
+    assert scripted.seen[2] == record.messages[:6]
+    assert scripted.seen[2][2]["content"][0]["signature"] == "c2ln"
+    assert scripted.cache_keys == [str(RUN_ID)] * 3
+    assert scripted.tools == [(*LOOKUP_TOOLS, SUBMIT_DECISION_TOOL)] * 3
+
+    calls = record.tool_calls
+    assert [(c.seq, c.tool, c.result_id, c.ok, c.row_count) for c in calls] == [
+        (1, "web_search", None, True, 2),
+        (2, "query_data", "q1", True, 1),
+        (3, "submit_decision", None, True, None),
+    ]
+    assert [c.explanation for c in calls] == ["Find the route.", "Total pick-ups so far?", None]
+    assert calls[1].arguments == {"query": BALANCE, "explanation": "Total pick-ups so far?"}
+    assert calls[1].result == tool_content(record.messages[5])
+    assert calls[0].result == tool_content(record.messages[3])
+    assert all(c.error is None and c.duration_ms >= 0 for c in calls)
+
+
+async def test_a_change_is_accepted_and_recorded_with_its_move(runner: sql.QueryRunner) -> None:
+    scripted = ScriptedModel(
+        says(call("web_search", query="marche", objective="route")),
+        says(
+            call(
+                "submit_decision",
+                decision="change",
+                move=-22,
+                reason="A march starts at 14h [w1]. The draft takes 4. I take 22, leaving 2.",
+            )
+        ),
+    )
+    record = await run(scripted, runner)
+    assert (
+        record.status,
+        answered(record, "decision"),
+        answered(record, "move"),
+        record.turns,
+    ) == ("ok", "change", -22, 2)
+
+
+async def test_a_refused_decision_comes_back_as_text_and_the_run_carries_on(
+    runner: sql.QueryRunner,
+) -> None:
+    scripted = ScriptedModel(
+        # No citation, an overfull station, and a number from nowhere.
+        says(call("submit_decision", "c1", decision="change", move=5, reason="I expect 77.")),
+        says(call("submit_decision", "c2", decision="keep", move=0, reason="Fine.")),
+        says(call("submit_decision", "c3", decision="keep", reason="Nothing announced nearby.")),
+    )
+    record = await run(scripted, runner)
+    assert (record.status, answered(record, "decision"), record.turns) == ("ok", "keep", 3)
+    first, second = tool_content(record.messages[3]), tool_content(record.messages[5])
+    assert "29 bikes" in first["error"]
+    assert "must cite" in first["error"]
+    assert "77" in first["error"]
+    assert "leave move out" in second["error"]
+    assert [(c.seq, c.ok) for c in record.tool_calls] == [(1, False), (2, False), (3, True)]
+    assert record.tool_calls[0].error == first["error"]
+    assert record.tool_calls[0].arguments == {
+        "decision": "change",
+        "move": 5,
+        "reason": "I expect 77.",
+    }
+    # The model saw the refusal before it tried again.
+    assert tool_content(scripted.seen[1][-1]) == first
+
+
+async def test_a_number_from_a_refusal_or_a_failed_query_does_not_become_evidence(
+    runner: sql.QueryRunner,
+) -> None:
+    scripted = ScriptedModel(
+        says(call("query_data", query="select 77 from nowhere limit 1", explanation="?")),
+        says(call("submit_decision", decision="keep", reason="I expect 77 riders.")),
+        says(call("submit_decision", decision="keep", reason="I expect 77 riders.")),
+        says(call("submit_decision", decision="keep", reason="Nothing announced nearby.")),
+    )
+    record = await run(scripted, runner)
+    # 77 is in the failed query's own error text and in the first refusal: neither counts.
+    assert [c.ok for c in record.tool_calls] == [False, False, False, True]
+    assert record.tool_calls[0].result_id is None
+    assert 'relation "nowhere" does not exist' in (record.tool_calls[0].error or "")
+
+
+async def test_result_ids_count_up_across_the_run(runner: sql.QueryRunner) -> None:
+    web = ListedSearch(
+        pages("a", "b"), search.SearchFailed("The search service answered 500: x"), pages("c")
+    )
+    scripted = ScriptedModel(
+        says(call("web_search", query="one", objective="o")),
+        says(call("web_search", query="two", objective="o")),
+        says(call("web_search", query="three", objective="o")),
+        says(call("query_data", query="select 1 limit 1", explanation="a")),
+        says(call("query_data", query="select nope limit 1", explanation="b")),
+        says(call("query_data", query="select 2 limit 1", explanation="c")),
+        says(call("submit_decision", decision="keep", reason="Quiet [w3] and steady [q2].")),
+    )
+    record = await run(scripted, runner, web)
+    assert record.status == "ok"
+    assert [page["id"] for page in tool_content(record.messages[3])["results"]] == ["w1", "w2"]
+    assert tool_content(record.messages[5]) == {"error": "The search service answered 500: x"}
+    assert [page["id"] for page in tool_content(record.messages[7])["results"]] == ["w3"]
+    assert [c.result_id for c in record.tool_calls] == [None, None, None, "q1", None, "q2", None]
+    assert [c.ok for c in record.tool_calls] == [True, False, True, True, False, True, True]
+    # Two searches were paid for; the failed one cost nothing.
+    assert record.cost_usd == pytest.approx(7 * says().cost_usd + 2 * 0.007)
+
+
+async def test_exas_notices_reach_the_model_with_the_results(runner: sql.QueryRunner) -> None:
+    notice = {"code": "RESTRICTIONS_RELAXED", "path": "/query", "message": "relaxed"}
+    scripted = ScriptedModel(
+        says(call("web_search", query="one", objective="o")),
+        says(call("submit_decision", decision="keep", reason="Nothing announced nearby.")),
+    )
+    record = await run(scripted, runner, ListedSearch(pages("a", notices=[notice])))
+    assert tool_content(record.messages[3])["notices"] == [notice]
+
+
+async def test_a_run_stops_at_100_turns_with_no_decision(runner: sql.QueryRunner) -> None:
+    scripted = ScriptedModel(says(call("query_data", query="select 1 limit 1", explanation="x")))
+    record = await run(scripted, runner)
+    assert (record.status, record.turns, answered(record, "decision")) == ("turn_cap", 100, None)
+    assert (answered(record, "move"), answered(record, "reason"), record.error) == (
+        None,
+        None,
+        None,
+    )
+    assert len(scripted.seen) == 100
+    assert len(record.tool_calls) == 100
+    assert record.tool_calls[-1].result_id == "q100"
+    assert record.input_tokens == 100_000
+
+
+async def test_a_decision_on_the_100th_turn_still_counts(runner: sql.QueryRunner) -> None:
+    looking = [says(call("query_data", query="select 1 limit 1", explanation="x"))] * 99
+    scripted = ScriptedModel(
+        *looking, says(call("submit_decision", decision="keep", reason="Nothing nearby."))
+    )
+    record = await run(scripted, runner)
+    assert (record.status, record.turns, answered(record, "decision")) == ("ok", 100, "keep")
+
+
+async def test_a_model_call_that_fails_ends_the_run_as_failed(runner: sql.QueryRunner) -> None:
+    scripted = ScriptedModel(
+        says(call("query_data", query="select 1 limit 1", explanation="x")),
+        model.ModelCallFailed("Mistral answered 500: boom"),
+        says(call("submit_decision", decision="keep", reason="never reached")),
+    )
+    record = await run(scripted, runner)
+    assert (record.status, record.error) == ("failed", "Mistral answered 500: boom")
+    assert (record.turns, answered(record, "decision"), answered(record, "reason")) == (
+        1,
+        None,
+        None,
+    )
+    # What happened before the failure is kept.
+    assert [message["role"] for message in record.messages] == [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+    ]
+    assert len(record.tool_calls) == 1
+    assert (record.input_tokens, record.output_tokens) == (1000, 50)
+
+
+async def test_the_model_cannot_set_a_search_cutoff_through_the_tools_arguments(
+    runner: sql.QueryRunner,
+) -> None:
+    """A date limit is backend code's to set: a search that carries one is not run at all."""
+    web = ListedSearch(pages("Marche du 28 novembre"))
+    scripted = ScriptedModel(
+        says(
+            call(
+                "web_search",
+                "c1",
+                query="marche Paris",
+                objective="Find the route.",
+                endPublishedDate="2027-01-01T00:00:00.000Z",
+            )
+        ),
+        says(call("submit_decision", "c2", decision="keep", reason="Nothing announced nearby.")),
+    )
+
+    record = await run(scripted, runner, web)
+
+    assert web.asked == []
+    assert "endPublishedDate: Extra inputs" in tool_content(record.messages[3])["error"]
+    assert record.status == "ok"
+
+
+@pytest.mark.parametrize(
+    ("bad_call", "said"),
+    [
+        (call("look_up_weather", city="Paris"), "no tool named look_up_weather"),
+        (call("query_data", query="select 1"), "explanation: Field required"),
+        (call("query_data", query="select 1", explanation="x", limit=5), "limit: Extra inputs"),
+        (call("web_search", query="marche"), "objective: Field required"),
+        (call("submit_decision", decision="maybe", reason="x"), "decision: Input should be"),
+        (
+            call("submit_decision", decision="change", move="-3", reason="x"),
+            "move: Input should be",
+        ),
+        (
+            {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "query_data", "arguments": "{oops"},
+            },
+            "not valid JSON",
+        ),
+        (
+            {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "query_data", "arguments": "[1]"},
+            },
+            "one JSON object",
+        ),
+    ],
+)
+async def test_a_malformed_call_comes_back_as_text_and_runs_nothing(
+    runner: sql.QueryRunner, bad_call: dict[str, Any], said: str
+) -> None:
+    web = ListedSearch()
+    scripted = ScriptedModel(
+        says(bad_call),
+        says(call("submit_decision", decision="keep", reason="Nothing announced nearby.")),
+    )
+    record = await run(scripted, runner, web)
+    assert record.status == "ok"
+    assert said in tool_content(record.messages[3])["error"]
+    assert (record.tool_calls[0].ok, record.tool_calls[0].result_id) == (False, None)
+    assert web.asked == []
+
+
+async def test_arguments_that_arrive_as_an_object_work_like_a_json_string(
+    runner: sql.QueryRunner,
+) -> None:
+    as_object = call("query_data", query="select 5 as n limit 1", explanation="x")
+    as_object["function"]["arguments"] = json.loads(as_object["function"]["arguments"])
+    scripted = ScriptedModel(
+        says(as_object),
+        says(call("submit_decision", decision="keep", reason="Nothing announced nearby.")),
+    )
+    record = await run(scripted, runner)
+    assert tool_content(record.messages[3])["rows"] == [[5]]
+
+
+async def test_a_decision_sent_with_other_calls_is_refused_and_the_others_run(
+    runner: sql.QueryRunner,
+) -> None:
+    scripted = ScriptedModel(
+        says(
+            call("query_data", "c1", query="select 19 as n limit 1", explanation="x"),
+            call("submit_decision", "c2", decision="keep", reason="It ran 19 over [q1]."),
+        ),
+        says(call("submit_decision", "c3", decision="keep", reason="It ran 19 over [q1].")),
+    )
+    record = await run(scripted, runner)
+    assert (record.status, record.turns) == ("ok", 2)
+    assert tool_content(record.messages[3])["rows"] == [[19]]
+    assert "on its own" in tool_content(record.messages[4])["error"]
+    assert [(m["role"], m.get("tool_call_id")) for m in record.messages[3:5]] == [
+        ("tool", "c1"),
+        ("tool", "c2"),
+    ]
+    assert [(c.seq, c.tool, c.ok) for c in record.tool_calls] == [
+        (1, "query_data", True),
+        (2, "submit_decision", False),
+        (3, "submit_decision", True),
+    ]
+
+
+async def test_a_reply_with_no_tool_call_is_told_to_decide(runner: sql.QueryRunner) -> None:
+    silent = says().model_copy(
+        update={"message": {"role": "assistant", "content": "I think keep."}}
+    )
+    scripted = ScriptedModel(
+        silent, says(call("submit_decision", decision="keep", reason="Nothing announced nearby."))
+    )
+    record = await run(scripted, runner)
+    assert (record.status, record.turns) == ("ok", 2)
+    assert record.messages[3]["role"] == "user"
+    assert "submit_decision" in record.messages[3]["content"]
+    assert scripted.seen[1][-1] == record.messages[3]
+
+
+async def test_two_runs_share_nothing(runner: sql.QueryRunner) -> None:
+    def scripted() -> ScriptedModel:
+        return ScriptedModel(
+            says(call("query_data", query="select 1 limit 1", explanation="x")),
+            says(call("submit_decision", decision="keep", reason="Steady [q1].")),
+        )
+
+    first = await run(scripted(), runner)
+    second = await run(scripted(), runner)
+    # The second run's first query is q1 again, and its log starts from nothing.
+    assert [c.result_id for c in second.tool_calls] == ["q1", None]
+    assert len(first.messages) == len(second.messages) == 6

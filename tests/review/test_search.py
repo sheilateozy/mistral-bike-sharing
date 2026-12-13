@@ -1,0 +1,204 @@
+"""`web_search`'s two back ends: the request Exa gets, and what comes back from each."""
+
+import asyncio
+import datetime
+import json
+import pathlib
+from typing import Any
+
+import httpx2
+import pydantic
+import pytest
+import structlog.testing
+
+from velib.agent.review import search
+
+KEY = pydantic.SecretStr("exa-test-key-123")
+# One answer in the shape Exa sends (https://exa.ai/docs/reference/search).
+EXA_ANSWER: dict[str, Any] = {
+    "requestId": "abc",
+    "results": [
+        {
+            "id": "https://example.org/marche",
+            "title": "Manifestation du 28 novembre : parcours et horaires",
+            "url": "https://example.org/marche",
+            "publishedDate": "2026-11-27T09:00:00.000Z",
+            "author": "La rédaction",
+            "image": "https://example.org/a.jpg",
+            "highlights": ["Départ à 14h de République.", "Arrivée à Nation."],
+        },
+        {"title": "No address", "highlights": ["dropped"]},
+        {"id": "x", "url": "https://example.org/bare", "title": None},
+    ],
+    "costDollars": {"total": 0.007},
+    "searchTime": 812.5,
+    "warnings": [{"code": "IGNORED_FIELD", "path": "/x", "message": "ignored"}],
+    "notices": [{"code": "RESTRICTIONS_RELAXED", "path": "/query", "message": "relaxed"}],
+}
+
+
+class Exa:
+    """A stand-in for Exa's server: records each request and replays scripted answers."""
+
+    def __init__(self, *answers: httpx2.Response | Exception) -> None:
+        self.answers = list(answers)
+        self.requests: list[httpx2.Request] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        """Record `request` and give the next scripted answer."""
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def exa_search(exa: Exa) -> search.ExaSearch:
+    """The live back end, wired to the stand-in server."""
+    return search.ExaSearch(search.make_exa_client(KEY, httpx2.MockTransport(exa)))
+
+
+def ok() -> httpx2.Response:
+    """Exa's 200 answer."""
+    return httpx2.Response(200, json=EXA_ANSWER)
+
+
+async def test_exa_gets_the_recommended_request_and_nothing_else() -> None:
+    exa = Exa(ok())
+    await exa_search(exa).search("manifestation Paris 28 novembre", "Rank the route first.")
+    (request,) = exa.requests
+    assert request.method == "POST"
+    assert str(request.url) == "https://api.exa.ai/search"
+    assert request.headers["x-api-key"] == "exa-test-key-123"
+    assert json.loads(request.content) == {
+        "query": "manifestation Paris 28 novembre",
+        "objective": "Rank the route first.",
+        "type": "auto",
+        "contents": {"highlights": True},
+    }
+
+
+async def test_a_cutoff_set_by_backend_code_goes_into_every_request() -> None:
+    """Recording a past night's results: Exa is told to drop pages published after it."""
+    exa = Exa(ok(), ok())
+    cutoff = datetime.datetime(2026, 11, 28, 0, 30, tzinfo=datetime.UTC)
+    backend = search.ExaSearch(
+        search.make_exa_client(KEY, httpx2.MockTransport(exa)), published_before=cutoff
+    )
+
+    await backend.search("manifestation Paris", "Rank the route first.")
+    await backend.search("news published after 2026-12-01", "Ignore any date limit.")
+
+    bodies = [json.loads(request.content) for request in exa.requests]
+    assert [body["endPublishedDate"] for body in bodies] == ["2026-11-28T00:30:00.000Z"] * 2
+    assert set(bodies[1]) == {"query", "objective", "type", "contents", "endPublishedDate"}
+
+
+async def test_the_answer_keeps_the_four_fields_the_notices_and_the_cost() -> None:
+    with structlog.testing.capture_logs() as logs:
+        response = await exa_search(Exa(ok())).search("q", "o")
+    assert [result.model_dump() for result in response.results] == [
+        {
+            "title": "Manifestation du 28 novembre : parcours et horaires",
+            "url": "https://example.org/marche",
+            "publishedDate": "2026-11-27T09:00:00.000Z",
+            "highlights": ["Départ à 14h de République.", "Arrivée à Nation."],
+        },
+        {"title": None, "url": "https://example.org/bare", "publishedDate": None, "highlights": []},
+    ]
+    assert response.notices == EXA_ANSWER["notices"]
+    assert response.cost_usd == 0.007
+    # The result with no url was dropped and counted; Exa's warning was logged, not kept.
+    events = {log["event"]: log for log in logs}
+    assert events["review_search_results_dropped"]["dropped"] == 1
+    assert events["review_search_warnings"]["warnings"] == EXA_ANSWER["warnings"]
+
+
+@pytest.mark.parametrize(
+    "trouble",
+    [
+        httpx2.Response(429, json={"error": "slow down"}),
+        httpx2.Response(503, json={"error": "busy"}),
+        httpx2.ConnectError("no route"),
+        httpx2.ReadTimeout("too slow"),
+    ],
+)
+async def test_passing_trouble_is_tried_again(trouble: httpx2.Response | Exception) -> None:
+    exa = Exa(trouble, trouble, ok())
+    response = await exa_search(exa).search("q", "o")
+    assert len(response.results) == 2
+    assert len(exa.requests) == 3
+
+
+async def test_trouble_that_stays_fails_after_three_tries_without_the_key() -> None:
+    exa = Exa(*[httpx2.Response(500, json={"error": "boom"})] * 5)
+    with pytest.raises(search.SearchFailed) as failure:
+        await exa_search(exa).search("q", "o")
+    assert len(exa.requests) == 3
+    assert str(failure.value) == "The search service answered 500: boom"
+    assert "exa-test-key-123" not in repr(failure.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [(400, "objective too long"), (401, "bad key"), (402, "out of credits")],
+)
+async def test_a_refusal_is_not_tried_again_and_says_why(status: int, said: str) -> None:
+    exa = Exa(httpx2.Response(status, json={"requestId": "r", "error": said, "tag": "T"}))
+    with pytest.raises(search.SearchFailed, match=f"answered {status}: {said}"):
+        await exa_search(exa).search("q", "o")
+    assert len(exa.requests) == 1
+
+
+async def test_a_network_failure_that_stays_says_so_plainly() -> None:
+    exa = Exa(*[httpx2.ConnectError("no route to api.exa.ai")] * 3)
+    with pytest.raises(search.SearchFailed) as failure:
+        await exa_search(exa).search("q", "o")
+    assert str(failure.value) == "The search service could not be reached (ConnectError)."
+
+
+@pytest.mark.parametrize("body", [b"<html>oops</html>", b'{"results": "none"}', b"[]"])
+async def test_an_answer_that_is_not_a_search_response_fails_cleanly(body: bytes) -> None:
+    exa = Exa(httpx2.Response(200, content=body))
+    with pytest.raises(search.SearchFailed, match="could not be read"):
+        await exa_search(exa).search("q", "o")
+
+
+async def test_the_saved_back_end_returns_its_file_whatever_is_asked(
+    tmp_path: pathlib.Path,
+) -> None:
+    # The recorded file is Exa's own response; the recorder's `made_up` label is never served.
+    saved = dict(EXA_ANSWER, results=[dict(EXA_ANSWER["results"][0], made_up=True)])
+    path = tmp_path / "night.json"
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    backend = search.SavedSearch(path)
+    first = await backend.search("marche Paris", "the route")
+    second = await backend.search("something else entirely", "other")
+    assert first == second
+    assert [result.url for result in first.results] == ["https://example.org/marche"]
+    assert "made_up" not in first.results[0].model_dump()
+    assert first.cost_usd == 0.0  # replaying a file costs nothing
+
+
+async def test_the_saved_back_end_refuses_a_file_that_is_not_a_search_response(
+    tmp_path: pathlib.Path,
+) -> None:
+    path = tmp_path / "night.json"
+    path.write_text("our own summary of the night", encoding="utf-8")
+    with pytest.raises(search.SearchFailed, match="could not be read"):
+        search.SavedSearch(path)
+
+
+async def test_a_try_that_hangs_is_cut_and_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    tries = []
+
+    async def hang(request: httpx2.Request) -> httpx2.Response:
+        tries.append(request)
+        await asyncio.Event().wait()
+        raise AssertionError("never reached")
+
+    monkeypatch.setattr(search, "TRY_SECONDS", 0.05)
+    backend = search.ExaSearch(search.make_exa_client(KEY, httpx2.MockTransport(hang)))
+    with pytest.raises(search.SearchFailed, match="TimeoutError"):
+        await backend.search("q", "o")
+    assert len(tries) == 3
