@@ -114,8 +114,8 @@ resource "google_monitoring_alert_policy" "no_station_fetch" {
 # Alert 2: no 15-minute rows were saved. Each collector copy logs "mark_built"
 # with the number of rows it saved, every 15 minutes. This catches a database or
 # bucket that the tidy job can't reach. It doesn't catch a tidy job stuck on one
-# later mark while it still rewrites the newest saved one; the twice-daily
-# health check (scripts/check_collector.sh) reads the newest mark's age for that.
+# later mark while it still rewrites the newest saved one; check the newest
+# mark's age in the database for that.
 resource "google_logging_metric" "status_rows_saved" {
   name        = "velib_status_rows_saved"
   description = "Runs of the tidy job that saved 15-minute station rows, counted from the collector's logs."
