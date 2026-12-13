@@ -17,6 +17,7 @@ import sqlalchemy.ext.asyncio
 
 from tests.conftest import alembic_config
 from velib import db
+from velib.agent import tables
 from velib.agent.tables import (
     AgentRun,
     Forecast,
@@ -405,6 +406,111 @@ async def test_a_value_outside_the_contract_is_refused(
     await save_parents_of(session_factory, model)
 
     with pytest.raises(sqlalchemy.exc.IntegrityError, match="violates check constraint"):
+        await save(session_factory, model, [row])
+
+
+# Every value the contract allows, per table and column, written out a second time here.
+ALLOWED: list[tuple[type[Base], Any, str, list[Any]]] = [
+    (ForecastRun, forecast_run, "source", ["timestral", "baseline"]),
+    (ForecastRun, forecast_run, "run_kind", ["live", "replay"]),
+    (ForecastRun, forecast_run, "status", ["running", "ok", "failed"]),
+    (Forecast, forecast, "source", ["timestral", "baseline"]),
+    (Forecast, forecast, "run_kind", ["live", "replay"]),
+    (Forecast, forecast, "target", ["pickups", "returns", "bikes_available"]),
+    (Forecast, forecast, "hours_ahead", [1, 24]),
+    (ForecastScore, forecast_score, "source", ["timestral", "baseline"]),
+    (ForecastScore, forecast_score, "run_kind", ["live", "replay"]),
+    (ForecastScore, forecast_score, "target", ["pickups", "returns", "bikes_available"]),
+    (ForecastScore, forecast_score, "hours_ahead", [1, 24]),
+    (Plan, plan, "run_kind", ["live", "replay"]),
+    (Plan, plan, "station_state", ["open", "shut", "silent"]),
+    (Plan, plan, "draft_rule", ["move", "in_good_range", "shut", "silent"]),
+    (Plan, plan, "review", ["pending", "kept", "changed", "not_reviewed", "not_needed"]),
+    (PlanCurve, plan_curve, "start_count", [0]),
+    (PlanScore, plan_score, "which", ["as_it_was", "draft", "final", "perfect"]),
+    (PlanScore, plan_score, "start_count", [0]),
+    (AgentRun, agent_run, "run_kind", ["live", "replay"]),
+    (AgentRun, agent_run, "status", ["ok", "failed", "turn_cap"]),
+    (AgentRun, agent_run, "decision", ["keep", "change", None]),
+]
+
+
+@pytest.mark.parametrize(
+    ("model", "make", "column", "value"),
+    [(model, make, column, value) for model, make, column, values in ALLOWED for value in values],
+)
+async def test_every_value_the_contract_allows_is_accepted(
+    session_factory: SessionFactory, model: type[Base], make: Any, column: str, value: object
+) -> None:
+    await save_parents_of(session_factory, model)
+
+    await save(session_factory, model, [make(**{column: value})])
+
+    async with session_factory() as session:
+        found = await session.scalars(sqlalchemy.select(model.__table__.c[column]))
+    assert found.all() == [value]
+
+
+def test_the_value_lists_in_python_are_the_contract_ones() -> None:
+    assert [
+        list(values)
+        for values in (
+            tables.Source,
+            tables.RunKind,
+            tables.ForecastRunStatus,
+            tables.Target,
+            tables.StationState,
+            tables.DraftRule,
+            tables.Review,
+            tables.Which,
+            tables.AgentRunStatus,
+            tables.Decision,
+        )
+    ] == [
+        ["timestral", "baseline"],
+        ["live", "replay"],
+        ["running", "ok", "failed"],
+        ["pickups", "returns", "bikes_available"],
+        ["open", "shut", "silent"],
+        ["move", "in_good_range", "shut", "silent"],
+        ["pending", "kept", "changed", "not_reviewed", "not_needed"],
+        ["as_it_was", "draft", "final", "perfect"],
+        ["ok", "failed", "turn_cap"],
+        ["keep", "change"],
+    ]
+    assert [str(level) for level in tables.LEVELS] == ["0.10", "0.25", "0.50", "0.75", "0.90"]
+    assert tables.MIDDLE in tables.LEVELS
+    assert tables.MAX_HOURS_AHEAD == 24
+
+
+async def test_a_missing_tool_result_is_saved_as_sql_null_not_as_json_null(
+    session_factory: SessionFactory,
+) -> None:
+    await save_parents_of(session_factory, ToolCall)
+
+    await save(session_factory, ToolCall, [tool_call(ok=False, error="timeout", result=None)])
+
+    async with session_factory() as session:
+        found = await session.scalars(
+            sqlalchemy.select(ToolCall.seq).where(ToolCall.result.is_(sqlalchemy.null()))
+        )
+    assert found.all() == [1]
+
+
+@pytest.mark.parametrize(
+    ("model", "row"),
+    [
+        (ForecastRun, forecast_run(settings=None)),
+        (AgentRun, agent_run(messages=None)),
+        (ToolCall, tool_call(arguments=None)),
+    ],
+)
+async def test_a_required_json_column_refuses_none(
+    session_factory: SessionFactory, model: type[Base], row: Row
+) -> None:
+    await save_parents_of(session_factory, model)
+
+    with pytest.raises(sqlalchemy.exc.IntegrityError, match="violates not-null constraint"):
         await save(session_factory, model, [row])
 
 

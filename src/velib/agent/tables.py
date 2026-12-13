@@ -11,7 +11,7 @@ Rules every table follows:
   `ts` in the hourly tables.
 - `as_of` is a run's clock: the run used only data stamped at or before it.
 - `run_kind` says whether a row comes from a live run or from a replay of a past
-  night. `label` names the replay set and is NULL on live rows.
+  night. `label` names a replay set.
 - A fixed set of values (a source, a state, a status) is stored as plain text
   with a CHECK constraint. The `StrEnum` classes here list the values.
 - A row id (`forecast_run_id`, `plan_run_id`, `agent_run_id`) is a UUID that the
@@ -135,6 +135,15 @@ def _one_of(column: str, values: type[enum.StrEnum], name: str) -> sqlalchemy.Ch
     return sqlalchemy.CheckConstraint(f"{column} IN ({listed})", name=name)
 
 
+def _json() -> sqlalchemy.dialects.postgresql.JSONB:
+    """A JSONB column type that saves Python's None as SQL NULL.
+
+    SQLAlchemy's default saves None as the JSON value `null`. That slips past
+    NOT NULL, and `WHERE result IS NULL` then finds nothing.
+    """
+    return sqlalchemy.dialects.postgresql.JSONB(none_as_null=True)
+
+
 def _hours_ahead_range() -> sqlalchemy.CheckConstraint:
     """A CHECK that `hours_ahead` is 1 to `MAX_HOURS_AHEAD`."""
     return sqlalchemy.CheckConstraint(
@@ -173,9 +182,7 @@ class ForecastRun(Base):
     # The model's name and size, or the name of the baseline's rule.
     model: sqlalchemy.orm.Mapped[str]
     # Everything needed to run it again the same way.
-    settings: sqlalchemy.orm.Mapped[dict[str, Any]] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.dialects.postgresql.JSONB
-    )
+    settings: sqlalchemy.orm.Mapped[dict[str, Any]] = sqlalchemy.orm.mapped_column(_json())
     as_of: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
     run_kind: sqlalchemy.orm.Mapped[str]
     label: sqlalchemy.orm.Mapped[str | None]
@@ -426,9 +433,7 @@ class AgentRun(Base):
     cost_usd: sqlalchemy.orm.Mapped[decimal.Decimal | None] = sqlalchemy.orm.mapped_column(
         sqlalchemy.Numeric(12, 6)
     )
-    messages: sqlalchemy.orm.Mapped[list[dict[str, Any]]] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.dialects.postgresql.JSONB
-    )
+    messages: sqlalchemy.orm.Mapped[list[dict[str, Any]]] = sqlalchemy.orm.mapped_column(_json())
 
 
 class ToolCall(Base):
@@ -449,15 +454,11 @@ class ToolCall(Base):
     )
     tool: sqlalchemy.orm.Mapped[str]
     result_id: sqlalchemy.orm.Mapped[str | None]
-    arguments: sqlalchemy.orm.Mapped[dict[str, Any]] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.dialects.postgresql.JSONB
-    )
+    arguments: sqlalchemy.orm.Mapped[dict[str, Any]] = sqlalchemy.orm.mapped_column(_json())
     # The LLM's own phrase for what the call is meant to find out.
     explanation: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
     ok: sqlalchemy.orm.Mapped[bool]
     error: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
     row_count: sqlalchemy.orm.Mapped[int | None]
     duration_ms: sqlalchemy.orm.Mapped[int | None]
-    result: sqlalchemy.orm.Mapped[Any] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.dialects.postgresql.JSONB, nullable=True
-    )
+    result: sqlalchemy.orm.Mapped[Any] = sqlalchemy.orm.mapped_column(_json(), nullable=True)
