@@ -265,6 +265,7 @@ async def test_a_kept_draft_is_published_with_the_whole_run_saved(
 
     (saved,) = await rows(session_factory, tables.AgentRun)
     assert (saved.plan_run_id, saved.station_id, saved.run_kind) == (TONIGHT, GODARD, "live")
+    assert saved.task == "plan_review"
     assert (saved.status, saved.decision, saved.move, saved.turns) == ("ok", "keep", None, 3)
     assert (saved.input_tokens, saved.output_tokens) == (3000, 150)
     assert [message["role"] for message in saved.messages] == [

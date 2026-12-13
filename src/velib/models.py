@@ -168,6 +168,10 @@ class WeatherActual(Base):
     Forecast series, which joins the first hours of each Météo-France model run.
     It was not known before `target_time`, so it must never be used as a forecast
     of that time. Same grid points, variables and units as `weather_forecasts`.
+
+    Rows up to 10 Dec 2026 came from the history load. Later rows come from the
+    collector's hourly weather fetch, which rewrites the last two days each time:
+    a row less than two days old can still change.
     """
 
     __tablename__ = "weather_actuals"

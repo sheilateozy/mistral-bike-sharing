@@ -120,7 +120,10 @@ async def test_the_five_requests_ask_for_all_nine_points_in_utc_unixtime(
         "temperature_2m,apparent_temperature,precipitation,rain,snowfall,weather_code,"
         "wind_speed_10m,wind_gusts_10m,relative_humidity_2m,is_day"
     )
-    assert (seamless["past_minutely_15"], seamless["forecast_minutely_15"]) == ("8", "192")
+    # Seven days back, for the weather that happened, and two days ahead.
+    assert (seamless["past_minutely_15"], seamless["forecast_minutely_15"]) == ("672", "192")
+    assert seamless["hourly"] == "cloud_cover"
+    assert (seamless["past_hours"], seamless["forecast_hours"]) == ("168", "1")
     best = by_part["forecast_best_match"].url.params
     assert best["models"] == "best_match"
     assert best["hourly"] == "precipitation_probability,cloud_cover"

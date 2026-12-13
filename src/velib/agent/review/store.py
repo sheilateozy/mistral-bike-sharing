@@ -30,7 +30,7 @@ def add_run(
     session: sqlalchemy.ext.asyncio.AsyncSession,
     record: RunRecord,
     *,
-    plan_run_id: uuid.UUID,
+    plan_run_id: uuid.UUID | None,
     station_id: int,
     run_kind: str,
     label: str | None,
@@ -43,6 +43,7 @@ def add_run(
     session.add(
         tables.AgentRun(
             agent_run_id=record.agent_run_id,
+            task=record.task,
             plan_run_id=plan_run_id,
             station_id=station_id,
             run_kind=run_kind,

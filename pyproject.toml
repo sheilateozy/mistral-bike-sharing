@@ -108,8 +108,16 @@ error-on-warning = true  # also makes an unused `# ty: ignore` an error
 backfill = [
     "pyarrow>=22",
 ]
+# Only the forecasting worker runs Timestral, Mistral's time-series model. Kept out of
+# the main dependencies so the collector's image doesn't carry PyTorch.
+forecast = [
+    "numpy>=2.5.5",
+    "timestral",
+    "torch>=2.15.0",
+]
 dev = [
     { include-group = "backfill" },
+    { include-group = "forecast" },
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-socket>=0.8.1",
@@ -118,6 +126,20 @@ dev = [
     "ty>=1.4.0",
 ]
 
+# Timestral is not on PyPI: it installs from its GitHub repository, pinned to a release tag.
+# PyTorch comes from its CPU-only index on every platform, because PyPI's Linux build
+# carries about 2 GB of GPU libraries that the worker has no use for. `explicit` keeps
+# every other package on PyPI. Both follow uv's guides:
+# https://docs.astral.sh/uv/concepts/projects/dependencies/#git
+# https://docs.astral.sh/uv/guides/integration/pytorch/
+[tool.uv.sources]
+timestral = { git = "https://github.com/mistralai/timestral", tag = "v1.0.0" }
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.alembic]
 # The database URL comes from DATABASE_URL via velib.config.DatabaseSettings() in
