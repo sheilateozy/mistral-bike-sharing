@@ -10,5 +10,11 @@ terraform {
       source  = "hashicorp/google"
       version = "~> 8.12"
     }
+    # Makes the two database passwords. 3.7 is the first version that can make one
+    # without writing it to the state file (an "ephemeral" resource).
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.7"
+    }
   }
 }
