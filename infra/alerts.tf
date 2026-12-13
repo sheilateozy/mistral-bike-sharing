@@ -252,6 +252,79 @@ resource "google_monitoring_alert_policy" "no_flow_rows" {
   }
 }
 
+# Alert 5: no new hour was added to the hourly tables. The hourly job runs
+# every minute and logs "hours_built" when it writes rows; `new_hours` in that
+# line is above 0 when the newest hour moved on, which happens once an hour (at
+# about 7 and a half minutes past). A line that only repairs the newest hour has
+# new_hours=0 and is not counted.
+#
+# The hourly job waits for the 15-minute rows, so when those stop, alerts 2 and
+# 4 email first (after 45 minutes) and this one follows. What only this alert
+# sees is the hourly job itself failing while the 15-minute rows keep coming.
+# Nothing is lost in that case: the job builds every missing hour once it works
+# again.
+resource "google_logging_metric" "hourly_rows_built" {
+  name        = "velib_hourly_rows_built"
+  description = "Runs of the hourly job that added a new hour to the hourly tables, counted from the collector's logs."
+
+  filter = join(" AND ", [
+    "resource.type=\"k8s_container\"",
+    "resource.labels.cluster_name=\"${google_container_cluster.main.name}\"",
+    "resource.labels.namespace_name=\"velib\"",
+    "jsonPayload.event=\"hours_built\"",
+    "jsonPayload.new_hours>0",
+  ])
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+
+  depends_on = [google_project_service.enabled]
+}
+
+# Window: 10 minutes of delay + two hourly runs = 130 minutes, then 5 more empty.
+resource "google_monitoring_alert_policy" "no_hourly_rows" {
+  display_name = "Velib: no new hourly rows for 2 hours 15 minutes"
+  combiner     = "OR"
+  severity     = "ERROR"
+
+  conditions {
+    display_name = "No \"hours built\" log line with a new hour for 2 hours 15 minutes"
+
+    condition_absent {
+      filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.hourly_rows_built.name}\" AND resource.type=\"k8s_container\""
+      duration = "300s"
+
+      aggregations {
+        alignment_period     = "7800s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  notification_channels = [google_monitoring_notification_channel.email.id]
+
+  documentation {
+    subject   = "Velib collector: no new hourly rows for 2 hours 15 minutes"
+    mime_type = "text/markdown"
+    content   = <<-EOT
+      No collector copy has added a new hour to the hourly tables (`station_hourly` and the two built from it) for 2 hours 15 minutes.
+      The forecasts read these tables, so they are working from old data. Nothing is lost: the hourly job builds every missing hour once this is fixed.
+
+      Check, in order:
+      1. Did the 15-minute rows or flow rows stop too? Then start with those alerts: the hourly job waits for both.
+      2. What does the hourly job log? `kubectl -n velib logs deploy/collector -c collector --since=3h | grep -E 'hourly|hours_built|job_'`
+      3. Is the database up? See the database steps of the 15-minute rows alert.
+    EOT
+  }
+}
+
 # Alert 3: no weather forecast was saved. Each collector copy logs
 # "weather_rows_built" with the number of forecast rows, once an hour.
 resource "google_logging_metric" "weather_rows_saved" {
