@@ -1,12 +1,15 @@
 """The whole plan night on a tiny database: what it writes, what a re-run writes, and the fallback."""
 
+import asyncio
 import datetime
+import sys
 from collections.abc import AsyncIterator
 
 import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
+import velib.agent.timestral
 from tests.agent_rows import (
     HOUR,
     SessionFactory,
@@ -18,6 +21,7 @@ from tests.agent_rows import (
     utc,
 )
 from tests.review.fakes import ListedSearch, ScriptedModel
+from tests.test_timestral_forecaster import FakeModel
 from velib.agent import baseline, night, plan, plan_writer
 from velib.agent.review import sql
 from velib.agent.tables import (
@@ -31,6 +35,7 @@ from velib.agent.tables import (
     RunKind,
     Source,
 )
+from velib.agent.timestral import store
 from velib.agent.timestral.forecaster import QuantileModel
 from velib.models import StationHour, StationStatus
 
@@ -55,7 +60,19 @@ class Loader:
         raise RuntimeError("no weights here")
 
 
-async def seed(session_factory: SessionFactory) -> None:
+class GoodLoader:
+    """Stands in for loading Timestral's weights: counts its calls, and gives a fake model."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self) -> QuantileModel:
+        """Count the call, then give the fake model."""
+        self.calls += 1
+        return FakeModel()
+
+
+async def seed(session_factory: SessionFactory, *, count_at_0130: bool = True) -> None:
     """A Monday at one station, the Friday before it, and its counts at 01:30 and 06:00."""
     await save_calendar(session_factory, datetime.date(2026, 11, 30), 9)
     friday = [station_hour(STATION, hour_end - THREE_DAYS) for hour_end in HOURS]
@@ -63,14 +80,10 @@ async def seed(session_factory: SessionFactory) -> None:
     friday[0]["pickups"] = 6
     monday[0]["pickups"] = 8
     await save(session_factory, StationHour, friday + monday)
-    await save(
-        session_factory,
-        StationStatus,
-        [
-            station_status(STATION, AS_OF, bikes=2, docks=8),
-            station_status(STATION, HOURS[0] - HOUR, bikes=3, docks=7),
-        ],
-    )
+    statuses = [station_status(STATION, HOURS[0] - HOUR, bikes=3, docks=7)]
+    if count_at_0130:
+        statuses.append(station_status(STATION, AS_OF, bikes=2, docks=8))
+    await save(session_factory, StationStatus, statuses)
 
 
 @pytest.fixture
@@ -87,7 +100,9 @@ async def tools(database_url: str) -> AsyncIterator[night.ReviewTools]:
 
 
 async def run(
-    engine: sqlalchemy.ext.asyncio.AsyncEngine, loader: Loader, tools: night.ReviewTools
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    loader: Loader | GoodLoader,
+    tools: night.ReviewTools,
 ) -> night.NightResult:
     """Run the Monday's night for the one station."""
     return await night.run_night(
@@ -243,3 +258,123 @@ async def test_scoring_a_night_that_was_never_planned_is_refused(
 ) -> None:
     with pytest.raises(night.NightRefused, match="no plan"):
         await night.score_night(engine, plan_date=MONDAY)
+
+
+async def test_when_timestral_works_the_night_is_planned_on_its_forecast(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    session_factory: SessionFactory,
+    tools: night.ReviewTools,
+) -> None:
+    await seed(session_factory)
+    loader = GoodLoader()
+
+    result = await run(engine, loader, tools)
+
+    async with session_factory() as session:
+        runs = {run.source: run for run in await session.scalars(sqlalchemy.select(ForecastRun))}
+        saved = (await session.scalars(sqlalchemy.select(Plan))).one()
+    assert loader.calls == 1
+    assert {source: run.status for source, run in runs.items()} == {
+        Source.TIMESTRAL: "ok",
+        Source.BASELINE: "ok",
+    }
+    assert saved.forecast_run_id == runs[Source.TIMESTRAL].forecast_run_id
+    assert result.forecast_source is Source.TIMESTRAL
+    assert result.timestral_run_id == runs[Source.TIMESTRAL].forecast_run_id
+    # The tiny database has no brief facts, so the review publishes the draft unreviewed.
+    assert result.problems == ("stations_not_reviewed",)
+
+
+async def test_without_the_forecasting_libraries_a_failed_timestral_run_is_still_saved(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    session_factory: SessionFactory,
+    tools: night.ReviewTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await seed(session_factory)
+    # None in sys.modules makes the import raise ImportError, as with no numpy installed.
+    monkeypatch.setitem(sys.modules, "velib.agent.timestral.store", None)
+    monkeypatch.delattr(velib.agent.timestral, "store")
+
+    result = await run(engine, GoodLoader(), tools)
+
+    async with session_factory() as session:
+        failed = (
+            await session.scalars(
+                sqlalchemy.select(ForecastRun).where(ForecastRun.source == Source.TIMESTRAL)
+            )
+        ).one()
+    assert (failed.status, failed.model, failed.as_of) == ("failed", store.MODEL_NAME, AS_OF)
+    assert result.forecast_source is Source.BASELINE
+
+
+async def test_a_night_that_could_not_plan_reuses_its_forecasts_when_run_again(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    session_factory: SessionFactory,
+    tools: night.ReviewTools,
+) -> None:
+    # No count at 01:30 yet: the plans can't be built.
+    await seed(session_factory, count_at_0130=False)
+    first = await run(engine, Loader(), tools)
+    await save(session_factory, StationStatus, [station_status(STATION, AS_OF, bikes=2, docks=8)])
+
+    second = await run(engine, Loader(), tools)
+
+    async with session_factory() as session:
+        baselines = (
+            await session.scalars(
+                sqlalchemy.select(ForecastRun).where(ForecastRun.source == Source.BASELINE)
+            )
+        ).all()
+        plans = (await session.scalars(sqlalchemy.select(Plan))).all()
+    assert (first.status, first.problems[0]) == (night.NightStatus.FAILED, "no_plans")
+    assert len(baselines) == 1
+    assert len(plans) == 1
+    assert second.plan_run_id == plans[0].plan_run_id
+
+
+async def test_two_runs_of_the_same_night_at_once_plan_it_once(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    session_factory: SessionFactory,
+    tools: night.ReviewTools,
+) -> None:
+    await seed(session_factory)
+
+    results = await asyncio.gather(
+        run(engine, Loader(), tools), run(engine, Loader(), tools), return_exceptions=True
+    )
+
+    async with session_factory() as session:
+        plans = (await session.scalars(sqlalchemy.select(Plan))).all()
+    assert sorted(type(result).__name__ for result in results) == ["NightBusy", "NightResult"]
+    assert len(plans) == 1
+
+
+PARIS = plan.PARIS
+
+
+@pytest.mark.parametrize(
+    ("hour", "minute", "allowed"),
+    [(1, 34, False), (1, 35, True), (5, 59, True), (6, 0, False)],
+)
+def test_a_live_night_runs_only_between_0135_and_0600_paris(
+    hour: int, minute: int, allowed: bool
+) -> None:
+    now = datetime.datetime(2026, 12, 7, hour, minute, tzinfo=PARIS)
+    if allowed:
+        night._check_run_window(MONDAY, now)
+    else:
+        with pytest.raises(night.NightRefused):
+            night._check_run_window(MONDAY, now)
+
+
+def test_a_day_is_scored_from_2030_paris() -> None:
+    with pytest.raises(night.NightRefused):
+        night._check_score_window(MONDAY, datetime.datetime(2026, 12, 7, 20, 29, tzinfo=PARIS))
+    night._check_score_window(MONDAY, datetime.datetime(2026, 12, 7, 20, 30, tzinfo=PARIS))
+
+
+def test_only_a_fine_night_exits_zero() -> None:
+    assert night.exit_code(night.NightStatus.OK) == 0
+    assert night.exit_code(night.NightStatus.DEGRADED) == 3
+    assert night.exit_code(night.NightStatus.FAILED) == 1

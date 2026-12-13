@@ -93,6 +93,9 @@ LATEST_START: Final = datetime.time(6, 0)
 EARLIEST_SCORE: Final = datetime.time(20, 30)
 # The default stations, shipped inside the package so the image has them too.
 STATIONS_FILE: Final = "night_stations.toml"
+# Timestral's name in `forecast_runs.model`, as its store writes it; repeated here
+# because the store can't be imported where the forecasting libraries are missing.
+TIMESTRAL_MODEL_NAME: Final = "Timestral-209M"
 # Exit codes of the command.
 EXIT_OK: Final = 0
 EXIT_FAILED: Final = 1
@@ -339,8 +342,13 @@ async def _night_lock(
         try:
             yield
         finally:
-            await connection.scalar(sqlalchemy.select(sqlalchemy.func.pg_advisory_unlock(lock_id)))
-            await connection.commit()
+            try:
+                await connection.scalar(
+                    sqlalchemy.select(sqlalchemy.func.pg_advisory_unlock(lock_id))
+                )
+                await connection.commit()
+            except Exception as error:  # noqa: BLE001 - losing the connection already released the lock; the night's own result must still be reported
+                _log_failure("night_unlock_failed", error)
 
 
 def _of_night(model: type[Plan | ForecastRun], key: _NightKey) -> list[Any]:
@@ -436,7 +444,7 @@ async def _forecast_and_plan(
     clock: Callable[[], datetime.datetime],
 ) -> uuid.UUID | None:
     """Steps 1 to 3: both forecasts (reused if they exist), then the plans. None if no plan."""
-    timestral_run_id = await _timestral(sessions, key, stations, load_forecaster)
+    timestral_run_id = await _timestral(sessions, key, stations, load_forecaster, clock)
     baseline_run_id = await _baseline(sessions, key, stations, clock)
     planned_on = timestral_run_id or baseline_run_id
     if planned_on is None:
@@ -466,6 +474,7 @@ async def _timestral(
     key: _NightKey,
     stations: Sequence[int],
     load_forecaster: Callable[[], QuantileModel],
+    clock: Callable[[], datetime.datetime],
 ) -> uuid.UUID | None:
     """Timestral's run for the night: reused, or made now. None if it failed."""
     async with sessions() as session:
@@ -474,10 +483,15 @@ async def _timestral(
         log.info("night_forecast_reused", source=Source.TIMESTRAL, forecast_run_id=str(found))
         return found
     try:
-        # Imported here: a process without the forecasting libraries then falls
-        # back to the baseline instead of failing to start.
+        # Imported here: a process without the forecasting libraries (an image
+        # built without the `forecast` group) then falls back to the baseline
+        # instead of failing to start.
         from velib.agent.timestral import store
-
+    except ImportError as error:
+        _log_failure("night_timestral_failed", error)
+        await _save_failed_timestral(sessions, key, stations, clock, type(error).__name__)
+        return None
+    try:
         return await store.forecast_and_save_night(
             sessions,
             _LazyForecaster(load_forecaster),
@@ -489,6 +503,41 @@ async def _timestral(
     except Exception as error:  # noqa: BLE001 - any Timestral failure means the night falls back to the baseline; it is logged
         _log_failure("night_timestral_failed", error)
         return None
+
+
+async def _save_failed_timestral(
+    sessions: SessionFactory,
+    key: _NightKey,
+    stations: Sequence[int],
+    clock: Callable[[], datetime.datetime],
+    error_type: str,
+) -> None:
+    """Save a `failed` Timestral run when its code could not even be imported.
+
+    Timestral's own store writes this row for every other failure; here the store
+    itself is what failed to load, so the row is written here, with the same model
+    name and the error's kind in its settings.
+    """
+    now = clock()
+    async with sessions.begin() as session:
+        await db.upsert(
+            session,
+            ForecastRun,
+            [
+                {
+                    "forecast_run_id": uuid.uuid4(),
+                    "source": Source.TIMESTRAL,
+                    "model": TIMESTRAL_MODEL_NAME,
+                    "settings": {"stations": len(stations), "not_started": error_type},
+                    "as_of": key.as_of,
+                    "run_kind": key.run_kind,
+                    "label": key.label,
+                    "started_at": now,
+                    "finished_at": now,
+                    "status": ForecastRunStatus.FAILED,
+                }
+            ],
+        )
 
 
 async def _baseline(
@@ -642,6 +691,15 @@ def _log_failure(event: str, error: BaseException) -> None:
     )
 
 
+def exit_code(status: NightStatus) -> int:
+    """The command's exit code for a night that ended in `status`."""
+    return {
+        NightStatus.OK: EXIT_OK,
+        NightStatus.DEGRADED: EXIT_DEGRADED,
+        NightStatus.FAILED: EXIT_FAILED,
+    }[status]
+
+
 def _paris_now() -> datetime.datetime:
     """The wall clock, in Paris."""
     return datetime.datetime.now(plan.PARIS)
@@ -732,11 +790,7 @@ async def _run_live(args: argparse.Namespace) -> int:
         await exa.aclose()
         await query_engine.dispose()
         await engine.dispose()
-    return {
-        NightStatus.OK: EXIT_OK,
-        NightStatus.DEGRADED: EXIT_DEGRADED,
-        NightStatus.FAILED: EXIT_FAILED,
-    }[result.status]
+    return exit_code(result.status)
 
 
 async def _score_live(args: argparse.Namespace) -> int:
