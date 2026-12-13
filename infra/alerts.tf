@@ -178,6 +178,75 @@ resource "google_monitoring_alert_policy" "no_status_rows" {
   }
 }
 
+# Alert 4: no 15-minute flow rows were saved. Each collector copy logs
+# "flows_built" with the number of rows it saved, every 15 minutes (7 minutes
+# after each quarter hour). The flows job is separate from the tidy job, so it
+# can stop while alert 2 stays quiet; this alert is what notices that. Like alert
+# 2, it doesn't catch a job stuck on one later mark; check the newest flow mark's
+# age in the database for that.
+resource "google_logging_metric" "flow_rows_saved" {
+  name        = "velib_flow_rows_saved"
+  description = "Runs of the flows job that saved 15-minute flow rows, counted from the collector's logs."
+
+  filter = join(" AND ", [
+    "resource.type=\"k8s_container\"",
+    "resource.labels.cluster_name=\"${google_container_cluster.main.name}\"",
+    "resource.labels.namespace_name=\"velib\"",
+    "jsonPayload.event=\"flows_built\"",
+    "jsonPayload.rows>0",
+  ])
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+
+  depends_on = [google_project_service.enabled]
+}
+
+# Window: the same as alert 2 (10 minutes of delay + two 15-minute runs = 40
+# minutes, then 5 more empty).
+resource "google_monitoring_alert_policy" "no_flow_rows" {
+  display_name = "Velib: no 15-minute flow rows saved for 45 minutes"
+  combiner     = "OR"
+  severity     = "ERROR"
+
+  conditions {
+    display_name = "No \"flows built\" log line with rows for 45 minutes"
+
+    condition_absent {
+      filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.flow_rows_saved.name}\" AND resource.type=\"k8s_container\""
+      duration = "300s"
+
+      aggregations {
+        alignment_period     = "2400s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  notification_channels = [google_monitoring_notification_channel.email.id]
+
+  documentation {
+    subject   = "Velib collector: no 15-minute flow rows saved for 45 minutes"
+    mime_type = "text/markdown"
+    content   = <<-EOT
+      No collector copy has saved 15-minute flow rows (pickups and returns) for 45 minutes.
+      If raw files are still arriving in the bucket, nothing is lost: the flows job builds every missing mark from them once this is fixed.
+
+      Check, in order:
+      1. What does the flows job log? `kubectl -n velib logs deploy/collector -c collector --since=1h | grep -E 'flows|job_'`
+      2. Did the 15-minute station rows stop too? Then start with that alert's steps (database, bucket).
+      3. Are raw files arriving? List the newest files under `velib/station_status/` in the bucket.
+    EOT
+  }
+}
+
 # Alert 3: no weather forecast was saved. Each collector copy logs
 # "weather_rows_built" with the number of forecast rows, once an hour.
 resource "google_logging_metric" "weather_rows_saved" {
