@@ -322,8 +322,8 @@ def test_no_scored_plan_says_so_plainly() -> None:
 
 def test_past_closures_say_how_many_nearby_stations_needed_what() -> None:
     assert (
-        "On 8 past nights with a shut station within 300 m, 122 planned stations were scored: "
-        "69 were fine with the draft, 35 needed fewer bikes and 18 needed more."
+        "122 station-nights over 8 nights with a shut station within 300 m: 69 fine with the "
+        "draft, 35 needed fewer bikes, 18 needed more bikes."
     ) in text()
 
 
