@@ -1,8 +1,10 @@
 """Alembic's entry point: connect to the collector's database and run the migrations.
 
 The database URL comes from the settings (DATABASE_URL), never from alembic.ini.
-Every table must be defined in velib/models.py, because autogenerate only sees
-tables on `velib.models.Base.metadata`; a missing one looks like a table to drop.
+Every table must be on `velib.models.Base.metadata`, because autogenerate only
+sees the tables there; a missing one looks like a table to drop. The collector's
+tables are defined in velib/models.py. The agent's are in velib/agent/tables.py,
+which is imported here so they are on the metadata too.
 """
 
 import logging.config
@@ -10,6 +12,7 @@ import logging.config
 import alembic.context
 import sqlalchemy
 
+import velib.agent.tables
 import velib.config
 import velib.models
 
@@ -45,7 +48,12 @@ def run_migrations_online() -> None:
     """Connect to the database and run the migrations in one transaction."""
     engine = sqlalchemy.create_engine(database_url(), poolclass=sqlalchemy.pool.NullPool)
     with engine.connect() as connection:
-        alembic.context.configure(connection=connection, target_metadata=velib.models.Base.metadata)
+        alembic.context.configure(
+            connection=connection,
+            target_metadata=velib.models.Base.metadata,
+            # Compare the tables of schema `agent` too, not only the default schema.
+            include_schemas=True,
+        )
         with alembic.context.begin_transaction():
             alembic.context.run_migrations()
 

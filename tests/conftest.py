@@ -54,7 +54,7 @@ def database_url() -> Iterator[str]:
 async def engine(database_url: str) -> AsyncIterator[sqlalchemy.ext.asyncio.AsyncEngine]:
     """An async engine on the test database, with every table emptied first."""
     test_engine = db.make_engine(database_url)
-    tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
+    tables = ", ".join(table.fullname for table in Base.metadata.sorted_tables)
     async with test_engine.begin() as connection:
         await connection.execute(sqlalchemy.text(f"TRUNCATE {tables}"))
     yield test_engine
