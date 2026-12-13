@@ -345,6 +345,75 @@ async def test_an_hour_missing_a_flow_row_is_a_gap(
     }
 
 
+@pytest.mark.parametrize(
+    ("status_marks", "marks_out_of_service", "seen"),
+    [
+        (4, 0, True),
+        (4, 1, True),  # closed at one check of four: the hour stays
+        (4, 2, False),  # closed at half the checks
+        (4, 3, False),
+        (4, 4, False),  # closed all hour
+        (3, 1, True),  # a third of the three checks that exist
+        (3, 2, False),
+        (2, 1, False),  # half of the two checks that exist
+        (1, 1, False),
+    ],
+)
+async def test_an_hour_closed_at_half_its_checks_or_more_is_a_gap(
+    session_factory: SessionFactory, status_marks: int, marks_out_of_service: int, seen: bool
+) -> None:
+    # The station had a bike and a free dock at every reading, and all four flow rows
+    # exist, so only the closure can hide the hour. A closed station rents nothing: its
+    # counts are not what riders wanted.
+    await save(
+        session_factory,
+        StationHour,
+        [
+            station_hour(
+                GODARD,
+                at(14),
+                status_marks=status_marks,
+                marks_out_of_service=marks_out_of_service,
+            )
+        ],
+    )
+
+    [found] = await ask(
+        session_factory,
+        "SELECT pickups, returns, marks_out_of_service, pickups_model, returns_model"
+        " FROM station_hourly_model",
+    )
+
+    assert found == {
+        "pickups": 18,
+        "returns": 12,
+        "marks_out_of_service": marks_out_of_service,
+        "pickups_model": pytest.approx(18.0) if seen else None,
+        "returns_model": pytest.approx(12.0) if seen else None,
+    }
+
+
+async def test_one_closed_check_of_four_does_not_change_the_scaling(
+    session_factory: SessionFactory,
+) -> None:
+    # Empty for 10 of 60 readings and full for 12: scaled for those alone, as in an
+    # open hour. The one closed check adds no scaling of its own.
+    await save(
+        session_factory,
+        StationHour,
+        [station_hour(GODARD, at(14), readings_empty=10, readings_full=12, marks_out_of_service=1)],
+    )
+
+    [found] = await ask(
+        session_factory, "SELECT pickups_model, returns_model FROM station_hourly_model"
+    )
+
+    assert found == {
+        "pickups_model": pytest.approx(18 * 60 / 50),
+        "returns_model": pytest.approx(12 * 60 / 48),
+    }
+
+
 async def test_a_model_row_carries_the_covariates_of_its_station_and_hour(
     session_factory: SessionFactory,
 ) -> None:
@@ -353,7 +422,7 @@ async def test_a_model_row_carries_the_covariates_of_its_station_and_hour(
         session_factory,
         StationHour,
         [
-            station_hour(GODARD, at(14), bikes=7, docks=28, marks_out_of_service=2),
+            station_hour(GODARD, at(14), bikes=7, docks=28, marks_out_of_service=1),
             # NATION has no neighbours row, and its hour has no network or calendar row.
             station_hour(NATION, at(14, day=20)),
         ],
@@ -411,7 +480,7 @@ async def test_a_model_row_carries_the_covariates_of_its_station_and_hour(
             "returns_model": 12.0,
             "bikes": 7,
             "docks": 28,
-            "marks_out_of_service": 2,
+            "marks_out_of_service": 1,
             "network_pickups": 4000,
             "network_returns": 4001,
             "network_stations": 1500,
