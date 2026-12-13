@@ -1,8 +1,8 @@
 """Builds Timestral's input series for a set of stations, as they stood at one moment.
 
 Everything here answers one question: what did we know at `as_of`? The builder
-reads only hours that ended before `as_of` and only weather forecasts fetched
-before it, so a replay of a past night sees what the live run saw that night.
+reads only hours that had ended at `as_of` and only weather forecasts fetched at
+or before it, so a replay of a past night sees what the live run saw that night.
 
 All times are UTC. An hour is named by its END, like `ts` in the hourly tables.
 """
@@ -27,7 +27,8 @@ type FloatArray = numpy.typing.NDArray[numpy.float64]
 HORIZON_HOURS: Final = 24
 HOUR: Final = datetime.timedelta(hours=1)
 # A station counts as shut in an hour when it was out of service at this many of the
-# hour's four checks or more: half the hour, the bar the model view uses to hide it.
+# hour's four checks or more: half a full hour. The model view hides an hour at half
+# of the checks it has, so for an hour with fewer than four checks the two can differ.
 SHUT_MARKS: Final = 2
 # An hourly weather forecast is built from 15-minute steps. With fewer than all four,
 # the hour's rain total would be short.
@@ -82,6 +83,7 @@ class CovariateGroup(enum.StrEnum):
 
 # The rows of each group, by name. The first three groups are "known" covariates: they
 # have values for the hours to forecast too. The last is "past": it stops at `as_of`.
+# The past group is built but a forecast leaves it out unless asked (see the forecaster).
 GROUP_ROWS: Final[Mapping[CovariateGroup, tuple[str, ...]]] = {
     CovariateGroup.CALENDAR: ("is_weekend", "is_public_holiday", "is_school_holiday"),
     CovariateGroup.WEATHER: ("precipitation_mm", "temperature_c", "wind_speed_kmh"),
@@ -99,7 +101,7 @@ class ForecastInputs:
     """What Timestral is given for one forecast run. NaN means "not known", never zero.
 
     Attributes:
-        as_of: The run's clock. Nothing stamped at or after it is in here.
+        as_of: The run's clock. Nothing stamped after it is in here.
         station_ids: The stations, in the order of every array's first axis.
         hours: The history hours, oldest first, with no hour left out.
         target_hours: The `HORIZON_HOURS` hours to forecast, straight after `hours`.
@@ -130,28 +132,28 @@ async def build_inputs(
     """Read what was known at `as_of` about `station_ids` and lay it out for Timestral.
 
     History starts at the oldest hourly row any of the stations has, and ends at the
-    last hour that ended before `as_of`. The closure rows keep that last hour's value
+    last hour that had ended at `as_of`: an hour ending exactly at `as_of` is in.
+    The closure rows keep that last hour's value
     through the hours to forecast: a station shut at run time is taken to stay shut.
 
     Raises:
-        ValueError: `as_of` has no time zone, or a station has no hourly row before it.
+        ValueError: `as_of` has no time zone, or a station has no hourly row by then.
     """
     if as_of.tzinfo is None:
         raise ValueError("as_of needs a time zone")
     as_of = as_of.astimezone(datetime.UTC)
-    top_of_hour = as_of.replace(minute=0, second=0, microsecond=0)
-    last_hour = top_of_hour - HOUR if top_of_hour == as_of else top_of_hour
+    last_hour = as_of.replace(minute=0, second=0, microsecond=0)
 
     hour_rows = (
         await session.execute(
             sqlalchemy.select(_MODEL_HOURS).where(
-                _MODEL_HOURS.c.station_id.in_(station_ids), _MODEL_HOURS.c.ts < as_of
+                _MODEL_HOURS.c.station_id.in_(station_ids), _MODEL_HOURS.c.ts <= as_of
             )
         )
     ).all()
     without_history = sorted(set(station_ids) - {row.station_id for row in hour_rows})
     if without_history:
-        raise ValueError(f"no hourly row before {as_of.isoformat()} for {without_history}")
+        raise ValueError(f"no hourly row at or before {as_of.isoformat()} for {without_history}")
     first_hour = min(row.ts for row in hour_rows)
     history = int((last_hour - first_hour) / HOUR) + 1
     every_hour = tuple(first_hour + HOUR * step for step in range(history + HORIZON_HOURS))
@@ -179,7 +181,7 @@ async def build_inputs(
     network = blank(history)
     for row in await session.execute(
         sqlalchemy.select(NetworkHour.ts, NetworkHour.pickups).where(
-            NetworkHour.ts >= first_hour, NetworkHour.ts < as_of
+            NetworkHour.ts >= first_hour, NetworkHour.ts <= as_of
         )
     ):
         network[:, place[row.ts]] = row.pickups
@@ -246,7 +248,7 @@ async def _weather_rows(
 ) -> dict[str, FloatArray]:
     """The weather forecast as it was issued, for each station's grid point and each hour.
 
-    An hour gets the newest forecast fetched before `as_of` and no later than the hour's
+    An hour gets the newest forecast fetched at or before `as_of` and no later than the hour's
     own start. So a past hour holds what was forecast just before it, never the weather
     that was measured, and the row means the same thing on both sides of `as_of`.
     Only forecasts built from all four of an hour's 15-minute steps count.
@@ -263,7 +265,7 @@ async def _weather_rows(
         .where(
             forecasts.c.point.in_({row.point for row in points}),
             forecasts.c.steps == _STEPS_IN_AN_HOUR,
-            forecasts.c.fetched_at < as_of,
+            forecasts.c.fetched_at <= as_of,
             forecasts.c.fetched_at <= forecasts.c.ts - HOUR,
             forecasts.c.ts >= min(place),
             forecasts.c.ts <= max(place),

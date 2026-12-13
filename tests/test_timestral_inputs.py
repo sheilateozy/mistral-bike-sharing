@@ -152,15 +152,26 @@ async def test_history_is_every_hour_that_ended_before_the_clock_and_24_hours_fo
     )
 
 
-async def test_an_hour_that_ends_exactly_at_the_clock_is_not_history(
+async def test_an_hour_that_ends_exactly_at_the_clock_is_history(
     session_factory: SessionFactory,
 ) -> None:
     await seed(session_factory)
 
     built = await build(session_factory, as_of=LAST_HOUR)
 
-    assert built.hours == HISTORY[:-1]
-    assert built.target_hours[0] == LAST_HOUR
+    assert built.hours == HISTORY
+    assert built.target_hours[0] == LAST_HOUR + HOUR
+
+
+async def test_a_weather_forecast_fetched_exactly_at_the_clock_is_read(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory)
+    await save(session_factory, WeatherForecast, issued(AS_OF, FIRST_HOUR, 53, temperature_c=99.0))
+
+    built = await build(session_factory)
+
+    assert built.known["temperature_c"][0, place(TARGETS[-1])] == 99.0
 
 
 async def test_demand_is_the_model_view_scaled_hours_and_a_hidden_or_missing_hour_is_nan(
@@ -382,15 +393,15 @@ async def test_a_station_silent_at_the_clock_has_an_unknown_closure_state_ahead(
     assert built.known["station_shut"][1].tolist() == [0.0] * 53
 
 
-async def test_nothing_stamped_at_or_after_the_clock_is_read(
+async def test_nothing_stamped_after_the_clock_is_read(
     session_factory: SessionFactory,
 ) -> None:
     await seed(session_factory)
     before = await build(session_factory)
 
     # Plant the future on purpose: hours that ended after the clock, the network and the
-    # neighbours in those hours, a closure, and weather forecasts fetched at the clock
-    # itself and after it. Each carries a value that appears nowhere else.
+    # neighbours in those hours, a closure, and weather forecasts fetched one
+    # second after the clock and later. Each carries a value that appears nowhere else.
     await save(
         session_factory,
         StationHour,
@@ -419,7 +430,7 @@ async def test_nothing_stamped_at_or_after_the_clock_is_read(
             for hour in TARGETS[:3]
         ],
     )
-    for fetched_at in (AS_OF, at(12, 0, 50), at(12, 6)):
+    for fetched_at in (AS_OF + datetime.timedelta(seconds=1), at(12, 0, 50), at(12, 6)):
         await save(
             session_factory,
             WeatherForecast,
