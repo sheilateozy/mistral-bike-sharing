@@ -39,8 +39,8 @@ One row per `station_hourly` row, same key. Use this view for demand. It hides t
 | `pickups`, `returns`, `flow_marks` | The raw counts and how many 15-minute rows they cover, as in `station_hourly`. |
 | `minutes_with_bike` | `readings_got - readings_empty`. |
 | `minutes_with_dock` | `readings_got - readings_full`. |
-| `pickups_model` | Pickups scaled up to the whole hour, if the station had a bike for at least 45 minutes and all four flow rows exist (`flow_marks = 4`): `pickups * readings_got / minutes_with_bike`. Otherwise NULL: a hidden hour, not a zero. Not a whole number. |
-| `returns_model` | The same for returns, with free docks. |
+| `pickups_model` | Pickups scaled up to the whole hour: `pickups * readings_got / minutes_with_bike`. It is NULL (a hidden hour, not a zero) unless the station had a bike for at least 45 minutes and all four flow rows exist (`flow_marks = 4`). It is also NULL when the station was out of service at half or more of the hour's status checks (`marks_out_of_service * 2 >= status_marks` in `station_hourly`, so 2 or more of 4): a closed station rents nothing. Not a whole number. |
+| `returns_model` | The same for returns, with free docks. NULL in the same closed hours. |
 | `bikes`, `docks`, `marks_out_of_service` | As in `station_hourly`. |
 | `network_pickups`, `network_returns`, `network_stations` | The whole network in the same hour, from `network_hourly`. |
 | `neighbours` | Stations within 300 metres that reported in the hour. 0 if none. |
