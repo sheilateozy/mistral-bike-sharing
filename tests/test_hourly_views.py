@@ -164,6 +164,22 @@ async def test_an_hour_belongs_to_the_paris_day_and_clock_hour_it_starts_in(
     ]
 
 
+async def test_weekdays_run_from_1_on_monday_to_7_on_sunday(
+    session_factory: SessionFactory,
+) -> None:
+    sunday, monday = datetime.date(2026, 12, 27), datetime.date(2026, 12, 28)
+    await save(session_factory, CalendarDay, [day(sunday, "sunday_or_holiday"), day(monday)])
+
+    found = await ask(
+        session_factory, "SELECT DISTINCT paris_date, weekday FROM calendar_hourly ORDER BY 1"
+    )
+
+    assert found == [
+        {"paris_date": sunday, "weekday": 7},
+        {"paris_date": monday, "weekday": 1},
+    ]
+
+
 async def test_the_calendar_has_every_hour_of_every_listed_day_and_no_other(
     session_factory: SessionFactory,
 ) -> None:
@@ -300,18 +316,33 @@ async def test_returns_follow_the_same_rule_with_free_docks(
     }
 
 
-async def test_an_hour_with_no_flow_rows_stays_a_gap(session_factory: SessionFactory) -> None:
+@pytest.mark.parametrize(
+    ("flow_marks", "counts"),
+    [(0, {"pickups": None, "returns": None}), (1, {}), (3, {})],
+)
+async def test_an_hour_missing_a_flow_row_is_a_gap(
+    session_factory: SessionFactory, flow_marks: int, counts: Row
+) -> None:
+    # The station had a bike and a free dock all hour, but the counts cover only the
+    # 15-minute rows that exist: a part of the hour must not pass for the whole hour.
     await save(
         session_factory,
         StationHour,
-        [station_hour(GODARD, at(14), flow_marks=0, pickups=None, returns=None)],
+        [station_hour(GODARD, at(14), flow_marks=flow_marks, **counts)],
     )
 
     [found] = await ask(
-        session_factory, "SELECT pickups_model, returns_model FROM station_hourly_model"
+        session_factory,
+        "SELECT flow_marks, minutes_with_bike, pickups_model, returns_model"
+        " FROM station_hourly_model",
     )
 
-    assert found == {"pickups_model": None, "returns_model": None}
+    assert found == {
+        "flow_marks": flow_marks,
+        "minutes_with_bike": 60,
+        "pickups_model": None,
+        "returns_model": None,
+    }
 
 
 async def test_a_model_row_carries_the_covariates_of_its_station_and_hour(
@@ -373,6 +404,7 @@ async def test_a_model_row_carries_the_covariates_of_its_station_and_hour(
             "ts": at(14),
             "pickups": 18,
             "returns": 12,
+            "flow_marks": 4,
             "minutes_with_bike": 60,
             "minutes_with_dock": 60,
             "pickups_model": 18.0,
@@ -401,6 +433,7 @@ async def test_a_model_row_carries_the_covariates_of_its_station_and_hour(
             "ts": at(14, day=20),
             "pickups": 18,
             "returns": 12,
+            "flow_marks": 4,
             "minutes_with_bike": 60,
             "minutes_with_dock": 60,
             "pickups_model": 18.0,
@@ -493,6 +526,48 @@ async def test_hourly_weather_is_built_from_the_four_steps_that_end_inside_the_h
             "wind_speed_kmh": 10.0,
             "wind_gusts_kmh": 20.0,
         },
+    ]
+
+
+async def test_a_forecast_hour_is_built_from_its_four_steps_like_the_weather_that_happened(
+    session_factory: SessionFactory,
+) -> None:
+    fetched_at = at(9, 50)
+    await save(
+        session_factory,
+        WeatherForecast,
+        [
+            forecast(
+                fetched_at,
+                4,
+                step,
+                temperature_c=11.0 + index,
+                precipitation_mm=0.2 * 2**index,
+                rain_mm=0.1 * 2**index,
+                wind_speed_kmh=22.0 + 2 * index,
+                wind_gusts_kmh=40.0 - (index - 2) ** 2,
+                # Open-Meteo gives the chance of rain on the whole-hour step only.
+                precipitation_probability_pct=70.0 if step == at(14) else None,
+            )
+            for index, step in enumerate([at(13, 15), at(13, 30), at(13, 45), at(14)])
+        ],
+    )
+
+    found = await ask(session_factory, "SELECT * FROM weather_forecasts_hourly")
+
+    assert found == [
+        {
+            "fetched_at": fetched_at,
+            "point": 4,
+            "ts": at(14),
+            "steps": 4,
+            "temperature_c": pytest.approx(12.5),  # the mean of 11, 12, 13 and 14
+            "precipitation_mm": pytest.approx(0.2 + 0.4 + 0.8 + 1.6),  # the hour's total
+            "rain_mm": pytest.approx(0.1 + 0.2 + 0.4 + 0.8),
+            "wind_speed_kmh": pytest.approx(25.0),  # the mean of 22, 24, 26 and 28
+            "wind_gusts_kmh": 40.0,  # the strongest of 36, 39, 40 and 39
+            "precipitation_probability_pct": 70.0,
+        }
     ]
 
 

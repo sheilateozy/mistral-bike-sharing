@@ -22,7 +22,7 @@ def test_the_table_map_names_every_column_of_the_hourly_tables_and_views(
         }
     engine.dispose()
 
-    assert len(names["station_hourly_model"]) == 25
+    assert len(names["station_hourly_model"]) == 26
     assert [name for name in names if name not in words] == []
     assert [
         f"{name}.{column}"

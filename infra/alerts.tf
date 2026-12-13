@@ -259,10 +259,10 @@ resource "google_monitoring_alert_policy" "no_flow_rows" {
 # new_hours=0 and is not counted.
 #
 # The hourly job waits for the 15-minute rows, so when those stop, alerts 2 and
-# 4 email first (after 45 minutes) and this one follows. What only this alert
-# sees is the hourly job itself failing while the 15-minute rows keep coming.
-# Nothing is lost in that case: the job builds every missing hour once it works
-# again.
+# 4 email first (about 50 minutes after the last row) and this one follows.
+# What only this alert sees is the hourly job itself failing while the
+# 15-minute rows keep coming. Nothing is lost in that case: the job builds
+# every missing hour once it works again.
 resource "google_logging_metric" "hourly_rows_built" {
   name        = "velib_hourly_rows_built"
   description = "Runs of the hourly job that added a new hour to the hourly tables, counted from the collector's logs."

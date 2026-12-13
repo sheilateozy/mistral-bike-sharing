@@ -237,7 +237,10 @@ class CalendarDay(Base):
 
     `day` is a local Europe/Paris date. A 15-minute UTC mark belongs to the
     Paris date of the moment it names, so the mark 2026-12-24T23:00Z, which is
-    00:00 on 25 December in Paris, belongs to 25 December.
+    00:00 on 25 December in Paris, belongs to 25 December. The hourly view
+    `calendar_hourly` names an hour by its END and gives it the Paris day it
+    STARTS in, so there the hour that ends at 2026-12-24T23:00Z belongs to
+    24 December.
 
     `day_type` is `sunday_or_holiday` on a Sunday or a public holiday (even one
     that falls on a Saturday), else `saturday` on a Saturday, else `working_day`.

@@ -16,11 +16,11 @@ import structlog.testing
 from tests.fakes import MemoryObjectStore, VirtualClock
 from tests.feeds import feed_body, information_entry, put_status, status_entry
 from tests.open_meteo_fake import FakeOpenMeteo, all_bodies
-from velib import flows
+from velib import db, flows
 from velib.collector import fetching, main, stations
 from velib.collector.schedule import next_beat
 from velib.config import Settings
-from velib.models import FetchLog, Flow, Station, StationStatus, WeatherForecast
+from velib.models import FetchLog, Flow, Station, StationHour, StationStatus, WeatherForecast
 
 UTC = datetime.UTC
 # Ten seconds before 13:50, a beat of the heartbeat, the minute fetch and the weather fetch.
@@ -181,6 +181,85 @@ async def test_the_collector_runs_every_job_on_its_beat_and_stops_when_asked(
     ]
     # The liveness probe's file was touched.
     assert settings.heartbeat_file.exists()
+
+
+async def test_the_collector_builds_a_finished_hour_on_the_hourly_beat(
+    store: MemoryObjectStore, session_factory: SessionFactory, settings: Settings
+) -> None:
+    # The four 15-minute rows of the hour that ended at 13:00 are in both tables, as
+    # the tidy and flows jobs of an earlier copy left them. No hourly row exists yet.
+    hour = datetime.datetime(2026, 12, 12, 13, 0, tzinfo=UTC)
+    marks = [hour - 15 * MINUTE * back for back in range(4)]
+    async with session_factory() as session, session.begin():
+        await db.upsert(
+            session,
+            StationStatus,
+            [
+                {
+                    "station_id": GODARD,
+                    "ts": mark,
+                    "reading_at": mark,
+                    "bikes": 9,
+                    "docks": 26,
+                    "mechanical": 7,
+                    "ebikes": 2,
+                    "is_installed": True,
+                    "is_renting": True,
+                    "is_returning": True,
+                    "last_reported": mark,
+                    "is_dead": False,
+                    "readings_got": 15,
+                    "readings_empty": 0,
+                    "readings_full": 0,
+                }
+                for mark in marks
+            ],
+        )
+        await db.upsert(
+            session,
+            Flow,
+            [
+                {
+                    "station_id": GODARD,
+                    "ts": mark,
+                    "pickups": 2,
+                    "returns": 1,
+                    "truck_in": 0,
+                    "truck_out": 0,
+                    "steps": 15,
+                }
+                for mark in marks
+            ],
+        )
+    clock = VirtualClock(START)
+    stop = asyncio.Event()
+
+    with structlog.testing.capture_logs() as logs:
+        async with fetching.make_http_client(transport=httpx2.MockTransport(FakeFeeds())) as client:
+            jobs = main.timetable(
+                settings, clock=clock, store=store, client=client, session_factory=session_factory
+            )
+            running = asyncio.create_task(main.run(jobs, stop=stop, clock=clock))
+            async with asyncio.timeout(30):
+                # Start-up is over and every loop waits for its first beat: the hourly
+                # build is not part of start-up, so the table is still empty.
+                await clock.until_parked(len(jobs))
+                before_the_beat = await count(session_factory, StationHour)
+                # 13:50:30 arrives: the hourly job's first beat.
+                clock.advance_to(BEAT + HALF_A_MINUTE)
+                await clock.until_parked(len(jobs))
+                stop.set()
+                await running
+
+    assert before_the_beat == 0
+    async with session_factory() as session:
+        built = (await session.scalars(sqlalchemy.select(StationHour))).all()
+    assert [
+        (row.station_id, row.ts, row.pickups, row.returns, row.flow_marks, row.status_marks)
+        for row in built
+    ] == [(GODARD, hour, 8, 4, 4, 4)]
+    assert [line["new_hours"] for line in logs if line["event"] == "hours_built"] == [1]
+    assert not [line for line in logs if line["log_level"] in ("error", "critical")]
 
 
 async def test_a_failing_flows_job_stops_neither_the_fetches_nor_the_station_rows(

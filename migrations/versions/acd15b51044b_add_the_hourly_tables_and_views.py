@@ -132,6 +132,9 @@ ORDER BY stations.station_id,
     # Returns work the same way with free docks. A missing reading counts against
     # the hour, so an hour with too few readings is a gap as well.
     #
+    # The counts must also cover the whole hour: with fewer than four 15-minute flow
+    # rows the sum is a part of the hour, so it is a gap too.
+    #
     # `rule.min_minutes_seen` is the one place the 45 lives. To change it, replace
     # this view in a new migration; no table needs rebuilding.
     "station_hourly_model": """
@@ -141,13 +144,16 @@ SELECT hour.station_id,
        hour.ts,
        hour.pickups,
        hour.returns,
+       hour.flow_marks,
        hour.readings_got - hour.readings_empty AS minutes_with_bike,
        hour.readings_got - hour.readings_full AS minutes_with_dock,
-       CASE WHEN hour.readings_got - hour.readings_empty >= rule.min_minutes_seen
+       CASE WHEN hour.flow_marks = 4
+                 AND hour.readings_got - hour.readings_empty >= rule.min_minutes_seen
             THEN hour.pickups * hour.readings_got::double precision
                  / (hour.readings_got - hour.readings_empty)
        END AS pickups_model,
-       CASE WHEN hour.readings_got - hour.readings_full >= rule.min_minutes_seen
+       CASE WHEN hour.flow_marks = 4
+                 AND hour.readings_got - hour.readings_full >= rule.min_minutes_seen
             THEN hour.returns * hour.readings_got::double precision
                  / (hour.readings_got - hour.readings_full)
        END AS returns_model,

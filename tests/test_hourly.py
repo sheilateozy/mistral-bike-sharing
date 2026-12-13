@@ -327,18 +327,22 @@ async def test_the_snapshot_copies_a_blank_count_and_the_flags_of_the_hour_mark(
 async def test_each_out_of_service_flag_counts_its_mark_once(
     session_factory: SessionFactory,
 ) -> None:
+    # GODARD: a different flag is down, alone, at each of three marks.
     rows = quiet_hour(GODARD, at(14))
-    # Two flags down at one mark is still one mark.
-    rows[1] |= {"is_installed": False, "is_renting": False}
+    rows[1] |= {"is_installed": False}
     rows[2] |= {"is_renting": False}
     rows[3] |= {"is_returning": False}
-    await save(session_factory, StationStatus, rows)
-    await save(session_factory, Flow, quiet_flows(GODARD, at(14)))
+    # NATION: all three flags down at one mark is still one mark.
+    closed_once = quiet_hour(NATION, at(14))
+    closed_once[1] |= {"is_installed": False, "is_renting": False, "is_returning": False}
+    await save(session_factory, StationStatus, rows + closed_once)
+    await save(session_factory, Flow, quiet_flows(GODARD, at(14)) + quiet_flows(NATION, at(14)))
 
     await run(session_factory)
 
     assert await table(session_factory, StationHour) == {
-        (GODARD, at(14)): QUIET | {"marks_out_of_service": 3}
+        (GODARD, at(14)): QUIET | {"marks_out_of_service": 3},
+        (NATION, at(14)): QUIET | {"marks_out_of_service": 1},
     }
 
 

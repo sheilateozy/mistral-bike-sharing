@@ -20,9 +20,14 @@ empty table) closes by itself, a day per transaction.
 
 The newest hour is rebuilt because its inputs still move: tidy rebuilds its
 newest mark 15 minutes later, when a raw file can have landed late. A row is
-written again only when it comes out different, so the rebuild costs a read and
-no write. The limit: a 15-minute row that changes after a later hour was built
-is not picked up.
+written again only when it comes out different. A rebuild that changes nothing
+still locks each row of the hour for a moment (`ON CONFLICT DO UPDATE` locks
+every row it meets), which costs about 170 kB of write-ahead log a run and no
+new row version. The limit: a 15-minute row that changes after a later hour was
+built is not picked up.
+
+The first fill starts at the oldest status row, so a flow row older than every
+status row would never be built. Both tables start at the same mark.
 """
 
 import datetime
@@ -73,7 +78,8 @@ def _marks_by_hour(
 ) -> sqlalchemy.Subquery:
     """The 15-minute rows of `model` in the hours `first` to `last`, each with its `hour`.
 
-    A mark's hour is the first whole hour at or after it. The hours are counted
+    A mark sits on a quarter hour, and its hour is the first whole hour at or
+    after it. The hours are counted
     from 1970-01-01 00:00 UTC, so they are UTC hours whatever the session's time
     zone is.
     """
