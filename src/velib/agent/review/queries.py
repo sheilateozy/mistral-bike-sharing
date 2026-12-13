@@ -1,0 +1,44 @@
+"""The LLM's way to the database: every query is checked, given the run's clock, then run."""
+
+import datetime
+from typing import Any
+
+from velib.agent.review import statement
+from velib.agent.review.sql import QueryResult, QueryRunner
+
+
+class ClockedQueries:
+    """Runs the LLM's queries for one run, whose "now" is one fixed moment.
+
+    Backend code sets the clock when it makes this object: the plan's run time,
+    live and in a replay alike. The LLM can't change it, and a query can only
+    reach the database through `prepare`.
+    """
+
+    def __init__(self, runner: QueryRunner, clock: datetime.datetime) -> None:
+        """`clock` is the moment every query of this run calls "now"; it needs a time zone."""
+        if clock.tzinfo is None:
+            raise ValueError("the clock needs a time zone, or the run's time could move")
+        self._runner = runner
+        self._clock = clock
+
+    def prepare(self, query: str) -> statement.Prepared:
+        """The LLM's `query` as it may run; raises `statement.Refused` if it may not."""
+        return statement.prepare(query, self._clock)
+
+    async def run(self, prepared: statement.Prepared) -> QueryResult:
+        """The rows of a prepared query; raises `QueryFailed` with a text for the LLM."""
+        return await self._runner.run(prepared.sql)
+
+    def about(self, prepared: statement.Prepared) -> dict[str, Any]:
+        """What to tell the LLM, and to save, when its query was not run as written."""
+        if not prepared.replaced:
+            return {}
+        stamp = statement.stamp(self._clock)
+        return {
+            "note": (
+                f"This run's clock is fixed at {stamp}. In your query, "
+                f"{', '.join(prepared.replaced)} was replaced by that time."
+            ),
+            "query_as_run": prepared.sql,
+        }

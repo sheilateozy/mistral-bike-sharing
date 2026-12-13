@@ -8,7 +8,7 @@ import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from tests.review.conftest import REPLAY, SCRATCH
+from tests.review.conftest import READER, REPLAY, SCRATCH
 from velib.agent.review import sql
 
 
@@ -246,3 +246,134 @@ async def test_a_database_that_goes_silent_is_given_up_on(monkeypatch: pytest.Mo
     assert time.monotonic() - started < 5
     assert "secret-pw" not in str(failure.value)
     assert "127.0.0.1" not in str(failure.value)
+
+
+# --- The six ways out, tried as a login that is no superuser and has no write privilege.
+# `runner.run` is the database's own limits with no parser in front, so these prove
+# the read-only transaction and the fresh connection hold on their own.
+
+
+def leftovers(database_url: str) -> dict[str, int]:
+    """What a query that got out would leave behind, counted as the superuser."""
+    counts = {
+        "large_objects": "SELECT count(*) FROM pg_largeobject_metadata",
+        "role_settings": (
+            "SELECT count(*) FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole "
+            "WHERE r.rolname = 'review_reader'"
+        ),
+        "advisory_locks": "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'",
+        "rides": "SELECT count(*) FROM review_scratch.rides",
+        "escaped_tables": (
+            "SELECT count(*) FROM information_schema.tables WHERE table_name = 'escaped'"
+        ),
+    }
+    engine = sqlalchemy.create_engine(database_url)
+    with engine.connect() as connection:
+        found = {name: connection.scalar(sqlalchemy.text(query)) for name, query in counts.items()}
+    engine.dispose()
+    return found
+
+
+NOTHING_LEFT = {
+    "large_objects": 0,
+    "role_settings": 0,
+    "advisory_locks": 0,
+    "rides": 3,
+    "escaped_tables": 0,
+}
+
+
+async def test_the_runner_is_logged_in_as_a_role_that_is_no_superuser(
+    runner: sql.QueryRunner,
+) -> None:
+    who = await runner.run(
+        "select current_user, rolsuper, has_table_privilege('review_scratch.rides', 'INSERT') "
+        "from pg_roles where rolname = current_user"
+    )
+    assert who.rows == [[READER, False, False]]
+
+
+@pytest.mark.parametrize(
+    ("way_out", "refusal"),
+    [
+        # 1. Two statements in one string.
+        ("select 1; delete from rides", "multiple commands"),
+        ("select 1; select lo_create(0)", "multiple commands"),
+        # 2. Switching the transaction back to read-write.
+        ("set transaction read write", "read-write mode"),
+        ("set transaction_read_only = off", "read-write mode"),
+        ("select set_config('transaction_read_only', 'off', true)", "read-write mode"),
+        # 3. Large objects, which would stay and could fill the disk.
+        ("select lo_create(0)", "read-only transaction"),
+        ("select lo_from_bytea(0, 'x')", "read-only transaction"),
+        # 4. Removing the login's own defaults for good.
+        (
+            "alter role current_user set default_transaction_read_only = off",
+            "read-only transaction",
+        ),
+        (f"alter role {READER} set statement_timeout = 0", "read-only transaction"),
+        # 6. Leaving the transaction first.
+        ("commit; create table review_scratch.escaped (n int)", "multiple commands"),
+        ("begin; delete from rides", "multiple commands"),
+        ("rollback; begin; delete from rides; commit", "multiple commands"),
+    ],
+)
+async def test_a_way_out_of_the_read_only_transaction_is_refused_and_leaves_nothing(
+    runner: sql.QueryRunner, database_url: str, way_out: str, refusal: str
+) -> None:
+    with pytest.raises(sql.QueryFailed, match=refusal):
+        await runner.run(way_out)
+    assert leftovers(database_url) == NOTHING_LEFT
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "set local statement_timeout = 0",
+        "set local transaction_read_only = on",
+        "reset all",
+        "reset statement_timeout",
+        "begin",
+        "rollback",
+        "select pg_advisory_lock(1)",
+        "select pg_advisory_xact_lock(2)",
+    ],
+)
+async def test_a_setting_a_query_may_change_is_gone_with_its_connection(
+    runner: sql.QueryRunner, database_url: str, setting: str
+) -> None:
+    """Some statements are allowed inside a read-only transaction. None outlives it."""
+    await runner.run(setting)
+    assert (await runner.run("select current_setting('statement_timeout')")).rows == [["30s"]]
+    with pytest.raises(sql.QueryFailed, match="read-only transaction"):
+        await runner.run("delete from rides")
+    with pytest.raises(sql.QueryFailed, match="read-only transaction"):
+        await runner.run("select lo_create(0)")
+    assert leftovers(database_url) == NOTHING_LEFT
+
+
+async def test_every_query_gets_a_connection_of_its_own(runner: sql.QueryRunner) -> None:
+    first = await runner.run("select pg_backend_pid()")
+    second = await runner.run("select pg_backend_pid()")
+    assert first.rows != second.rows
+    open_now = await runner.run(
+        "select count(*) from pg_stat_activity where usename = current_user"
+    )
+    assert open_now.rows == [[1]]
+
+
+async def test_no_more_queries_run_at_once_than_the_cap(
+    query_engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    two = sql.QueryRunner(query_engine, (SCRATCH,), at_once=2)
+    # Each query waits a little, then counts this login's open connections.
+    counting = (
+        "select count(*) from pg_stat_activity, (select pg_sleep(0.2)) wait "
+        "where usename = current_user"
+    )
+    results = await asyncio.gather(*(two.run(counting) for _ in range(8)))
+    assert max(result.rows[0][0] for result in results) == 2
+
+
+def test_four_queries_at_once_unless_told_otherwise() -> None:
+    assert sql.QUERIES_AT_ONCE == 4

@@ -299,7 +299,7 @@ async def test_the_brief_holds_the_stations_facts_and_nothing_stamped_after_the_
     await review(scripted, engine, query_engine)
 
     brief_text = scripted.seen[0][1]["content"]
-    assert "Run time: 2026-12-12 00:30+00 (01:30 in Paris)" in brief_text
+    assert "Run time: timestamptz '2026-12-12 00:30+00' (01:30 in Paris)" in brief_text
     assert "Godard (station_id 213688169), in Paris 10e Arrondissement" in brief_text
     assert "Docks: 25. Bikes at 01:30: 23." in brief_text
     # The neighbour is shut at the run time, since the check at 00:15, whatever came later.
@@ -476,3 +476,24 @@ async def test_a_station_someone_else_published_meanwhile_is_left_as_they_publis
     )
     assert (published.reason, published.agent_run_id) == ("Published elsewhere.", None)
     assert await rows(session_factory, tables.AgentRun) == []
+
+
+@pytest.mark.usefixtures("night")
+async def test_the_models_queries_read_now_as_the_plans_run_time(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    query_engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    session_factory: SessionFactory,
+) -> None:
+    what_time = call(
+        "query_data", "c2", query="select now(), current_date", explanation="What time is it?"
+    )
+
+    await review(ScriptedModel(says(SEARCH), says(what_time), says(KEEP)), engine, query_engine)
+
+    (asked,) = await rows(session_factory, tables.ToolCall, tables.ToolCall.tool == "query_data")
+    # The plan's clock, 12 December 00:30 UTC, not the day the test runs.
+    assert asked.result["rows"] == [["2026-12-12T00:30:00+00:00", "2026-12-12"]]
+    assert asked.arguments["query"] == "select now(), current_date"
+    assert asked.result["query_as_run"] == (
+        "select ('2026-12-12 00:30:00+00'::timestamptz), ('2026-12-12'::date)"
+    )

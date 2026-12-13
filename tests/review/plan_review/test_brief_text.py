@@ -124,14 +124,17 @@ def text(**changes: object) -> str:
 def test_the_clock_gives_the_run_time_both_ways_and_the_day_planned() -> None:
     rendered = text()
 
-    assert "Run time: 2026-11-28 00:30+00 (01:30 in Paris)" in rendered
+    assert "Run time: timestamptz '2026-11-28 00:30+00' (01:30 in Paris)" in rendered
     assert "Day planned: Saturday 28 November 2026 (2026-11-28)" in rendered
     assert "Day type: saturday. Public holiday: no. School holiday: yes." in rendered
 
 
 def test_the_clock_gives_the_planned_hours_as_a_ready_filter_in_utc() -> None:
     """06:00 to 20:00 in Paris is 05:00 to 19:00 UTC in winter; `ts` is the END of an hour."""
-    assert "ts > '2026-11-28 05:00+00' AND ts <= '2026-11-28 19:00+00'" in text()
+    assert (
+        "ts > timestamptz '2026-11-28 05:00+00' AND ts <= timestamptz '2026-11-28 19:00+00'"
+        in text()
+    )
 
 
 def test_the_planned_hours_follow_summer_time() -> None:
@@ -144,8 +147,11 @@ def test_the_planned_hours_follow_summer_time() -> None:
 
     rendered = text(clock=summer)
 
-    assert "Run time: 2027-06-11 23:30+00 (01:30 in Paris)" in rendered
-    assert "ts > '2027-06-12 04:00+00' AND ts <= '2027-06-12 18:00+00'" in rendered
+    assert "Run time: timestamptz '2027-06-11 23:30+00' (01:30 in Paris)" in rendered
+    assert (
+        "ts > timestamptz '2027-06-12 04:00+00' AND ts <= timestamptz '2027-06-12 18:00+00'"
+        in rendered
+    )
 
 
 def test_the_station_part_names_the_place_and_bounds_the_move() -> None:

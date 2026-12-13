@@ -17,8 +17,9 @@ import structlog
 from velib.agent.review import tools
 from velib.agent.review.checks import answer_problems
 from velib.agent.review.model import ChatModel, ModelCallFailed
+from velib.agent.review.queries import ClockedQueries
 from velib.agent.review.search import SearchBackend, SearchFailed
-from velib.agent.review.sql import QueryFailed, QueryRunner
+from velib.agent.review.sql import QueryFailed
 from velib.agent.review.task import Task
 
 logger = structlog.get_logger()
@@ -101,7 +102,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
     Nothing here is shared between runs, so ten can go at once.
     """
 
-    def __init__(self, task: Task[AnswerT], queries: QueryRunner, search: SearchBackend) -> None:
+    def __init__(self, task: Task[AnswerT], queries: ClockedQueries, search: SearchBackend) -> None:
         self._task = task
         self._final: str = task.final_tool["function"]["name"]
         self._queries = queries
@@ -180,17 +181,31 @@ class _Run[AnswerT: pydantic.BaseModel]:
         )
 
     async def _query(self, call: tools.QueryDataArgs) -> _Outcome:
-        """Run the model's SQL; its rows get the next `q` id."""
+        """Run the model's SQL with the run's clock; its rows get the next `q` id.
+
+        If code replaced a clock word, the result says so and carries the query as
+        it ran, so the model cites what was really asked.
+        """
         try:
-            rows = await self._queries.run(call.query)
+            prepared = self._queries.prepare(call.query)
         except QueryFailed as failure:
             return _refused(call.model_dump(), str(failure), call.explanation)
+        about = self._queries.about(prepared)
+        try:
+            rows = await self._queries.run(prepared)
+        except QueryFailed as failure:
+            return _Outcome(
+                call.model_dump(),
+                {"error": str(failure), **about},
+                ok=False,
+                explanation=call.explanation,
+            )
         self._queries_answered += 1
         result_id = f"q{self._queries_answered}"
         self._result_ids.add(result_id)
         return _Outcome(
             call.model_dump(),
-            {"id": result_id, "row_count": len(rows.rows), **rows.model_dump()},
+            {"id": result_id, "row_count": len(rows.rows), **about, **rows.model_dump()},
             result_id=result_id,
             row_count=len(rows.rows),
             explanation=call.explanation,
@@ -235,7 +250,7 @@ async def run_task[AnswerT: pydantic.BaseModel](
     *,
     agent_run_id: uuid.UUID,
     model: ChatModel,
-    queries: QueryRunner,
+    queries: ClockedQueries,
     search: SearchBackend,
     clock: Clock,
 ) -> RunRecord:

@@ -5,7 +5,7 @@ from typing import Final
 
 # Saved with every run. Change it whenever the text below changes, so runs made
 # under different instructions can be told apart.
-PROMPT_VERSION: Final = "2026-12-14.2"
+PROMPT_VERSION: Final = "2026-12-14.3"
 
 _INSTRUCTIONS: Final = """\
 You review the stocking plan of one bike-share station for tomorrow. You are one step of a \
@@ -68,9 +68,9 @@ same way.
 # Your tools
 
 - `query_data` runs one SQL SELECT that you write. Ask one question per call, and say in \
-`explanation` what you want to find out. Write table names with no schema in front, as the map \
-below shows them. Use the run time from your brief as written, never now(): where an example in \
-the map uses now(), put the run time in its place.
+`explanation` what you want to find out. Write each table name as its map below shows it: the hourly \
+tables with no schema in front, the agent's own tables as `agent.plans`. For the current time \
+write now(): it is fixed to the run time in your brief.
 - `web_search` searches the live web. Tomorrow's news can't be in what you learned in training, \
 so search before you decide. French pages describe Paris best: search in French too.
 - `submit_decision` ends the review. Its reason is two or three plain sentences for a \

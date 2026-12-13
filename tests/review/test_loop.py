@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from tests.review.fakes import ListedSearch, ScriptedModel, call, pages, says
-from velib.agent.review import loop, model, search, sql
+from velib.agent.review import loop, model, queries, search, sql
 from velib.agent.review.plan_review.decision import (
     SUBMIT_DECISION_TOOL,
     PlanReviewTask,
@@ -39,7 +39,7 @@ async def run(
         PlanReviewTask(STATION, BRIEF, system_prompt=SYSTEM, prompt_version="test-1"),
         agent_run_id=RUN_ID,
         model=scripted,
-        queries=runner,
+        queries=queries.ClockedQueries(runner, T0),
         search=web or ListedSearch(pages("Marche du 28 novembre")),
         clock=ticking_clock(),
     )
@@ -425,3 +425,43 @@ async def test_two_runs_share_nothing(runner: sql.QueryRunner) -> None:
     # The second run's first query is q1 again, and its log starts from nothing.
     assert [c.result_id for c in second.tool_calls] == ["q1", None]
     assert len(first.messages) == len(second.messages) == 6
+
+
+async def test_a_query_that_asks_the_time_gets_the_runs_clock_and_the_model_is_told(
+    runner: sql.QueryRunner,
+) -> None:
+    asked = "select count(*) as days from rides where day < current_date limit 1"
+    scripted = ScriptedModel(
+        says(call("query_data", "c1", query=asked, explanation="Days before today?")),
+        says(call("submit_decision", "c2", decision="keep", reason="The draft stands [q1].")),
+    )
+    record = await run(scripted, runner)
+
+    as_run = "select count(*) as days from rides where day < ('2026-11-28'::date) limit 1"
+    told = tool_content(record.messages[3])
+    assert told["id"] == "q1"
+    assert told["query_as_run"] == as_run
+    assert "current_date was replaced" in told["note"]
+    # The saved row holds the query as the model wrote it and as it ran.
+    (query, _) = record.tool_calls
+    assert (query.arguments["query"], query.result["query_as_run"]) == (asked, as_run)
+
+
+async def test_a_query_that_is_not_one_select_is_refused_and_the_run_goes_on(
+    runner: sql.QueryRunner,
+) -> None:
+    scripted = ScriptedModel(
+        says(call("query_data", "c1", query="select 1; delete from rides", explanation="Try.")),
+        says(call("query_data", "c2", query="select age(day) from rides", explanation="Age?")),
+        says(call("submit_decision", "c3", decision="keep", reason="The draft stands.")),
+    )
+    record = await run(scripted, runner)
+
+    first, second, _ = record.tool_calls
+    assert (first.ok, first.result_id) == (False, None)
+    assert "one SELECT" in (first.error or "")
+    assert (second.ok, second.result_id) == (False, None)
+    assert "this run's clock is fixed at" in (second.error or "")
+    assert record.status == "ok"
+    remaining = await runner.run("select count(*) from rides")
+    assert remaining.rows == [[3]]
