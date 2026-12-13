@@ -28,6 +28,13 @@ its own inside `BEGIN READ ONLY`, on a connection it then closes. The
 read-only default on the login is a convenience, not the guard: a session can
 switch it off.
 
+Rule for later revisions: no view in schema `agent` without a new grants
+revision. The grants on that schema cover views too, so a plain view there over
+a table of the default schema would let the `agent` login write that collected
+table through the view, and let the `llm` login read a table that is not on its
+list. Create such a view `WITH (security_invoker = true)`, or grant on it by
+name in its own revision.
+
 Every statement can run again over itself, so this revision is safe to re-apply.
 The privileges for tables "created later" cover tables made by the login that
 runs this revision, which is the one that runs every migration.
