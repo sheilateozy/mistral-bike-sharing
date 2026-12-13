@@ -36,6 +36,11 @@ value takes its summer or winter offset from the real date, and the tables have
 no column of these types, so nothing is lost. The refusal points to the hour
 columns and to `extract(hour from ... AT TIME ZONE ...)` on a full moment.
 
+Known limits of that refusal, found in review and left as they are: the
+internal array type names `_time` and `_timetz`, and the input functions
+`time_in` and `timetz_in`, still give a time of day. Nobody writes these by
+accident.
+
 What this guard is: the correctness guard for "what time is it" in the LLM's
 SQL, so every query of a run agrees on one clock. What it is not: the data
 cutoff for a replayed night. It does not hide the present. A text built while
