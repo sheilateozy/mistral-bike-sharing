@@ -47,7 +47,7 @@ LOOKUP_TOOLS: Final = (
         "End every query with a LIMIT, and ask for sums and counts, not raw rows. The database "
         "stops a query after 30 seconds. The clock is fixed at the run time in your brief: now(), "
         "current_date and the like give that time, never the real one, and the result tells you "
-        "when one was replaced. Write the run time into the query yourself where you can. "
+        "when one was replaced. "
         "A quoted text that holds the word now, today, tomorrow or yesterday is refused: for a "
         "time, write the run time as timestamptz '...' or date '...'; to compare texts, use a "
         "LIKE pattern such as note LIKE '%now%', or cast the text inside the comparison, such as "

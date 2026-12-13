@@ -180,3 +180,14 @@ async def test_an_allowed_text_shape_is_never_read_as_a_time_by_the_database(
     assert prepared.sql == query
     with pytest.raises(sql.QueryFailed, match="operator does not exist"):
         await clocked.run(prepared)
+
+
+async def test_the_run_time_as_the_brief_writes_it_can_take_an_interval(
+    clocked: queries.ClockedQueries,
+) -> None:
+    # An untyped '2026-11-28 00:30+00' - interval '48 hours' fails: the database reads
+    # the text as an interval. The brief gives the typed form, and now() is typed too.
+    typed = "select timestamptz '2026-11-28 00:30+00' - interval '48 hours', now() - interval '48 hours'"
+    assert await ask(clocked, typed) == ["2026-11-26T00:30:00+00:00", "2026-11-26T00:30:00+00:00"]
+    with pytest.raises(sql.QueryFailed, match="interval"):
+        await ask(clocked, "select '2026-11-28 00:30+00' - interval '48 hours'")

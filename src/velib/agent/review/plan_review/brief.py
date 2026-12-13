@@ -280,14 +280,16 @@ def _clock(clock: ClockFacts) -> str:
     first = datetime.datetime.combine(day, datetime.time(FIRST_HOUR), PARIS)
     last = datetime.datetime.combine(day, datetime.time(LAST_HOUR), PARIS)
     return (
-        f"- Run time: {_utc(clock.run_time)} ({run_time_paris:%H:%M} in Paris). Nothing after "
-        "this moment is known. In SQL, write this timestamp where you would write now().\n"
+        f"- Run time: timestamptz '{_utc(clock.run_time)}' ({run_time_paris:%H:%M} in Paris). "
+        "Nothing after this moment is known. In SQL, write now() for it: now() is fixed to this "
+        "moment.\n"
         f"- Day planned: {_WEEKDAYS[day.weekday()]} {day.day} {_MONTHS[day.month - 1]} {day.year} "
         f"({day.isoformat()}). Day type: {clock.day_type}. "
         f"Public holiday: {_yes_no(clock.is_public_holiday)}. "
         f"School holiday: {_yes_no(clock.is_school_holiday)}.\n"
         f"- The plan covers {_hour(FIRST_HOUR)} to {_hour(LAST_HOUR)}, Paris time, on that day. "
-        f"As a filter on an hourly `ts` that is ts > '{_utc(first)}' AND ts <= '{_utc(last)}', "
+        f"As a filter on an hourly `ts` that is ts > timestamptz '{_utc(first)}' AND "
+        f"ts <= timestamptz '{_utc(last)}', "
         "because `ts` is the END of an hour, in UTC."
     )
 

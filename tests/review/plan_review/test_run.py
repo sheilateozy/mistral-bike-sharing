@@ -299,7 +299,7 @@ async def test_the_brief_holds_the_stations_facts_and_nothing_stamped_after_the_
     await review(scripted, engine, query_engine)
 
     brief_text = scripted.seen[0][1]["content"]
-    assert "Run time: 2026-12-12 00:30+00 (01:30 in Paris)" in brief_text
+    assert "Run time: timestamptz '2026-12-12 00:30+00' (01:30 in Paris)" in brief_text
     assert "Godard (station_id 213688169), in Paris 10e Arrondissement" in brief_text
     assert "Docks: 25. Bikes at 01:30: 23." in brief_text
     # The neighbour is shut at the run time, since the check at 00:15, whatever came later.
