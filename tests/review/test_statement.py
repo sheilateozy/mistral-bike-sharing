@@ -209,3 +209,46 @@ def test_text_the_parser_cannot_read_whole_is_refused_not_crashed_on(query: str)
 
 def test_the_note_and_the_refusal_write_the_clock_the_same_way() -> None:
     assert statement.stamp(CLOCK) == "2026-12-12 00:30:00+00"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # A special word inside a value of a type that holds times: a range, an array, a row.
+        "select '[now,tomorrow)'::tstzrange",
+        "select '{now}'::_timestamptz",
+        "select '{[today,tomorrow)}'::datemultirange",
+        "select '(now)'::some_row_type",
+        "select '[today,tomorrow]'::daterange",
+        "select '{today, yesterday}'::date[]",
+        "select * from rides where during && '[yesterday,today)'",
+        "select * from rides where day > 'today 10:00'",
+        "select * from rides where day > 'yesterday 23:00+00'",
+        "select * from rides where day > 'today 10:00 CET'",
+        "select * from rides where day > 'tomorrow at 8 pm Europe/Paris'",
+        "select * from rides where day > 'Yesterday T 10:00 z'",
+        # The same inside JSON that a function turns into typed columns.
+        """select * from jsonb_to_record('{"t":"now"}') as x(t timestamptz)""",
+        """select '{"day": "Today"}'::jsonb""",
+        """select * from json_populate_record(null::trip, '{"start": "tomorrow"}')""",
+        # A text with words around it, cast to anything that isn't text.
+        "select 'see you tomorrow'::my_domain",
+    ],
+)
+def test_a_special_word_inside_a_longer_value_is_refused_with_the_run_time(query: str) -> None:
+    with pytest.raises(statement.Refused, match="2026-12-12 00:30:00\\+00"):
+        statement.prepare(query, CLOCK)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select 'see you tomorrow'::text, 'now or never'::varchar(20)",
+        "select * from rides where note in ('open now', 'closed today')",
+        "select * from rides where note ilike '%today%' or note ~ '^now'",
+        "select * from rides where note = 'today: 3 bikes (now 5)'",
+        """select * from rides where note = '{"status": "open now"}'""",
+    ],
+)
+def test_a_special_word_in_plain_words_is_left_alone(query: str) -> None:
+    assert statement.prepare(query, CLOCK) == statement.Prepared(query, ())

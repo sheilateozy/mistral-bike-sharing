@@ -13,6 +13,11 @@ clock words change: the rest of the query runs exactly as the LLM wrote it. A
 way to the real time that can't be replaced safely is refused, with the run
 time to write in its place.
 
+A text is refused when it holds 'now', 'today', 'tomorrow' or 'yesterday' and
+could be read as a time: on its own, inside a range, an array, a row or JSON, or
+under a cast to any type that is not text. A text of plain words, such as
+'open now', is left alone. The check errs on the side of refusing.
+
 This makes "now" the same for every query of a run. It does not hide the
 present: a text built while the query runs, such as `('to' || 'day')::date`,
 still reads the real date, and so do the newest rows of a live table. What a
@@ -63,6 +68,20 @@ _SPECIAL_DAYS: Final = {"today": 0, "tomorrow": 1, "yesterday": -1}
 _SPECIAL_NOW: Final = "now"
 _SPECIAL_WORD: Final = re.compile(r"\b(now|today|tomorrow|yesterday)\b", re.IGNORECASE)
 _TIME_TYPES: Final = frozenset({"timestamptz", "timestamp", "date", "time", "timetz"})
+# A cast to one of these keeps a text a text, so the words in it are only words.
+_TEXT_TYPES: Final = frozenset({"text", "varchar", "bpchar", "char", "name"})
+# A special word as a whole JSON value, which a function may turn into a time.
+_JSON_SPECIAL: Final = re.compile(r'"\s*(now|today|tomorrow|yesterday)\s*"', re.IGNORECASE)
+# What a time, a range, an array or a row of times is written with, besides words.
+_VALUE_MARKS: Final = re.compile(r"""[\s\w\[\](){},:.+\-/"]*""")
+_ZONE_LETTERS: Final = 5
+_WORD: Final = re.compile(r"[A-Za-z_]+(?:/[A-Za-z_]+)*")
+# Words PostgreSQL reads or skips inside a date or time: zones, AM and PM, day and month names.
+_TIME_WORD: Final = re.compile(
+    r"utc|gmt|zulu|z|t|am|pm|at|on|bc|ad|allballs|[a-z_]+/[a-z_/]+"
+    r"|(mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*",
+    re.IGNORECASE,
+)
 _WRITES: Final = (
     pglast.ast.InsertStmt,
     pglast.ast.UpdateStmt,
@@ -155,6 +174,27 @@ class _Clock:
         )
 
 
+def _may_read_the_clock(text: str) -> bool:
+    """Whether `text` holds a special word and could be read as a time, not as plain words.
+
+    True for '[now,tomorrow)', 'today 10:00 UTC' and '{"t": "now"}'. False for
+    'now and then' and '%now%': a word no date holds, or a mark none is written with.
+    """
+    if not _SPECIAL_WORD.search(text):
+        return False
+    if _JSON_SPECIAL.search(text):
+        return True
+    rest = _SPECIAL_WORD.sub(" ", text)
+    if not _VALUE_MARKS.fullmatch(rest):
+        return False
+    words = _WORD.findall(rest)
+    # A short word in capitals may be a time zone, such as CET.
+    return all(
+        _TIME_WORD.fullmatch(word) or (word.isupper() and len(word) <= _ZONE_LETTERS)
+        for word in words
+    )
+
+
 def _special(text: str) -> str | None:
     """The special word `text` is, such as "today", whatever its case and outer spaces."""
     word = text.strip().lower()
@@ -245,18 +285,25 @@ class _Finder(pglast.visitors.Visitor):
         if not (isinstance(text, pglast.ast.A_Const) and isinstance(text.val, pglast.ast.String)):
             return
         kind = node.typeName
-        if kind is None or not kind.names or kind.names[-1].sval not in _TIME_TYPES:
-            return
+        name = kind.names[-1].sval if kind is not None and kind.names else None
         if _special(text.val.sval) is not None:
-            self.cast_specials.add(id(text))
-        elif _SPECIAL_WORD.search(text.val.sval):
-            raise self._clock.refusal(f"The text '{text.val.sval}' as a date or time")
+            if name in _TIME_TYPES:
+                self.cast_specials.add(id(text))
+        elif name not in _TEXT_TYPES and _SPECIAL_WORD.search(text.val.sval):
+            # A time, a range, an array, a row, JSON, a type of the project's own:
+            # any of them may read the word as the real time.
+            raise self._clock.refusal(f"The text '{text.val.sval}' cast to a type that is not text")
 
     def visit_A_Const(self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.A_Const) -> None:
         """Note every special text, cast or not."""
         del ancestors
-        if isinstance(node.val, pglast.ast.String) and _special(node.val.sval) is not None:
+        if not isinstance(node.val, pglast.ast.String):
+            return
+        if _special(node.val.sval) is not None:
             self.all_specials.add(id(node))
+        elif _may_read_the_clock(node.val.sval):
+            # With no cast, the database may still read it as a time, a range or JSON.
+            raise self._clock.refusal(f"The text '{node.val.sval}', which could be read as a time,")
 
 
 def _find(query: str, clock: _Clock) -> _Finder:
