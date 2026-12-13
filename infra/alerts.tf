@@ -186,6 +186,9 @@ resource "google_monitoring_alert_policy" "no_status_rows" {
 # so a job stuck on one mark sets this off too. Unlike alert 2, it also fires
 # when the station feed itself has been down for 45 minutes: with no new
 # readings there are no flow rows to save.
+#
+# Measured in a fire drill on 13 Dec 2026: the email came 50 minutes after the
+# last counted line, the same as alert 2.
 resource "google_logging_metric" "flow_rows_saved" {
   name        = "velib_flow_rows_saved"
   description = "Runs of the flows job that saved 15-minute flow rows, counted from the collector's logs."
