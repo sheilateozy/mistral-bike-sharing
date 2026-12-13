@@ -85,7 +85,7 @@ Key: `ts`. Covers every hour from September 2026 to the end of 2027, so it also 
 
 Weather is kept for 9 grid points over Paris, not per station. `station_weather_point (station_id, point)` gives each station's nearest point.
 
-`weather_actuals_hourly` (view, key `(point, ts)`): the weather that happened, as best known so far. The weather job refreshes it every hour at 50 past, up to the 15-minute step just before the fetch, so the newest hour is usually not complete: keep `steps = 4`. The last two days can still change with each fetch, because the weather service revises them; older hours never change.
+`weather_actuals_hourly` (view, key `(point, ts)`): the weather that happened, as best known so far. The weather job refreshes it every hour at 50 past, up to the 15-minute step just before the fetch, so the newest hour is usually not complete: keep `steps = 4`. The last two days can still change with each fetch, because the weather service revises them; an older hour never changes once it is there.
 
 `weather_forecasts_hourly` (view, key `(fetched_at, point, ts)`): every forecast that was fetched. The same hour appears once per fetch; `fetched_at` says when that forecast was issued to us. A fetch happens every hour at 50 past and reaches about 48 hours ahead.
 
