@@ -263,6 +263,10 @@ resource "google_monitoring_alert_policy" "no_flow_rows" {
 # What only this alert sees is the hourly job itself failing while the
 # 15-minute rows keep coming. Nothing is lost in that case: the job builds
 # every missing hour once it works again.
+#
+# Measured in a fire drill on 13 Dec 2026: Google opened the incident, which is
+# when it sends the email, 2 hours 20 minutes after the last counted line. That
+# is the rule's 135 minutes plus 4 and a half that Google took.
 resource "google_logging_metric" "hourly_rows_built" {
   name        = "velib_hourly_rows_built"
   description = "Runs of the hourly job that added a new hour to the hourly tables, counted from the collector's logs."
