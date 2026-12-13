@@ -123,7 +123,7 @@ def test_the_model_is_told_which_words_were_replaced(clocked: queries.ClockedQue
     prepared = clocked.prepare("select count(*) from rides where day < current_date")
     assert clocked.about(prepared) == {
         "note": (
-            "This run's clock is fixed at 2026-11-28 00:30:00+00:00. In your query, "
+            "This run's clock is fixed at 2026-11-28 00:30:00+00. In your query, "
             "current_date was replaced by that time."
         ),
         "query_as_run": "select count(*) from rides where day < ('2026-11-28'::date)",
@@ -139,3 +139,24 @@ def test_nothing_is_said_about_a_query_that_ran_as_written(
 def test_a_clock_with_no_time_zone_is_refused(runner: sql.QueryRunner) -> None:
     with pytest.raises(ValueError, match="time zone"):
         queries.ClockedQueries(runner, datetime.datetime(2026, 11, 28, 0, 30))  # noqa: DTZ001 - the test needs a time with no zone
+
+
+@pytest.mark.parametrize(
+    ("asked", "answer"),
+    [
+        # A precision rounds the run's clock as it would round the real one.
+        ("current_timestamp", "2026-11-28T00:30:05.678912+00:00"),
+        ("current_timestamp(0)", "2026-11-28T00:30:06+00:00"),
+        ("current_timestamp(2)", "2026-11-28T00:30:05.680000+00:00"),
+        ("current_time(0)", "00:30:06+00:00"),
+        ("localtimestamp(1)", "2026-11-28T00:30:05.700000"),
+        ("localtime(0)", "00:30:06"),
+        ("localtime", "00:30:05.678912"),
+        ("'now'::timestamptz", "2026-11-28T00:30:05.678912+00:00"),
+    ],
+)
+async def test_a_clock_with_a_fraction_of_a_second_keeps_it_or_rounds_it_as_asked(
+    runner: sql.QueryRunner, asked: str, answer: str
+) -> None:
+    exact = queries.ClockedQueries(runner, CLOCK.replace(second=5, microsecond=678_912))
+    assert await ask(exact, f"select {asked}") == [answer]

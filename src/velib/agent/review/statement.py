@@ -122,19 +122,24 @@ class _Clock:
             return f"('{self.moment.strftime('%a %b %d %H:%M:%S.%f %Y')} UTC'::text)"
         return f"('{self.stamp}'::timestamptz)"
 
-    def keyword(self, op: _Op) -> str | None:
-        """What replaces a keyword such as CURRENT_DATE; None if `op` is not about time."""
+    def keyword(self, op: _Op, precision: int | None) -> str | None:
+        """What replaces a keyword such as CURRENT_DATE; None if `op` is not about time.
+
+        `precision` is the number in a form such as CURRENT_TIMESTAMP(0). It goes
+        into the cast, so the database rounds the clock as it would the real time.
+        """
+        digits = "" if precision is None or precision < 0 else f"({precision})"
         match op:
             case _Op.SVFOP_CURRENT_DATE:
                 return f"('{self.day()}'::date)"
             case _Op.SVFOP_CURRENT_TIME | _Op.SVFOP_CURRENT_TIME_N:
-                return f"('{self._time}+00'::timetz)"
+                return f"('{self._time}+00'::timetz{digits})"
             case _Op.SVFOP_CURRENT_TIMESTAMP | _Op.SVFOP_CURRENT_TIMESTAMP_N:
-                return f"('{self.stamp}'::timestamptz)"
+                return f"('{self.stamp}'::timestamptz{digits})"
             case _Op.SVFOP_LOCALTIME | _Op.SVFOP_LOCALTIME_N:
-                return f"('{self._time}'::time)"
+                return f"('{self._time}'::time{digits})"
             case _Op.SVFOP_LOCALTIMESTAMP | _Op.SVFOP_LOCALTIMESTAMP_N:
-                return f"('{self._local}'::timestamp)"
+                return f"('{self._local}'::timestamp{digits})"
             case _:
                 return None
 
@@ -218,7 +223,7 @@ class _Finder(pglast.visitors.Visitor):
     ) -> None:
         """Note a keyword such as CURRENT_DATE."""
         del ancestors
-        replacement = None if node.op is None else self._clock.keyword(node.op)
+        replacement = None if node.op is None else self._clock.keyword(node.op, node.typmod)
         if replacement is not None:
             self._note(node.location, replacement, "")
 
@@ -256,6 +261,9 @@ class _Finder(pglast.visitors.Visitor):
 
 def _find(query: str, clock: _Clock) -> _Finder:
     """Parse `query` and find its clock words; raises `Refused` if it must not run."""
+    if "\x00" in query:
+        # The parser stops reading at a NUL, so what follows it would go unchecked.
+        raise Refused("The query could not be read: it holds a NUL character.")
     try:
         statements = pglast.parse_sql(query)
     except pglast.parser.ParseError as error:
@@ -329,16 +337,34 @@ def _last_token(tokens: list[pglast.parser.Token], first: int, clock: _Clock) ->
     raise clock.refusal("A clock word the code could not place")
 
 
+def stamp(clock: datetime.datetime) -> str:
+    """`clock` as every text here writes it: UTC, the way PostgreSQL prints a `timestamptz`."""
+    return _Clock(clock.astimezone(datetime.UTC)).stamp
+
+
 def prepare(query: str, clock: datetime.datetime) -> Prepared:
     """`query` as it may run at `clock`, the one moment the whole run calls "now".
 
     Raises `Refused`, with a text for the LLM, if the query is not one SELECT or
     reaches for the real time in a way that can't be replaced. A query that never
-    asks the time comes back exactly as written.
+    asks the time comes back exactly as written. No other error leaves this
+    function for a query, whatever the query holds.
     """
     if clock.tzinfo is None:
         raise ValueError("the clock needs a time zone, or the run's time could move")
     fixed = _Clock(clock.astimezone(datetime.UTC))
+    try:
+        return _prepare(query, fixed)
+    except Refused:
+        raise
+    except Exception as error:
+        # The LLM wrote this text. Whatever the parser makes of it, the answer is a
+        # refusal, never a crashed run.
+        raise Refused(f"The query could not be read ({type(error).__name__}).") from error
+
+
+def _prepare(query: str, fixed: _Clock) -> Prepared:
+    """The work of `prepare`, for a clock already in UTC."""
     pieces = _splices(query, _find(query, fixed), fixed)
     if not pieces:
         return Prepared(query, ())

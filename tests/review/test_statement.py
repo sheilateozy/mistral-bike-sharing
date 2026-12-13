@@ -40,18 +40,21 @@ def test_a_query_that_does_not_ask_the_time_runs_exactly_as_written(query: str) 
         ("select now()", f"select {NOW}"),
         ("select NOW ( )", f"select {NOW}"),
         ("select now /* when? */ ()", f"select {NOW}"),
-        ("select current_timestamp /* p */ (3)", f"select {NOW}"),
+        (
+            "select current_timestamp /* p */ (3)",
+            "select ('2026-12-12 00:30:00+00'::timestamptz(3))",
+        ),
         ("select pg_catalog.now()", f"select {NOW}"),
         ("select transaction_timestamp()", f"select {NOW}"),
         ("select statement_timestamp()", f"select {NOW}"),
         ("select clock_timestamp()", f"select {NOW}"),
         ("select current_timestamp", f"select {NOW}"),
-        ("select CURRENT_TIMESTAMP(3)", f"select {NOW}"),
+        ("select CURRENT_TIMESTAMP(3)", "select ('2026-12-12 00:30:00+00'::timestamptz(3))"),
         ("select current_date", "select ('2026-12-12'::date)"),
         ("select current_time", "select ('00:30:00+00'::timetz)"),
-        ("select current_time(0)", "select ('00:30:00+00'::timetz)"),
+        ("select current_time(0)", "select ('00:30:00+00'::timetz(0))"),
         ("select localtimestamp", "select ('2026-12-12 00:30:00'::timestamp)"),
-        ("select localtimestamp(2)", "select ('2026-12-12 00:30:00'::timestamp)"),
+        ("select localtimestamp(2)", "select ('2026-12-12 00:30:00'::timestamp(2))"),
         ("select localtime", "select ('00:30:00'::time)"),
         ("select timeofday()", "select ('Sat Dec 12 00:30:00.000000 2026 UTC'::text)"),
         ("select 'now'::timestamptz", "select '2026-12-12 00:30:00+00'::timestamptz"),
@@ -119,6 +122,11 @@ def test_a_clock_with_no_time_zone_is_refused() -> None:
         "select max(query_start) from pg_catalog.pg_stat_activity",
         "select pg_stat_get_db_stat_reset_time(1)",
         "select now(1)",
+        "select now(*)",
+        "select now() over ()",
+        "select * from pg_cursors",
+        "select * from pg_prepared_statements",
+        "select * from pg_prepared_xacts",
     ],
 )
 def test_a_way_to_the_real_time_that_cannot_be_replaced_is_refused_with_the_run_time(
@@ -179,3 +187,25 @@ def test_a_trailing_semicolon_is_fine() -> None:
 
 def test_a_refusal_is_a_failed_query_the_loop_can_show_the_model() -> None:
     assert issubclass(statement.Refused, sql.QueryFailed)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # The parser stops reading at a NUL, so what follows it would go unchecked.
+        "select 1\x00; delete from rides",
+        "select 1 -- \x00",
+        # Text the parser can't take at all.
+        "select '\ud800'",
+        "select " + "(" * 200_000 + "1" + ")" * 200_000,
+        # So long a sum that walking its tree overflows the stack.
+        "select " + "+".join(["1"] * 100_000),
+    ],
+)
+def test_text_the_parser_cannot_read_whole_is_refused_not_crashed_on(query: str) -> None:
+    with pytest.raises(statement.Refused, match="could not be read"):
+        statement.prepare(query, CLOCK)
+
+
+def test_the_note_and_the_refusal_write_the_clock_the_same_way() -> None:
+    assert statement.stamp(CLOCK) == "2026-12-12 00:30:00+00"

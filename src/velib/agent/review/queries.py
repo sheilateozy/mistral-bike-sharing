@@ -34,7 +34,7 @@ class ClockedQueries:
         """What to tell the LLM, and to save, when its query was not run as written."""
         if not prepared.replaced:
             return {}
-        stamp = self._clock.astimezone(datetime.UTC).isoformat(sep=" ")
+        stamp = statement.stamp(self._clock)
         return {
             "note": (
                 f"This run's clock is fixed at {stamp}. In your query, "
