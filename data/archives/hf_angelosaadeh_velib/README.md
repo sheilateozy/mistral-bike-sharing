@@ -77,15 +77,20 @@ import pandas as pd
 
 day = pd.read_parquet("hf://datasets/angelosaadeh/velib/snapshots/2026-10-28.parquet")
 day["time"] = pd.to_datetime(day["src_ts"], unit="s", utc=True).dt.tz_convert("Europe/Paris")
-stations = pd.read_csv("hf://datasets/angelosaadeh/velib/stations.csv",
-                       dtype={"station_code": str, "postal_code": str})
+stations = pd.read_csv(
+    "hf://datasets/angelosaadeh/velib/stations.csv", dtype={"station_code": str, "postal_code": str}
+)
 ```
 
 ```python
 from datasets import load_dataset
 
-some_days = load_dataset("angelosaadeh/velib", data_files="snapshots/2026-10-2*.parquet", split="train")
-stations = load_dataset("csv", data_files="hf://datasets/angelosaadeh/velib/stations.csv", split="train")
+some_days = load_dataset(
+    "angelosaadeh/velib", data_files="snapshots/2026-10-2*.parquet", split="train"
+)
+stations = load_dataset(
+    "csv", data_files="hf://datasets/angelosaadeh/velib/stations.csv", split="train"
+)
 ```
 
 ## Sources and licence
