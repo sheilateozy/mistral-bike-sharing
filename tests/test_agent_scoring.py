@@ -62,6 +62,8 @@ async def the_day_happens(session_factory: SessionFactory) -> None:
         [
             # History of that hour on three working days. Wednesday: 5 pickups, Thursday: 6,
             # both seen all hour. Friday: 3 pickups in the 48 minutes with a bike.
+            # Tuesday: the station was shut all hour, so its 0 pickups say nothing.
+            station_hour(STATION, first - 6 * DAY, pickups=0, marks_out_of_service=4),
             station_hour(STATION, first - 5 * DAY, pickups=5),
             station_hour(STATION, first - 4 * DAY, pickups=6),
             station_hour(STATION, first - 3 * DAY, pickups=3, readings_empty=12),
