@@ -42,3 +42,8 @@ def test_the_table_map_says_which_hours_the_model_view_hides() -> None:
     assert "`flow_marks = 4`" in pickups_model
     assert "out of service at half or more of the hour's status checks" in pickups_model
     assert "`marks_out_of_service * 2 >= status_marks`" in pickups_model
+    [returns_model] = [
+        line for line in table_map.splitlines() if line.startswith("| `returns_model` |")
+    ]
+    assert "The same for returns" in returns_model
+    assert "NULL in the same closed hours" in returns_model

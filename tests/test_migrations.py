@@ -8,7 +8,10 @@ import subprocess
 import sys
 
 import alembic.command
+import psycopg.errors
+import pytest
 import sqlalchemy
+import sqlalchemy.exc
 import sqlalchemy.ext.asyncio
 
 from tests.conftest import REPO_ROOT, alembic_config
@@ -137,6 +140,39 @@ def test_the_closed_hours_revision_can_be_undone_and_applied_again(database_url:
         with engine.begin() as connection:
             connection.execute(sqlalchemy.delete(StationHour))
         engine.dispose()
+
+
+@pytest.mark.parametrize("direction", ["upgrade", "downgrade"])
+def test_the_closed_hours_revision_gives_up_when_a_reader_holds_the_view(
+    database_url: str, direction: str
+) -> None:
+    config = alembic_config(database_url)
+    model_view = sqlalchemy.table("station_hourly_model", sqlalchemy.column("ts"))
+    # The server drops a reader that sits in its transaction for 15 seconds, so a
+    # revision with no lock timeout gets through in the end and fails this test,
+    # instead of hanging the suite.
+    reader_engine = sqlalchemy.create_engine(
+        database_url, connect_args={"options": "-c idle_in_transaction_session_timeout=15000"}
+    )
+    if direction == "upgrade":
+        alembic.command.downgrade(config, BEFORE_CLOSED_HOURS)
+        migrate, target = alembic.command.upgrade, "head"
+    else:
+        migrate, target = alembic.command.downgrade, BEFORE_CLOSED_HOURS
+    reader = reader_engine.connect()
+    try:
+        # A read of the view keeps its lock on the view until the transaction ends.
+        reader.execute(sqlalchemy.select(model_view.c.ts)).all()
+
+        with pytest.raises(sqlalchemy.exc.OperationalError) as refused:
+            migrate(config, target)
+    finally:
+        reader.invalidate()
+        reader.close()
+        reader_engine.dispose()
+        alembic.command.upgrade(config, "head")
+
+    assert isinstance(refused.value.orig, psycopg.errors.LockNotAvailable)
 
 
 def test_tables_match_the_models(database_url: str) -> None:
