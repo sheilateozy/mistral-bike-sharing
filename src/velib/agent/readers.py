@@ -1,0 +1,118 @@
+"""What the agent reads from the collector's tables, each read "as of" a time.
+
+"As of" is the one rule here: a read takes only rows stamped at or before the
+moment it is given, never the current time. So the same call gives the same
+answer in a live run and in a replay of that night, as long as history has not
+been corrected since.
+
+The hourly views are not tables of the application, so they are described here
+with the columns the agent reads.
+"""
+
+import dataclasses
+import datetime
+from collections.abc import Sequence
+
+import sqlalchemy
+import sqlalchemy.ext.asyncio
+
+from velib.models import TIMESTAMPTZ, DayType
+
+HOUR = datetime.timedelta(hours=1)
+
+_MODEL_HOURS = sqlalchemy.table(
+    "station_hourly_model",
+    sqlalchemy.column("station_id", sqlalchemy.BigInteger),
+    sqlalchemy.column("ts", TIMESTAMPTZ),
+    sqlalchemy.column("pickups_model", sqlalchemy.Double),
+    sqlalchemy.column("returns_model", sqlalchemy.Double),
+    sqlalchemy.column("paris_hour", sqlalchemy.SmallInteger),
+    sqlalchemy.column("day_type", sqlalchemy.String),
+)
+_CALENDAR_HOURS = sqlalchemy.table(
+    "calendar_hourly",
+    sqlalchemy.column("ts", TIMESTAMPTZ),
+    sqlalchemy.column("paris_date", sqlalchemy.Date),
+    sqlalchemy.column("paris_hour", sqlalchemy.SmallInteger),
+    sqlalchemy.column("day_type", sqlalchemy.String),
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class UsualHour:
+    """The usual riders of one station in one clock hour on one kind of day, per whole hour.
+
+    A side is None when history has no hour in which it could be seen.
+    """
+
+    pickups: float | None
+    returns: float | None
+
+
+@dataclasses.dataclass(frozen=True)
+class CalendarHour:
+    """The Paris day and clock hour an hour STARTS in, and whether that day is a working day."""
+
+    paris_date: datetime.date
+    paris_hour: int
+    working_day: bool
+
+
+def last_hour_end(as_of: datetime.datetime) -> datetime.datetime:
+    """The end of the last whole hour that had ended at `as_of`: `as_of` cut to the hour."""
+    return as_of.replace(minute=0, second=0, microsecond=0)
+
+
+async def usual_hours(
+    session: sqlalchemy.ext.asyncio.AsyncSession,
+    station_ids: Sequence[int],
+    as_of: datetime.datetime,
+) -> dict[tuple[int, int, bool], UsualHour]:
+    """The usual riders per (station, Paris clock hour, is it a working day), as of `as_of`.
+
+    The mean of the model-ready counts of `station_hourly_model` over every hour
+    stamped at or before `as_of`. That view leaves hidden hours out (NULL), so an
+    hour in which riders could not be served does not pull the mean down. A
+    Saturday, a Sunday and a public holiday are one kind of day. A key with no
+    row in history at all is absent.
+    """
+    hours = _MODEL_HOURS.c
+    working_day = hours.day_type == DayType.WORKING_DAY
+    found = await session.execute(
+        sqlalchemy.select(
+            hours.station_id,
+            hours.paris_hour,
+            working_day,
+            sqlalchemy.func.avg(hours.pickups_model),
+            sqlalchemy.func.avg(hours.returns_model),
+        )
+        .where(hours.station_id.in_(station_ids), hours.ts <= as_of)
+        .group_by(hours.station_id, hours.paris_hour, working_day)
+    )
+    return {
+        (station_id, paris_hour, is_working_day): UsualHour(pickups=pickups, returns=returns)
+        for station_id, paris_hour, is_working_day, pickups, returns in found
+    }
+
+
+async def calendar_hours(
+    session: sqlalchemy.ext.asyncio.AsyncSession, hour_ends: Sequence[datetime.datetime]
+) -> dict[datetime.datetime, CalendarHour]:
+    """The Paris calendar of each hour in `hour_ends` (an hour is named by its END, in UTC).
+
+    The calendar is known ahead of time, so this read has no "as of".
+    """
+    hours = _CALENDAR_HOURS.c
+    found = await session.execute(
+        sqlalchemy.select(hours.ts, hours.paris_date, hours.paris_hour, hours.day_type).where(
+            hours.ts.in_(hour_ends)
+        )
+    )
+    return {
+        ts: CalendarHour(
+            paris_date=paris_date,
+            paris_hour=paris_hour,
+            working_day=day_type == DayType.WORKING_DAY,
+        )
+        for ts, paris_date, paris_hour, day_type in found
+    }
