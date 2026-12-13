@@ -159,6 +159,8 @@ class ExaSearch:
         drops every page published after it. Only backend code can set it. A live
         run sets none.
         """
+        if published_before is not None and published_before.tzinfo is None:
+            raise ValueError("published_before needs a time zone, or the cutoff could move")
         self._client = client
         self._published_before = published_before
 
