@@ -1,9 +1,11 @@
 """The collector program: every job on its own timer, until Kubernetes says stop.
 
-One always-on process runs five small loops side by side:
+One always-on process runs six small loops side by side:
 
 - every minute: fetch the Vélib' station feed and save the raw file;
 - one minute after each quarter hour: build the 15-minute rows from the raw files;
+- seven minutes after each quarter hour: build the 15-minute flow rows (pickups and
+  returns) from the same raw files, once the minutes after the mark are in;
 - once an hour at 50 past: fetch the weather forecast;
 - once a day: fetch the station list;
 - every 15 seconds: touch the heartbeat file, which the liveness probe checks.
@@ -25,7 +27,7 @@ import sqlalchemy.ext.asyncio
 import structlog
 
 from velib import config, db, logs
-from velib.collector import fetching, stations, tidy, weather
+from velib.collector import fetching, live_flows, stations, tidy, weather
 from velib.collector.schedule import Clock, SystemClock, run_every, run_job
 from velib.storage import GcsObjectStore, ObjectStore
 
@@ -86,6 +88,15 @@ def timetable(
             offset=MINUTE,
             run_limit_seconds=600,
         ),
+        # A job of its own, not a step of tidy: a failure or a slow catch-up here
+        # is dropped by its own run limit and never touches tidy's rows.
+        Timed(
+            "flows",
+            functools.partial(live_flows.keep_up, store=store, session_factory=session_factory),
+            period=15 * MINUTE,
+            offset=7 * MINUTE,
+            run_limit_seconds=600,
+        ),
         Timed(
             "weather",
             functools.partial(
@@ -117,8 +128,9 @@ def timetable(
 
 
 # Jobs that also run once at start-up: a new copy fills the station list and
-# rebuilds any 15-minute rows that are missing, without waiting for its beat.
-RUN_AT_START = ("station_information", "tidy")
+# rebuilds any 15-minute rows and flow rows that are missing, without waiting for
+# its beat.
+RUN_AT_START = ("station_information", "tidy", "flows")
 # After a stop is asked for, jobs in flight get this long to finish. Kubernetes
 # kills the pod 60 seconds after its stop signal. A fetch and its save normally
 # take a few seconds, so they finish. A long rebuild of rows is cut off: it
