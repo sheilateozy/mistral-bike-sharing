@@ -117,6 +117,13 @@ class AgentRunStatus(enum.StrEnum):
     TURN_CAP = "turn_cap"
 
 
+class Task(enum.StrEnum):
+    """What one LLM run was asked to do."""
+
+    PLAN_REVIEW = "plan_review"
+    ANOMALY_TRIAGE = "anomaly_triage"
+
+
 class Decision(enum.StrEnum):
     """What the LLM submitted for a station's draft."""
 
@@ -394,11 +401,15 @@ class PlanScore(Base):
 
 
 class AgentRun(Base):
-    """One LLM review of one station's draft, written when the run ends.
+    """One LLM run for one station, written when the run ends.
 
-    `decision`, `move` and `reason` are what the LLM submitted, and are NULL when
-    the run failed or ran out of turns. `messages` is everything the LLM saw and
-    said, in order. The token counts are the ones the API reported.
+    `task` says what the run was for. A plan review belongs to one station's
+    plan. An anomaly triage has no plan, so its `plan_run_id` is NULL and the
+    foreign key to `plans` does not apply to it.
+
+    `decision`, `move` and `reason` are what a plan review submitted, and are
+    NULL when the run failed or ran out of turns. `messages` is everything the
+    LLM saw and said, in order. The token counts are the ones the API reported.
     """
 
     __tablename__ = "agent_runs"
@@ -407,11 +418,16 @@ class AgentRun(Base):
         _one_of("run_kind", RunKind, "run_kind_known"),
         _one_of("status", AgentRunStatus, "status_known"),
         _one_of("decision", Decision, "decision_known"),
+        _one_of("task", Task, "task_known"),
+        sqlalchemy.CheckConstraint(
+            f"task <> '{Task.PLAN_REVIEW}' OR plan_run_id IS NOT NULL",
+            name="plan_review_has_a_plan",
+        ),
         {"schema": SCHEMA},
     )
 
     agent_run_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(primary_key=True)
-    plan_run_id: sqlalchemy.orm.Mapped[uuid.UUID]
+    plan_run_id: sqlalchemy.orm.Mapped[uuid.UUID | None]
     station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.BigInteger)
     run_kind: sqlalchemy.orm.Mapped[str]
     label: sqlalchemy.orm.Mapped[str | None]
@@ -434,6 +450,8 @@ class AgentRun(Base):
         sqlalchemy.Numeric(12, 6)
     )
     messages: sqlalchemy.orm.Mapped[list[dict[str, Any]]] = sqlalchemy.orm.mapped_column(_json())
+    # A row saved without a task is a plan review, the only task there was at first.
+    task: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(server_default=Task.PLAN_REVIEW)
 
 
 class ToolCall(Base):
