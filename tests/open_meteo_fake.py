@@ -38,8 +38,13 @@ def _epoch(moment: datetime.datetime) -> int:
     return int(moment.timestamp())
 
 
-def seamless_body(shift: float = 0.0) -> bytes:
-    """The main 15-minute forecast; `shift` is added to every temperature."""
+def seamless_body(shift: float = 0.0, *, cloud: bool = True) -> bytes:
+    """The main 15-minute forecast; `shift` is added to every temperature.
+
+    With `cloud`, each location also carries the model's own hourly cloud cover
+    (70 + hour + point, so it can't be mistaken for the best-match answer's 50 + ...).
+    Without it, the answer has the shape the collector saved before 14 Dec 2026.
+    """
     locations = []
     for point, (latitude, longitude) in enumerate(GRID):
         steps = range(len(STEP_TIMES))
@@ -75,6 +80,11 @@ def seamless_body(shift: float = 0.0) -> bytes:
                 },
             }
         )
+        if cloud:
+            locations[-1]["hourly"] = {
+                "time": [_epoch(moment) for moment in HOUR_TIMES],
+                "cloud_cover": [70 + hour + point for hour in range(len(HOUR_TIMES))],
+            }
     return json.dumps(locations).encode()
 
 
