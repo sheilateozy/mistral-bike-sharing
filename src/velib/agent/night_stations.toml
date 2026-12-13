@@ -1,0 +1,60 @@
+# The ten swing stations the nightly plan covers. `python -m velib.agent.night` reads
+# them unless `--stations` names others.
+#
+# How they were picked (the design page, section 3 "The ten"): on the first 16
+# weekdays of history, each station's best 06:00 count was found day by day, then the
+# one fixed count that does best over all 16 days. The ten with the widest gap between
+# the fixed count and each day's best were kept: there the right count moves from
+# night to night. Days with traffic under 30% of the station's usual were left out.
+# The ids come from that measurement (final10.json); `name` and `docks` are there to
+# be read by people, the code uses only `id`.
+
+[[station]]
+id = 100760396
+name = "Turbigo - Réaumur"
+docks = 29
+
+[[station]]
+id = 213682190
+name = "Place Jacques et Thérèse Tréfouël"
+docks = 42
+
+[[station]]
+id = 27206194
+name = "Saint-Jacques - Val de Grâce"
+docks = 19
+
+[[station]]
+id = 102747146
+name = "Lagny - Victor Basch"
+docks = 19
+
+[[station]]
+id = 568135465
+name = "Paul Vaillant Couturier - Chaptal"
+docks = 39
+
+[[station]]
+id = 101011685
+name = "Charenton - Prague"
+docks = 25
+
+[[station]]
+id = 117480156
+name = "Enfants du Paradis - Peupliers"
+docks = 40
+
+[[station]]
+id = 210568512
+name = "Assemblée Nationale"
+docks = 75
+
+[[station]]
+id = 42499285
+name = "Petit Palais"
+docks = 46
+
+[[station]]
+id = 27313492
+name = "Petites Ecuries - Faubourg Saint-Denis"
+docks = 27
