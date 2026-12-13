@@ -138,7 +138,7 @@ def forecast_run(run_id: uuid.UUID, as_of: datetime.datetime, **changed: object)
     } | changed
 
 
-def forecast_rows(
+def forecast_row_values(
     run: Row,
     station_id: int,
     target: Target,
@@ -174,10 +174,10 @@ async def save_forecast(
     """Save `run` and, per station, its (pickups, returns) for `hour_ends` at `level`."""
     rows = []
     for station_id, (pickups, returns) in riders.items():
-        rows += forecast_rows(
+        rows += forecast_row_values(
             run, station_id, Target.PICKUPS, dict(zip(hour_ends, pickups, strict=True)), level
         )
-        rows += forecast_rows(
+        rows += forecast_row_values(
             run, station_id, Target.RETURNS, dict(zip(hour_ends, returns, strict=True)), level
         )
     await save(session_factory, ForecastRun, [run])

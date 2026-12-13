@@ -17,17 +17,22 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from velib.agent.plan import StationFacts
-from velib.models import TIMESTAMPTZ, DayType, StationStatus
+from velib.models import TIMESTAMPTZ, DayType, StationHour, StationStatus
 
 HOUR = datetime.timedelta(hours=1)
 QUARTER_MINUTES = 15
+# An hour's flows are whole when all four of its quarter-hours were counted.
+FLOW_MARKS_IN_AN_HOUR = 4
+# A rate per minute served needs at least this many served minutes behind it.
+MIN_SERVED_MINUTES = 120
 
-_MODEL_HOURS = sqlalchemy.table(
+MODEL_HOURS = sqlalchemy.table(
     "station_hourly_model",
     sqlalchemy.column("station_id", sqlalchemy.BigInteger),
     sqlalchemy.column("ts", TIMESTAMPTZ),
     sqlalchemy.column("pickups_model", sqlalchemy.Double),
     sqlalchemy.column("returns_model", sqlalchemy.Double),
+    sqlalchemy.column("bikes", sqlalchemy.Integer),
     sqlalchemy.column("paris_hour", sqlalchemy.SmallInteger),
     sqlalchemy.column("day_type", sqlalchemy.String),
 )
@@ -113,7 +118,7 @@ async def usual_hours(
     Saturday, a Sunday and a public holiday are one kind of day. A key with no
     row in history at all is absent.
     """
-    hours = _MODEL_HOURS.c
+    hours = MODEL_HOURS.c
     working_day = hours.day_type == DayType.WORKING_DAY
     found = await session.execute(
         sqlalchemy.select(
@@ -130,6 +135,72 @@ async def usual_hours(
         (station_id, paris_hour, is_working_day): UsualHour(pickups=pickups, returns=returns)
         for station_id, paris_hour, is_working_day, pickups, returns in found
     }
+
+
+async def served_rates(
+    session: sqlalchemy.ext.asyncio.AsyncSession,
+    station_ids: Sequence[int],
+    as_of: datetime.datetime,
+) -> dict[tuple[int, int, bool], UsualHour]:
+    """The usual riders per (station, Paris clock hour, is it a working day), per minute served.
+
+    The other way to say "usual", used to fill the hidden minutes of a real day.
+    Pickups: all pickups, divided by all the minutes the station had a bike, times
+    60. Returns: the same over the minutes it had a free dock. So an hour that was
+    mostly empty still counts, for the minutes it was not. Only hours stamped at or
+    before `as_of` with all four quarter-hours of flows and no out-of-service mark
+    are used. A side with under `MIN_SERVED_MINUTES` served minutes is None.
+    """
+    hours = StationHour
+    calendar = _CALENDAR_HOURS.c
+    working_day = calendar.day_type == DayType.WORKING_DAY
+    found = await session.execute(
+        sqlalchemy.select(
+            hours.station_id,
+            calendar.paris_hour,
+            working_day,
+            sqlalchemy.func.sum(hours.pickups),
+            sqlalchemy.func.sum(hours.readings_got - hours.readings_empty),
+            sqlalchemy.func.sum(hours.returns),
+            sqlalchemy.func.sum(hours.readings_got - hours.readings_full),
+        )
+        .join_from(hours, _CALENDAR_HOURS, calendar.ts == hours.ts)
+        .where(
+            hours.station_id.in_(station_ids),
+            hours.ts <= as_of,
+            hours.flow_marks == FLOW_MARKS_IN_AN_HOUR,
+            hours.marks_out_of_service == 0,
+        )
+        .group_by(hours.station_id, calendar.paris_hour, working_day)
+    )
+
+    def per_hour(riders: float | None, minutes: float | None) -> float | None:
+        """Riders per served hour, or None when too few minutes were served to say."""
+        if riders is None or minutes is None or minutes < MIN_SERVED_MINUTES:
+            return None
+        # Postgres adds BIGINTs up as NUMERIC, which arrives as a Decimal.
+        return 60 * float(riders) / float(minutes)
+
+    return {
+        (station_id, paris_hour, is_working_day): UsualHour(
+            pickups=per_hour(pickups, bike_minutes), returns=per_hour(returns, dock_minutes)
+        )
+        for station_id, paris_hour, is_working_day, pickups, bike_minutes, returns, dock_minutes in found
+    }
+
+
+async def real_hours(
+    session: sqlalchemy.ext.asyncio.AsyncSession,
+    station_ids: Sequence[int],
+    hour_ends: Sequence[datetime.datetime],
+) -> dict[tuple[int, datetime.datetime], StationHour]:
+    """The `station_hourly` rows of the given stations and hours, by (station, hour end)."""
+    found = await session.scalars(
+        sqlalchemy.select(StationHour).where(
+            StationHour.station_id.in_(station_ids), StationHour.ts.in_(hour_ends)
+        )
+    )
+    return {(row.station_id, row.ts): row for row in found}
 
 
 async def calendar_hours(
