@@ -315,3 +315,118 @@ class BackfillLog(Base):
     rows_built: sqlalchemy.orm.Mapped[int]
     rows_inserted: sqlalchemy.orm.Mapped[int]
     loaded_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
+
+
+class StationHour(Base):
+    """One station in one hour, added up from its 15-minute rows.
+
+    `ts` is the END of the hour in UTC, like the marks of the 15-minute tables: the
+    row for 14:00 is built from the marks 13:15, 13:30, 13:45 and 14:00. Nothing is
+    filled in: a station-hour with no 15-minute row at all has no row here.
+
+    The four rider and van counts are the plain sums of `flows_15min`, hidden hours
+    included (a station with no bike shows 0 pickups whoever wanted one); the view
+    `station_hourly_model` turns those into gaps. The sums are BIGINT because four
+    INTEGER counts can add up past INTEGER.
+
+    The `readings_*` columns add up the minute readings of the hour: about 60 when
+    none is missing, so one reading stands for about one minute. The bike and dock
+    counts and the four flags are a snapshot at the hour mark itself, copied from
+    the `station_status_15min` row with the same `ts`.
+    """
+
+    __tablename__ = "station_hourly"
+    __table_args__ = (
+        sqlalchemy.CheckConstraint("flow_marks BETWEEN 0 AND 4", name="flow_marks_range"),
+        sqlalchemy.CheckConstraint("status_marks BETWEEN 0 AND 4", name="status_marks_range"),
+    )
+
+    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
+    )
+    ts: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        TIMESTAMPTZ, primary_key=True, index=True
+    )
+    # How many of the hour's four `flows_15min` rows exist. The four counts are NULL at 0.
+    flow_marks: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.SmallInteger)
+    pickups: sqlalchemy.orm.Mapped[int | None] = sqlalchemy.orm.mapped_column(sqlalchemy.BigInteger)
+    returns: sqlalchemy.orm.Mapped[int | None] = sqlalchemy.orm.mapped_column(sqlalchemy.BigInteger)
+    truck_in: sqlalchemy.orm.Mapped[int | None] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.BigInteger
+    )
+    truck_out: sqlalchemy.orm.Mapped[int | None] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.BigInteger
+    )
+    # How many of the hour's four `station_status_15min` rows exist.
+    status_marks: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.SmallInteger)
+    # Minute readings in the hour: all of them, those with 0 bikes, those with 0 free docks.
+    readings_got: sqlalchemy.orm.Mapped[int]
+    readings_empty: sqlalchemy.orm.Mapped[int]
+    readings_full: sqlalchemy.orm.Mapped[int]
+    # The snapshot at the hour mark. The counts are NULL when the 15-minute row has none
+    # (its newest reading was over 5 minutes old) and, like the flags, when that row is missing.
+    bikes: sqlalchemy.orm.Mapped[int | None]
+    docks: sqlalchemy.orm.Mapped[int | None]
+    mechanical: sqlalchemy.orm.Mapped[int | None]
+    ebikes: sqlalchemy.orm.Mapped[int | None]
+    is_installed: sqlalchemy.orm.Mapped[bool | None]
+    is_renting: sqlalchemy.orm.Mapped[bool | None]
+    is_returning: sqlalchemy.orm.Mapped[bool | None]
+    is_dead: sqlalchemy.orm.Mapped[bool | None]
+    # Of the hour's 15-minute rows, how many show the station out of service: not
+    # installed, not renting or not returning. The flags are sampled four times an
+    # hour, so a closure shorter than 15 minutes can be missed.
+    marks_out_of_service: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.SmallInteger
+    )
+
+
+class StationNeighboursHour(Base):
+    """What a station's close neighbours did in one hour: the stations within 300 metres.
+
+    Built from the neighbours' own `station_hourly` rows for the same hour (`ts` is
+    the hour's END in UTC). A station gets a row only when at least one neighbour
+    within 300 metres has a row that hour; about a third of all stations have no
+    such neighbour and never appear here.
+    """
+
+    __tablename__ = "station_neighbours_hourly"
+
+    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
+    )
+    ts: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        TIMESTAMPTZ, primary_key=True
+    )
+    # Neighbours within 300 metres that have a `station_hourly` row this hour.
+    neighbours: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.SmallInteger)
+    # Their minute readings added together: all, those with 0 bikes, those with 0 free docks.
+    readings_got: sqlalchemy.orm.Mapped[int]
+    readings_empty: sqlalchemy.orm.Mapped[int]
+    readings_full: sqlalchemy.orm.Mapped[int]
+    # How many of them were out of service at one or more of the hour's 15-minute marks.
+    neighbours_out_of_service: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.SmallInteger
+    )
+
+
+class NetworkHour(Base):
+    """Every station's rider and van counts in one hour, added together (`ts` is the hour's END, UTC).
+
+    Built from `station_hourly`. `stations` is how many stations have a flow row in
+    the hour and `flow_marks` how many 15-minute flow rows they have between them:
+    4 times `stations` when no row is missing. An hour with fewer is a lower count
+    because data is missing, not because fewer people rode.
+    """
+
+    __tablename__ = "network_hourly"
+
+    ts: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
+        TIMESTAMPTZ, primary_key=True
+    )
+    stations: sqlalchemy.orm.Mapped[int]
+    flow_marks: sqlalchemy.orm.Mapped[int]
+    pickups: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.BigInteger)
+    returns: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.BigInteger)
+    truck_in: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.BigInteger)
+    truck_out: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.BigInteger)

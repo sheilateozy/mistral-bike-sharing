@@ -24,7 +24,29 @@ TABLES = {
     "calendar_days",
     "station_facts",
     "station_neighbours",
+    "station_hourly",
+    "station_neighbours_hourly",
+    "network_hourly",
 }
+VIEWS = {
+    "calendar_hourly",
+    "weather_actuals_hourly",
+    "weather_forecasts_hourly",
+    "station_weather_point",
+    "station_hourly_model",
+}
+BEFORE_HOURLY = "37123373bd10"
+HOURLY = {"station_hourly", "station_neighbours_hourly", "network_hourly"}
+
+
+def relations(database_url: str) -> tuple[set[str], set[str]]:
+    """The names of the tables and of the views in the test database."""
+    engine = sqlalchemy.create_engine(database_url)
+    with engine.connect() as connection:
+        inspector = sqlalchemy.inspect(connection)
+        found = set(inspector.get_table_names()), set(inspector.get_view_names())
+    engine.dispose()
+    return found
 
 
 async def test_upgrade_head_creates_every_table_and_the_ts_index(
@@ -43,6 +65,27 @@ async def test_upgrade_head_creates_every_table_and_the_ts_index(
 
     assert tables >= TABLES
     assert ["ts"] in ts_indexes
+
+
+def test_upgrade_head_creates_every_view(database_url: str) -> None:
+    assert relations(database_url)[1] == VIEWS
+
+
+def test_the_hourly_revision_can_be_undone_and_applied_again(database_url: str) -> None:
+    config = alembic_config(database_url)
+
+    alembic.command.downgrade(config, BEFORE_HOURLY)
+    try:
+        tables, views = relations(database_url)
+        assert tables >= TABLES - HOURLY
+        assert not tables & HOURLY
+        assert views == set()
+    finally:
+        alembic.command.upgrade(config, "head")
+
+    tables, views = relations(database_url)
+    assert tables >= TABLES
+    assert views == VIEWS
 
 
 def test_tables_match_the_models(database_url: str) -> None:
