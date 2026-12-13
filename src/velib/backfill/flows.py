@@ -34,13 +34,18 @@ def build_day(
 ) -> list[dict[str, Any]]:
     """The flow rows of every mark in the UTC day (00:00 to 23:45) that is before `before`.
 
-    Marks before the minute archive's first whole window get none. Reads files
-    and uses the CPU; touches no database.
+    Marks before the minute archive's first whole window get none. Raises
+    archives.ArchiveEndsEarlyError when the archive stops at or before the last minute the
+    day's last mark needs (the 5 minutes after it included): a van visit cut off
+    there would be stored as riders. Reads files and uses the CPU; touches no
+    database.
     """
     start = datetime.datetime.combine(day, datetime.time(), datetime.UTC)
     first = max(start, FIRST_MARK)
     last = min(start + _DAY, before) - tidy.STEP
     rows: list[dict[str, Any]] = []
+    if first <= last:
+        archives.require_past(root, last + flows.CONTEXT_AFTER)
     while first <= last:
         slice_last = min(first + _SLICE - tidy.STEP, last)
         readings, _ = archives.readings(
@@ -70,7 +75,9 @@ async def backfill_flows(
     `before` is the first mark a live job covers: no mark at or after it is built.
     A day an earlier run logged is skipped unless `again` is set. A row already in
     the table is never changed. With `bulk`, a day's rows travel as one file that
-    the database imports itself. Each day is one transaction with its log row. Only
+    the database imports itself. Each day is one transaction with its log row. A
+    day the archive doesn't cover to its end stops the run with
+    archives.ArchiveEndsEarlyError; the days before it stay loaded. Only
     one bulk load of the table may run at a time: a second raises
     load.AlreadyRunningError.
     """

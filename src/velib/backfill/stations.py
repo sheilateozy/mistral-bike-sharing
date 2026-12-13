@@ -51,13 +51,17 @@ def build_day(root: pathlib.Path, day: datetime.date, before: datetime.datetime)
     """The rows of every mark in the UTC day (00:00 to 23:45) from FIRST_MARK on and before `before`.
 
     `root` is the folder holding the archive. One batch, or none when the day has
-    no rows. Reads files and uses the CPU; touches no database.
+    no rows. Raises archives.ArchiveEndsEarlyError when the archive stops at or
+    before the day's last mark: the day would be logged as done with its last
+    marks short or missing. Reads files and uses the CPU; touches no database.
     """
     start = datetime.datetime.combine(day, datetime.time(), datetime.UTC)
     last_mark = min(start + _DAY, before) - tidy.STEP
     rows: list[dict[str, Any]] = []
     refused = 0
     slice_first = max(start, FIRST_MARK)
+    if slice_first <= last_mark:
+        archives.require_past(root, last_mark)
     while slice_first <= last_mark:
         slice_last = min(slice_first + _SLICE - tidy.STEP, last_mark)
         readings, slice_refused = archives.readings(root, slice_first - tidy.STEP, slice_last)
@@ -92,7 +96,9 @@ async def backfill_stations(
     again only adds rows that are missing. With `bulk`, a day's rows travel as one
     file that the database imports itself; without it they go in INSERT statements,
     which only suits small loads. Either way each day is one transaction with its
-    log rows, so a stopped run resumes at the day it was on. Only one bulk load of
+    log rows, so a stopped run resumes at the day it was on. A day the archive
+    doesn't cover to its end stops the run with archives.ArchiveEndsEarlyError;
+    the days before it stay loaded. Only one bulk load of
     the table may run at a time: a second raises load.AlreadyRunningError. Days are built on `executor` (a process pool makes a long run
     faster), at most `build_ahead` of them waiting in memory, and loaded one after
     another, `pause_seconds` apart, so the collector is never starved of the database.

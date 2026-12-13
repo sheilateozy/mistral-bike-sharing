@@ -312,6 +312,8 @@ async def test_a_second_run_adds_nothing_and_skips_the_days_already_logged(
 async def test_a_day_with_no_archive_file_is_skipped_and_not_logged(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
+    # The archive has later days (the helper adds one), so this is a file missing from
+    # the middle. An archive that stops before the day is refused: see the tests below.
     write_hugging_face(
         tmp_path, [(nov(10, 13, 58), [station(GODARD, nov(10, 13, 58), mechanical=4)])]
     )
@@ -378,3 +380,105 @@ async def test_a_day_is_read_in_slices_without_losing_or_doubling_a_reading_at_a
     assert (rows[GODARD, edge]["readings_got"], rows[GODARD, edge]["bikes"]) == (3, 3)
     after = rows[GODARD, nov(10, 3, 15)]
     assert (after["readings_got"], after["bikes"], after["reading_at"]) == (2, 5, nov(10, 3, 14))
+
+
+async def test_a_day_is_refused_while_the_archive_stops_before_its_last_mark(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # The archive cuts its files at Paris midnight (23:00 UTC) and the next file is not
+    # there yet. Built now, the day would be logged as done with its last marks missing.
+    write_hugging_face(
+        tmp_path,
+        [(nov(10, 22, 59, 30), [station(GODARD, nov(10, 22, 59, 30), mechanical=5)])],
+        goes_on=False,
+    )
+
+    with pytest.raises(archives.ArchiveEndsEarlyError, match="2026-11-10T22:59:30"):
+        await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10))
+
+    assert await table(session_factory) == {}
+    assert await log_rows(session_factory) == []
+
+
+async def test_the_marks_the_archive_covers_load_when_before_stops_at_them(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # The archive stops at 22:59:30, so the 22:45 mark has all of its readings.
+    write_hugging_face(
+        tmp_path,
+        [
+            (moment, [station(GODARD, moment, mechanical=5)])
+            for moment in (nov(10, 22, 44), nov(10, 22, 59, 30))
+        ],
+        goes_on=False,
+    )
+
+    await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10), before=nov(10, 23, 0))
+
+    assert set(await table(session_factory)) == {(GODARD, nov(10, 22, 45))}
+
+
+async def test_the_archive_must_go_past_the_last_mark_itself(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # `before` stops at the 22:45 mark. A newest reading at 22:45:00 does not show the
+    # mark's 15 minutes are complete; one a second later does.
+    day = datetime.date(2026, 11, 10)
+    moments = [nov(10, 22, 44), nov(10, 22, 45)]
+
+    def write(stamps: list[datetime.datetime]) -> None:
+        write_hugging_face(
+            tmp_path,
+            [(moment, [station(GODARD, moment, mechanical=5)]) for moment in stamps],
+            goes_on=False,
+        )
+
+    write(moments)
+    with pytest.raises(archives.ArchiveEndsEarlyError):
+        await backfill(tmp_path, session_factory, day, before=nov(10, 23, 0))
+    assert await table(session_factory) == {}
+
+    write([*moments, nov(10, 22, 45, 1)])
+    await backfill(tmp_path, session_factory, day, before=nov(10, 23, 0))
+    assert set(await table(session_factory)) == {(GODARD, nov(10, 22, 45))}
+
+
+async def test_the_days_before_a_refused_day_stay_loaded(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # 9 November is whole. The archive stops at 22:59:30 on the 10th, before that day's end.
+    write_hugging_face(
+        tmp_path,
+        [
+            (moment, [station(GODARD, moment, mechanical=5)])
+            for moment in (nov(9, 13, 58), nov(10, 22, 59, 30))
+        ],
+        goes_on=False,
+    )
+
+    with pytest.raises(archives.ArchiveEndsEarlyError):
+        await backfill(
+            tmp_path, session_factory, datetime.date(2026, 11, 9), datetime.date(2026, 11, 10)
+        )
+
+    assert set(await table(session_factory)) == {(GODARD, nov(9, 14, 0))}
+    assert [row.batch for row in await log_rows(session_factory)] == ["2026-11-09"]
+
+
+async def test_a_day_before_the_archive_starts_is_not_checked_against_the_archives_end(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # No archive at all: a day with no mark to build needs no reading, so nothing is refused.
+    assert await backfill(tmp_path, session_factory, datetime.date(2026, 10, 20)) == 0
+
+    assert await log_rows(session_factory) == []
+
+
+async def test_a_day_is_refused_when_the_archive_folder_holds_no_reading(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    # A wrong folder must not look like a clean run that found nothing.
+    with pytest.raises(archives.ArchiveEndsEarlyError, match="has no reading"):
+        await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10))
+
+    assert await log_rows(session_factory) == []
