@@ -1,0 +1,24 @@
+# The machine the hourly forecast pod runs on: an e2-standard-4 (4 vCPU, 16 GB)
+# with a 40 GB boot disk. Autopilot's default nodes have a 100 GB boot disk, which
+# the project's SSD_TOTAL_GB quota (250 GB, 200 already used) can't hold; see
+# deploy/forecast-backfill/README.md. GKE starts the node when the hour's pod
+# asks for it and removes it some minutes after the pod ends.
+apiVersion: cloud.google.com/v1
+kind: ComputeClass
+metadata:
+  name: forecast-hourly
+  labels:
+    app.kubernetes.io/name: forecast-hourly
+    # The script applies this step first: the cluster refuses a CronJob that names
+    # a compute class it doesn't have yet.
+    velib/step: compute-class
+spec:
+  priorities:
+    - machineType: e2-standard-4
+      storage:
+        # The only boot disk type Autopilot allows.
+        bootDiskType: pd-balanced
+        bootDiskSize: 40
+  # If no such machine can be had, the pod waits (Pending) rather than start on a
+  # bigger or different machine that the quota or the budget didn't plan for.
+  whenUnsatisfiable: DoNotScaleUp
