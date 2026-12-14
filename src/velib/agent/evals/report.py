@@ -306,7 +306,9 @@ def _order(decisions: Sequence[Row], fills: Sequence[str]) -> dict[str, Any]:
 
     In total: the rungs ranked by riders turned away. Per decision: for each pair of
     rungs, how many decisions have the same sign of the difference as under the main
-    estimate (`fills[0]`), and how many another.
+    estimate (`fills[0]`), and how many another. Only decisions scored under both
+    estimates are compared: one the 15-minute replay can't score (a missing quarter)
+    may still be scored in hours.
     """
     main = _by_decision(decisions, fills[0])
     main_order = _total_order(
@@ -321,14 +323,15 @@ def _order(decisions: Sequence[Row], fills: Sequence[str]) -> dict[str, Any]:
                 for rung in _COMPARED
             }
         )
+        both = [(rungs, main[key]) for key, rungs in decided.items() if key in main]
         pairs = {}
         for name, (first, second) in _PAIRS.items():
             same = sum(
                 _sign(rungs[first]["turned_away"] - rungs[second]["turned_away"])
-                == _sign(main[key][first]["turned_away"] - main[key][second]["turned_away"])
-                for key, rungs in decided.items()
+                == _sign(there[first]["turned_away"] - there[second]["turned_away"])
+                for rungs, there in both
             )
-            pairs[name] = {"same_sign": same, "other_sign": len(decided) - same}
+            pairs[name] = {"same_sign": same, "other_sign": len(both) - same}
         found[fill] = {
             "total_order": order,
             "same_total_order": order == main_order,

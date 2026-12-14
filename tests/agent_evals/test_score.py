@@ -709,3 +709,66 @@ async def test_a_label_with_no_finished_hours_is_a_clear_error(
 ) -> None:
     with pytest.raises(ValueError, match="no finished replay hours for label nope"):
         await score_label(session_factory, label="nope", out_dir=tmp_path, stations=[LATER])
+
+
+GAPPY = 61
+
+
+async def test_a_decision_scored_in_hours_but_not_in_quarters_is_left_out_of_the_quarters_only(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """A station whose hourly rows are whole but whose last 15-minute status row is missing:
+    the hourly replay scores it, the 15-minute one can't, and the summary is still written."""
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    hours = [station_hour(GAPPY, T + step * HOUR, bikes=5, docks=5) for step in range(4)]
+    await save(session_factory, StationHour, hours)
+    quarters = [_quarters(hour) for hour in hours]
+    status = [row for rows, _ in quarters for row in rows if row["ts"] != T + 3 * HOUR]
+    await save(session_factory, StationStatus, status)
+    await save(session_factory, Flow, [row for _, rows in quarters for row in rows])
+    hour_id = uuid.uuid4()
+    await save(
+        session_factory,
+        tables.AgentHour,
+        [
+            {
+                "hour_id": hour_id,
+                "clock": T,
+                "run_kind": tables.RunKind.REPLAY,
+                "label": "gappy-test",
+                "status": tables.HourStatus.OK,
+                "why": None,
+                "forecast_run_id": None,
+                "started_at": T,
+                "finished_at": T,
+            }
+        ],
+    )
+    move = {"direction": "add_bikes", "bikes_needed": 1, "deadline_ts": T}
+    await save(session_factory, tables.Need, [_need(hour_id, GAPPY, 1, **move)])
+    await save(
+        session_factory,
+        tables.StationDecision,
+        [
+            _decision(
+                hour_id,
+                GAPPY,
+                source=tables.DecisionSource.AGENT,
+                decision=tables.Decision.KEEP,
+                **move,
+            )
+        ],
+    )
+
+    summary = await score_label(
+        session_factory, label="gappy-test", out_dir=tmp_path, stations=[GAPPY]
+    )
+
+    scored = {(row["fill"], row["rung"]): row for row in _rows(tmp_path / "decisions.csv")}
+    assert scored["served_rate", "code"]["why_not_scored"] == "missing_status"
+    assert scored["hourly_served_rate", "code"]["scored"] == "True"
+    assert summary["dev"]["not_scored"] == {"missing_status": 1}
+    assert summary["dev"]["order"]["hourly_served_rate"]["pairs"]["agent_vs_code"] == {
+        "same_sign": 0,
+        "other_sign": 0,
+    }
