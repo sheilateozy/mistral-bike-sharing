@@ -82,17 +82,30 @@ def expected_rows(clocks: int, stations: int, max_step: int = DEFAULT_MAX_STEP) 
     return clocks * stations * per_station_clock(max_step)
 
 
-def group_clocks(names: Sequence[str]) -> dict[datetime.datetime, dict[str, str]]:
-    """The forecast files' names grouped by clock, oldest first: clock -> group -> name."""
+def group_clocks(names: Sequence[str]) -> tuple[dict[datetime.datetime, dict[str, str]], int]:
+    """The forecast files' names grouped by clock, oldest first: clock -> group -> name.
+
+    Also returns how many names under `runs/` are not a forecast file's name; they
+    are left out, so a stray object never stops a load.
+    """
     clocks: dict[datetime.datetime, dict[str, str]] = collections.defaultdict(dict)
+    strays = 0
     for name in names:
-        base = name.rsplit("/", 1)[-1]
-        if not base.endswith(".parquet"):
+        stamp, _, group = name.rsplit("/", 1)[-1].removesuffix(".parquet").partition("_")
+        try:
+            clock = datetime.datetime.strptime(stamp, "%Y%m%dT%H%MZ").replace(tzinfo=datetime.UTC)
+        except ValueError:
+            clock = None
+        if clock is None or not name.endswith(".parquet") or group not in GROUPS:
+            strays += 1
             continue
-        stamp, _, group = base.removesuffix(".parquet").partition("_")
-        clock = datetime.datetime.strptime(stamp, "%Y%m%dT%H%MZ").replace(tzinfo=datetime.UTC)
         clocks[clock][group] = name
-    return dict(sorted(clocks.items()))
+    return dict(sorted(clocks.items())), strays
+
+
+def timing_name(name: str) -> str:
+    """The timing object written with the forecast file `name`."""
+    return name.replace(backfill.RUNS, backfill.TIMINGS, 1).replace(".parquet", ".json")
 
 
 def clock_rows(
@@ -184,8 +197,10 @@ def run_row(
 
 async def _read_table(store: storage.ObjectStore, names: Sequence[str]) -> pyarrow.Table:
     """One table from the parquet files `names`."""
-    parts = [pyarrow.parquet.read_table(io.BytesIO(await store.read(name))) for name in names]
-    return pyarrow.concat_tables(parts)
+    blobs = [await store.read(name) for name in names]
+    return await asyncio.to_thread(
+        lambda: pyarrow.concat_tables(pyarrow.parquet.read_table(io.BytesIO(b)) for b in blobs)
+    )
 
 
 async def load(
@@ -210,26 +225,29 @@ async def load(
                 )
             )
         )
-    counts = {"loaded": 0, "already_there": 0, "not_whole_yet": 0, "rows": 0}
-    clocks = group_clocks(await store.list_names(prefix + backfill.RUNS))
+    counts = {"loaded": 0, "already_there": 0, "not_whole_yet": 0, "refused": 0, "rows": 0}
+    clocks, strays = group_clocks(await store.list_names(prefix + backfill.RUNS))
+    timed = set(await store.list_names(prefix + backfill.TIMINGS))
+    if strays:
+        log.warning("stray_objects_left_out", count=strays)
     for as_of, files in clocks.items():
         run = run_id(label, as_of)
         if run in loaded:
             counts["already_there"] += 1
             continue
-        if set(files) != GROUPS:
+        names = [files[group] for group in sorted(GROUPS) if group in files]
+        if set(files) != GROUPS or not {timing_name(name) for name in names} <= timed:
             counts["not_whole_yet"] += 1
             continue
-        names = [files[group] for group in sorted(GROUPS)]
-        rows = clock_rows(run, as_of, await _read_table(store, names), stations, max_step)
-        timings = [
-            json.loads(
-                await store.read(
-                    name.replace(backfill.RUNS, backfill.TIMINGS, 1).replace(".parquet", ".json")
-                )
-            )
-            for name in names
-        ]
+        try:
+            table = await _read_table(store, names)
+            rows = await asyncio.to_thread(clock_rows, run, as_of, table, stations, max_step)
+        except ValueError as error:
+            # One bad clock is logged and counted, and never stops the later ones.
+            counts["refused"] += 1
+            log.exception("clock_refused", as_of=as_of.isoformat(), reason=str(error))
+            continue
+        timings = [json.loads(await store.read(timing_name(name))) for name in names]
         async with session_factory.begin() as session:
             # Both limits last until this clock's transaction ends.
             await session.execute(
@@ -276,7 +294,7 @@ async def _main(arguments: argparse.Namespace) -> int:
     finally:
         await engine.dispose()
     log.info("load_finished", **counts)
-    return 0
+    return 1 if counts["refused"] else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:

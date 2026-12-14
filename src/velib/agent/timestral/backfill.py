@@ -264,9 +264,7 @@ async def run_jobs(
         result = dataclasses.replace(
             result, values=result.values[:, :, :STEPS], target_hours=result.target_hours[:STEPS]
         )
-        buffer = io.BytesIO()
-        pyarrow.parquet.write_table(forecast_table(result, KNOTS), buffer, compression="zstd")
-        await store.create(prefix + job.name, buffer.getvalue())
+        data = await asyncio.to_thread(_parquet, forecast_table(result, KNOTS))
         timing = {
             "as_of": job.as_of.isoformat(),
             "group": job.group,
@@ -276,13 +274,24 @@ async def run_jobs(
             "forecast_s": round(computed - read, 3),
             "finished_at": datetime.datetime.now(datetime.UTC).isoformat(),
         }
+        # The timing goes first: a forecast file then always has its timing, even
+        # if the worker is killed between the two writes. Killed before the
+        # forecast file, the job runs again and its first timing is kept.
         await store.create(
             prefix + TIMINGS + job.name.removeprefix(RUNS).replace(".parquet", ".json"),
             json.dumps(timing).encode(),
         )
+        await store.create(prefix + job.name, data)
         ran += 1
         log.info("forecast_saved", **timing)
     return ran
+
+
+def _parquet(table: pyarrow.Table) -> bytes:
+    """`table` as zstd-compressed parquet bytes."""
+    buffer = io.BytesIO()
+    pyarrow.parquet.write_table(table, buffer, compression="zstd")
+    return buffer.getvalue()
 
 
 class FolderStore:
@@ -403,9 +412,13 @@ async def _main(arguments: argparse.Namespace) -> int:
             ],
         },
     )
-    engine = read_only_engine(os.environ[arguments.database_url_env])
+    url = os.environ.get(arguments.database_url_env, "")
+    if not url:
+        log.error("no_database_url", variable=arguments.database_url_env)
+        return 2
+    engine = read_only_engine(url)
     try:
-        model = forecaster.load_model()
+        model = await asyncio.to_thread(forecaster.load_model)
         ran = await run_jobs(db.make_session_factory(engine), model, jobs, store, prefix)
     finally:
         await engine.dispose()

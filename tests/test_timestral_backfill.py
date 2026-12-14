@@ -11,6 +11,7 @@ import numpy
 import pyarrow.parquet
 import pytest
 import sqlalchemy
+import sqlalchemy.exc
 
 from tests.fakes import MemoryObjectStore
 from tests.test_hourly_views import SessionFactory
@@ -219,3 +220,19 @@ def test_out_is_a_bucket_prefix_or_a_folder(tmp_path: pathlib.Path) -> None:
     assert (bucket.bucket_name, prefix) == ("raw-bucket", "forecast-backfill/hourly-v1/")
     assert isinstance(folder, backfill.FolderStore)
     assert none == ""
+
+
+async def test_the_workers_database_connection_cannot_write(database_url: str) -> None:
+    engine = backfill.read_only_engine(database_url)
+    try:
+        async with engine.connect() as connection:
+            settings = [
+                await connection.scalar(sqlalchemy.text(f"SHOW {name}"))
+                for name in ("default_transaction_read_only", "statement_timeout", "TimeZone")
+            ]
+            with pytest.raises(sqlalchemy.exc.DBAPIError, match="read-only transaction"):
+                await connection.execute(sqlalchemy.text("CREATE TABLE written (x int)"))
+        assert settings == ["on", "1min", "UTC"]
+        assert "Pool size: 1 " in engine.pool.status()
+    finally:
+        await engine.dispose()
