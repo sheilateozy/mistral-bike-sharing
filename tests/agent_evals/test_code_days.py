@@ -9,11 +9,12 @@ holds 5 of 10 with no riders and isn't listed. No other clock of the day has a f
 """
 
 import datetime
+import decimal
 import json
 import pathlib
 import uuid
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -29,6 +30,7 @@ from tests.agent_rows import (
 )
 from velib.agent import tables
 from velib.agent.evals.score import score_code_days
+from velib.agent.job import needs
 
 T = utc(12, 2, 8)
 FULL, CALM = 41, 42
@@ -121,7 +123,7 @@ async def test_code_from_saved_forecasts_is_scored_against_averages_on_the_same_
         for rung in ("no_move", "averages", "code")
     } == {"no_move": 4.0, "averages": 4.0, "code": 0.0}
     summary = json.loads((tmp_path / "summary.json").read_text())
-    assert summary["label"] == "code 2026-12-02 to 2026-12-02"
+    assert summary["label"] == "code 2026-12-02 to 2026-12-02, chance_times_riders order"
     # Of the day's 24 clocks, the last 2 (21:00 and 22:00 UTC) run past Paris midnight and
     # are left out; 21 of the other 22 have no forecast run.
     assert (summary["clocks_without_forecast"], summary["clocks_past_the_last_day"]) == (21, 2)
@@ -247,3 +249,64 @@ async def test_code_days_need_the_first_day_before_the_last(
             out_dir=tmp_path,
             stations=[FULL],
         )
+
+
+BIG = 52
+
+
+async def test_code_days_follow_the_jobs_list_order_and_can_run_the_old_one(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """Six candidates at T for a list of 5. Five of the crowd are full at every level
+    (chance 0.99) with 3 riders expected; BIG is full only from the 0.50 level up
+    (chance 0.50) with 30. The job's order, chance times riders expected, puts BIG first
+    (15 against 2.97); the old order, chance first, leaves it sixth and off the list."""
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    stations = [*CROWD[:5], BIG]
+    await _save_hours(
+        session_factory, [station_hour(station, T, bikes=8, docks=2) for station in stations]
+    )
+    run = forecast_run(
+        uuid.uuid4(), T, source=tables.Source.TIMESTRAL, run_kind=tables.RunKind.REPLAY
+    )
+    await save(session_factory, tables.ForecastRun, [run])
+    crowd = {
+        tables.Target.BIKES_AVAILABLE: [11.0] * 3,
+        tables.Target.PICKUPS: [0.0] * 3,
+        tables.Target.RETURNS: [1.0] * 3,
+    }
+    big = _flat_forecast(
+        run,
+        BIG,
+        {
+            tables.Target.BIKES_AVAILABLE: [5.0] * 3,
+            tables.Target.PICKUPS: [0.0] * 3,
+            tables.Target.RETURNS: [10.0] * 3,
+        },
+    )
+    for row in big:
+        if (
+            row["target"] == tables.Target.BIKES_AVAILABLE
+            and cast("decimal.Decimal", row["level"]) >= needs.MIDDLE
+        ):
+            row["value"] = 11.0
+    await save(
+        session_factory,
+        tables.Forecast,
+        big + [row for station in CROWD[:5] for row in _flat_forecast(run, station, crowd)],
+    )
+
+    listed = {}
+    for order in (None, "chance"):
+        out = tmp_path / str(order)
+        await score_code_days(
+            session_factory,
+            first_day=DAY,
+            last_day=DAY,
+            out_dir=out,
+            stations=stations,
+            order=order,
+        )
+        listed[order] = {int(row["station_id"]) for row in _rows(out / "decisions.csv")}
+    assert BIG in listed[None]
+    assert listed["chance"] == set(CROWD[:5])

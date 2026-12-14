@@ -222,6 +222,7 @@ async def score_code_days(
     last_day: datetime.date,
     out_dir: pathlib.Path,
     stations: Sequence[int],
+    order: job_needs.Order | None = None,
 ) -> dict[str, Any]:
     """Score code's own need list at every clock of whole Paris days, from saved Timestral runs.
 
@@ -232,6 +233,9 @@ async def score_code_days(
     step is code against averages on code's stations. A clock with no saved run is
     counted, not scored. A clock whose 3 hours run past `last_day` is left out, so no
     later day is read. Refuses the held-out week.
+
+    `order` sorts the need list; None means the job's own setting. As the job saves
+    it, a move of 0 bikes has no deadline, so it is "now".
     """
     if first_day > last_day:
         raise ValueError(f"the first day {first_day} comes after the last {last_day}")
@@ -262,16 +266,17 @@ async def score_code_days(
                 )
                 for station in stations
             ]
-            for need in job_needs.need_list(worked, length=chosen.length):
-                move = Move(
-                    need.direction, need.bikes_needed or 0, max((need.by_when_step or 1) - 1, 0)
-                )
+            listed = job_needs.need_list(worked, length=chosen.length, order=order or chosen.order)
+            for need in listed:
+                bikes = need.bikes_needed or 0
+                at_hour = max((need.by_when_step or 1) - 1, 0) if bikes > 0 else 0
+                move = Move(need.direction, bikes, at_hour)
                 needs[clock, need.station_id] = move
                 decided.append(
                     Decided(clock, need.station_id, "code", "keep", True, False, move, move, None)
                 )
     extra = {"clocks_without_forecast": missing, "clocks_past_the_last_day": past_the_end}
-    label = f"code {first_day} to {last_day}"
+    label = f"code {first_day} to {last_day}, {order or chosen.order} order"
     return await _score(session_factory, label, decided, needs, clocks, stations, out_dir, extra)
 
 

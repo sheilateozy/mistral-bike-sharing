@@ -12,12 +12,14 @@ import argparse
 import asyncio
 import datetime
 import pathlib
+import typing
 from collections.abc import Sequence
 
 import structlog
 
 from velib import db
 from velib.agent.evals.score import score_code_days, score_label
+from velib.agent.job import needs
 from velib.agent.job.settings import development_stations
 from velib.config import DatabaseSettings
 from velib.logs import configure_logging
@@ -26,7 +28,10 @@ log = structlog.get_logger()
 
 
 async def _main(
-    label: str | None, days: Sequence[datetime.date] | None, out_dir: pathlib.Path
+    label: str | None,
+    days: Sequence[datetime.date] | None,
+    order: needs.Order | None,
+    out_dir: pathlib.Path,
 ) -> None:
     """Score the label, or code on the days, on the database the settings name."""
     engine = db.make_engine(DatabaseSettings().database_url)
@@ -39,6 +44,7 @@ async def _main(
                 last_day=days[1],
                 out_dir=out_dir,
                 stations=development_stations(),
+                order=order,
             )
         else:
             summary = await score_label(
@@ -70,10 +76,15 @@ def main(argv: Sequence[str] | None = None) -> None:
         metavar=("FIRST", "LAST"),
         help="Paris days to score code against averages on, with no agent",
     )
+    parser.add_argument(
+        "--order",
+        choices=typing.get_args(needs.Order.__value__),
+        help="with --code-days: the need list's order (default: the job's setting)",
+    )
     parser.add_argument("--out", required=True, type=pathlib.Path, help="folder for the results")
     arguments = parser.parse_args(argv)
     configure_logging("INFO")
-    asyncio.run(_main(arguments.label, arguments.code_days, arguments.out))
+    asyncio.run(_main(arguments.label, arguments.code_days, arguments.order, arguments.out))
 
 
 if __name__ == "__main__":
