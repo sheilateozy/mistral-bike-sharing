@@ -307,3 +307,6 @@ async def test_a_forecast_query_for_one_station_and_clock_reads_by_index(
 
     assert "Seq Scan on forecasts" not in plan, plan
     assert "ix_forecasts_" in plan, plan
+    # The same `as_of = ...` also narrows the runs the view picks from, not only the forecasts.
+    run_scan = plan[plan.index(" on forecast_runs") :]
+    assert "as_of = '2026-12-12 14:00:00+00'" in run_scan, plan
