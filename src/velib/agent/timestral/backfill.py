@@ -383,6 +383,10 @@ def _clock(text: str) -> datetime.datetime:
 
 async def _main(arguments: argparse.Namespace) -> int:
     """Run this worker's share of the back-fill the command line describes."""
+    url = os.environ.get(arguments.database_url_env, "")
+    if not url:
+        log.error("no_database_url", variable=arguments.database_url_env)
+        return 2
     stations = day_stations()
     jobs = worker_jobs(
         plan_jobs(stations, arguments.first, arguments.last), arguments.worker, arguments.workers
@@ -412,10 +416,6 @@ async def _main(arguments: argparse.Namespace) -> int:
             ],
         },
     )
-    url = os.environ.get(arguments.database_url_env, "")
-    if not url:
-        log.error("no_database_url", variable=arguments.database_url_env)
-        return 2
     engine = read_only_engine(url)
     try:
         model = await asyncio.to_thread(forecaster.load_model)

@@ -133,7 +133,9 @@ def clock_rows(
     rows = []
     for row in table.to_pylist():
         target = forecaster.Target(row["target"])
-        level = knot[row["level"]]
+        level = knot.get(row["level"])
+        if level is None:
+            raise ValueError(f"the files of {as_of.isoformat()} hold level {row['level']}")
         if row["step"] > max_step or level not in KEPT_LEVELS[target]:
             continue
         rows.append(
@@ -242,12 +244,13 @@ async def load(
         try:
             table = await _read_table(store, names)
             rows = await asyncio.to_thread(clock_rows, run, as_of, table, stations, max_step)
-        except ValueError as error:
+            timings = [json.loads(await store.read(timing_name(name))) for name in names]
+            run_values = run_row(run, as_of, label, manifest, timings, max_step)
+        except (ValueError, KeyError, TypeError) as error:
             # One bad clock is logged and counted, and never stops the later ones.
             counts["refused"] += 1
             log.exception("clock_refused", as_of=as_of.isoformat(), reason=str(error))
             continue
-        timings = [json.loads(await store.read(timing_name(name))) for name in names]
         async with session_factory.begin() as session:
             # Both limits last until this clock's transaction ends.
             await session.execute(
@@ -259,7 +262,7 @@ async def load(
             await db.upsert(
                 session,
                 tables.ForecastRun,
-                [run_row(run, as_of, label, manifest, timings, max_step)],
+                [run_values],
             )
             await db.upsert(session, tables.Forecast, rows)
         counts["loaded"] += 1

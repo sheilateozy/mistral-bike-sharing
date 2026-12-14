@@ -1,7 +1,12 @@
 """Loading the back-fill's files into the agent's tables: replay rows, the kept levels, idempotent."""
 
+import asyncio
 import datetime
+import io
+import pathlib
 
+import pyarrow
+import pyarrow.parquet
 import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
@@ -206,6 +211,84 @@ async def test_a_bad_clock_is_refused_alone_and_the_later_clocks_still_load(
     async with session_factory() as session:
         runs = await session.scalars(sqlalchemy.select(tables.ForecastRun.as_of))
         assert list(runs) == [CLOCKS[1]]
+
+
+def off_knot(store: MemoryObjectStore, name: str) -> None:
+    """Move one level of the file `name` a hair off its knot."""
+    table = pyarrow.parquet.read_table(io.BytesIO(store.objects[name]))
+    levels = table.column("level").to_pylist()
+    levels[0] += 1e-9
+    table = table.set_column(
+        table.schema.get_field_index("level"), "level", pyarrow.array(levels, pyarrow.float64())
+    )
+    buffer = io.BytesIO()
+    pyarrow.parquet.write_table(table, buffer)
+    store.objects[name] = buffer.getvalue()
+
+
+@pytest.mark.parametrize("damage", ["off_knot", "empty_timing", "unreadable_timing"])
+async def test_a_damaged_clock_is_refused_and_the_next_clock_still_loads(
+    session_factory: SessionFactory, damage: str
+) -> None:
+    await seed(session_factory)
+    store = MemoryObjectStore()
+    await make_files(session_factory, store, jobs_for(list(CLOCKS[:2])))
+    dev = PREFIX + backfill.Job("dev", (ODEON,), CLOCKS[0]).name
+    if damage == "off_knot":
+        off_knot(store, dev)
+    else:
+        damaged = b"{}" if damage == "empty_timing" else b"not json"
+        store.objects[load_backfill.timing_name(dev)] = damaged
+
+    result = await load(session_factory, store)
+
+    assert (result["refused"], result["loaded"]) == (1, 1)
+    async with session_factory() as session:
+        runs = await session.scalars(sqlalchemy.select(tables.ForecastRun.as_of))
+        assert list(runs) == [CLOCKS[1]]
+
+
+async def test_names_under_runs_that_are_not_forecast_files_never_hold_a_clock_back(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory)
+    store = MemoryObjectStore()
+    await make_files(session_factory, store, jobs_for([CLOCKS[0]]))
+    dev = PREFIX + backfill.Job("dev", (ODEON,), CLOCKS[0]).name
+    for stray in (
+        dev.replace("_dev.parquet", "_dev (1).parquet"),
+        dev.replace(".parquet", ".json"),
+    ):
+        store.objects[stray] = b"stray"
+
+    result = await load(session_factory, store)
+
+    assert (result["loaded"], result["not_whole_yet"], result["refused"]) == (1, 0, 0)
+
+
+@pytest.mark.parametrize("bad", [False, True])
+async def test_the_command_exits_1_when_a_clock_was_refused(
+    session_factory: SessionFactory,
+    database_url: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad: bool,
+) -> None:
+    await seed(session_factory)
+    store = MemoryObjectStore()
+    await make_files(session_factory, store, jobs_for([CLOCKS[0]]))
+    if bad:
+        off_knot(store, PREFIX + backfill.Job("dev", (ODEON,), CLOCKS[0]).name)
+    for name, data in store.objects.items():
+        path = tmp_path / name.removeprefix(PREFIX)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    monkeypatch.setenv("LOADER_TEST_URL", database_url)
+    command = ["--database-url-env", "LOADER_TEST_URL", "--files", str(tmp_path)]
+
+    code = await asyncio.to_thread(load_backfill.main, [*command, "--label", LABEL, "--pause", "0"])
+
+    assert code == (1 if bad else 0)
 
 
 async def test_a_file_holding_another_clock_is_refused(session_factory: SessionFactory) -> None:

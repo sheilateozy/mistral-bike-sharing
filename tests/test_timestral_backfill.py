@@ -12,6 +12,7 @@ import pyarrow.parquet
 import pytest
 import sqlalchemy
 import sqlalchemy.exc
+import sqlalchemy.pool
 
 from tests.fakes import MemoryObjectStore
 from tests.test_hourly_views import SessionFactory
@@ -210,6 +211,8 @@ async def test_a_restart_with_other_settings_is_refused() -> None:
     await backfill.save_manifest(store, "fb/", {**first, "created_at": "now", "repo_commit": "b"})
     with pytest.raises(ValueError, match="stations"):
         await backfill.save_manifest(store, "fb/", {**first, "stations": [1, 3]})
+    with pytest.raises(ValueError, match="asked_steps"):
+        await backfill.save_manifest(store, "fb/", {**first, "asked_steps": 3})
 
 
 def test_out_is_a_bucket_prefix_or_a_folder(tmp_path: pathlib.Path) -> None:
@@ -234,5 +237,18 @@ async def test_the_workers_database_connection_cannot_write(database_url: str) -
                 await connection.execute(sqlalchemy.text("CREATE TABLE written (x int)"))
         assert settings == ["on", "1min", "UTC"]
         assert "Pool size: 1 " in engine.pool.status()
+        assert isinstance(engine.pool, sqlalchemy.pool.QueuePool)
+        assert engine.pool._max_overflow == 0  # one connection: none beyond the pool
     finally:
         await engine.dispose()
+
+
+def test_a_worker_without_a_database_url_stops_before_writing_anything(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_SUCH_URL", raising=False)
+    args = ["--database-url-env", "NO_SUCH_URL", "--out", str(tmp_path / "out")]
+    clocks = ["--first", "2026-12-12T00:00Z", "--last", "2026-12-12T01:00Z", "--commit", "abc"]
+
+    assert backfill.main([*args, *clocks]) == 2
+    assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
