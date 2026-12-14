@@ -14,7 +14,7 @@ import { setView } from "../url.ts";
 import { HourStepper } from "./HourStepper.tsx";
 import { ParisMap } from "./ParisMap.tsx";
 import { Failure, Loading } from "./States.tsx";
-import { QuietSlot, StationCard } from "./StationCard.tsx";
+import { StationCard } from "./StationCard.tsx";
 import { DevControls } from "./TopBar.tsx";
 
 /**
@@ -114,21 +114,19 @@ export function HourView({
   const column = (list: Station[], side: string) => (
     <ul className="slots" aria-label={`Stations ${side}`}>
       {list.map((place) => {
+        // A station with nothing to do this hour shows nothing here; its dot stays on the map.
         const station = byId.get(place.station_id);
+        if (!station || station.display !== "card" || !data) return null;
         return (
           <li key={place.station_id}>
-            {station && station.display === "card" && data ? (
-              <StationCard
-                station={station}
-                place={place}
-                clock={data.clock}
-                hourState={data.state}
-                hot={hot === place.station_id}
-                onHot={setHot}
-              />
-            ) : (
-              <QuietSlot place={place} hot={hot === place.station_id} />
-            )}
+            <StationCard
+              station={station}
+              place={place}
+              clock={data.clock}
+              hourState={data.state}
+              hot={hot === place.station_id}
+              onHot={setHot}
+            />
           </li>
         );
       })}
@@ -171,8 +169,25 @@ export function HourView({
 function CheckedAnomalies({ hour, stations }: { hour: Hour; stations: Station[] }) {
   const [open, setOpen] = useState(false);
   const checked = hour.stations.filter((s) => s.display === "checked");
-  if (checked.length === 0) return null;
   const names = new Map(stations.map((s) => [s.station_id, s.name]));
+  const [only] = checked;
+  if (!only) return null;
+  // One checked anomaly is named, and opens its trace; several fold behind a count.
+  if (checked.length === 1) {
+    const runId = only.decision?.agent_run_id ?? null;
+    return (
+      <div className="checked">
+        <button
+          type="button"
+          className="checked-toggle"
+          disabled={runId === null}
+          onClick={() => runId && setView({ run: runId, step: null, cite: null })}
+        >
+          Anomaly checked at {names.get(only.station_id) ?? "a station"}, nothing to act on
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="checked">
       <button
@@ -181,8 +196,7 @@ function CheckedAnomalies({ hour, stations }: { hour: Hour; stations: Station[] 
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {checked.length === 1 ? "1 anomaly" : `${checked.length} anomalies`} checked, nothing to act
-        on
+        {checked.length} anomalies checked, nothing to act on
       </button>
       {open && (
         <ul className="checked-list">

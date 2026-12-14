@@ -1,23 +1,10 @@
 import { useEffect, useState } from "react";
-import type { Move, Passage, ToolStep, Trace } from "../api.ts";
+import type { Passage, ToolStep, Trace } from "../api.ts";
 import { moveText } from "../components/moves.ts";
-import { Passages } from "../components/Passages.tsx";
 import { setView } from "../url.ts";
-import { CallBody, RawJson } from "./CallDetail.tsx";
+import { AnswerParts } from "./AnswerParts.tsx";
+import { CallDetail, RawJson } from "./CallDetail.tsx";
 import { callsOf } from "./steps.ts";
-import { isRecord } from "./values.ts";
-
-/** The move the agent sent in its answer, read from the call's arguments. */
-function sentMove(call: ToolStep | null): Move | null {
-  const move = call && isRecord(call.arguments.move) ? call.arguments.move : null;
-  if (!move) return null;
-  const direction = move.direction;
-  return {
-    direction: direction === "add_bikes" || direction === "remove_bikes" ? direction : null,
-    bikes_needed: typeof move.bikes_needed === "number" ? move.bikes_needed : 0,
-    by_when: typeof move.by_when === "string" ? move.by_when : null,
-  };
-}
 
 /** Each cited call, once, with the labels cited from it, in the order first cited. */
 function citedCalls(
@@ -89,13 +76,18 @@ export function FinalAnswer({
   const toggle = (seq: number) => setChosen((now) => new Map(now).set(seq, !isOpen(seq)));
 
   const runId = trace.agent_run_id;
-  const sent = sentMove(call);
+  const submitted = call?.answer ?? null;
   const saved = decision?.move ?? null;
   const proposal = trace.proposal?.move ?? null;
   const clock = trace.clock ?? "";
-  const answer = sent ?? saved;
-  const savedDiffers =
-    sent !== null && saved !== null && moveText(sent, clock) !== moveText(saved, clock);
+  const kind = decision?.decision ?? submitted?.decision ?? null;
+  // A keep's move is code's proposal, and what was saved is that same move: never a
+  // "saved instead". A change shows what the agent sent, and the saved move if it differs.
+  const sent = kind === "keep" ? null : (submitted?.move ?? null);
+  const savedInstead =
+    sent !== null && saved !== null && moveText(sent, clock) !== moveText(saved, clock)
+      ? saved
+      : null;
 
   return (
     <>
@@ -112,59 +104,18 @@ export function FinalAnswer({
           {decision?.source === "fallback" && "Code's own move was saved instead."}
         </div>
       )}
-      {answer && (
-        <div className="moves" data-change={decision?.decision === "change"}>
-          {proposal && decision?.decision === "change" && (
-            <div>
-              <span className="who">Code's proposal</span>
-              <span className="move-line">{moveText(proposal, clock)}</span>
-            </div>
-          )}
-          <div>
-            <span className="who">
-              {decision?.decision === "change"
-                ? "Agent's answer"
-                : proposal
-                  ? "Code's proposal, kept"
-                  : "Move"}
-            </span>
-            <span className="move-line">{moveText(answer, clock)}</span>
-          </div>
-        </div>
-      )}
-      {savedDiffers && saved && <p className="quiet">Saved instead: {moveText(saved, clock)}</p>}
-      {decision && decision.reason.length > 0 && (
-        <p className="prose">
-          <Passages passages={decision.reason} runId={runId} onCite={onCite} />
-        </p>
-      )}
-      {decision && decision.reports.length > 0 && (
-        <ul className="reports answer-reports">
-          {decision.reports.map((report, index) => (
-            <li
-              // biome-ignore lint/suspicious/noArrayIndexKey: reports keep the agent's order
-              key={index}
-              className="report"
-              data-action={String(report.kind.needs_action)}
-            >
-              <span className="kind">
-                {report.kind.title}
-                {report.faulty_bikes_count !== null && `, about ${report.faulty_bikes_count} bikes`}
-              </span>{" "}
-              <span className="meta">{report.kind.kind}</span>
-              <p className="prose">
-                <Passages passages={report.reason} runId={runId} onCite={onCite} />
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
-      {trace.note_for_next_run && (
-        <div className="next-note">
-          <span className="who">The agent's note for its next run</span>
-          <p className="prose">{trace.note_for_next_run}</p>
-        </div>
-      )}
+      <AnswerParts
+        decision={kind}
+        move={kind === "keep" ? saved : (sent ?? saved)}
+        proposal={proposal}
+        clock={clock}
+        reason={decision?.reason ?? submitted?.reason ?? []}
+        reports={decision?.reports ?? submitted?.reports ?? []}
+        note={trace.note_for_next_run}
+        runId={runId}
+        savedInstead={savedInstead}
+        onCite={onCite}
+      />
       {call && <RawJson call={call} />}
       {cited.length > 0 && (
         <section className="cited" aria-label="Cited tool calls">
@@ -179,11 +130,18 @@ export function FinalAnswer({
                   onClick={() => toggle(source.seq)}
                 >
                   <span className="cited-tag">{labels.join(", ")}</span>
-                  <span className="cited-objective">{source.objective ?? source.tool}</span>
+                  {!opened && (
+                    <span className="cited-objective">{source.objective ?? source.tool}</span>
+                  )}
                 </button>
                 {opened && (
                   <div className="cited-body">
-                    <CallBody call={source} cite={cite && labels.includes(cite) ? cite : null} />
+                    <CallDetail
+                      nested
+                      call={source}
+                      trace={trace}
+                      cite={cite && labels.includes(cite) ? cite : null}
+                    />
                     <button
                       type="button"
                       className="link"

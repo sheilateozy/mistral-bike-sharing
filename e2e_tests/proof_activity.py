@@ -54,13 +54,15 @@ def flow(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
     expect(page.get_by_role("heading", level=1)).to_contain_text("in Paris")
     proof.chapter("The hour view", "It opens on the runs made most recently")
     sets = page.request.get(f"{url}/api/sources/scratch/overview").json()["run_sets"]
-    newest = max(sets, key=lambda s: s["last_run_at"] or "")["label"]
-    picker = page.get_by_role("combobox", name="Run set")
-    expect(picker.get_by_role("option").first).to_contain_text(newest)
     proof.hold()
 
-    proof.chapter("Pick another set of runs", "dev-job-check, run on 4 December")
-    picker.select_option("dev-job-check")
+    proof.chapter("Every set of runs, newest first", "Named by when it ran and what it covers")
+    page.get_by_role("button", name=re.compile("^Run set: ")).click()
+    choices = page.get_by_role("list", name="Run sets").get_by_role("button")
+    expect(choices.first).to_have_attribute("aria-current", "true")
+    proof.hold(3)
+    index = next(i for i, s in enumerate(sets) if s["label"] == "dev-job-check")
+    choices.nth(index).click()
     expect(page.get_by_role("heading", level=1)).to_contain_text("Friday 4 December, 10:00")
     proof.hold(2)
 
@@ -84,11 +86,22 @@ def flow(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
     ).click()
     proof.hold(3)
 
-    proof.chapter("Quiet anomalies sit behind a count")
-    page.get_by_role("button", name=re.compile("anomal(y|ies) checked")).click()
-    expect(page.get_by_role("button", name=re.compile("Vigée-Lebrun"))).to_be_visible()
+    proof.chapter("A card with a report is marked by its name")
+    expect(
+        page.get_by_role("article", name="Marché Saint-Germain").get_by_text(
+            "Ordinary demand +1", exact=True
+        )
+    ).to_be_visible()
+    proof.hold(3)
+
+    proof.chapter("A quiet anomaly is named under the map", "A click opens its trace")
+    page.get_by_role(
+        "button", name="Anomaly checked at Vigée-Lebrun - Anselme Payen, nothing to act on"
+    ).click()
+    expect(page.get_by_role("dialog").get_by_text("Vigée-Lebrun - Anselme Payen")).to_be_visible()
     proof.hold(2)
-    page.get_by_role("button", name=re.compile("anomal(y|ies) checked")).click()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_be_hidden()
 
     proof.chapter("An hour these runs didn't cover", "Said plainly, nothing filled in")
     page.keyboard.press("ArrowLeft")
@@ -152,10 +165,56 @@ def trace_view(page: playwright.sync_api.Page, proof: Proof) -> None:
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
 
+    answers(page, proof, page.url.split("/?")[0])
+
     proof.chapter("The live database", "Not reachable from here, said plainly")
     page.get_by_role("button", name="Live", exact=True).click()
     expect(page.get_by_role("status")).to_contain_text(re.compile("live database", re.IGNORECASE))
     proof.hold(3)
+
+
+def answers(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
+    """A keep and a refused answer, from the newest set holding both under today's rules."""
+    label = "trace-read-b"
+    keep, refused = None, None
+    overview = page.request.get(f"{url}/api/sources/scratch/overview").json()
+    run_set = next(s for s in overview["run_sets"] if s["label"] == label)
+    for mark in run_set["hours"]:
+        hour = page.request.get(
+            f"{url}/api/sources/scratch/hours/{mark['clock']}?label={label}"
+        ).json()
+        for station in hour["stations"]:
+            run = (station["decision"] or {}).get("agent_run_id")
+            if not run:
+                continue
+            trace = page.request.get(f"{url}/api/sources/scratch/runs/{run}").json()
+            move = (trace["proposal"] or {}).get("move") or {}
+            if (
+                keep is None
+                and station["decision"]["decision"] == "keep"
+                and move.get("bikes_needed")
+            ):
+                keep = f"hour={mark['clock']}&run={run}&step=answer"
+            calls = [c for step in trace["steps"] for c in step.get("tools", [])]
+            bad = next((c for c in calls if c["answer"] and not c["ok"]), None)
+            if refused is None and bad:
+                refused = f"hour={mark['clock']}&run={run}&step=call-{bad['seq']}"
+    if keep is None or refused is None:
+        raise SystemExit(f"{label} needs a keep of a real move and a refused answer")
+    detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
+
+    proof.chapter("A keep shows code's move, kept", "Never the empty answer a keep is sent with")
+    page.goto(f"{url}/?source=scratch&label={label}&{keep}")
+    expect(detail.get_by_text("Code's proposal, kept", exact=True)).to_be_visible()
+    proof.hold(4)
+
+    proof.chapter("A refused answer reads like the final one", "The refusal on top")
+    page.goto(f"{url}/?source=scratch&label={label}&{refused}")
+    expect(detail.get_by_text(re.compile("^Refused: "))).to_be_visible()
+    proof.hold(4)
+    detail.get_by_text("Note to itself for the next run").scroll_into_view_if_needed()
+    proof.hold(3)
+    page.keyboard.press("Escape")
 
 
 @contextmanager

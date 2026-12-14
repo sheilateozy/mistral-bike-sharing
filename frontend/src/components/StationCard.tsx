@@ -62,6 +62,9 @@ export function StationCard({
   const longReport = (decision?.reports ?? []).map((report) => words(report.reason) > REPORT_WORDS);
   const long = longReason || longReport.some(Boolean);
   const why = whyRun(station);
+  // A card holding a report is marked by its name, so it can be found without opening it.
+  const firstReport = decision?.reports[0];
+  const reportCount = decision?.reports.length ?? 0;
   return (
     <article
       className="card"
@@ -77,6 +80,12 @@ export function StationCard({
       <header className="card-head">
         <Marker station={station} />
         <h3>{place.name}</h3>
+        {firstReport && (
+          <span className="report-mark" data-action={String(firstReport.kind.needs_action)}>
+            {firstReport.kind.title}
+            {reportCount > 1 && ` +${reportCount - 1}`}
+          </span>
+        )}
         {why && <span className="why">{why}</span>}
         {runId && (
           <button
@@ -84,7 +93,7 @@ export function StationCard({
             className="open-trace"
             onClick={() => setView({ run: runId, step: null, cite: null })}
           >
-            Trace<span className="visually-hidden"> of {place.name}</span>
+            View<span className="visually-hidden"> the trace of {place.name}</span>
           </button>
         )}
       </header>
@@ -134,15 +143,5 @@ export function StationCard({
         </button>
       )}
     </article>
-  );
-}
-
-/** A station with nothing to do this hour: one quiet line that keeps its place. */
-export function QuietSlot({ place, hot }: { place: Station; hot: boolean }) {
-  return (
-    <div className="slot-quiet" data-station={place.station_id} data-hot={hot}>
-      <h3 className="name">{place.name}</h3>
-      <span>Nothing needed this hour</span>
-    </div>
   );
 }

@@ -40,7 +40,11 @@ export interface RunSet {
   hours: HourMark[];
   first_clock: string | null;
   last_clock: string | null;
+  /** The set's latest activity: an hour started or a station run saved. */
   last_run_at: string | null;
+  /** How many station runs it holds, and the agent rules (prompt versions) they ran under. */
+  station_runs: number;
+  prompt_versions: string[];
 }
 
 /** The stations and every run set of one source. */
@@ -168,6 +172,24 @@ export interface ToolStep {
   result_ids: string[];
   result: unknown;
   seen: string | null;
+  /** The answer sent, for the final tool only, read like a decision. */
+  answer: SubmittedAnswer | null;
+}
+
+/** One answer the agent sent, accepted or refused; `move` is null for a keep. */
+export interface SubmittedAnswer {
+  decision: "keep" | "change" | null;
+  move: Move | null;
+  reason: Passage[];
+  reports: Report[];
+  note_for_next_run: Passage[];
+}
+
+/** The note a run was given by its station's previous run, as its context holds it. */
+export interface GivenNote {
+  /** The Paris time of the run that wrote it, as the context says it. */
+  written: string;
+  text: string;
 }
 
 /** One reply of the model. */
@@ -209,8 +231,10 @@ export interface Trace {
   context: string;
   steps: (ModelTurn | CodeNote)[];
   decision: Decision | null;
-  /** What the agent left for the station's next run; never shown on a card. */
-  note_for_next_run: string | null;
+  /** What the agent left for the station's next run, as passages; never shown on a card. */
+  note_for_next_run: Passage[];
+  /** The note this run was given by the station's previous run. */
+  given_note: GivenNote | null;
   /** Code's own proposal for this station and hour, when code listed it. */
   proposal: Proposal | null;
   /** The station's nearest runs before and after this one, in the same run set. */

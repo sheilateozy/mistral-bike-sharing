@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { ToolStep } from "../api.ts";
+import type { ToolStep, Trace } from "../api.ts";
+import { AnswerParts } from "./AnswerParts.tsx";
 import { FoldText, Json } from "./bits.tsx";
 import { callMeta, callTitle } from "./steps.ts";
 import { isRecord, text } from "./values.ts";
@@ -181,7 +182,34 @@ export function RawJson({ call }: { call: ToolStep }) {
 }
 
 /** A call's input and output, readable, with a failure's error first, then its raw JSON. */
-export function CallBody({ call, cite }: { call: ToolStep; cite: string | null }) {
+export function CallBody({
+  call,
+  trace,
+  cite,
+}: {
+  call: ToolStep;
+  trace: Trace;
+  cite: string | null;
+}) {
+  // An answer the agent sent reads like the final answer, its refusal on top.
+  if (call.answer) {
+    return (
+      <div className="call-body">
+        {!call.ok && call.error && <div className="error-box">Refused: {call.error}</div>}
+        <AnswerParts
+          decision={call.answer.decision}
+          move={call.answer.move}
+          proposal={trace.proposal?.move ?? null}
+          clock={trace.clock ?? ""}
+          reason={call.answer.reason}
+          reports={call.answer.reports}
+          note={call.answer.note_for_next_run}
+          runId={trace.agent_run_id}
+        />
+        <RawJson call={call} />
+      </div>
+    );
+  }
   return (
     <div className="call-body">
       {!call.ok && call.error && <div className="error-box">{call.error}</div>}
@@ -205,16 +233,28 @@ export function CallBody({ call, cite }: { call: ToolStep; cite: string | null }
 }
 
 /** One tool call as a step: its name, what it was for, then its input and output. */
-export function CallDetail({ call, cite }: { call: ToolStep; cite: string | null }) {
+export function CallDetail({
+  call,
+  trace,
+  cite,
+  nested = false,
+}: {
+  call: ToolStep;
+  trace: Trace;
+  cite: string | null;
+  /** Inside the final answer's cited boxes, where the title sits one level lower. */
+  nested?: boolean;
+}) {
   const meta = callMeta(call);
+  const Title = nested ? "h4" : "h3";
   return (
     <>
-      <h3 className="call-title" data-bad={!call.ok}>
+      <Title className="call-title" data-bad={!call.ok}>
         {callTitle(call)}
         {meta && <span className="meta">{meta}</span>}
-      </h3>
+      </Title>
       {call.objective && <p className="objective">{call.objective}</p>}
-      <CallBody call={call} cite={cite} />
+      <CallBody call={call} trace={trace} cite={cite} />
     </>
   );
 }

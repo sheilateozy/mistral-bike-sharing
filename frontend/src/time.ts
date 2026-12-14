@@ -19,6 +19,10 @@ const parisDayMonth = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
 });
+const parisWeekday = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Paris",
+  weekday: "short",
+});
 const parisDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Paris",
   year: "numeric",
@@ -49,6 +53,11 @@ export function dayInParis(clock: string): string {
 /** "4 Dec". */
 export function dayMonthInParis(clock: string): string {
   return parisDayMonth.format(new Date(clock));
+}
+
+/** "Fri". */
+export function weekdayInParis(clock: string): string {
+  return parisWeekday.format(new Date(clock));
 }
 
 /** "09:00". */

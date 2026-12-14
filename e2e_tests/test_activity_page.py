@@ -53,33 +53,42 @@ def test_the_hour_shows_in_paris_time_with_its_runs_beside_the_switch(
 ) -> None:
     _open_hour(page, base_url)
     headline = _headline(page)
-    expect(headline.get_by_role("combobox", name="Run set")).to_have_value(SET)
+    # The picker names the set from its data, never by its internal label.
+    picker = headline.get_by_role("button", name=re.compile("^Run set: Run "))
+    expect(picker).to_be_visible()
+    expect(picker).not_to_contain_text(SET)
     # A backtest never wears a "Live" or "Replay" label: only the switch says Live.
     expect(headline.get_by_text("Replay", exact=True)).to_have_count(0)
     expect(headline.get_by_text("Live", exact=True)).to_have_count(1)
     expect(headline.get_by_role("button", name="Live", exact=True)).to_have_count(1)
 
 
-def _slot_names(page: playwright.sync_api.Page) -> list[str]:
-    """The station in each slot, west column then east, top to bottom."""
-    names = []
-    for side in ("west", "east"):
-        slots = page.get_by_role("list", name=re.compile(f"Stations {side}"))
-        headings = slots.get_by_role("heading", level=3)
-        expect(headings).to_have_count(5)
-        names += headings.all_inner_texts()
-    return names
+def _cards_by_side(page: playwright.sync_api.Page) -> dict[str, list[str]]:
+    """The stations with a card in each column, top to bottom."""
+    expect(page.get_by_role("article").first).to_be_visible()
+    return {
+        side: page.get_by_role("list", name=re.compile(f"Stations {side}"))
+        .get_by_role("heading", level=3)
+        .all_inner_texts()
+        for side in ("west", "east")
+    }
 
 
-def test_each_station_keeps_its_slot_from_hour_to_hour(
+def test_each_station_keeps_its_side_and_order_from_hour_to_hour(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
+    """Stations with nothing to do show nothing; the rest keep their column and order."""
     _open_hour(page, base_url)
-    before = _slot_names(page)
-    assert len(before) == 10
+    before = _cards_by_side(page)
     page.get_by_role("button", name="Next hour").click()
     expect(page.get_by_role("heading", level=1)).to_contain_text("10:00")
-    assert _slot_names(page) == before
+    after = _cards_by_side(page)
+    for side, other in (("west", "east"), ("east", "west")):
+        both = [name for name in before[side] if name in after[side]]
+        assert [name for name in after[side] if name in both] == both
+        assert not set(before[side]) & set(after[other])
+    assert any(before.values())
+    assert any(after.values())
 
 
 def test_the_run_list_puts_the_latest_run_first_with_its_hours(
@@ -89,26 +98,35 @@ def test_the_run_list_puts_the_latest_run_first_with_its_hours(
     sets = response.json()["run_sets"]
     newest = max((s for s in sets if s["last_run_at"]), key=lambda s: s["last_run_at"])
     page.goto(f"{base_url}/?source=scratch")
-    options = page.get_by_role("combobox", name="Run set").get_by_role("option")
-    expect(options).to_have_count(len(sets))
-    expect(options.first).to_have_text(re.compile(rf"^{newest['label']}, \d+ Dec, \d\d:00"))
+    # The newest set opens by default, and heads the list, each named from its data.
+    page.get_by_role("button", name=re.compile("^Run set: ")).click()
+    choices = page.get_by_role("list", name="Run sets").get_by_role("button")
+    expect(choices).to_have_count(len(sets))
+    expect(choices.first).to_have_attribute("aria-current", "true")
+    expect(choices.first).to_contain_text(
+        re.compile(r"^Run (today|yesterday|\w+ \d+ \w+), \d\d:\d\d")
+    )
+    runs = newest["station_runs"]
+    expect(choices.first).to_contain_text(f"{runs} station {'run' if runs == 1 else 'runs'}")
+    # No raw label anywhere; every entry names the agent rules it ran under.
+    texts = choices.all_inner_texts()
+    assert not [label for label in (s["label"] for s in sets) if any(label in t for t in texts)]
+    assert all(re.search(r"rules of \d+ \w+, v\d+", text) for text in texts)
 
 
 def test_a_set_switch_never_shows_the_old_sets_hour_under_the_new_one(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    other = next(
-        s["label"]
-        for s in page.request.get(f"{base_url}/api/sources/scratch/overview").json()["run_sets"]
-        if s["label"] != SET
-    )
+    sets = page.request.get(f"{base_url}/api/sources/scratch/overview").json()["run_sets"]
+    index, other = next((i, s["label"]) for i, s in enumerate(sets) if s["label"] != SET)
     _open_hour(page, base_url)
     expect(page.get_by_role("article").first).to_be_visible()
     held: list[playwright.sync_api.Route] = []
     page.route(f"**/hours/**label={other}", held.append)
     # Wait until the new set's hour is asked for and held, so it is still loading below.
     with page.expect_request(f"**/hours/**label={other}"):
-        page.get_by_role("combobox", name="Run set").select_option(other)
+        page.get_by_role("button", name=re.compile("^Run set: ")).click()
+        page.get_by_role("list", name="Run sets").get_by_role("button").nth(index).click()
     expect(page.get_by_role("status")).to_contain_text("Reading this hour")
     expect(page.get_by_role("article")).to_have_count(0)
     expect(page.get_by_role("button", name=re.compile("checked"))).to_have_count(0)
@@ -125,11 +143,6 @@ def test_each_station_with_a_run_has_a_card_in_the_operators_words(
     cards = page.get_by_role("article")
     with_card = [s for s in hour["stations"] if s["display"] == "card"]
     expect(cards).to_have_count(len(with_card))
-    checked = [s for s in hour["stations"] if s["display"] == "checked"]
-    if checked:
-        expect(
-            page.get_by_role("button", name=re.compile(rf"{len(checked)} anomal(y|ies) checked"))
-        ).to_be_visible()
     reports = [r for s in with_card if s["decision"] for r in s["decision"]["reports"]]
     # The check below must have something to look at.
     assert any(r["reason"] and r["reason"][0]["text"].strip() for r in reports)
@@ -150,6 +163,38 @@ def test_each_station_with_a_run_has_a_card_in_the_operators_words(
                 expect(card).to_contain_text(f"What to do: {report['kind']['what_to_do']}")
         top = (station["proposal"] or {}).get("rank") == 1
         expect(card.get_by_text("Most urgent")).to_have_count(1 if top else 0)
+
+
+def test_reports_and_checked_anomalies_can_be_found_without_opening_anything(
+    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
+) -> None:
+    _open_hour(page, base_url)
+    with_card = [s for s in hour["stations"] if s["display"] == "card"]
+    checked = [s for s in hour["stations"] if s["display"] == "checked"]
+    expect(page.get_by_role("article")).to_have_count(len(with_card))
+    # One checked anomaly is named; several fold behind their count.
+    if len(checked) == 1:
+        name = names[checked[0]["station_id"]]
+        expect(
+            page.get_by_role("button", name=f"Anomaly checked at {name}, nothing to act on")
+        ).to_be_visible()
+    elif checked:
+        expect(page.get_by_role("button", name=f"{len(checked)} anomalies checked")).to_be_visible()
+    # A station with nothing to do shows nothing in the lists.
+    expect(page.get_by_text("Nothing needed this hour")).to_have_count(0)
+    # A card holding a report wears its kind by the station's name.
+    for station in with_card:
+        if station["decision"] and station["decision"]["reports"]:
+            card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
+            reports = station["decision"]["reports"]
+            title = reports[0]["kind"]["title"]
+            # The first report's kind by the name, with a count of any others.
+            if len(reports) > 1:
+                expect(card.get_by_text(f"{title} +{len(reports) - 1}", exact=True)).to_be_visible()
+            else:
+                # Once by the name, and once on the report unless a bike count follows it.
+                alone = reports[0]["faulty_bikes_count"] is None
+                expect(card.get_by_text(title, exact=True)).to_have_count(1 + alone)
 
 
 def test_arrows_step_one_hour_and_keys_do_too(
@@ -232,7 +277,7 @@ def test_the_trace_flags_a_changed_move_and_only_that(
     for station, flagged in ((changed, 1), (kept, 0)):
         card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
         expect(card).not_to_contain_text("Changed")
-        card.get_by_role("button", name=re.compile("^Trace")).click()
+        card.get_by_role("button", name=re.compile("^View the trace")).click()
         panel = page.get_by_role("dialog")
         expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
         steps = panel.get_by_role("navigation", name="Steps of the run")
@@ -242,6 +287,72 @@ def test_the_trace_flags_a_changed_move_and_only_that(
         expect(detail.get_by_text("Code's proposal", exact=True)).to_have_count(flagged)
         page.keyboard.press("Escape")
         expect(panel).to_be_hidden()
+
+
+def _runs(page: playwright.sync_api.Page, base_url: str, label: str = SET) -> Any:
+    """Each run of a set, hour by hour: its clock, its station's hour and its trace."""
+    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    run_set = next(s for s in overview["run_sets"] if s["label"] == label)
+    for mark in run_set["hours"]:
+        hour = page.request.get(
+            f"{base_url}/api/sources/scratch/hours/{mark['clock']}?label={label}"
+        ).json()
+        for station in hour["stations"]:
+            if station["decision"] and station["decision"]["agent_run_id"]:
+                run = station["decision"]["agent_run_id"]
+                trace = page.request.get(f"{base_url}/api/sources/scratch/runs/{run}").json()
+                yield mark["clock"], station, trace
+
+
+def test_a_keep_shows_codes_proposal_as_the_move_never_its_empty_answer(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """A keep is sent with an empty move by design: the move shown is code's, as saved."""
+    clock, _, trace = next(
+        (clock, station, trace)
+        for clock, station, trace in _runs(page, base_url)
+        if station["decision"]["decision"] == "keep"
+        and trace["proposal"]
+        and trace["proposal"]["move"]["direction"]
+        and trace["proposal"]["move"]["bikes_needed"] > 0
+    )
+    page.goto(f"{base_url}/{PAGE}&hour={clock}&run={trace['agent_run_id']}&step=answer")
+    detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
+    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
+    expect(detail.get_by_text("Code's proposal, kept", exact=True)).to_be_visible()
+    expect(detail).not_to_contain_text("No move needed")
+    expect(detail).not_to_contain_text("Saved instead")
+    # The hour's card shows the same saved move.
+    page.keyboard.press("Escape")
+    card = page.get_by_role("article").filter(has_text=trace["station_name"])
+    expect(card.get_by_text("No move needed")).to_have_count(0)
+
+
+def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    # The test set has no refused answer; the newest set holding one is used instead.
+    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    clock, trace, call, label = next(
+        (clock, trace, call, run_set["label"])
+        for run_set in overview["run_sets"]
+        for clock, _, trace in _runs(page, base_url, run_set["label"])
+        for step in trace["steps"]
+        for call in step.get("tools", [])
+        if call["answer"] and not call["ok"]
+    )
+    page.goto(
+        f"{base_url}/?source=scratch&label={label}&hour={clock}"
+        f"&run={trace['agent_run_id']}&step=call-{call['seq']}"
+    )
+    detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
+    expect(detail.get_by_role("heading", level=3)).to_contain_text("submit_decision, refused")
+    expect(detail.get_by_text(f"Refused: {call['error']}")).to_be_visible()
+    expect(
+        detail.get_by_text(re.compile("^(Agent's answer|Code's proposal, kept|Move)$"))
+    ).to_be_visible()
+    if call["answer"]["note_for_next_run"]:
+        expect(detail.get_by_text("Note to itself for the next run")).to_be_visible()
 
 
 def test_a_shared_link_reopens_the_same_step_and_arrows_walk_the_stations_runs(

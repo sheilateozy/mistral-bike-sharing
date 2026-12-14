@@ -138,27 +138,84 @@ a {
 }
 
 /* The run set list: a raised pill with its own chevron, so it reads as something to open. */
+/* The run set picker: a pill that opens a list of sets, each named on two lines. */
+.set-picker {
+  position: relative;
+}
+
 .picker {
-  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font: inherit;
   color: var(--ink);
-  background-color: var(--raise-2);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23ece7db' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
+  background: var(--raise-2);
   border: 1px solid var(--land-edge);
   border-radius: 999px;
-  padding: 5px 34px 5px 14px;
+  padding: 5px 14px;
   cursor: pointer;
 }
 
-.picker:hover {
-  background-color: var(--line);
+.picker:hover,
+.picker[aria-expanded="true"] {
+  background: var(--line);
 }
 
-.picker option {
+.set-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: max-content;
+  max-width: 520px;
+  padding: 8px;
   background: var(--raise);
+  border: 1px solid var(--land-edge);
+  border-radius: 12px;
+  box-shadow: 0 18px 40px color-mix(in oklab, black 45%, transparent);
+}
+
+.set-list-note {
+  margin: 2px 10px 6px;
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+}
+
+.set-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.set-choice {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
   color: var(--ink);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.set-choice:hover {
+  background: var(--raise-2);
+}
+
+.set-choice[aria-current="true"] {
+  background: color-mix(in oklab, var(--focus) 16%, transparent);
+}
+
+.set-when {
+  font-size: 0.95rem;
+}
+
+.set-covers {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
 }
 
 /* ---------- The hour bar: stepper, notices, checked anomalies ---------- */
@@ -378,24 +435,20 @@ a {
   padding: 0;
 }
 
-.slot-quiet {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 0 4px;
-  font-size: 0.82rem;
-  color: var(--ink-faint);
-  border-radius: 6px;
+/* A card holding a report wears its kind by the name: rose when the operator must act. */
+.report-mark {
+  font-size: 0.78rem;
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: var(--alert);
+  border: 1px solid color-mix(in oklab, var(--alert) 55%, transparent);
+  white-space: nowrap;
 }
 
-.slot-quiet .name {
-  font: inherit;
+.report-mark[data-action="false"] {
   color: var(--ink-soft);
-  margin: 0;
-}
-
-.slot-quiet[data-hot="true"] {
-  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  border-color: var(--land-edge);
 }
 
 .card {
@@ -561,7 +614,7 @@ a {
 }
 
 .report[data-action="false"] {
-  border-left-color: var(--line);
+  border-left-color: var(--ink-faint);
 }
 
 .report .kind {
@@ -847,6 +900,7 @@ a.cite:hover {
 
 .run-arrows {
   display: flex;
+  align-items: center;
   gap: 6px;
   margin-left: auto;
 }
@@ -1056,7 +1110,7 @@ a.cite:hover {
   font-weight: 400;
 }
 
-.detail h3.call-title {
+.detail .call-title {
   font-family: var(--mono);
   font-size: 1.05rem;
   font-weight: 500;
@@ -1394,4 +1448,26 @@ dl.fields dd {
 .next-note .prose {
   margin: 2px 0 0;
   color: var(--ink-soft);
+}
+
+/* The note a run was given sits above its context, set apart like the one it leaves. */
+.given-note {
+  margin: 0 0 18px;
+}
+
+/* In the step list, thinking previews read quieter than the tool calls, the actions. */
+.step[data-kind="turn"] .step-preview {
+  font-style: italic;
+  color: var(--ink-faint);
+}
+
+.run-arrows-label {
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+  margin-right: 4px;
+}
+
+.run-arrows .arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
 }

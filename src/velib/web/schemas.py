@@ -104,8 +104,10 @@ class RunSet(pydantic.BaseModel):
 
     `last_clock` is where the arrows stop: for the live set the last whole hour
     now, so hours the job left nothing for still show; for a replay its newest
-    hour. It is None for a live set with no hour yet. `last_run_at` is when the job
-    last started an hour of the set, so the newest run can be listed first.
+    hour. It is None for a live set with no hour yet. `last_run_at` is the set's
+    latest activity, an hour started or a station run saved, so the newest set can
+    be listed first. `station_runs` counts its station runs and `prompt_versions`
+    lists the agent rules they ran under, so the page can name a set from its data.
     """
 
     run_kind: RunKind
@@ -114,6 +116,8 @@ class RunSet(pydantic.BaseModel):
     first_clock: datetime.datetime | None
     last_clock: datetime.datetime | None
     last_run_at: datetime.datetime | None
+    station_runs: int
+    prompt_versions: list[str]
 
 
 class Overview(pydantic.BaseModel):
@@ -252,6 +256,31 @@ class RunSettings(pydantic.BaseModel):
     saved: dict[str, Any] | None
 
 
+class SubmittedAnswer(pydantic.BaseModel):
+    """One answer the agent sent with its final tool, accepted or refused, read like a decision.
+
+    `move` is None for a keep, which is sent with an empty move by design: the move is
+    code's proposal. Reasons and the note are cut into cited passages.
+    """
+
+    decision: tables.Decision | None
+    move: Move | None
+    reason: list[Passage]
+    reports: list[Report]
+    note_for_next_run: list[Passage]
+
+
+class GivenNote(pydantic.BaseModel):
+    """The note the run was given, from the station's previous run, as its context holds it.
+
+    `written` is the Paris time of the run that wrote it, as the context says it. Its labels
+    point at that earlier run's calls, so the text keeps them as written.
+    """
+
+    written: str
+    text: str
+
+
 class ToolStep(pydantic.BaseModel):
     """One tool call of a run: what the model asked for and what it got back.
 
@@ -270,6 +299,8 @@ class ToolStep(pydantic.BaseModel):
     result_ids: list[str]
     result: Any
     seen: str | None
+    # The answer sent, for the final tool only.
+    answer: SubmittedAnswer | None = None
 
 
 class ModelTurn(pydantic.BaseModel):
@@ -317,8 +348,11 @@ class Trace(pydantic.BaseModel):
     context: str
     steps: list[Step]
     decision: Decision | None
-    # What the agent left for the station's next run: for the engineer only, never on a card.
-    note_for_next_run: str | None
+    # What the agent left for the station's next run, as passages; for the engineer only,
+    # never on a card. Empty when it left none.
+    note_for_next_run: list[Passage]
+    # The note this run was given by the station's previous run, if any.
+    given_note: GivenNote | None
     # Eval results (grounding, the trace judge) will go here; not built yet.
     # Code's own proposal for this station and hour, when code listed it: what a
     # "keep" kept, and what a "change" changed.

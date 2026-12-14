@@ -56,6 +56,7 @@ RUN_H: Final = uuid.UUID(int=28)
 RUN_A_LATER: Final = uuid.UUID(int=29)
 RUN_A_LIVE: Final = uuid.UUID(int=30)
 RUN_A_OTHER_SET: Final = uuid.UUID(int=31)
+NEWER_PROMPT: Final = "station-2026-12-15.3"
 # Run A saved its settings, and its effort differs from the code's, so the page must
 # read the run's own; the other runs saved none.
 SETTINGS_A: Final = {
@@ -76,7 +77,13 @@ SETTINGS_A: Final = {
         }
     ],
 }
-NOTE_A: Final = "Check the march again at 11:00."
+NOTE_A: Final = "Check the march again at 11:00 [q1]."
+# The note run A was given, as the agent's brief writes it into the context.
+GIVEN_NOTE_A: Final = "Station looked healthy; a march was planned for 14:00 [w2]."
+CONTEXT_A: Final = (
+    "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026.\n\n"
+    f"## Earlier answers for this station\n\nYour note from Fri 4 Dec 08:00: {GIVEN_NOTE_A}"
+)
 SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
 CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."
 REASON_A: Final = (
@@ -229,7 +236,9 @@ SEARCH_RESULT: Final = {
     ]
 }
 REFUSED: Final = {"error": "[q4] is not a result of this run."}
+# Run A's answer: a keep, sent with an empty move by design, as the agent's tool asks.
 ANSWER: Final = {
+    "note_for_next_run": NOTE_A,
     "move": {
         "decision": "keep",
         "direction": None,
@@ -248,7 +257,7 @@ def _run_a_messages() -> list[dict[str, Any]]:
     """Station A's whole conversation: query, search, text only, refusal, answer."""
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": CONTEXT},
+        {"role": "user", "content": CONTEXT_A},
         _assistant("Look at the station first.", _call("c1", "query_data", {"query": SQL})),
         _tool_message("c1", "query_data", QUERY_RESULT),
         _assistant("Now the news.", _call("c2", "web_search", {"query": "Paris marche"})),
@@ -381,7 +390,8 @@ async def build(session_factory: SessionFactory) -> None:
                 started_at=utc(12, 3, 8) + datetime.timedelta(minutes=8),
                 finished_at=utc(12, 3, 8) + datetime.timedelta(minutes=9),
             ),
-            _agent_run(RUN_H, H),
+            # Run H ran under newer rules, so the trial set mixes two prompt versions.
+            _agent_run(RUN_H, H, prompt_version=NEWER_PROMPT),
         ],
     )
     await save(
@@ -405,7 +415,14 @@ async def build(session_factory: SessionFactory) -> None:
                 row_count=2,
                 result=SEARCH_RESULT,
             ),
-            _tool_call(3, "submit_decision", ok=False, error=REFUSED["error"], result=REFUSED),
+            _tool_call(
+                3,
+                "submit_decision",
+                arguments=ANSWER | {"reports": []},
+                ok=False,
+                error=REFUSED["error"],
+                result=REFUSED,
+            ),
             _tool_call(4, "submit_decision", arguments=ANSWER, result={"accepted": True}),
         ],
     )

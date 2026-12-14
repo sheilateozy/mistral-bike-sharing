@@ -4,6 +4,7 @@ Each function takes a read-only session (see `sources.py`) and reads the agent's
 tables through their models in `velib.agent.tables`.
 """
 
+import dataclasses
 import datetime
 import itertools
 import uuid
@@ -31,6 +32,7 @@ from velib.agent.tables import (
     NeedStatus,
     RunKind,
     StationDecision,
+    Task,
     ToolCall,
 )
 from velib.models import Station
@@ -52,6 +54,27 @@ KIND_OF_SOURCE: Final[dict[schemas.SourceName, RunKind]] = {
     "live": RunKind.LIVE,
     "scratch": RunKind.REPLAY,
 }
+
+
+@dataclasses.dataclass(frozen=True)
+class _Tally:
+    """A run set's station runs: how many, under which rules, and when the latest was saved."""
+
+    station_runs: int
+    prompt_versions: list[str]
+    saved: datetime.datetime | None
+
+    def fields(self, hour_started: datetime.datetime | None) -> dict[str, Any]:
+        """The run set's fields from this tally; its latest activity is a run or an hour."""
+        times = [time for time in (hour_started, self.saved) if time is not None]
+        return {
+            "station_runs": self.station_runs,
+            "prompt_versions": self.prompt_versions,
+            "last_run_at": max(times, default=None),
+        }
+
+
+_NO_RUNS: Final = _Tally(0, [], None)
 
 
 async def overview(
@@ -89,6 +112,22 @@ async def overview(
     by_label = {
         label: list(group) for label, group in itertools.groupby(rows, key=lambda row: row.label)
     }
+    run_rows = await session.execute(
+        sqlalchemy.select(
+            AgentRun.label,
+            sqlalchemy.func.count(),
+            sqlalchemy.func.max(
+                sqlalchemy.func.coalesce(AgentRun.finished_at, AgentRun.started_at)
+            ),
+            sqlalchemy.func.array_agg(sqlalchemy.distinct(AgentRun.prompt_version)),
+        )
+        .where(AgentRun.run_kind == kind, AgentRun.task == Task.STATION)
+        .group_by(AgentRun.label)
+    )
+    tallies = {
+        label: _Tally(count, sorted(versions), saved) for label, count, saved, versions in run_rows
+    }
+
     if kind == RunKind.LIVE:
         live_rows = by_label.get(None, [])
         run_sets = [
@@ -98,7 +137,10 @@ async def overview(
                 hours=[schemas.HourMark(clock=row.clock, state=row.status) for row in live_rows],
                 first_clock=live_rows[0].clock if live_rows else None,
                 last_clock=last_whole_hour(now) if live_rows else None,
-                last_run_at=max((row.started_at for row in live_rows), default=None),
+                # The live set is its hours: with none yet, it has no runs to name it by.
+                **(tallies.get(None, _NO_RUNS) if live_rows else _NO_RUNS).fields(
+                    max((row.started_at for row in live_rows), default=None)
+                ),
             )
         ]
     else:
@@ -109,7 +151,7 @@ async def overview(
                 hours=[schemas.HourMark(clock=row.clock, state=row.status) for row in set_rows],
                 first_clock=set_rows[0].clock,
                 last_clock=set_rows[-1].clock,
-                last_run_at=max(row.started_at for row in set_rows),
+                **tallies.get(label, _NO_RUNS).fields(max(row.started_at for row in set_rows)),
             )
             for label, set_rows in by_label.items()
             if label is not None
@@ -383,7 +425,10 @@ async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schem
         context=opening(1),
         steps=trace.steps(messages, calls),
         decision=_decision(saved, trace.label_index(calls)) if saved else None,
-        note_for_next_run=saved.note_for_next_run if saved else None,
+        note_for_next_run=trace.passages(
+            saved.note_for_next_run if saved else None, trace.label_index(calls)
+        ),
+        given_note=trace.given_note(opening(1)),
         proposal=await _proposal(session, found),
         previous_run=await _neighbour(session, found, later=False),
         next_run=await _neighbour(session, found, later=True),

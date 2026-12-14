@@ -2,12 +2,25 @@
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
 from velib.agent.review.checks import CONTEXT, LABEL
-from velib.agent.tables import ToolCall
-from velib.web.schemas import Citation, CodeNote, ModelTurn, Passage, Step, ToolStep
+from velib.agent.review.station.task import SUBMIT_DECISION
+from velib.agent.tables import Decision, Direction, ToolCall
+from velib.web import kinds
+from velib.web.schemas import (
+    Citation,
+    CodeNote,
+    GivenNote,
+    ModelTurn,
+    Move,
+    Passage,
+    Report,
+    Step,
+    SubmittedAnswer,
+    ToolStep,
+)
 
 _BRACKET: Final = re.compile(rf"\s*\[\s*({LABEL}(?:\s*,\s*{LABEL})*)\s*\]")
 
@@ -79,6 +92,68 @@ def _arguments(raw: Any) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {"unparsed": raw}
 
 
+# How the agent's brief hands a run the note its station's previous run left.
+_GIVEN_NOTE: Final = re.compile(
+    r"^Your note from (?P<written>[^\n]*?\d{1,2}:\d{2}): (?P<text>.+)$", re.MULTILINE
+)
+
+
+def given_note(context: str) -> GivenNote | None:
+    """The note the run was given, lifted from its context as the brief writes it."""
+    match = _GIVEN_NOTE.search(context)
+    if match is None:
+        return None
+    return GivenNote(written=match["written"].strip(), text=match["text"].strip())
+
+
+def _one_of[T](kind: Callable[[str], T], value: Any) -> T | None:
+    """`value` as `kind`, or None when the agent sent something else."""
+    try:
+        return kind(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def answer(arguments: Mapping[str, Any], labels: Mapping[str, int]) -> SubmittedAnswer:
+    """An answer as the agent sent it, read like a saved decision.
+
+    A keep is sent with an empty move, as its tool asks: its move is code's proposal,
+    which the page shows, so the answer holds none.
+    """
+    move = arguments.get("move")
+    move = move if isinstance(move, Mapping) else {}
+    decision = _one_of(Decision, move.get("decision"))
+    direction = _one_of(Direction, move.get("direction"))
+    bikes = move.get("bikes_needed")
+    by_when = move.get("by_when")
+    reports = arguments.get("reports")
+    return SubmittedAnswer(
+        decision=decision,
+        move=None
+        if decision == Decision.KEEP
+        else Move(
+            direction=direction,
+            bikes_needed=bikes if isinstance(bikes, int) else 0,
+            by_when=by_when if isinstance(by_when, str) else None,
+        ),
+        reason=passages(_text(move.get("reason")), labels),
+        reports=[
+            Report(
+                kind=kinds.kind_of(str(report.get("kind", ""))),
+                faulty_bikes_count=report.get("faulty_bikes_count"),
+                reason=passages(_text(report.get("reason")), labels),
+            )
+            for report in (reports if isinstance(reports, list) else [])
+            if isinstance(report, Mapping)
+        ],
+        note_for_next_run=passages(_text(arguments.get("note_for_next_run")), labels),
+    )
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
 def steps(messages: Sequence[Mapping[str, Any]], calls: Sequence[ToolCall]) -> list[Step]:
     """The run after its first two messages (instructions, context), as turns and code notes.
 
@@ -87,6 +162,7 @@ def steps(messages: Sequence[Mapping[str, Any]], calls: Sequence[ToolCall]) -> l
     row (which the loop never writes) still shows, from the message alone.
     """
     rows = {call.seq: call for call in calls}
+    labels = label_index(calls)
     seen = {
         message.get("tool_call_id"): message.get("content")
         for message in messages
@@ -138,6 +214,9 @@ def steps(messages: Sequence[Mapping[str, Any]], calls: Sequence[ToolCall]) -> l
                     seen=output,
                 )
             )
+        for tool in tools:
+            if tool.tool == SUBMIT_DECISION:
+                tool.answer = answer(tool.arguments, labels)
         number = sum(1 for step in found if isinstance(step, ModelTurn)) + 1
         found.append(ModelTurn(number=number, thinking=thinking, text=text, tools=tools))
     return found

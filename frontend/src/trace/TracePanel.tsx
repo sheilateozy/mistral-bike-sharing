@@ -75,6 +75,12 @@ function StepDetail({ item, trace, cite }: { item: StepItem; trace: Trace; cite:
       return (
         <>
           <h3>Context</h3>
+          {trace.given_note && (
+            <div className="next-note given-note">
+              <span className="who">Note to itself from its run at {trace.given_note.written}</span>
+              <p className="prose">{trace.given_note.text}</p>
+            </div>
+          )}
           <Markdown text={trace.context} />
         </>
       );
@@ -91,7 +97,7 @@ function StepDetail({ item, trace, cite }: { item: StepItem; trace: Trace; cite:
         </>
       );
     case "call":
-      return <CallDetail key={item.call.seq} call={item.call} cite={cite} />;
+      return <CallDetail key={item.call.seq} call={item.call} trace={trace} cite={cite} />;
     case "note":
       return (
         <>
@@ -183,11 +189,12 @@ export function TracePanel({
               </span>
             )}
             <span className="run-arrows">
+              <span className="run-arrows-label">Same station</span>
               <button
                 type="button"
                 className="arrow"
-                aria-label="This station's previous run"
-                title="Previous run of this station (←)"
+                aria-label="Same station, previous hour"
+                title="Same station, previous hour (←)"
                 disabled={!data?.previous_run}
                 onClick={() => goRun(data?.previous_run ?? null)}
               >
@@ -198,8 +205,8 @@ export function TracePanel({
               <button
                 type="button"
                 className="arrow"
-                aria-label="This station's next run"
-                title="Next run of this station (→)"
+                aria-label="Same station, next hour"
+                title="Same station, next hour (→)"
                 disabled={!data?.next_run}
                 onClick={() => goRun(data?.next_run ?? null)}
               >

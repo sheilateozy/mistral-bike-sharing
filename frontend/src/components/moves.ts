@@ -1,6 +1,6 @@
 /** Plain-English wording and colour tones for moves and stations, as the operator reads them. */
-import type { Move, RunSet, StationHour } from "../api.ts";
-import { dateInParis, dayMonthInParis, timeInParis } from "../time.ts";
+import type { Move, StationHour } from "../api.ts";
+import { timeInParis } from "../time.ts";
 
 export type Tone = "add" | "remove" | "still";
 
@@ -55,19 +55,4 @@ export function whyRun(station: StationHour): string {
   if (top && off) return `${top}, and ${off}`;
   if (top) return top;
   return off ? off.charAt(0).toUpperCase() + off.slice(1) : "";
-}
-
-/** A run set as the picker names it: its label, then the Paris hours it covers. */
-export function setName(set: RunSet): string {
-  const name = set.label ?? "Live";
-  const first = set.first_clock;
-  const last = set.last_clock;
-  if (first === null || last === null) return name;
-  const from = `${dayMonthInParis(first)}, ${timeInParis(first)}`;
-  if (first === last) return `${name}, ${from}`;
-  const to =
-    dateInParis(first) === dateInParis(last)
-      ? timeInParis(last)
-      : `${dayMonthInParis(last)}, ${timeInParis(last)}`;
-  return `${name}, ${from} to ${to}`;
 }

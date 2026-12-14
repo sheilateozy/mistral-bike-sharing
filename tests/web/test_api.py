@@ -122,9 +122,14 @@ def test_overview_has_the_ten_stations_and_each_run_set(
     assert (trial["label"], older["label"]) == ("trial", scene.OLDER_LABEL)
     assert (trial["last_run_at"], older["last_run_at"]) == (
         "2026-12-04T10:08:00Z",
-        "2026-12-03T08:08:00Z",
+        # The older set's run was saved a minute after its hour started: the later wins.
+        "2026-12-03T08:09:00Z",
     )
     assert trial["run_kind"] == "replay"
+    # What the page names a set by: how many station runs it holds, under which rules.
+    assert (trial["station_runs"], older["station_runs"]) == (8, 1)
+    assert trial["prompt_versions"] == [scene.NEWER_PROMPT, "station-test.1"]
+    assert older["prompt_versions"] == ["station-test.1"]
     assert trial["hours"] == [
         {"clock": "2026-12-04T08:00:00Z", "state": "ok"},
         {"clock": "2026-12-04T10:00:00Z", "state": "missed"},
@@ -309,7 +314,7 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
     assert (trace["run_kind"], trace["label"], trace["status"]) == ("replay", "trial", "ok")
     assert (trace["model"], trace["turns"], trace["cost_usd"]) == ("mistral-large-4-0", 5, 0.0924)
     assert trace["system_prompt"] == scene.SYSTEM_PROMPT
-    assert trace["context"] == scene.CONTEXT
+    assert trace["context"] == scene.CONTEXT_A
     assert trace["evals"] is None
     # Run A saved its own settings: the trace reads them, not the code's.
     settings = trace["settings"]
@@ -318,7 +323,14 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
     assert settings["max_turns"] == 12
     assert [t["name"] for t in settings["lookup_tools"]] == ["query_data"]
     assert settings["saved"] == scene.SETTINGS_A
-    assert trace["note_for_next_run"] == scene.NOTE_A
+    # The note is cut into passages like a reason, its labels pointing at this run's calls.
+    assert trace["note_for_next_run"] == [
+        {"text": "Check the march again at 11:00", "citations": [{"label": "q1", "seq": 1}]},
+        {"text": ".", "citations": []},
+    ]
+    # The note the run was given is lifted out of the context as written, labels and all:
+    # they point at the earlier run's calls, so they stay plain text.
+    assert trace["given_note"] == {"written": "Fri 4 Dec 08:00", "text": scene.GIVEN_NOTE_A}
 
     kinds = [(s["kind"], s.get("number")) for s in trace["steps"]]
     assert kinds == [
@@ -368,6 +380,30 @@ def test_a_failed_runs_trace_shows_its_error_and_the_fallback(
     assert trace["decision"]["source"] == "fallback"
 
 
+def test_each_answer_the_agent_sent_reads_like_the_final_one(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    """A refused attempt and the accepted one both carry the answer cut into passages."""
+    trace = _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")
+    calls = {call["seq"]: call for step in trace["steps"] for call in step.get("tools", [])}
+    refused, accepted = calls[3], calls[4]
+    assert refused["ok"] is False
+    for call in (refused, accepted):
+        answer = call["answer"]
+        # A keep is sent with an empty move: there is no move of its own to show.
+        assert (answer["decision"], answer["move"]) == ("keep", None)
+        assert "".join(p["text"] for p in answer["reason"]).startswith("Kept the move")
+        assert answer["note_for_next_run"][0]["citations"] == [{"label": "q1", "seq": 1}]
+    assert refused["answer"]["reports"] == []
+    [report] = accepted["answer"]["reports"]
+    assert (report["kind"]["kind"], report["faulty_bikes_count"]) == ("faulty_bikes", 3)
+    assert report["reason"][0]["citations"] == [{"label": "q1", "seq": 1}]
+    # Only the final tool carries an answer.
+    assert all(
+        call["answer"] is None for call in calls.values() if call["tool"] != "submit_decision"
+    )
+
+
 def test_a_run_saved_without_settings_shows_the_codes_and_says_so(
     client: fastapi.testclient.TestClient,
 ) -> None:
@@ -378,7 +414,8 @@ def test_a_run_saved_without_settings_shows_the_codes_and_says_so(
     assert settings["reasoning_effort"] == "high"
     assert settings["max_turns"] == 100
     assert [t["name"] for t in settings["lookup_tools"]] == ["query_data", "web_search"]
-    assert trace["note_for_next_run"] is None
+    assert trace["note_for_next_run"] == []
+    assert trace["given_note"] is None
 
 
 def test_the_agents_note_never_reaches_the_hour_view(

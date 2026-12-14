@@ -1,6 +1,6 @@
 import type { RunSet, Source } from "../api.ts";
 import { setView } from "../url.ts";
-import { setName } from "./moves.ts";
+import { SetPicker } from "./SetPicker.tsx";
 
 /**
  * The development controls, top right: the database switch and, on scratch, the run
@@ -21,26 +21,7 @@ export function DevControls({
   return (
     <div className="dev-controls">
       {runSet?.run_kind === "replay" && sets.length > 0 && (
-        <select
-          className="picker"
-          aria-label="Run set"
-          value={runSet.label ?? ""}
-          onChange={(event) =>
-            setView({
-              label: event.target.value,
-              hour: null,
-              run: null,
-              step: null,
-              cite: null,
-            })
-          }
-        >
-          {sets.map((set) => (
-            <option key={set.label ?? "live"} value={set.label ?? ""}>
-              {setName(set)}
-            </option>
-          ))}
-        </select>
+        <SetPicker sets={sets} runSet={runSet} />
       )}
       <fieldset className="switch" aria-label="Database">
         {sources.map((source) => (
