@@ -1,12 +1,13 @@
-"""Set the llm login's defaults and check what the agent and llm logins can do.
+"""Set the two LLM logins' defaults and check what the agent, llm and llm_replay logins can do.
 
 Run by scripts/check_logins.sh, which opens the tunnel to the database and pipes
-in the two passwords (the agent's on the first line, the llm's on the second).
+in the three passwords, one per line: the agent's, the llm's, the llm_replay's.
 Prints one line per check and exits 0 only if every check came out as expected.
 The only row it writes is deleted again in the same transaction.
 """
 
 import argparse
+import datetime
 import sys
 
 import psycopg
@@ -14,7 +15,7 @@ import psycopg.errors
 import psycopg.sql
 
 CONNECT_SECONDS = 15
-# What the llm login gets as its own defaults (see the shell script for why).
+# What the two LLM logins get as their own defaults (see the shell script for why).
 LLM_DEFAULTS = {"default_transaction_read_only": "on", "statement_timeout": "30s"}
 INSERT_A_RUN = """
     INSERT INTO agent.forecast_runs
@@ -55,13 +56,96 @@ def role_facts(connection: psycopg.Connection) -> str:
     )
 
 
+def set_defaults(login: psycopg.Connection) -> None:
+    """Give the login its own defaults: read-only transactions and a statement limit."""
+    # On a second run the read-only default is already there and would refuse the change.
+    login.execute("SET default_transaction_read_only = off")
+    # The setting counts from the next transaction on.
+    login.commit()
+    for name, value in LLM_DEFAULTS.items():
+        login.execute(
+            psycopg.sql.SQL("ALTER ROLE CURRENT_USER SET {} = {}").format(
+                psycopg.sql.Identifier(name), psycopg.sql.Literal(value)
+            )
+        )
+    login.commit()
+
+
+def fails_with(
+    connection: psycopg.Connection, statement: str, errors: tuple[type[Exception], ...]
+) -> bool:
+    """Whether `statement` fails with one of `errors`; nothing is kept."""
+    try:
+        connection.execute(statement)  # ty: ignore[no-matching-overload] # fixed text from this file
+    except errors:
+        return True
+    except psycopg.Error:
+        return False
+    finally:
+        connection.rollback()
+    return False
+
+
+def replay_checks(replay: psycopg.Connection) -> list[tuple[str, bool]]:
+    """What the llm_replay login can and cannot do, one check per line."""
+    facts = role_facts(replay)
+    sys.stdout.write(f"llm_replay: {facts}\n")
+    # A clock a day back, so rows after it exist: the views must hide them.
+    clock = datetime.datetime.now(datetime.UTC).replace(microsecond=0) - datetime.timedelta(days=1)
+    replay.execute("SELECT set_config('velib.as_of', %s, true)", (clock.isoformat(),))
+    newest = replay.execute(
+        "SELECT max(ts) FROM asof.station_status_15min WHERE ts > %s",
+        (clock - datetime.timedelta(hours=1),),
+    ).fetchone()
+    replay.rollback()
+    newest_ts = None if newest is None else newest[0]
+    # The defaults are switched off first, so it is the privileges that refuse.
+    replay.execute("SET default_transaction_read_only = off")
+    replay.commit()
+    return [
+        (
+            "llm_replay is a member of llm_asof_ro only, with no admin flag",
+            "member_of=[llm_asof_ro]" in facts and "True" not in facts,
+        ),
+        (
+            "llm_replay has its two defaults",
+            all(f"{k}={v}" in facts for k, v in LLM_DEFAULTS.items()),
+        ),
+        (
+            "llm_replay reads asof.station_status_15min up to the clock and not past it",
+            newest_ts is not None and clock - datetime.timedelta(hours=1) < newest_ts <= clock,
+        ),
+        (
+            "llm_replay gets an error from a view when no clock is set",
+            # Never set in this session, or set earlier and now '' (not a time).
+            fails_with(
+                replay,
+                "SELECT 1 FROM asof.station_hourly LIMIT 1",
+                (psycopg.errors.UndefinedObject, psycopg.errors.InvalidDatetimeFormat),
+            ),
+        ),
+        (
+            "llm_replay is refused the real table public.station_hourly",
+            refused(replay, "SELECT 1 FROM public.station_hourly LIMIT 1"),
+        ),
+        (
+            "llm_replay is refused schema agent",
+            refused(replay, "SELECT 1 FROM agent.plans LIMIT 1"),
+        ),
+        (
+            "llm_replay is refused CREATE TEMP TABLE",
+            refused(replay, "CREATE TEMP TABLE made_by_llm_replay (n int)"),
+        ),
+    ]
+
+
 def main() -> int:
     """Run every check; return 0 if all came out as expected, else 1."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--database", required=True)
     args = parser.parse_args()
-    agent_password, llm_password = sys.stdin.read().split()
+    agent_password, llm_password, replay_password = sys.stdin.read().split()
     results: list[tuple[str, bool]] = []
 
     def connect(user: str, password: str) -> psycopg.Connection:
@@ -74,18 +158,9 @@ def main() -> int:
             connect_timeout=CONNECT_SECONDS,
         )
 
-    with connect("llm", llm_password) as llm:
-        # On a second run the read-only default is already there and would refuse the change.
-        llm.execute("SET default_transaction_read_only = off")
-        # The setting counts from the next transaction on.
-        llm.commit()
-        for name, value in LLM_DEFAULTS.items():
-            llm.execute(
-                psycopg.sql.SQL("ALTER ROLE CURRENT_USER SET {} = {}").format(
-                    psycopg.sql.Identifier(name), psycopg.sql.Literal(value)
-                )
-            )
-        llm.commit()
+    for user, password in (("llm", llm_password), ("llm_replay", replay_password)):
+        with connect(user, password) as login:
+            set_defaults(login)
     # A new session, so the defaults just set are the ones in force.
     with connect("llm", llm_password) as llm:
         facts = role_facts(llm)
@@ -124,6 +199,9 @@ def main() -> int:
                 refused(llm, "SELECT 1 FROM fetch_log LIMIT 1"),
             ),
         ]
+
+    with connect("llm_replay", replay_password) as replay:
+        results += replay_checks(replay)
 
     with connect("agent", agent_password) as agent:
         facts = role_facts(agent)
