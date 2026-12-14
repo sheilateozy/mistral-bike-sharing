@@ -532,6 +532,9 @@ class AgentRun(Base):
     clock: sqlalchemy.orm.Mapped[datetime.datetime | None] = sqlalchemy.orm.mapped_column(
         TIMESTAMPTZ
     )
+    # The run's own configuration, as it started: model, reasoning effort, turn cap,
+    # prompt version and the tools exactly as sent. NULL for runs saved before it.
+    settings: sqlalchemy.orm.Mapped[dict[str, Any] | None] = sqlalchemy.orm.mapped_column(_json())
 
 
 class ToolCall(Base):

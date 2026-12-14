@@ -146,6 +146,7 @@ COLUMNS = {
         "messages",
         "task",
         "clock",
+        "settings",
     ],
     "tool_calls": [
         "agent_run_id",
@@ -381,6 +382,7 @@ def agent_run(**changed: object) -> Row:
         "messages": [{"role": "system", "content": "rules"}, {"role": "user", "content": "brief"}],
         "task": "plan_review",
         "clock": None,
+        "settings": {"model": "mistral-large", "max_turns": 100, "tools": [{"type": "function"}]},
     } | changed
 
 

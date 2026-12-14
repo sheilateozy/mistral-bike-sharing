@@ -24,6 +24,16 @@ def test_a_threshold_the_spec_does_not_allow_is_refused() -> None:
         )
 
 
+def test_a_list_longer_than_the_needs_table_takes_is_refused() -> None:
+    with pytest.raises(ValueError, match="less than or equal to 5"):
+        settings.NeedListSettings(
+            threshold=decimal.Decimal("0.01"),
+            threshold_chosen_on="x",
+            length=6,
+            sizing_rule="middle_flows",
+        )
+
+
 def test_the_development_ten() -> None:
     ten = settings.development_stations()
     assert len(ten) == 10

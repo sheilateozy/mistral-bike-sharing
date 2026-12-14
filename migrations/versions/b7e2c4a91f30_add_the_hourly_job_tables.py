@@ -17,7 +17,9 @@ decided. This revision adds four tables to schema `agent` for that:
 And two changes to the LLM's run tables:
 
 - `agent_runs` gets `clock`, the job's clock for a station run (NULL for the
-  older tasks), and its task CHECK allows `station`.
+  older tasks), and `settings`, the run's own configuration as JSON (model,
+  reasoning effort, turn cap, prompt version and the tools exactly as sent; NULL
+  for runs saved before it). Its task CHECK allows `station`.
 - `tool_calls.explanation` is renamed `objective`: every tool now gives one.
 
 The value lists in the CHECKs are written out here, not imported, so this file
@@ -255,18 +257,25 @@ def upgrade() -> None:
         schema="agent",
         if_not_exists=True,
     )
+    op.add_column(
+        "agent_runs",
+        sa.Column("settings", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        schema="agent",
+        if_not_exists=True,
+    )
     op.drop_constraint(op.f(TASK_CHECK), "agent_runs", schema="agent", type_="check")
     op.create_check_constraint(op.f(TASK_CHECK), "agent_runs", NEW_TASKS, schema="agent")
     op.execute(_rename_tool_call_column("explanation", "objective"))
 
 
 def downgrade() -> None:
-    """Drop the four tables and the run clock, and put the old task CHECK and column name back."""
+    """Drop the four tables, the run clock and settings, and put the old task CHECK and column name back."""
     op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute(_rename_tool_call_column("objective", "explanation"))
     op.drop_constraint(op.f(TASK_CHECK), "agent_runs", schema="agent", type_="check")
     # Refused while a station run exists (see the docstring).
     op.create_check_constraint(op.f(TASK_CHECK), "agent_runs", OLD_TASKS, schema="agent")
+    op.drop_column("agent_runs", "settings", schema="agent")
     op.drop_column("agent_runs", "clock", schema="agent")
     for table in (*LISTS, "agent_hours"):
         op.drop_table(table, schema="agent")

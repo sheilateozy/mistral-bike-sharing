@@ -61,6 +61,7 @@ def add_run(
             run_kind=run_kind,
             label=label,
             clock=clock,
+            settings=storable(record.settings),
             model=record.model,
             prompt_version=record.prompt_version,
             started_at=record.started_at,

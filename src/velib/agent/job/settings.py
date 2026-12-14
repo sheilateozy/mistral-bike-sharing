@@ -13,6 +13,8 @@ SETTINGS_FILE: Final = "day_settings.toml"
 STATIONS_FILE: Final = "day_stations.toml"
 # The development set: the first ten stations of the station list.
 DEVELOPMENT_STATIONS: Final = 10
+# The longest need list agent.needs takes: its rank CHECK allows 1 to 5.
+LONGEST_LIST: Final = 5
 
 
 class NeedListSettings(pydantic.BaseModel):
@@ -22,7 +24,7 @@ class NeedListSettings(pydantic.BaseModel):
 
     threshold: decimal.Decimal
     threshold_chosen_on: str
-    length: int = pydantic.Field(ge=1)
+    length: int = pydantic.Field(ge=1, le=LONGEST_LIST)
     sizing_rule: Literal["middle_flows"]
 
     @pydantic.field_validator("threshold")

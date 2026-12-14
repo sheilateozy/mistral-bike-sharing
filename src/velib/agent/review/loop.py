@@ -78,6 +78,8 @@ class RunRecord(pydantic.BaseModel):
     cost_usd: float
     messages: list[dict[str, Any]]
     tool_calls: list[ToolCallRecord]
+    # The run's configuration as it started (see `run_settings`); kept for a failed run too.
+    settings: dict[str, Any] | None = None
 
 
 class _Outcome(NamedTuple):
@@ -243,6 +245,21 @@ class _Run[AnswerT: pydantic.BaseModel]:
         return _Outcome(answer.model_dump(), {"accepted": True})
 
 
+def run_settings(task: Task[Any], model: ChatModel) -> dict[str, Any]:
+    """A run's configuration as it starts, saved with the run whatever its end.
+
+    The model's call settings, the turn cap, the prompt version, and the tools
+    exactly as the model gets them, this run's final tool included.
+    """
+    return {
+        **model.settings,
+        "task": task.name,
+        "prompt_version": task.prompt_version,
+        "max_turns": MAX_TURNS,
+        "tools": [*tools.LOOKUP_TOOLS, task.final_tool],
+    }
+
+
 async def run_task[AnswerT: pydantic.BaseModel](
     task: Task[AnswerT],
     *,
@@ -261,6 +278,7 @@ async def run_task[AnswerT: pydantic.BaseModel](
     """
     started_at = clock()
     run = _Run(task, queries, search)
+    settings = {**run_settings(task, model), "tools": list(run.tools)}
     status: Literal["ok", "failed", "turn_cap"] = "turn_cap"
     error = None
     turns = input_tokens = output_tokens = 0
@@ -295,6 +313,7 @@ async def run_task[AnswerT: pydantic.BaseModel](
         cost_usd=model_cost_usd + run.search_cost_usd,
         messages=run.messages,
         tool_calls=run.tool_calls,
+        settings=settings,
     )
     logger.info(
         "agent_run_finished",

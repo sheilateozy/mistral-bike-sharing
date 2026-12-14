@@ -6,6 +6,7 @@ live or a replay, or that the data stops at a point in time: the run is told the
 time now, and nothing more.
 """
 
+import functools
 import importlib.resources
 from typing import Final
 
@@ -161,14 +162,21 @@ as 14:00 there names the START of an hour.
 """
 
 
-def system_prompt(facts: StationFacts) -> str:
-    """The whole prompt for one run: the instructions, then both table maps as they are."""
-    anomaly = facts.anomaly_fired
+@functools.cache
+def _table_maps() -> tuple[str, str]:
+    """The hourly data's table map and the job's own, read from the package once."""
     velib = importlib.resources.files("velib")
     hourly = (velib / "table_map.md").read_text(encoding="utf-8")
     station = (velib / "agent" / "review" / "station" / "table_map_station.md").read_text(
         encoding="utf-8"
     )
+    return hourly, station
+
+
+def system_prompt(facts: StationFacts) -> str:
+    """The whole prompt for one run: the instructions, then both table maps as they are."""
+    anomaly = facts.anomaly_fired
+    hourly, station = _table_maps()
     return "".join(
         (
             _JOB,
