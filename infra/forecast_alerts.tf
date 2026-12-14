@@ -8,11 +8,13 @@
 # hour ends without a saved forecast:
 #
 #   the job gave up, or forecast only some stations   -> alert 1 (its own log line)
-#   every try crashed, or a try was still going at 36 past,
+#   every try crashed, or a try was still going when its 28-minute limit ran out (36 to 41 past),
 #   or its pod never got a machine                    -> alert 2 (Job event)
 #   the CronJob missed a start                         -> alert 2 (CronJob event)
 #
-# What neither sees: a CronJob that was suspended or deleted on purpose.
+# What neither sees: a CronJob that was suspended or deleted (on purpose or by a
+# bad deploy), and the rare Kubernetes event GKE fails to export. A capacity
+# problem shows up only later, as DeadlineExceeded.
 #
 # Cost: nothing now. Google charges for alerting from 1 September 2027 at the
 # earliest, and then only for metric references and points returned; log-match
@@ -82,7 +84,7 @@ resource "google_monitoring_alert_policy" "forecast_hour_missed" {
 }
 
 # Alert 2: Kubernetes reported a problem with a forecast Job or the CronJob: every
-# try failed (BackoffLimitExceeded), a try was still going at 36 past
+# try failed (BackoffLimitExceeded), a try was still going when its 28-minute limit ran out (36 to 41 past)
 # (DeadlineExceeded, which is also what a pod stuck without a machine ends in),
 # or the CronJob missed a start. These are Warning events, which GKE writes to
 # the "events" log with resource type k8s_cluster. Events about the pods
@@ -101,7 +103,7 @@ resource "google_monitoring_alert_policy" "forecast_job_failed" {
         "resource.type=\"k8s_cluster\"",
         "resource.labels.cluster_name=\"${google_container_cluster.main.name}\"",
         "jsonPayload.involvedObject.namespace=\"velib\"",
-        "jsonPayload.involvedObject.name=~\"^forecast-hourly\"",
+        "jsonPayload.involvedObject.name=~\"^forecast-hourly(-[0-9]+)?$\"",
         "jsonPayload.type=\"Warning\"",
       ])
 
@@ -128,7 +130,7 @@ resource "google_monitoring_alert_policy" "forecast_job_failed" {
       Kubernetes reported `$${log.extracted_label.reason}` for `$${log.extracted_label.object}`. That hour has no saved forecast unless an earlier try saved it, and it is never filled in later.
 
       - `BackoffLimitExceeded`: the first try and both retries failed.
-      - `DeadlineExceeded`: a try was still going at 36 past, or its pod never got a machine.
+      - `DeadlineExceeded`: a try was still going when its 28-minute limit ran out (36 to 41 past), or its pod never got a machine.
       - Any CronJob event (such as a missed start): the hour's Job may not have run at all.
 
       Check, in order:
