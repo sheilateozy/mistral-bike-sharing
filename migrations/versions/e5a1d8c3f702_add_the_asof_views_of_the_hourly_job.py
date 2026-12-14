@@ -2,8 +2,9 @@
 
 The hourly job's LLM reads the database only through schema `asof` (revision
 09e155908d2c explains the cut, the barrier and the role). This revision adds
-three views for the job's own tables, and makes the two forecast views show
-one run per clock and no run kind.
+three views for the job's own tables, makes the two forecast views show
+one run per clock and no run kind, and takes the run kind out of the forecast
+scores view.
 
 Why the run kind is hidden: the LLM must never be able to tell whether its run
 is live or a replay. A replay is a test of the agent, and an agent that knows it
@@ -46,8 +47,9 @@ checks the plan names an index.
 
 Known limits, left as they are:
 
-- `asof.plans` and `asof.forecast_scores` still show `run_kind` (and `label` in
-  plans): they are the nightly agent's and are not changed here.
+- `asof.plans` still shows `run_kind` and `label`: it is the nightly agent's and
+  is not changed here. `asof.forecast_scores` loses `run_kind`, like the other
+  two forecast views.
 - An anomaly's `forecast_run_id` is shown. When a replay's own forecast run is
   hidden behind a live run of the same `as_of`, that id is not in
   `asof.forecast_runs`.
@@ -161,7 +163,8 @@ SELECT decision.clock,
        decision.by_when,
        decision.deadline_ts,
        decision.reason,
-       decision.reports
+       decision.reports,
+       decision.note_for_next_run
 FROM agent.decisions AS decision
 WHERE decision.clock < {CLOCK}
   AND {_counts("decision", "'ok'")}
@@ -194,9 +197,24 @@ JOIN ({SHOWN_RUNS}) AS shown
   ON shown.forecast_run_id = forecast.forecast_run_id AND shown.as_of = forecast.as_of
 WHERE forecast.as_of <= {CLOCK}
 """,
+    # The cut of revision 09e155908d2c, less run_kind.
+    "forecast_scores": f"""
+SELECT forecast_run_id,
+       source,
+       as_of,
+       station_id,
+       target,
+       target_ts,
+       hours_ahead,
+       actual,
+       middle,
+       error
+FROM agent.forecast_scores
+WHERE as_of <= {CLOCK} AND target_ts <= {CLOCK}
+""",
 }
 
-# The two forecast views exactly as revision 09e155908d2c made them, for going back.
+# The three forecast views exactly as revision 09e155908d2c made them, for going back.
 OLD_VIEWS = {
     "forecast_runs": f"""
 SELECT forecast_run_id,
@@ -214,6 +232,9 @@ WHERE as_of <= {CLOCK}
 """,
     "forecasts": f"""
 SELECT * FROM agent.forecasts WHERE as_of <= {CLOCK}
+""",
+    "forecast_scores": f"""
+SELECT * FROM agent.forecast_scores WHERE as_of <= {CLOCK} AND target_ts <= {CLOCK}
 """,
 }
 
@@ -234,7 +255,7 @@ def _create(views: dict[str, str]) -> None:
 
 
 def upgrade() -> None:
-    """Add the job's three views and make the two forecast views hide the run kind."""
+    """Add the job's three views and make the three forecast views hide the run kind."""
     # Making a view takes a light lock on the tables it reads; writers don't block it.
     # The limit is for whatever else might hold one of them.
     op.execute("SET LOCAL lock_timeout = '5s'")

@@ -8,11 +8,14 @@ from typing import Final, Literal
 import pydantic
 
 from velib.agent.job import anomaly, needs
+from velib.agent.review import search
 
 SETTINGS_FILE: Final = "day_settings.toml"
 STATIONS_FILE: Final = "day_stations.toml"
 # The development set: the first ten stations of the station list.
 DEVELOPMENT_STATIONS: Final = 10
+# The longest need list agent.needs takes: its rank CHECK allows 1 to 5.
+LONGEST_LIST: Final = 5
 
 
 class NeedListSettings(pydantic.BaseModel):
@@ -22,7 +25,8 @@ class NeedListSettings(pydantic.BaseModel):
 
     threshold: decimal.Decimal
     threshold_chosen_on: str
-    length: int = pydantic.Field(ge=1)
+    length: int = pydantic.Field(ge=1, le=LONGEST_LIST)
+    order: needs.Order
     sizing_rule: Literal["middle_flows"]
 
     @pydantic.field_validator("threshold")
@@ -62,6 +66,7 @@ class JobSettings(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
     need_list: NeedListSettings
+    web_search: search.SearchLimits
     anomaly: AnomalySettings
 
 

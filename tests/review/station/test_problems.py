@@ -10,13 +10,19 @@ from velib.agent.review.station.task import StationTask
 
 
 def problems(
-    reports: list[dict[str, Any]] | None = None, *, anomaly: bool = False, **move: Any
+    reports: list[dict[str, Any]] | None = None,
+    *,
+    anomaly: bool = False,
+    note: str | None = None,
+    **move: Any,
 ) -> list[str]:
     """The task's verdict on one answer for 18 bikes in 20 docks (room: 18 out, 2 in)."""
     task = StationTask(anomaly_facts() if anomaly else station_facts())
     fields = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
     fields |= {"reason": "Fine [context]."} | move
-    answer = task.answer_type.model_validate({"move": fields, "reports": reports or []})
+    answer = task.answer_type.model_validate(
+        {"move": fields, "reports": reports or [], "note_for_next_run": note}
+    )
     return task.problems(answer)
 
 
@@ -47,7 +53,9 @@ def test_a_keep_that_repeats_a_proposal_of_no_bikes_is_accepted(move: dict[str, 
         station_facts(proposal=Proposal(direction="remove_bikes", bikes_needed=0, by_when=None))
     )
     fields = {"decision": "keep", "reason": "Fine [context]."} | move
-    answer = task.answer_type.model_validate({"move": fields, "reports": []})
+    answer = task.answer_type.model_validate(
+        {"move": fields, "reports": [], "note_for_next_run": None}
+    )
 
     assert task.problems(answer) == []
 
@@ -123,6 +131,7 @@ def test_a_removal_must_fit_the_bikes_there_are() -> None:
                 "reason": "x",
             },
             "reports": [],
+            "note_for_next_run": None,
         }
     )
     (found,) = task.problems(answer)
@@ -149,6 +158,7 @@ def test_an_anomaly_run_needs_a_report() -> None:
                 "reason": "x",
             },
             "reports": [report("ordinary")],
+            "note_for_next_run": None,
         }
     )
     # The answer model refuses an empty list first; this is the check behind it.
@@ -164,3 +174,31 @@ def test_nothing_else_is_checked() -> None:
         by_when="16:00", reason="Take them all.",
     )  # fmt: skip
     assert found == []
+
+
+def _words(count: int) -> str:
+    """`count` words, with citation labels that don't count as words."""
+    return "Bikes [context] " + " ".join(["pile"] * (count - 1)) + " [q1, w2]."
+
+
+def test_the_note_for_the_next_run_holds_at_most_120_words() -> None:
+    assert problems(note=_words(120)) == []
+    assert problems(note="") == []
+    (found,) = problems(note=_words(121))
+    assert "note_for_next_run" in found
+    assert "121 words" in found
+
+
+def test_the_move_s_reason_holds_at_most_60_words_without_its_labels() -> None:
+    assert problems(reason=_words(60)) == []
+    (found,) = problems(reason=_words(61))
+    assert "move.reason has 61 words" in found
+    assert "at most 60" in found
+
+
+def test_a_report_s_reason_holds_at_most_80_words_without_its_labels() -> None:
+    long = report("other") | {"reason": _words(81)}
+    assert problems([report("other") | {"reason": _words(80)}]) == []
+    (found,) = problems([report("other"), long])
+    assert "Report 2's reason has 81 words" in found
+    assert "at most 80" in found

@@ -12,13 +12,23 @@ from typing import Any, Final, Literal
 import pydantic
 
 from velib.agent.review.station import brief, prompt
-from velib.agent.review.station.answer import NOW, DecisionAnswer, MoveAnswer, ReportAnswer
+from velib.agent.review.station.answer import (
+    NOW,
+    DecisionAnswer,
+    MoveAnswer,
+    ReportAnswer,
+    strip_citations,
+)
 from velib.agent.review.station.facts import StationFacts
 from velib.agent.review.tools import tool
 
 TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION
 SUBMIT_DECISION: Final = "submit_decision"
+# The longest texts of an answer, in words, counted without citation labels.
+NOTE_MAX_WORDS: Final = 120
+MOVE_REASON_MAX_WORDS: Final = 60
+REPORT_REASON_MAX_WORDS: Final = 80
 
 # The kinds of report every run may give, and those only a run where an anomaly fired may.
 REPORT_KINDS: Final = ("station_fault", "faulty_bikes", "access_blocked", "other")
@@ -28,6 +38,11 @@ _KEEP_NULL: Final = (
     "With keep, leave direction, bikes_needed and by_when null; code fills in its own proposal."
 )
 _CITE: Final = "Put a label right after each fact, such as [context], [q1] or [q1, w2]."
+
+
+def words(text: str | None) -> int:
+    """How many words `text` has, its citation labels left out."""
+    return len(strip_citations(text or "").split())
 
 
 def _strict_object(properties: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -89,8 +104,9 @@ class StationTask:
         return self._answer_type
 
     def reasons_of(self, answer: DecisionAnswer) -> Sequence[str]:
-        """The move's reason and each report's reason."""
-        return [answer.move.reason, *(report.reason for report in answer.reports)]
+        """The move's reason, each report's reason, and the note: every label in them must exist."""
+        note = [answer.note_for_next_run] if answer.note_for_next_run else []
+        return [answer.move.reason, *(report.reason for report in answer.reports), *note]
 
     def problems(self, answer: DecisionAnswer) -> list[str]:
         """The checks on how the answer's parts fit together, one sentence each.
@@ -140,10 +156,37 @@ class StationTask:
             for number, report in enumerate(answer.reports, start=1)
             if report.kind != "faulty_bikes" and report.faulty_bikes_count is not None
         ]
+        problems += self._length_problems(answer)
         if self.facts.anomaly_fired and not answer.reports:
             problems.append(
                 "An anomaly fired at this station, so reports needs at least one item, "
                 "the first saying why it fired."
+            )
+        return problems
+
+    def _length_problems(self, answer: DecisionAnswer) -> list[str]:
+        """The texts over their word limits, each counted without its labels."""
+        problems = []
+        said = words(answer.move.reason)
+        if said > MOVE_REASON_MAX_WORDS:
+            problems.append(
+                f"move.reason has {said} words without its labels; it may have at most "
+                f"{MOVE_REASON_MAX_WORDS}. Shorten it to what is happening at the station and "
+                "what drives the move."
+            )
+        for number, report in enumerate(answer.reports, start=1):
+            said = words(report.reason)
+            if said > REPORT_REASON_MAX_WORDS:
+                problems.append(
+                    f"Report {number}'s reason has {said} words without its labels; it may have "
+                    f"at most {REPORT_REASON_MAX_WORDS}. Shorten it."
+                )
+        said = words(answer.note_for_next_run)
+        if said > NOTE_MAX_WORDS:
+            problems.append(
+                f"note_for_next_run has {said} words without its labels; it may have at most "
+                f"{NOTE_MAX_WORDS}. Keep only what your next run would otherwise have to find "
+                "again."
             )
         return problems
 
@@ -152,8 +195,9 @@ class StationTask:
         facts = self.facts
         reports: dict[str, Any] = {
             "type": "array",
-            "description": "One item for each thing the operator should know. Empty when there "
-            "is nothing to report.",
+            "description": "One item for each thing the operator should act on. Empty when there "
+            "is nothing to act on, which is the usual case. Never a heads-up that ends in no "
+            "action: that goes in note_for_next_run or nowhere.",
             "items": _strict_object(
                 {
                     "kind": {
@@ -170,7 +214,10 @@ class StationTask:
                     },
                     "reason": {
                         "type": "string",
-                        "description": f"One or two sentences. {_CITE}",
+                        "description": "At most 4 sentences and "
+                        f"{REPORT_REASON_MAX_WORDS} words: what is wrong, the evidence for it, and "
+                        "what it means for the operator. For faulty_bikes, how the count was "
+                        f"estimated. {_CITE}",
                     },
                 }
             ),
@@ -213,19 +260,29 @@ class StationTask:
                 },
                 "reason": {
                     "type": "string",
-                    "description": "One or two sentences, always filled, for keep too: what "
-                    f"you checked and why this move. {_CITE}",
+                    "description": "At most 3 sentences and "
+                    f"{MOVE_REASON_MAX_WORDS} words, always filled, for keep too. The operator "
+                    "reads it on the station's card, under the move. It says what is happening "
+                    f"at the station and what drives the move. {_CITE}",
                 },
             },
             description="The bikes to move at this station: keep code's proposal or change it.",
         )
+        note = {
+            "type": ["string", "null"],
+            "description": f"At most {NOTE_MAX_WORDS} words. A note you leave for yourself: you "
+            "will read it when you next run for this station, usually an hour later. It holds "
+            "what that run needn't find out again: each fact with the hours or dates it holds "
+            'for and when it was checked, such as "no transport strike today (checked 09:00)" '
+            'or "street market here until 13:30". Null when there is nothing worth passing on.',
+        }
         return tool(
             SUBMIT_DECISION,
             "End the run with your answer for this station. Call it on its own, after you have "
             f"read the results of your other calls. {_KEEP_NULL} If a check fails you get the "
             "problems back and can submit again.",
-            {"move": move, "reports": reports},
-            ["move", "reports"],
+            {"move": move, "reports": reports, "note_for_next_run": note},
+            ["move", "reports", "note_for_next_run"],
         )
 
     def _build_answer_type(self) -> type[DecisionAnswer]:

@@ -1,7 +1,8 @@
 """The model that reviews: the interface the loop talks to, and Mistral behind it."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any, Final, Protocol
 
 import httpx2
@@ -17,6 +18,8 @@ MODEL: Final = "mistral-large-4-0"
 # Large 4 always reasons. Mistral recommends setting "high" explicitly
 # (https://docs.mistral.ai/inference/conversations/reasoning, read 14 Dec 2026).
 REASONING_EFFORT: Final = "high"
+# "any" makes every reply a tool call, so a run can only end through its final tool.
+TOOL_CHOICE: Final = "any"
 # Dollars per million tokens (https://docs.mistral.ai/inference/pricing, read 14 Dec 2026).
 INPUT_USD_PER_MILLION: Final = 0.70
 CACHED_INPUT_USD_PER_MILLION: Final = 0.07
@@ -71,9 +74,18 @@ class ModelReply(pydantic.BaseModel):
 
 
 class ChatModel(Protocol):
-    """Anything that can take a conversation and reply; tests use a scripted one."""
+    """Anything that can take a conversation and reply; tests use a scripted one.
+
+    `settings` is what every call sends besides the conversation and the tools,
+    saved with each run so its configuration can be read back.
+    """
 
     name: str
+
+    @property
+    def settings(self) -> Mapping[str, Any]:
+        """What every call sends besides the conversation and the tools."""
+        ...
 
     async def complete(
         self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
@@ -104,6 +116,9 @@ class MistralChatModel:
     """Mistral Large 4 through the chat completions API."""
 
     name = MODEL
+    settings: Mapping[str, Any] = MappingProxyType(
+        {"model": MODEL, "reasoning_effort": REASONING_EFFORT, "tool_choice": TOOL_CHOICE}
+    )
 
     def __init__(self, client: mistralai.client.Mistral) -> None:
         """`client` comes from `make_mistral_client`; the caller closes it."""
@@ -123,9 +138,7 @@ class MistralChatModel:
                     model=MODEL,
                     messages=list(messages),
                     tools=list(tools),
-                    # "any" makes every reply a tool call, so a run can only end
-                    # through submit_decision.
-                    tool_choice="any",
+                    tool_choice=TOOL_CHOICE,
                     reasoning_effort=REASONING_EFFORT,
                     prompt_cache_key=cache_key,
                 )

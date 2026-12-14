@@ -2,7 +2,8 @@
 
 import copy
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any
 
 from velib.agent.review import model
@@ -47,6 +48,7 @@ class ScriptedModel:
     """
 
     name = "scripted-model"
+    settings: Mapping[str, Any] = MappingProxyType({"model": "scripted-model"})
 
     def __init__(self, *replies: model.ModelReply | Exception) -> None:
         self._replies = list(replies)

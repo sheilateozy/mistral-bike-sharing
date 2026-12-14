@@ -4,19 +4,22 @@ With no arguments it is the live hourly job: the clock is the last whole hour
 (UTC), it waits for the forecast until 25 past, and it stops agent runs at 35
 past. `--replay LABEL` works a past clock out again as a labelled replay: it
 looks for the forecast once, has no stop, and never touches the live answers.
+A live run is for the current hour only, so a missed live hour is never filled in.
 """
 
 import argparse
 import asyncio
+import contextlib
+import dataclasses
 import datetime
 import sys
 
 import sqlalchemy.ext.asyncio
 
 from velib import db
-from velib.agent import tables
+from velib.agent import readers, tables
 from velib.agent.job import settings as settings_file
-from velib.agent.job.run import RunSet, Tools, last_whole_hour, run_hour
+from velib.agent.job.run import RunSet, Tools, log_failure, run_hour
 from velib.agent.review import model, search, sql
 from velib.agent.review.config import get_review_settings
 from velib.config import DatabaseSettings
@@ -26,53 +29,94 @@ from velib.logs import configure_logging
 LLM_SCHEMAS = ("asof",)
 
 
+class NotThisHour(ValueError):
+    """A live run asked for an hour that isn't the current one."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Plan:
+    """What one command line asks for: the clock, the run set, and the web search's cutoff."""
+
+    clock: datetime.datetime
+    run_set: RunSet
+    # Pages published after this are dropped: the clock in a replay, none live.
+    published_before: datetime.datetime | None
+
+    @property
+    def live(self) -> bool:
+        """Whether this is the live hourly job."""
+        return self.run_set.live
+
+
+def plan(clock: datetime.datetime | None, replay: str | None, now: datetime.datetime) -> Plan:
+    """The run a command line asks for at wall-clock `now`.
+
+    Raises `NotThisHour` for a live run of any hour but the current one.
+    """
+    current = readers.last_hour_end(now)
+    if replay is None:
+        if clock not in (None, current):
+            raise NotThisHour(
+                "A live run is for the current hour only; a past hour needs --replay LABEL."
+            )
+        return Plan(current, RunSet(tables.RunKind.LIVE, None), published_before=None)
+    if clock is None:
+        raise NotThisHour("A replay needs --clock.")
+    return Plan(clock, RunSet(tables.RunKind.REPLAY, replay), published_before=clock)
+
+
 def _clock(text: str) -> datetime.datetime:
     """A whole UTC hour, such as 2026-12-01T13:00Z."""
     moment = datetime.datetime.fromisoformat(text)
     if moment.tzinfo is None:
         raise argparse.ArgumentTypeError("give the clock with its time zone, such as ...T13:00Z")
     moment = moment.astimezone(datetime.UTC)
-    if moment != last_whole_hour(moment):
+    if moment != readers.last_hour_end(moment):
         raise argparse.ArgumentTypeError("the clock must be a whole hour")
     return moment
 
 
-async def _main(clock: datetime.datetime | None, replay: str | None) -> int:
-    """Wire the real model, search and database together, and run the hour."""
-    now = lambda: datetime.datetime.now(datetime.UTC)
-    live = replay is None
-    if clock is None:
-        clock = last_whole_hour(now())
-    if live and clock != last_whole_hour(now()):
-        sys.exit("A live run is for the current hour only; a past hour needs --replay LABEL.")
-    settings = get_review_settings()
-    engine = db.make_engine(DatabaseSettings().database_url)
-    query_engine = sql.make_query_engine(settings.llm_database_url.get_secret_value())
-    exa = search.make_exa_client(settings.exa_api_key)
-    mistral = model.make_mistral_client(settings.mistral_api_key)
+def _now() -> datetime.datetime:
+    """The wall clock, in UTC."""
+    return datetime.datetime.now(datetime.UTC)
+
+
+async def _main(asked: Plan) -> int:
+    """Wire the real model, search and database together, and run the hour.
+
+    A missed hour is saved and is not a failure: Kubernetes must not retry it.
+    Any failure, while wiring up too, is logged by its kind only: the text of a
+    settings or database error can hold an address or a key.
+    """
     try:
-        summary = await run_hour(
-            clock,
-            stations=settings_file.development_stations(),
-            sessions=sqlalchemy.ext.asyncio.async_sessionmaker(engine, expire_on_commit=False),
-            tools=Tools(
-                model=model.MistralChatModel(mistral),
-                queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
-                # A replay never sees a page published after its clock.
-                search_for=lambda at: search.ExaSearch(exa, None if live else at),
-            ),
-            run_set=RunSet(
-                tables.RunKind.LIVE if live else tables.RunKind.REPLAY, None if live else replay
-            ),
-            now=now,
-            wait=live,
-        )
-    finally:
-        await exa.aclose()
-        await query_engine.dispose()
-        await engine.dispose()
-    # A missed hour is saved and is not a crash: Kubernetes must not retry it.
-    del summary
+        async with contextlib.AsyncExitStack() as cleanup:
+            review_settings = get_review_settings()
+            stations = await asyncio.to_thread(settings_file.development_stations)
+            engine = db.make_engine(DatabaseSettings().database_url)
+            cleanup.push_async_callback(engine.dispose)
+            query_engine = sql.make_query_engine(
+                review_settings.llm_database_url.get_secret_value()
+            )
+            cleanup.push_async_callback(query_engine.dispose)
+            exa = search.make_exa_client(review_settings.exa_api_key)
+            cleanup.push_async_callback(exa.aclose)
+            mistral = model.make_mistral_client(review_settings.mistral_api_key)
+            await run_hour(
+                asked.clock,
+                stations=stations,
+                sessions=sqlalchemy.ext.asyncio.async_sessionmaker(engine, expire_on_commit=False),
+                tools=Tools(
+                    model=model.MistralChatModel(mistral),
+                    queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
+                    search_for=lambda _clock: search.ExaSearch(exa, asked.published_before),
+                ),
+                run_set=asked.run_set,
+                now=_now,
+                wait=asked.live,
+            )
+    except Exception as error:  # noqa: BLE001 - logged without its text, which can hold the database's address
+        log_failure("agent_hour_failed", error, clock=asked.clock.isoformat())
+        return 1
     return 0
 
 
@@ -83,7 +127,11 @@ def main() -> None:
     parser.add_argument("--replay", metavar="LABEL", help="run a past clock as this replay set")
     arguments = parser.parse_args()
     configure_logging("INFO")
-    sys.exit(asyncio.run(_main(arguments.clock, arguments.replay)))
+    try:
+        asked = plan(arguments.clock, arguments.replay, _now())
+    except NotThisHour as refused:
+        parser.error(str(refused))
+    sys.exit(asyncio.run(_main(asked)))
 
 
 if __name__ == "__main__":

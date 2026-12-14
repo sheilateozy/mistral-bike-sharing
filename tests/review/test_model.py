@@ -122,6 +122,10 @@ async def test_the_request_pins_the_model_forces_a_tool_and_asks_for_reasoning()
     assert body["messages"] == CONVERSATION
     assert body["tools"] == list(TOOL_SPECS)
     assert body["stream"] is False
+    # What each run saves as its configuration is what the request sent.
+    assert dict(chat_model(server).settings) == {
+        key: body[key] for key in ("model", "reasoning_effort", "tool_choice")
+    }
 
 
 async def test_the_reply_is_the_apis_message_with_its_token_counts_and_cost() -> None:

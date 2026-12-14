@@ -40,12 +40,17 @@ async def test_a_bad_label_is_refused_by_name_and_the_fixed_answer_is_accepted(
     runner: sql.QueryRunner,
 ) -> None:
     task = StationTask(station_facts())
-    bad = {"move": KEEP_MOVE | {"reason": "Pick-ups total 60 [q4]."}, "reports": []}
+    bad = {
+        "move": KEEP_MOVE | {"reason": "Pick-ups total 60 [q1]."},
+        "reports": [],
+        "note_for_next_run": "Checked at 14:00 [q4].",
+    }
     good = {
         "move": KEEP_MOVE | {"reason": "Pick-ups total 60 [q1], as usual [context]."},
         "reports": [
             {"kind": "faulty_bikes", "faulty_bikes_count": 2, "reason": "Two never left [q1]."}
         ],
+        "note_for_next_run": None,
     }
     scripted = ScriptedModel(
         says(call("query_data", "c1", query=TRIPS, objective="Pick-ups at the station so far?")),
@@ -88,9 +93,18 @@ async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
 ) -> None:
     task = StationTask(anomaly_facts())
     keep_with_number = {"move": KEEP_MOVE | {"bikes_needed": 3, "reason": "x"}, "reports": [
-        {"kind": "ordinary", "faulty_bikes_count": None, "reason": "Rain [context]."}]}  # fmt: skip
+        {"kind": "ordinary", "faulty_bikes_count": None, "reason": "Rain [context]."}],
+        "note_for_next_run": None}  # fmt: skip
     scripted = ScriptedModel(
-        says(call("submit_decision", "c1", move=KEEP_MOVE | {"reason": "x"}, reports=[])),
+        says(
+            call(
+                "submit_decision",
+                "c1",
+                move=KEEP_MOVE | {"reason": "x"},
+                reports=[],
+                note_for_next_run=None,
+            )
+        ),
         says(call("submit_decision", "c2", **keep_with_number)),
         says(
             call(
@@ -98,6 +112,7 @@ async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
                 "c3",
                 move=KEEP_MOVE | {"reason": "Nothing to move."},
                 reports=keep_with_number["reports"],
+                note_for_next_run=None,
             )
         ),
     )

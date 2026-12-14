@@ -1,0 +1,67 @@
+"""A scripted model for whole hours of the job: each station's reply is set by its name.
+
+The runs of an hour go at the same time, so one shared script would be read out of
+order. Each reply is chosen by the station's name in the run's brief instead.
+"""
+
+import asyncio
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+from typing import Any
+
+from tests.agent_job import scene
+from tests.review.fakes import call, says
+from velib.agent.review import model
+
+KEEP = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
+NOTE = "No strike today [context]; market here until 13:30."
+
+
+class StationModels:
+    """Keeps every station's move as code proposed it, except the stations it is told to break.
+
+    A station in `fail` gets a failed model call; one in `hang` never gets a reply.
+    An anomaly is reported with `anomaly_kind` as the first report.
+    """
+
+    name = "scripted-model"
+    settings: Mapping[str, Any] = MappingProxyType({"model": "scripted-model"})
+
+    def __init__(
+        self,
+        *,
+        fail: Sequence[int] = (scene.BOTH,),
+        hang: Sequence[int] = (),
+        anomaly_kind: str = "ordinary",
+    ) -> None:
+        self.briefs: list[str] = []
+        # The tools each call was sent, by the station's name.
+        self.tools: dict[str, list[dict[str, Any]]] = {}
+        self._fail = [scene.NAMES[station] for station in fail]
+        self._hang = [scene.NAMES[station] for station in hang]
+        self._anomaly_kind = anomaly_kind
+
+    async def complete(
+        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
+    ) -> model.ModelReply:
+        """Fail, hang, or submit a keep that cites the context."""
+        del cache_key
+        brief = str(messages[1]["content"])
+        self.briefs.append(brief)
+        for name in scene.NAMES.values():
+            if name in brief:
+                self.tools[name] = list(tools)
+        if any(name in brief for name in self._fail):
+            raise model.ModelCallFailed("The model gave no reply.")
+        if any(name in brief for name in self._hang):
+            await asyncio.Event().wait()
+        reports = []
+        if "an anomaly fired here" in brief:
+            reason = "Looked at the hours [context]."
+            reports = [{"kind": self._anomaly_kind, "faulty_bikes_count": None, "reason": reason}]
+        answer = {
+            "move": KEEP | {"reason": "As code proposes [context]."},
+            "reports": reports,
+            "note_for_next_run": NOTE,
+        }
+        return says(call("submit_decision", "c1", **answer))

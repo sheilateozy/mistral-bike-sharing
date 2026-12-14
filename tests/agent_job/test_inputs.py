@@ -38,7 +38,7 @@ async def test_the_scene_gives_the_expected_lists(
         )
         for station in scene.STATIONS
     ]
-    listed = needs.need_list(worked, length=5)
+    listed = needs.need_list(worked, length=5, order="chance_times_riders")
     assert [need.station_id for need in listed] == [scene.FILLS, scene.BOTH]
     fills = listed[0]
     assert fills.direction == "remove_bikes"

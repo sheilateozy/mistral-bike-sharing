@@ -146,6 +146,7 @@ COLUMNS = {
         "messages",
         "task",
         "clock",
+        "settings",
     ],
     "tool_calls": [
         "agent_run_id",
@@ -223,6 +224,7 @@ COLUMNS = {
         "deadline_ts",
         "reason",
         "reports",
+        "note_for_next_run",
         "saved_at",
     ],
 }
@@ -381,6 +383,7 @@ def agent_run(**changed: object) -> Row:
         "messages": [{"role": "system", "content": "rules"}, {"role": "user", "content": "brief"}],
         "task": "plan_review",
         "clock": None,
+        "settings": {"model": "mistral-large", "max_turns": 100, "tools": [{"type": "function"}]},
     } | changed
 
 
@@ -478,6 +481,7 @@ def station_decision(**changed: object) -> Row:
         "deadline_ts": CLOCK,
         "reason": "Works close the station's neighbour [w1].",
         "reports": [{"text": "Two docks are broken.", "cites": ["q1"]}],
+        "note_for_next_run": "No strike today [w1].",
         "saved_at": CLOCK + datetime.timedelta(minutes=13),
     } | changed
 

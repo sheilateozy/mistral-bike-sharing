@@ -20,7 +20,6 @@ import asyncio
 import dataclasses
 import datetime
 import pathlib
-import re
 import traceback
 import uuid
 from collections.abc import Callable, Sequence
@@ -33,10 +32,10 @@ import structlog
 from velib.agent import readers, tables
 from velib.agent.job import anomaly, context, inputs, needs, settings
 from velib.agent.review import store
-from velib.agent.review.loop import RunRecord, run_task
+from velib.agent.review.loop import RunRecord, run_settings, run_task
 from velib.agent.review.model import ChatModel
 from velib.agent.review.queries import ClockedQueries
-from velib.agent.review.search import SearchBackend
+from velib.agent.review.search import LimitedSearch, SearchBackend
 from velib.agent.review.sql import QueryRunner
 from velib.agent.review.station import answer as station_answer
 from velib.agent.review.station import facts
@@ -54,13 +53,17 @@ GIVE_UP_AFTER: Final = datetime.timedelta(minutes=25)
 STOP_RUNS_AFTER: Final = datetime.timedelta(minutes=35)
 # A live hour row still "running" this long after its clock was never finished.
 STALE_AFTER: Final = datetime.timedelta(minutes=36)
+# How far back a live run looks for hours whose job never ran at all (a pod that
+# never started, say), to save each one as missed.
+NEVER_RAN_LOOKBACK: Final = datetime.timedelta(days=2)
 # How far back the station's earlier answers go.
 EARLIER_ANSWERS: Final = datetime.timedelta(hours=6)
 
+# The forecast wait's pause; a test swaps in one that moves a fake clock.
+_sleep = asyncio.sleep
+
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 type Clock = Callable[[], datetime.datetime]
-
-_CITATION: Final = re.compile(r"\s*\[[^\[\]]*\]")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -97,12 +100,7 @@ class HourSummary:
     cost_usd: float
 
 
-def last_whole_hour(now: datetime.datetime) -> datetime.datetime:
-    """The clock t for a job started at `now`: the end of the last whole hour, in UTC."""
-    return readers.last_hour_end(now)
-
-
-def _log_failure(event: str, station_id: int, error: BaseException) -> None:
+def log_failure(event: str, error: BaseException, **fields: object) -> None:
     """Log an error's kind and the code lines it passed through, never its text.
 
     The text of a database error can hold the database's address.
@@ -110,15 +108,10 @@ def _log_failure(event: str, station_id: int, error: BaseException) -> None:
     frames = traceback.extract_tb(error.__traceback__)
     logger.error(
         event,
-        station_id=station_id,
+        **fields,
         error_type=type(error).__name__,
         at=[f"{pathlib.Path(f.filename).name}:{f.lineno} {f.name}" for f in frames[-6:]],
     )
-
-
-def strip_citations(text: str | None) -> str:
-    """`text` with every bracketed citation label taken out."""
-    return station_answer.strip_citations(text or "")
 
 
 async def _wait_for_forecast(
@@ -131,7 +124,7 @@ async def _wait_for_forecast(
             run = await inputs.forecast_run(session, clock, live_only=run_set.live)
         if run is not None or not wait or now() >= give_up_at:
             return run
-        await asyncio.sleep(min(POLL, give_up_at - now()).total_seconds())
+        await _sleep(min(POLL, give_up_at - now()).total_seconds())
 
 
 async def _open_hour(
@@ -140,8 +133,9 @@ async def _open_hour(
     """Replace this clock's hour row in this run set with a fresh "running" one; return its id.
 
     Deleting the old row deletes its needs, anomalies and decisions with it. A live
-    run also marks as missed any earlier live hour still "running" long after its
-    clock: its job was stopped before it could finish.
+    run also records the earlier live hours that never finished: one still
+    "running" long after its clock (its job was stopped), and one with no row at
+    all since the last live hour (its job never started). Both are saved as missed.
     """
     hours = tables.AgentHour
     same_set = (
@@ -161,6 +155,19 @@ async def _open_hour(
                 )
                 .values(status=tables.HourStatus.MISSED, why="The job stopped before it finished.")
             )
+            for never_ran in await _hours_never_ran(session, clock, now):
+                session.add(
+                    hours(
+                        hour_id=uuid.uuid4(),
+                        clock=never_ran,
+                        run_kind=run_set.run_kind,
+                        label=None,
+                        status=tables.HourStatus.MISSED,
+                        why="The job never ran for this hour.",
+                        started_at=now(),
+                        finished_at=now(),
+                    )
+                )
         session.add(
             hours(
                 hour_id=hour_id,
@@ -172,6 +179,25 @@ async def _open_hour(
             )
         )
     return hour_id
+
+
+async def _hours_never_ran(
+    session: sqlalchemy.ext.asyncio.AsyncSession, clock: datetime.datetime, now: Clock
+) -> list[datetime.datetime]:
+    """Live clocks before `clock` with no hour row, since the newest live hour (2 days at most).
+
+    Before the first live hour there is nothing to record: the job wasn't live yet.
+    """
+    hours = tables.AgentHour
+    newest = await session.scalar(
+        sqlalchemy.select(sqlalchemy.func.max(hours.clock)).where(
+            hours.run_kind == tables.RunKind.LIVE, hours.clock < clock
+        )
+    )
+    if newest is None:
+        return []
+    start = max(newest + HOUR, readers.last_hour_end(now() - NEVER_RAN_LOOKBACK))
+    return [start + step * HOUR for step in range(int((clock - start) / HOUR))]
 
 
 async def _close_hour(
@@ -226,12 +252,17 @@ async def _earlier_answers(
                 "direction": row.direction,
                 "bikes_needed": row.bikes_needed,
                 "by_when": row.by_when,
-                "reason": strip_citations(row.reason),
+                "reason": station_answer.strip_citations(row.reason or ""),
+                "note_for_next_run": (
+                    None
+                    if row.note_for_next_run is None
+                    else station_answer.strip_citations(row.note_for_next_run)
+                ),
                 "reports": [
                     {
                         "kind": report["kind"],
                         "faulty_bikes_count": report.get("faulty_bikes_count"),
-                        "reason": strip_citations(report.get("reason")),
+                        "reason": station_answer.strip_citations(report.get("reason") or ""),
                     }
                     for report in row.reports
                 ],
@@ -253,7 +284,9 @@ def _need_row(
     chosen: settings.NeedListSettings,
 ) -> tables.Need:
     """One `agent.needs` row: a listed station with its rank, or one skipped for a missing input."""
-    by_when = context.by_when_label(clock, need.by_when_step) if rank is not None else None
+    # As in a saved decision: no deadline when no number of bikes helps.
+    step = need.by_when_step if rank is not None and (need.bikes_needed or 0) > 0 else None
+    by_when = context.by_when_label(clock, step) if step is not None else None
     return tables.Need(
         hour_id=hour_id,
         clock=clock,
@@ -266,11 +299,7 @@ def _need_row(
         direction=need.direction if rank is not None else None,
         bikes_needed=need.bikes_needed if rank is not None else None,
         by_when=by_when,
-        deadline_ts=(
-            clock + max(need.by_when_step - 1, 0) * HOUR
-            if rank is not None and need.by_when_step is not None
-            else None
-        ),
+        deadline_ts=clock + max(step - 1, 0) * HOUR if step is not None else None,
         chance=need.chance if rank is not None else None,
         riders_expected=need.riders_expected if rank is not None else None,
         steps=steps,
@@ -320,7 +349,12 @@ async def live_evals(record: RunRecord, station: facts.StationFacts) -> None:
 
 
 def _failed_record(
-    agent_run_id: uuid.UUID, model: str, started_at: datetime.datetime, error: str, now: Clock
+    agent_run_id: uuid.UUID,
+    model: str,
+    started_at: datetime.datetime,
+    error: str,
+    now: Clock,
+    settings: dict[str, Any] | None,
 ) -> RunRecord:
     """The record of a run that gave no answer and has nothing else worth saving."""
     return RunRecord(
@@ -339,6 +373,7 @@ def _failed_record(
         cost_usd=0.0,
         messages=[],
         tool_calls=[],
+        settings=settings,
     )
 
 
@@ -351,35 +386,32 @@ async def _run_station(
     """One station's agent run; never raises. A crash or the job's stop is a failed run."""
     agent_run_id = uuid.uuid4()
     started_at = now()
+    # None until the run's task is built: a station whose task can't be built has none.
+    settings: dict[str, Any] | None = None
+    seconds_left = None if stop_at is None else max((stop_at - now()).total_seconds(), 0.0)
+    stop = asyncio.timeout(seconds_left)
     try:
-        running = run_task(
-            StationTask(station),
-            agent_run_id=agent_run_id,
-            model=tools.model,
-            # Every query of this run reads "now" as the clock t, through the cut views.
-            queries=ClockedQueries(tools.queries, station.clock),
-            search=tools.search_for(station.clock),
-            clock=now,
-        )
-        if stop_at is None:
-            return await running
-        seconds_left = max((stop_at - now()).total_seconds(), 0.0)
-        async with asyncio.timeout(seconds_left):
-            return await running
-    except TimeoutError:
-        logger.warning("station_run_stopped", station_id=station.station_id)
-        return _failed_record(
-            agent_run_id, tools.model.name, started_at, "Stopped with the job at 35 past.", now
-        )
+        async with stop:
+            task = StationTask(station)
+            search = tools.search_for(station.clock)
+            settings = run_settings(task, tools.model, search)
+            return await run_task(
+                task,
+                agent_run_id=agent_run_id,
+                model=tools.model,
+                # Every query of this run reads "now" as the clock t, through the cut views.
+                queries=ClockedQueries(tools.queries, station.clock),
+                search=search,
+                clock=now,
+            )
     except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others; it gets the fallback
-        _log_failure("station_run_crashed", station.station_id, error)
-        return _failed_record(
-            agent_run_id,
-            tools.model.name,
-            started_at,
-            f"The run crashed ({type(error).__name__}).",
-            now,
-        )
+        if stop.expired():
+            logger.warning("station_run_stopped", station_id=station.station_id)
+            why = "Stopped with the job at 35 past."
+        else:
+            log_failure("station_run_crashed", error, station_id=station.station_id)
+            why = f"The run crashed ({type(error).__name__})."
+        return _failed_record(agent_run_id, tools.model.name, started_at, why, now, settings)
 
 
 def _explained(move: station_answer.Move) -> tables.Explained:
@@ -436,6 +468,7 @@ async def _save_answer(
                 deadline_ts=station_answer.deadline_of(station, move.by_when),
                 reason=store.storable(move.reason),
                 reports=store.storable([report.model_dump() for report in move.reports]),
+                note_for_next_run=store.storable(move.note_for_next_run),
                 saved_at=now(),
             )
         )
@@ -468,20 +501,25 @@ async def _station_task(
     try:
         source = await _save_answer(sessions, hour_id, station, record, run_set, now)
     except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others
-        _log_failure("station_save_failed", station.station_id, error)
+        log_failure("station_save_failed", error, station_id=station.station_id)
         bare = _failed_record(
-            record.agent_run_id, record.model, record.started_at, "The run could not be saved.", now
+            record.agent_run_id,
+            record.model,
+            record.started_at,
+            "The run could not be saved.",
+            now,
+            record.settings,
         )
         try:
             source = await _save_answer(sessions, hour_id, station, bare, run_set, now)
         except Exception as again:  # noqa: BLE001 - reported instead of cancelling the others
-            _log_failure("station_not_saved", station.station_id, again)
+            log_failure("station_not_saved", again, station_id=station.station_id)
             return "unsaved", record.cost_usd
     # The answer is committed: what happens below can't touch it.
     try:
         await live_evals(record, station)
     except Exception as error:  # noqa: BLE001 - failed evals never touch the answer or the other stations
-        _log_failure("station_live_evals_failed", station.station_id, error)
+        log_failure("station_live_evals_failed", error, station_id=station.station_id)
     return source, record.cost_usd
 
 
@@ -597,7 +635,9 @@ def _work_out_lists(
         )
         for station in ids
     }
-    listed = needs.need_list(list(worked.values()), length=chosen.need_list.length)
+    listed = needs.need_list(
+        list(worked.values()), length=chosen.need_list.length, order=chosen.need_list.order
+    )
     readings: dict[int, tuple[anomaly.Reading, anomaly.Outcome]] = {}
     for station in ids:
         now_reading = anomaly.read(inputs.trigger_window(station, clock, read.rows, read.levels_3h))
@@ -739,9 +779,9 @@ async def run_hour(
     and stop agent runs at 35 past. A replay looks once and has no stop. A
     failure before the runs start saves the hour as missed, with why, and raises.
     """
-    if clock != last_whole_hour(clock):
+    if clock != readers.last_hour_end(clock):
         raise ValueError("the clock must be a whole hour, in UTC")
-    chosen = settings.job_settings()
+    chosen = await asyncio.to_thread(settings.job_settings)
     ids = list(stations)
     hour_id = await _open_hour(sessions, clock, run_set, now)
     try:
@@ -761,6 +801,10 @@ async def run_hour(
         raise
 
     stop_at = clock + STOP_RUNS_AFTER if wait else None
+    backend = tools.search_for
+    tools = dataclasses.replace(
+        tools, search_for=lambda at: LimitedSearch(backend(at), chosen.web_search)
+    )
     async with asyncio.TaskGroup() as group:
         running = {
             station: group.create_task(

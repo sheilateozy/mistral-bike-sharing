@@ -11,8 +11,13 @@
 #
 # It uses two things the collector's release owns: the `collector` service account
 # (its Google identity may reach Cloud SQL) and the `collector-config` settings
-# (INSTANCE_CONNECTION_NAME). The Secret `agent-job` holds the four secrets; it is
-# made by hand at deploy time, never committed (see deploy/agent-job/README.md).
+# (INSTANCE_CONNECTION_NAME). It reads three Secrets, none committed:
+# velib-db-agent (scripts/agent_db_secret.sh), and velib-db-llm-replay and
+# agent-job-keys (scripts/agent_job_secrets.sh).
+#
+# It runs on the hourly forecast's machine (compute class forecast-hourly), which
+# is up from 8 past while the forecast runs. The project's SSD quota has no room
+# for a node of its own then; the forecast pod leaves about 0.27 CPU free.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -55,6 +60,9 @@ spec:
         spec:
           restartPolicy: Never
           serviceAccountName: collector
+          # The forecast's machine (deploy/forecast-hourly/computeclass.yaml): see the top.
+          nodeSelector:
+            cloud.google.com/compute-class: forecast-hourly
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
@@ -147,14 +155,15 @@ spec:
                       name: agent-job-keys
                       key: EXA_API_KEY
               # Up to ten agent runs at once, all waiting on the network: little CPU.
-              # Requests equal limits, as Autopilot wants.
+              # 150m plus the helper's 100m fits next to the forecast pod. Requests
+              # equal limits, as Autopilot wants.
               resources:
                 requests:
-                  cpu: 250m
+                  cpu: 150m
                   memory: 512Mi
                   ephemeral-storage: 256Mi
                 limits:
-                  cpu: 250m
+                  cpu: 150m
                   memory: 512Mi
                   ephemeral-storage: 256Mi
               securityContext:
