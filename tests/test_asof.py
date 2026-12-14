@@ -36,6 +36,8 @@ C = "timestamptz '2026-12-10 01:30+00'"
 POISON = 987_654_321
 POISON_SMALL = 31_999
 ROLE = "llm_asof_ro"
+# The revision before the hourly job's tables and views.
+BEFORE_HOURLY_JOB = "d4628aaecff8"
 # Agent tables that the table map names but says are not for reading: no view for them.
 NOT_FOR_READING = {"agent_runs", "tool_calls"}
 
@@ -46,6 +48,15 @@ OLD_PLAN = "22222222-0000-0000-0000-000000000001"
 NOW_PLAN = "22222222-0000-0000-0000-000000000002"
 LATER_PLAN = "22222222-0000-0000-0000-000000000003"
 REVIEW_RUN = "33333333-0000-0000-0000-000000000001"
+# The hourly job's hours: a live one an hour before the clock, a replay set's at the
+# same clock (hidden behind the live one), the live one at the clock and one after.
+BEFORE_HOUR = "44444444-0000-0000-0000-000000000001"
+REPLAY_HOUR = "44444444-0000-0000-0000-000000000002"
+NOW_HOUR = "44444444-0000-0000-0000-000000000003"
+LATER_HOUR = "44444444-0000-0000-0000-000000000004"
+# The hourly job's views, added before the agent's table map names their tables. Once
+# the map names them, the map test checks them like the rest.
+AWAITING_THE_MAP = {"needs", "anomalies", "decisions"}
 
 SEED = f"""
 INSERT INTO stations (station_id, station_code, name, latitude, longitude, capacity,
@@ -167,6 +178,52 @@ INSERT INTO agent.plan_scores (plan_run_id, station_id, plan_date, which, start_
   turned_away, no_bike, no_dock) VALUES
   ('{OLD_PLAN}', 1, '2026-12-09', 'draft', 8, 1.0, 1.0, 0),
   ('{NOW_PLAN}', 1, '2026-12-10', 'perfect', 8, {POISON}, {POISON}, 0);
+
+INSERT INTO agent.agent_hours (hour_id, clock, run_kind, label, status, why, forecast_run_id,
+  started_at, finished_at) VALUES
+  ('{BEFORE_HOUR}', {C} - interval '1 hour', 'live', NULL, 'ok', NULL, '{OLD_RUN}',
+   {C} - interval '50 minutes', {C} - interval '45 minutes'),
+  ('{REPLAY_HOUR}', {C} - interval '1 hour', 'replay', 'FUTURE set', 'ok', 'FUTURE', '{OLD_RUN}',
+   '2099-01-01', '2099-01-01'),
+  ('{NOW_HOUR}', {C}, 'live', NULL, 'running', NULL, '{NOW_RUN}', {C} + interval '9 minutes',
+   NULL),
+  ('{LATER_HOUR}', {C} + interval '1 hour', 'live', NULL, 'ok', 'FUTURE', '{LATER_RUN}',
+   '2099-01-01', '2099-01-01');
+
+INSERT INTO agent.needs (hour_id, clock, station_id, status, rank, name, bikes_now, docks,
+  direction, bikes_needed, by_when, deadline_ts, chance, riders_expected, steps, state, threshold,
+  sizing_rule) VALUES
+  ('{BEFORE_HOUR}', {C} - interval '1 hour', 1, 'listed', 1, 'Station one', 1, 20, 'add_bikes', 4,
+   'now', {C} - interval '1 hour', 0.6, 5, '[]', '{{}}', 0.30, 'rule'),
+  ('{REPLAY_HOUR}', {C} - interval '1 hour', 1, 'listed', 1, 'FUTURE', 1, 20, 'add_bikes',
+   {POISON}, 'now', '2099-01-01', 0.6, {POISON}, '[]', '{{}}', 0.30, 'FUTURE'),
+  ('{NOW_HOUR}', {C}, 2, 'listed', 1, 'Station two', 29, 30, 'remove_bikes', 6, 'now', {C}, 0.7, 8,
+   '[]', '{{}}', 0.30, 'rule'),
+  ('{LATER_HOUR}', {C} + interval '1 hour', 1, 'listed', 1, 'FUTURE', {POISON}, 20, 'add_bikes',
+   {POISON}, 'now', '2099-01-01', 0.6, {POISON}, '[]', '{{}}', 0.30, 'FUTURE');
+
+INSERT INTO agent.anomalies (hour_id, clock, station_id, kind, forecast_run_id, trips_real,
+  trips_bottom, trips_middle, trips_top, pickups_real, pickups_bottom, pickups_middle, pickups_top,
+  outcome, explained) VALUES
+  ('{BEFORE_HOUR}', {C} - interval '1 hour', 1, 'quiet', '{OLD_RUN}', 0, 4, 9, 15, 0, 2, 4.5, 8,
+   'sent', 'explained'),
+  ('{REPLAY_HOUR}', {C} - interval '1 hour', 1, 'surge', '{OLD_RUN}', {POISON}, 4, 9, 15,
+   {POISON}, 2, 4.5, 8, 'sent', 'explained'),
+  ('{NOW_HOUR}', {C}, 2, 'quiet', '{NOW_RUN}', 1, 4, 9, 15, 0, 2, 4.5, 8, 'sent', NULL),
+  ('{LATER_HOUR}', {C} + interval '1 hour', 1, 'surge', '{LATER_RUN}', {POISON}, 4, 9, 15,
+   {POISON}, 2, 4.5, 8, 'sent', NULL);
+
+INSERT INTO agent.decisions (hour_id, clock, station_id, source, agent_run_id, on_need_list,
+  anomaly_fired, decision, direction, bikes_needed, by_when, deadline_ts, reason, reports,
+  saved_at) VALUES
+  ('{BEFORE_HOUR}', {C} - interval '1 hour', 1, 'fallback', NULL, true, true, NULL, 'add_bikes', 4,
+   'now', {C} - interval '1 hour', NULL, '[]', {C} - interval '46 minutes'),
+  ('{REPLAY_HOUR}', {C} - interval '1 hour', 1, 'fallback', NULL, true, true, NULL, 'add_bikes',
+   {POISON}, 'now', '2099-01-01', 'FUTURE', '["FUTURE"]', '2099-01-01'),
+  ('{NOW_HOUR}', {C}, 2, 'fallback', NULL, true, true, NULL, 'remove_bikes', {POISON}, 'now', {C},
+   'FUTURE: decided while the hour runs', '[]', {C} + interval '12 minutes'),
+  ('{LATER_HOUR}', {C} + interval '1 hour', 1, 'fallback', NULL, true, true, NULL, 'add_bikes',
+   {POISON}, 'now', '2099-01-01', 'FUTURE', '["FUTURE"]', '2099-01-01');
 """
 
 
@@ -303,7 +360,9 @@ def test_the_views_are_the_tables_the_table_maps_let_the_llm_read(
         if re.search(rf"\b{name}\b", hourly if schema == "public" else agent)
     }
 
-    assert set(asof_views(migrator)) == named - NOT_FOR_READING
+    assert (
+        set(asof_views(migrator)) - AWAITING_THE_MAP == named - NOT_FOR_READING - AWAITING_THE_MAP
+    )
     assert named >= NOT_FOR_READING
 
 
@@ -361,6 +420,19 @@ async def test_the_rows_at_and_before_the_clock_are_all_there(
     ]
     assert await rows("SELECT count(*) FROM plan_curves") == [[4]]
     assert await rows("SELECT plan_run_id, which FROM plan_scores") == [[OLD_PLAN, "draft"]]
+    # The live hour before the clock and the live hour at it; never the replay set's.
+    assert await rows("SELECT clock, station_id, bikes_needed FROM needs ORDER BY 1") == [
+        ["2026-12-10T00:30:00+00:00", 1, 4],
+        ["2026-12-10T01:30:00+00:00", 2, 6],
+    ]
+    assert await rows("SELECT clock, station_id, trips_real FROM anomalies ORDER BY 1") == [
+        ["2026-12-10T00:30:00+00:00", 1, 0],
+        ["2026-12-10T01:30:00+00:00", 2, 1],
+    ]
+    # Only before the clock: the clock's own hour is still deciding.
+    assert await rows("SELECT clock, station_id, bikes_needed FROM decisions") == [
+        ["2026-12-10T00:30:00+00:00", 1, 4]
+    ]
 
 
 async def test_forecasts_at_the_hourly_knots_read_through_the_view_up_to_the_clock(
@@ -403,7 +475,10 @@ INSERT INTO agent.forecasts (forecast_run_id, source, as_of, run_kind, station_i
             )
 
     assert result.rows == [[0.01, 2]]
-    assert columns["asof.forecasts"] == columns["agent.forecasts"]
+    # Every column but the run kind, which would tell a replay it is one.
+    assert columns["asof.forecasts"] == [
+        name for name in columns["agent.forecasts"] if name != "run_kind"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -463,6 +538,11 @@ async def test_joins_sub_queries_and_aggregates_see_only_the_rows_known_at_the_c
         "SELECT * FROM agent.plans",
         "SELECT * FROM agent.tool_calls",
         "SELECT * FROM agent_runs",
+        "SELECT * FROM agent.agent_hours",
+        "SELECT * FROM agent.needs",
+        "SELECT * FROM agent.anomalies",
+        "SELECT * FROM agent.decisions",
+        "SELECT * FROM agent_hours",
         "SELECT table_to_xml('public.station_hourly', true, false, '')",
     ],
 )
@@ -707,8 +787,15 @@ def test_the_revision_can_be_undone_and_applied_again(
         assert counts() == (0, 0)
     finally:
         alembic.command.upgrade(config, "head")
-    # Once more over itself: nothing fails and nothing changes.
+    # Once more over itself: nothing fails and nothing changes. Revision e5a1d8c3f702
+    # took columns out of two views that 09e155908d2c replaces in place, so each is
+    # applied over its own result: 09e155908d2c below e5a1d8c3f702, then the newer
+    # revisions over themselves.
+    alembic.command.downgrade(config, BEFORE_HOURLY_JOB)
     alembic.command.stamp(config, "5d48d6a6f74e")
+    alembic.command.upgrade(config, BEFORE_HOURLY_JOB)
+    alembic.command.upgrade(config, "head")
+    alembic.command.stamp(config, BEFORE_HOURLY_JOB)
     alembic.command.upgrade(config, "head")
     assert counts() == (1, 1)
     assert asof_views(migrator) == views
