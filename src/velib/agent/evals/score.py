@@ -233,7 +233,9 @@ async def score_code_days(
     counted, not scored. A clock whose 3 hours run past `last_day` is left out, so no
     later day is read. Refuses the held-out week.
     """
-    if last_day >= HELD_OUT[0] or first_day > last_day:
+    if first_day > last_day:
+        raise ValueError(f"the first day {first_day} comes after the last {last_day}")
+    if last_day >= HELD_OUT[0]:
         raise ValueError(f"{first_day} to {last_day}: days from {HELD_OUT[0]} on are held out")
     chosen = job_settings().need_list
     days = [first_day + datetime.timedelta(days=n) for n in range((last_day - first_day).days + 1)]

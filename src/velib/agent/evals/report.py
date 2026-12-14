@@ -464,11 +464,18 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
                 "away fewer):"
             ),
             "",
-            "| Step | Decisions | Days | Mean | Better / worse / same | 95% range | Sign-flip p |",
-            "|---|---|---|---|---|---|---|",
+            (
+                "| Step | Decisions | Days | Mean | Better / worse / same | 95% range "
+                "| Sign-flip p | Days better / worse / same |"
+            ),
+            "|---|---|---|---|---|---|---|---|",
         ]
         for name, row in fill["steps"].items():
-            lines.append(_paired_line(name, row))
+            lines.append(
+                _paired_line(name, row)
+                + f" {row['days_better']} / {row['days_worse']} / {row['days_same']} |"
+            )
+        lines += _split_lines(fill["steps_by"]["code_minus_averages"])
         lines += [
             "",
             "### Whole approach, picking included",
@@ -549,6 +556,25 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
         ]
     lines += _decision_table(decisions, main)
     return "\n".join(lines) + "\n"
+
+
+def _split_lines(split: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
+    """Code minus averages by Paris hour and by station, one small table each."""
+    lines: list[str] = []
+    for key, title in (("paris_hour", "Paris hour"), ("station_id", "Station")):
+        lines += [
+            "",
+            f"Code minus averages by {title.lower()}:",
+            "",
+            f"| {title} | Decisions | Mean | Better / worse / same |",
+            "|---|---|---|---|",
+        ]
+        for group, row in split[key].items():
+            lines.append(
+                f"| {group} | {row['decisions']} | {row['mean']:.2f} "
+                f"| {row['better']} / {row['worse']} / {row['same']} |"
+            )
+    return lines
 
 
 def _paired_line(name: str, row: dict[str, Any]) -> str:

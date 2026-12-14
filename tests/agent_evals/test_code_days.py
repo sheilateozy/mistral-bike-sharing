@@ -12,6 +12,8 @@ import datetime
 import json
 import pathlib
 import uuid
+from collections.abc import Mapping
+from typing import Any
 
 import pytest
 
@@ -34,7 +36,7 @@ DAY = datetime.date(2026, 12, 2)
 
 
 def _flat_forecast(
-    run: dict[str, object], station_id: int, values: dict[str, list[float]]
+    run: dict[str, Any], station_id: int, values: Mapping[tables.Target, list[float]]
 ) -> list[dict[str, object]]:
     """Forecast rows of one station: every level of each target's 3 steps is the same value."""
     return [
@@ -45,7 +47,7 @@ def _flat_forecast(
             "run_kind": run["run_kind"],
             "station_id": station_id,
             "target": target,
-            "target_ts": T + step * HOUR,
+            "target_ts": run["as_of"] + step * HOUR,
             "hours_ahead": step,
             "level": level,
             "value": value,
@@ -129,6 +131,9 @@ async def test_code_from_saved_forecasts_is_scored_against_averages_on_the_same_
         "paris_hour"
     ]
     assert by_hour == {"9": {"decisions": 1, "mean": -4.0, "better": 1, "worse": 0, "same": 0}}
+    report = (tmp_path / "report.md").read_text()
+    assert "Code minus averages by paris hour" in report
+    assert "| 9 | 1 | -4.00 | 1 / 0 / 0 |" in report
 
 
 async def test_code_days_refuse_the_held_out_week(
@@ -139,6 +144,106 @@ async def test_code_days_refuse_the_held_out_week(
             session_factory,
             first_day=DAY,
             last_day=datetime.date(2026, 12, 12),
+            out_dir=tmp_path,
+            stations=[FULL],
+        )
+
+
+LATER, EDGE = 43, 44
+CROWD = (45, 46, 47, 48, 49, 50)
+
+
+async def test_code_days_use_the_jobs_threshold_list_length_and_deadlines(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """The job's settings (threshold 0.01, a list of 5) and its deadline rule, end to end.
+
+    At T: LATER (5 of 10, usual returns 3 then 4) is forecast at 8 then 12: full at step 2,
+    so the deadline is the start of hour 2 (+1h), and removing 2 then keeps it at 10.
+    EDGE (5 of 10) is full only at the 0.99 level of step 1: listed at the job's
+    threshold 0.01 (full at level 1 - 0.01), not at 0.50. At T + 1h: six stations of the
+    crowd, all alike and full at step 1, are candidates; the list keeps the 5 lowest ids.
+    """
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    await _save_hours(
+        session_factory,
+        [
+            station_hour(LATER, T, bikes=5, docks=5),
+            station_hour(EDGE, T, bikes=5, docks=5),
+            *(station_hour(station, T + HOUR, bikes=8, docks=2) for station in CROWD),
+        ],
+    )
+    first = forecast_run(
+        uuid.uuid4(), T, source=tables.Source.TIMESTRAL, run_kind=tables.RunKind.REPLAY
+    )
+    second = forecast_run(
+        uuid.uuid4(), T + HOUR, source=tables.Source.TIMESTRAL, run_kind=tables.RunKind.REPLAY
+    )
+    await save(session_factory, tables.ForecastRun, [first, second])
+    edge = _flat_forecast(
+        first,
+        EDGE,
+        {
+            tables.Target.BIKES_AVAILABLE: [5.0] * 3,
+            tables.Target.PICKUPS: [0.0] * 3,
+            tables.Target.RETURNS: [0.0] * 3,
+        },
+    )
+    for row in edge:
+        if (row["target"], row["hours_ahead"], row["level"]) == (
+            tables.Target.BIKES_AVAILABLE,
+            1,
+            tables.KNOTS[-1],
+        ):
+            row["value"] = 10.0
+    crowd = {
+        tables.Target.BIKES_AVAILABLE: [11.0] * 3,
+        tables.Target.PICKUPS: [0.0] * 3,
+        tables.Target.RETURNS: [3.0] * 3,
+    }
+    await save(
+        session_factory,
+        tables.Forecast,
+        _flat_forecast(
+            first,
+            LATER,
+            {
+                tables.Target.BIKES_AVAILABLE: [8.0, 12.0, 12.0],
+                tables.Target.PICKUPS: [0.0] * 3,
+                tables.Target.RETURNS: [3.0, 4.0, 0.0],
+            },
+        )
+        + edge
+        + [row for station in CROWD for row in _flat_forecast(second, station, crowd)],
+    )
+
+    await score_code_days(
+        session_factory,
+        first_day=DAY,
+        last_day=DAY,
+        out_dir=tmp_path,
+        stations=[LATER, EDGE, *CROWD],
+    )
+
+    code = {
+        (row["clock"], int(row["station_id"])): row["code_move"]
+        for row in _rows(tmp_path / "decisions.csv")
+        if row["fill"] == "served_rate" and row["rung"] == "code"
+    }
+    at_t = {station: move for (clock, station), move in code.items() if clock == T.isoformat()}
+    assert at_t == {LATER: "remove_bikes 2 at +1h", EDGE: "remove_bikes 0 at +0h"}
+    later = {station for clock, station in code if clock == (T + HOUR).isoformat()}
+    assert later == set(CROWD[:5])
+
+
+async def test_code_days_need_the_first_day_before_the_last(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    with pytest.raises(ValueError, match="comes after"):
+        await score_code_days(
+            session_factory,
+            first_day=DAY,
+            last_day=DAY - datetime.timedelta(days=1),
             out_dir=tmp_path,
             stations=[FULL],
         )

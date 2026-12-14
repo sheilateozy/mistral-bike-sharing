@@ -772,3 +772,55 @@ async def test_a_decision_scored_in_hours_but_not_in_quarters_is_left_out_of_the
         "same_sign": 0,
         "other_sign": 0,
     }
+
+
+async def test_an_hour_with_no_calendar_row_is_not_scored(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """The calendar ends on 1 Dec, so the hours after T (2 Dec) have no Paris hour or day
+    kind to read a usual rate for: the decision is not scored, and says why."""
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 4)
+    hours = [station_hour(GAPPY, T + step * HOUR, bikes=5, docks=5) for step in range(4)]
+    await _save_hours(session_factory, hours)
+    hour_id = uuid.uuid4()
+    await save(
+        session_factory,
+        tables.AgentHour,
+        [
+            {
+                "hour_id": hour_id,
+                "clock": T,
+                "run_kind": tables.RunKind.REPLAY,
+                "label": "no-calendar",
+                "status": tables.HourStatus.OK,
+                "why": None,
+                "forecast_run_id": None,
+                "started_at": T,
+                "finished_at": T,
+            }
+        ],
+    )
+    move = {"direction": "add_bikes", "bikes_needed": 1, "deadline_ts": T}
+    await save(session_factory, tables.Need, [_need(hour_id, GAPPY, 1, **move)])
+    await save(
+        session_factory,
+        tables.StationDecision,
+        [
+            _decision(
+                hour_id,
+                GAPPY,
+                source=tables.DecisionSource.AGENT,
+                decision=tables.Decision.KEEP,
+                **move,
+            )
+        ],
+    )
+
+    summary = await score_label(
+        session_factory, label="no-calendar", out_dir=tmp_path, stations=[GAPPY]
+    )
+
+    scored = {(row["fill"], row["rung"]): row for row in _rows(tmp_path / "decisions.csv")}
+    assert scored["served_rate", "code"]["why_not_scored"] == "missing_calendar"
+    assert scored["hourly_served_rate", "code"]["scored"] == "False"
+    assert summary["dev"]["not_scored"] == {"missing_calendar": 1}
