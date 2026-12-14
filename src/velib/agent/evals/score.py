@@ -48,6 +48,13 @@ HELD_OUT: Final = (datetime.date(2026, 12, 12), datetime.date(2026, 12, 18))
 # Every rung puts its own move in place of the real vans; whether a real van moved in
 # the window is recorded as a fact only.
 RUNGS: Final = ("no_move", "averages", "code", "agent", "hindsight")
+# Labels whose hours must never be scored, with why.
+NEVER_SCORED: Final = {
+    "built-examples": (
+        "its hours ran on a copy of the data with a planted fault, so the real riders "
+        "don't match what the agent saw"
+    ),
+}
 # A whole-day change is applied only if none was applied at the station this long before.
 GAP_HOURS: Final = 2
 _CITATION: Final = re.compile(r"\[(?:q|w)\d+\]")
@@ -191,8 +198,11 @@ async def score_label(
     """Score the decisions of every finished hour of replay `label`; write the files; return the summary.
 
     `stations` are the stations the job ran on: the averages rung and the deadline
-    check look at all of them, not only those the agent answered.
+    check look at all of them, not only those the agent answered. A label in
+    `NEVER_SCORED` is refused.
     """
+    if label in NEVER_SCORED:
+        raise ValueError(f"label {label} is never scored: {NEVER_SCORED[label]}")
     async with session_factory() as session:
         hours = list(
             await session.scalars(
@@ -247,7 +257,12 @@ async def score_code_days(
     days = [first_day + datetime.timedelta(days=n) for n in range((last_day - first_day).days + 1)]
     end = day_hour_ends(last_day)[-1]
     read: list[
-        tuple[datetime.datetime, inputs.RunLevels, dict[tuple[int, datetime.datetime], Any]]
+        tuple[
+            datetime.datetime,
+            inputs.RunLevels,
+            dict[tuple[int, datetime.datetime], Any],
+            dict[int, list[HourRiders] | None],
+        ]
     ] = []
     missing, past_the_end = 0, 0
     async with session_factory() as session:
@@ -260,7 +275,9 @@ async def score_code_days(
                 missing += 1
                 continue
             levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
-            read.append((clock, levels, await inputs.hourly_rows(session, stations, [clock])))
+            rows = await inputs.hourly_rows(session, stations, [clock])
+            usual = await _usual_ahead(session, stations, clock) if sizing == "usual_floor" else {}
+            read.append((clock, levels, rows, usual))
     # Sizing can be CPU-heavy (441 pairs per candidate), so it runs off the event loop.
     listed = await asyncio.to_thread(
         lambda: {
@@ -272,9 +289,10 @@ async def score_code_days(
                 chosen,
                 order or chosen.order,
                 sizing,
+                usual,
                 drop_zero=drop_zero,
             )
-            for clock, levels, rows in read
+            for clock, levels, rows, usual in read
         }
     )
     clocks = list(listed)
@@ -315,10 +333,9 @@ async def _score(
         world = await _read_world(session, stations, clocks, days, moments)
 
     # Every replay (hindsight's search above all) is CPU work: it runs off the event loop.
-    summary = await asyncio.to_thread(
+    return await asyncio.to_thread(
         _score_world, label, decided, needs, clocks, days, stations, world, out_dir, extra
     )
-    return summary
 
 
 def _score_world(
@@ -422,18 +439,28 @@ def _code_list(
     chosen: NeedListSettings,
     order: job_needs.Order,
     rule: Sizing,
+    usual: Mapping[int, Sequence[HourRiders] | None],
     *,
     drop_zero: bool,
 ) -> list[job_needs.Need]:
-    """Code's need list at one clock, each move sized by `rule`, needs of 0 bikes dropped first if asked."""
-    worked = [_sized(station, chosen.threshold, rule) for station in stations]
+    """Code's need list at one clock, each move sized by `rule`, needs of 0 bikes dropped first if asked.
+
+    `usual` holds each station's usual riders of the 3 hours, for the `usual_floor` rule.
+    """
+    worked = [
+        _sized(station, chosen.threshold, rule, usual.get(station.station_id))
+        for station in stations
+    ]
     if drop_zero:
         worked = [need for need in worked if not need.candidate or need.bikes_needed]
     return job_needs.need_list(worked, length=chosen.length, order=order)
 
 
 def _sized(
-    station: job_needs.StationNow, threshold: decimal.Decimal, rule: Sizing
+    station: job_needs.StationNow,
+    threshold: decimal.Decimal,
+    rule: Sizing,
+    usual: Sequence[HourRiders] | None = None,
 ) -> job_needs.Need:
     """Code's need for one station, its number of bikes from `rule` (`sizing.RULES`)."""
     need = job_needs.work_out(station, threshold=threshold)
@@ -446,8 +473,29 @@ def _sized(
         direction=need.direction,
         at_step=need.by_when_step or 0,
         forecast=station.forecast,
+        usual=usual,
     )
     return need.model_copy(update={"bikes_needed": bikes})
+
+
+async def _usual_ahead(
+    session: sqlalchemy.ext.asyncio.AsyncSession, stations: Sequence[int], clock: datetime.datetime
+) -> dict[int, list[HourRiders] | None]:
+    """Each station's usual riders of the 3 hours after `clock`, as of `clock`, or None if any is missing."""
+    seen = await readers.usual_hours(session, stations, clock)
+    ends = [clock + step * HOUR for step in range(1, STEPS + 1)]
+    calendar = await readers.calendar_hours(session, ends)
+    found: dict[int, list[HourRiders] | None] = {}
+    for station in stations:
+        hours = []
+        for end in ends:
+            day = calendar.get(end)
+            usual = seen.get((station, day.paris_hour, day.working_day)) if day else None
+            if usual is None or usual.pickups is None or usual.returns is None:
+                break
+            hours.append(HourRiders(usual.pickups, usual.returns))
+        found[station] = hours if len(hours) == STEPS else None
+    return found
 
 
 def _need_move(need: job_needs.Need) -> Move:

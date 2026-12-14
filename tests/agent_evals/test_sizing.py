@@ -11,6 +11,7 @@ import pytest
 
 from velib.agent import tables
 from velib.agent.evals import sizing
+from velib.agent.evals.replay import HourRiders
 from velib.agent.job import needs
 
 HIGH = decimal.Decimal("0.50")
@@ -60,6 +61,7 @@ def test_the_level_pairings_differ_when_pick_ups_and_returns_move_apart() -> Non
         "mean_flows": 1,
         "independent": 5,
         "same_level": 2,
+        "usual_floor": 2,  # no usual value given: code's own sizing
     }
 
 
@@ -111,3 +113,23 @@ def test_independent_takes_the_mean_over_pairs_not_the_worst_pair() -> None:
         lambda level: 30.0 if level == decimal.Decimal("0.99") else 0.0,
     )
     assert _adding("independent", 50, 100, forecast) == 40
+
+
+def test_usual_floor_sizes_the_driving_side_on_the_larger_of_the_middle_and_the_usual() -> None:
+    # 3 of 20, adding: pick-ups drive the move. The middle is 1 an hour; the usual pick-ups
+    # are 6, 0.5 and 6 an hour, so the floor plays 6, 1 and 6: 13 over 3 hours, and
+    # 3 + x - 13 >= 0 needs x = 10. The usual returns (9 an hour) are never used,
+    # since returns don't drive an add. Without a usual value, the variant is code's sizing.
+    forecast = _forecast({False: 1.0, True: 1.0}, {False: 0.0, True: 0.0}, middle_is_high=False)
+    usual = [HourRiders(6.0, 9.0), HourRiders(0.5, 9.0), HourRiders(6.0, 9.0)]
+    size = lambda found: sizing.bikes(
+        "usual_floor",
+        bikes=3,
+        docks=20,
+        direction="add_bikes",
+        at_step=0,
+        forecast=forecast,
+        usual=found,
+    )
+    assert size(usual) == 10
+    assert size(None) == _adding("code", 3, 20, forecast) == 0

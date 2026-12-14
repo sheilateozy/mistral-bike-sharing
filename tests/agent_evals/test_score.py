@@ -900,3 +900,14 @@ async def test_an_agent_change_to_no_move_is_no_flag_even_where_code_flagged(
     deadline = json.loads((tmp_path / "summary.json").read_text())["dev"]["deadline"]
     assert (deadline["agent"]["flags"], deadline["agent"]["caught_in_time"]) == (3, 0)
     assert (deadline["code"]["flags"], deadline["code"]["caught_in_time"]) == (6, 1)
+
+
+async def test_the_built_examples_label_is_never_scored(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """Its hours were run on a copy of the data with a planted fault, so the real riders
+    don't match what the agent saw: scoring them would be wrong."""
+    with pytest.raises(ValueError, match="never scored"):
+        await score_label(
+            session_factory, label="built-examples", out_dir=tmp_path, stations=STATIONS
+        )

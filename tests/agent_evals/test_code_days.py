@@ -550,3 +550,34 @@ async def test_every_replay_and_sizing_runs_off_the_event_loop(
     )
     assert all(threads.values())
     assert not any(loop_thread in found for found in threads.values())
+
+
+async def test_code_days_can_size_on_the_larger_of_the_middle_and_the_usual(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """SKEW's middle pick-ups are 1 an hour, but its usual pick-ups (the day before, at
+    the same Paris hours) are 6: the floor plays 6 an hour, and 3 + x - 18 >= 0 needs 15."""
+    await _build_skew(session_factory)
+    await _save_hours(
+        session_factory,
+        [
+            station_hour(SKEW, utc(12, 1, hour), pickups=6, bikes=5, docks=15)
+            for hour in (9, 10, 11)
+        ],
+    )
+    await score_code_days(
+        session_factory,
+        first_day=DAY,
+        last_day=DAY,
+        out_dir=tmp_path,
+        stations=[SKEW, *ZERO],
+        order="chance",
+        sizing="usual_floor",
+        drop_zero=True,
+    )
+    moves = {
+        int(row["station_id"]): row["code_move"]
+        for row in _rows(tmp_path / "decisions.csv")
+        if row["fill"] == "served_rate" and row["rung"] == "code"
+    }
+    assert moves == {SKEW: "add_bikes 15 at +0h"}
