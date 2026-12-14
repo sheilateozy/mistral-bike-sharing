@@ -80,12 +80,12 @@ Key: `(clock, station_id)`. One row for each station whose trips over the 3 hour
 | `trips_real` | Pick-ups plus returns over the 3 hours. |
 | `trips_bottom`, `trips_middle`, `trips_top` | The range for trips: the forecast at levels 0.05, 0.50 and 0.95, summed over the 3 hours. |
 | `pickups_real`, `pickups_bottom`, `pickups_middle`, `pickups_top` | The same for pick-ups alone. |
-| `outcome` | `sent` (the station got a run that hour) or `held_back` (it had fired the hour before too). |
+| `outcome` | `sent` (the station was sent for a run that hour) or `held_back` (it had fired the hour before too). |
 | `explained` | Whether the run that hour found a cause. NULL for a station held back. |
 
 ## decisions: the answer saved for each station and hour
 
-Key: `(clock, station_id)`. One row for each station that got a run that hour.
+Key: `(clock, station_id)`. One row for each station on either list that hour. A station that couldn't be run has a `fallback` row with 0 bikes and its reason.
 
 | Column | Meaning |
 |---|---|
