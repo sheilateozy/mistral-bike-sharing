@@ -54,3 +54,9 @@ def test_hidden_riders_are_the_usual_rate_times_the_minutes_empty_or_full() -> N
 
 def test_no_usual_rate_adds_no_hidden_riders() -> None:
     assert hour_riders(2, 1, 30, 15, None, None) == HourRiders(2, 1)
+
+
+def test_several_moves_apply_each_at_its_own_hour() -> None:
+    # 8 of 10: remove 2 now (6 -> 9), remove 2 at hour 1 (7 -> 10), nothing lost; then 5.
+    moves = (Move("remove_bikes", 2, 0), Move("remove_bikes", 2, 1))
+    assert play(8, 10, FILLING, *moves) == TurnedAway(0, 0)

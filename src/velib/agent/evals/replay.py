@@ -43,11 +43,11 @@ class TurnedAway:
         return self.no_bike + self.no_dock
 
 
-def play(start: int, docks: int, riders: Sequence[HourRiders], move: Move) -> TurnedAway:
+def play(start: int, docks: int, riders: Sequence[HourRiders], *moves: Move) -> TurnedAway:
     """Riders turned away when `riders` play, hour by hour, against a station of `start` bikes.
 
-    At the start of hour `move.at_hour` (0 is now) the count changes by the move,
-    and never goes below 0 or above `docks`. In each hour the returns are added
+    At the start of hour `move.at_hour` (0 is now) the count changes by each move,
+    in the order given, and never goes below 0 or above `docks`. In each hour the returns are added
     and the pick-ups taken off: whatever goes above `docks` is riders with no
     dock, below 0 riders with no bike, and the count is brought back inside.
     Within one hour the two cancel first, whatever order they came in, so riders
@@ -56,10 +56,11 @@ def play(start: int, docks: int, riders: Sequence[HourRiders], move: Move) -> Tu
     """
     count = float(start)
     no_bike = no_dock = 0.0
-    change = move.bikes if move.direction == "add_bikes" else -move.bikes
     for hour, seen in enumerate(riders):
-        if hour == move.at_hour and move.direction is not None:
-            count = min(max(count + change, 0.0), float(docks))
+        for move in moves:
+            if hour == move.at_hour and move.direction is not None:
+                change = move.bikes if move.direction == "add_bikes" else -move.bikes
+                count = min(max(count + change, 0.0), float(docks))
         count += seen.returns - seen.pickups
         if count < 0:
             no_bike -= count
