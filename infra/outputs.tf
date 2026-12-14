@@ -15,6 +15,16 @@ output "image_repository" {
   value       = "${google_artifact_registry_repository.images.location}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}"
 }
 
+output "build_service_account" {
+  description = "The image builds' service account, as gcloud builds submit --service-account takes it: projects/<project>/serviceAccounts/<email>."
+  value       = google_service_account.build.id
+}
+
+output "build_source_bucket" {
+  description = "Bucket that gcloud builds submit uploads the build's source to (--gcs-source-staging-dir)."
+  value       = google_storage_bucket.build_source.name
+}
+
 output "raw_bucket" {
   description = "Name of the bucket that holds the raw files."
   value       = google_storage_bucket.raw.name

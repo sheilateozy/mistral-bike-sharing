@@ -131,8 +131,19 @@ class Decision(enum.StrEnum):
     CHANGE = "change"
 
 
-# The forecast levels that are saved. 0.50 is the middle forecast.
+# The forecast levels a nightly run saves. 0.50 is the middle forecast.
 LEVELS = tuple(decimal.Decimal(level) for level in ("0.10", "0.25", "0.50", "0.75", "0.90"))
+# Every level a forecast row may hold: Timestral's 21 quantile knots, of which
+# `LEVELS` are five. The hourly runs keep all 21 for every target, because their
+# readers use the tails (0.01, 0.05, ...): the chance of a station filling or
+# emptying, and the anomaly trigger on pick-ups and returns.
+KNOTS = tuple(
+    decimal.Decimal(level)
+    for level in (
+        "0.01", "0.05", "0.10", "0.15", "0.20", "0.25", "0.30", "0.35", "0.40", "0.45", "0.50",
+        "0.55", "0.60", "0.65", "0.70", "0.75", "0.80", "0.85", "0.90", "0.95", "0.99",
+    )
+)  # fmt: skip
 MIDDLE = decimal.Decimal("0.50")
 
 
@@ -219,8 +230,11 @@ class Forecast(Base):
         _one_of("target", Target, "target_known"),
         _hours_ahead_range(),
         sqlalchemy.CheckConstraint(
-            f"level IN ({', '.join(str(level) for level in LEVELS)})", name="level_known"
+            f"level IN ({', '.join(str(level) for level in KNOTS)})", name="level_known"
         ),
+        # With one run an hour: a station's hours, and the newest run at a clock.
+        sqlalchemy.Index("ix_forecasts_station_id_target_ts", "station_id", "target_ts"),
+        sqlalchemy.Index("ix_forecasts_as_of", "as_of"),
         {"schema": SCHEMA},
     )
 

@@ -1,0 +1,39 @@
+# Builds docker/forecast.Dockerfile in Cloud Build and pushes it to Artifact Registry.
+# scripts/forecast_backfill.sh starts it; it never needs Docker on the laptop:
+#
+#   gcloud builds submit --config docker/forecast.cloudbuild.yaml \
+#     --ignore-file docker/forecast.gcloudignore \
+#     --service-account <terraform output build_service_account> \
+#     --gcs-source-staging-dir gs://<terraform output build_source_bucket>/source \
+#     --substitutions _IMAGE=<region>-docker.pkg.dev/<project>/velib/forecast:<commit> .
+#
+# Schema: https://cloud.google.com/build/docs/build-config-file-schema
+steps:
+  # Cloud Build's own Docker image, pinned by digest like every other base image.
+  - name: gcr.io/cloud-builders/docker:24.0.9@sha256:5ea0a2c4571420f2ce7ae955a99f6a2a326e5dc2603a7b697051e96e7de4d7ec
+    # BuildKit runs the Dockerfile's `RUN --mount` lines and reads its own
+    # forecast.Dockerfile.dockerignore. The cache mounts work, but each build runs
+    # on a fresh machine, so they start empty: a build always downloads the
+    # libraries and Timestral's weights once.
+    env:
+      - DOCKER_BUILDKIT=1
+    args:
+      - build
+      - --file=docker/forecast.Dockerfile
+      - --tag=${_IMAGE}
+      - .
+
+# Pushed once every step has passed. The build's results.images then lists the
+# image with its digest, which the script deploys.
+images:
+  - ${_IMAGE}
+
+# A cold build took about 5 minutes on a laptop; 30 minutes leaves room for a slow
+# download without letting a stuck build run (and bill) for the default hour.
+timeout: 1800s
+
+options:
+  # No machineType: the default (e2-standard-2) is the one the free tier covers.
+  # Logs go to Cloud Logging only, so the build needs no logs bucket.
+  logging: CLOUD_LOGGING_ONLY
+# _IMAGE has no default on purpose: a build started without it is refused.

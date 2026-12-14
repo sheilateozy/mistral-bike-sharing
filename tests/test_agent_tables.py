@@ -384,7 +384,7 @@ async def test_one_row_of_each_table_reads_back_as_it_was_saved(
         (Forecast, forecast(target="trips")),
         (Forecast, forecast(hours_ahead=0)),
         (Forecast, forecast(hours_ahead=25)),
-        (Forecast, forecast(level=decimal.Decimal("0.30"))),
+        (Forecast, forecast(level=decimal.Decimal("0.33"))),
         (ForecastScore, forecast_score(source="guess")),
         (ForecastScore, forecast_score(run_kind="test")),
         (ForecastScore, forecast_score(target="trips")),

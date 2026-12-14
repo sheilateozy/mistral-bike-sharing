@@ -1,0 +1,159 @@
+# The live hourly forecast: at 8 minutes past every hour (UTC), one pod forecasts
+# the development ten for the hour that has just ended and saves the run in
+# agent.forecasts (velib.agent.timestral.hourly says how).
+#
+# If the container fails, or its machine dies, the Job starts a new pod that runs
+# the hour from the start, up to 2 more times. The command does nothing for an
+# hour already saved, so a retry never writes an hour twice. Every try stops at
+# 36 past. A start more than 5 minutes late is skipped, so an hour is never run
+# late; the hour then has no run row, which counts as missed.
+#
+# scripts/forecast_hourly.sh fills in the values marked "set by the overlay".
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: forecast-hourly
+  namespace: velib
+  labels:
+    app.kubernetes.io/name: forecast-hourly
+    velib/step: forecast-hourly
+spec:
+  schedule: "8 * * * *"
+  timeZone: Etc/UTC
+  # An hour never overlaps the next: a start due while a run is still going is skipped.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: forecast-hourly
+    spec:
+      backoffLimit: 2
+      # 28 minutes from the start at 8 past: every try is stopped at 36 past.
+      activeDeadlineSeconds: 1680
+      # A pod pushed off its machine (an Autopilot node upgrade or scale-down)
+      # didn't fail: its replacement doesn't use up one of the 2 retries.
+      podFailurePolicy:
+        rules:
+          - action: Ignore
+            onPodConditions:
+              - type: DisruptionTarget
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: forecast-hourly
+        spec:
+          restartPolicy: Never
+          # The collector's Google identity, used only by the database helper to
+          # reach the database. The command logs in as `agent` (see DATABASE_URL).
+          serviceAccountName: collector
+          nodeSelector:
+            cloud.google.com/compute-class: forecast-hourly
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            # The database helper of deploy/base/migrate-job.yaml, without
+            # automatic IAM login: that would send a Google token in place of the
+            # agent's password. As a sidecar it is stopped by Kubernetes once the
+            # forecast has finished.
+            - name: cloud-sql-proxy
+              image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
+              restartPolicy: Always
+              args:
+                - --private-ip
+                - --structured-logs
+                - --port=5432
+                - --health-check
+                - --http-port=9801
+                - --http-address=0.0.0.0
+                - --exit-zero-on-sigterm
+                - $(INSTANCE_CONNECTION_NAME)
+              env:
+                - name: INSTANCE_CONNECTION_NAME
+                  valueFrom:
+                    configMapKeyRef:
+                      # The overlay swaps in the name the release gave it.
+                      name: collector-config
+                      key: INSTANCE_CONNECTION_NAME
+              startupProbe:
+                httpGet:
+                  path: /startup
+                  port: 9801
+                periodSeconds: 1
+                timeoutSeconds: 5
+                failureThreshold: 20
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+          containers:
+            - name: forecast
+              image: velib-forecast
+              command: ["python", "-m", "velib.agent.timestral.hourly"]
+              args:
+                - --database-url-env
+                - DATABASE_URL
+                - --commit
+                - $(FORECAST_COMMIT)
+              env:
+                # The `agent` login (role agent_rw): reads every table, writes only
+                # schema agent. Its password comes from the Secret, which
+                # scripts/forecast_hourly.sh fills from Secret Manager.
+                - name: AGENT_DB_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: velib-db-agent
+                      key: password
+                # Set by the overlay, from `terraform output database_name`.
+                - name: DATABASE_NAME
+                  value: set-by-the-overlay
+                # Kubernetes fills in $(...) from the variables above. The password is
+                # letters and digits only, so it needs no escaping in a URL.
+                - name: DATABASE_URL
+                  value: postgresql+psycopg://agent:$(AGENT_DB_PASSWORD)@127.0.0.1:5432/$(DATABASE_NAME)
+                # The commit the image was built from, saved with each run. Set
+                # by the overlay.
+                - name: FORECAST_COMMIT
+                  value: set-by-the-overlay
+                # PyTorch's threads: one per CPU below.
+                - name: OMP_NUM_THREADS
+                  value: "3"
+              # Requests equal limits, as Autopilot wants. 3 CPUs plus the 0.1-CPU
+              # helper and GKE's own per-node pods (about 0.55) fit the 3.92 CPUs
+              # an e2-standard-4 node offers.
+              resources:
+                requests:
+                  cpu: 3000m
+                  memory: 8Gi
+                  ephemeral-storage: 2Gi
+                limits:
+                  cpu: 3000m
+                  memory: 8Gi
+                  ephemeral-storage: 2Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                # The one writable folder: PyTorch and Python write temporary files here.
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi

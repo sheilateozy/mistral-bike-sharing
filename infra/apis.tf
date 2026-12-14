@@ -4,6 +4,7 @@
 locals {
   apis = [
     "artifactregistry.googleapis.com",  # stores our container images
+    "cloudbuild.googleapis.com",        # builds the forecast image (build.tf)
     "compute.googleapis.com",           # the network the cluster and database sit on
     "container.googleapis.com",         # Kubernetes (GKE)
     "iam.googleapis.com",               # service accounts and their permissions

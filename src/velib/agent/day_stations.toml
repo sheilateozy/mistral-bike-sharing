@@ -1,0 +1,531 @@
+# The 50 stations the hourly (daytime) design is developed and evaluated on.
+# The first ten are the development set (the top 5 full-type, then the top 5
+# empty-type); all 50 are the full set. The code uses only `id` and the order;
+# the other fields are for people.
+#
+# How they were picked, from `station_hourly` on live, read on 14 Dec 2026:
+# - Period: every Paris day from 27 Oct 2026 (the first hour of data, 10:00 UTC)
+#   to 11 Dec 2026, service hours only (Paris clock hours 06:00 to 20:00). From
+#   12 Dec on is the held-out week and was not looked at.
+# - An episode: a service hour with 5 or more minute readings full (no free dock)
+#   that follows an hour with fewer than 5 is the station ENTERING full; the same
+#   with empty (no bike) is it ENTERING empty. A station is full-type if it has
+#   more full episodes than empty ones, else empty-type.
+# - Rank: episodes of its own type per service day. The 25 full-type and the 25
+#   empty-type with the most are kept, so both problems are covered.
+# - Left out, before ranking (numbers out of 1,525 stations; a station can fail
+#   more than one):
+#   - too little data: a row in under 90% of the 640 service hours (7);
+#   - dead: `is_dead` in over 5% of its service hours (26);
+#   - shut: out of service (`marks_out_of_service` 2 or more of 4) in over 20%
+#     of its service hours (31; the 31 Oct and 1 Nov network-wide shut alone puts
+#     a station at about 4%);
+#   - unused for days: 2 or more Paris days in a row with no pick-up and no
+#     return at all (40): full or empty because broken is not a rebalancing problem;
+#   - little traffic: under 20 pick-ups plus returns a day (80), the network's
+#     5th percentile;
+#   - chronic: full or empty in over half its service minutes (22). A station that
+#     is empty all day is a structural problem a small nudge can't change.
+#
+# `full` and `empty` are the shares of service-hour minute readings; `episodes_a_day`
+# counts the station's own type; `trips_a_day` is pick-ups plus returns per day.
+
+[[station]]
+id = 1056715831
+name = "Marché Saint-Germain"
+docks = 21
+type = "full"
+full = 0.140
+empty = 0.012
+episodes_a_day = 1.74
+trips_a_day = 218
+
+[[station]]
+id = 66491367
+name = "Beaubourg - Michel-le-Comte"
+docks = 17
+type = "full"
+full = 0.146
+empty = 0.000
+episodes_a_day = 1.72
+trips_a_day = 184
+
+[[station]]
+id = 100798076
+name = "Danton - Serpente"
+docks = 36
+type = "full"
+full = 0.240
+empty = 0.000
+episodes_a_day = 1.67
+trips_a_day = 163
+
+[[station]]
+id = 20431005501
+name = "Quai des Célestins - Henri IV"
+docks = 12
+type = "full"
+full = 0.139
+empty = 0.005
+episodes_a_day = 1.63
+trips_a_day = 186
+
+[[station]]
+id = 284711589
+name = "Beaumarchais - Pas de la Mule"
+docks = 18
+type = "full"
+full = 0.118
+empty = 0.009
+episodes_a_day = 1.61
+trips_a_day = 122
+
+[[station]]
+id = 129103849
+name = "Francoeur - Marcadet"
+docks = 20
+type = "empty"
+full = 0.000
+empty = 0.228
+episodes_a_day = 2.17
+trips_a_day = 128
+
+[[station]]
+id = 66491407
+name = "Haies - Réunion"
+docks = 22
+type = "empty"
+full = 0.000
+empty = 0.239
+episodes_a_day = 2.09
+trips_a_day = 95
+
+[[station]]
+id = 129025451
+name = "Douai - Bruxelles"
+docks = 27
+type = "empty"
+full = 0.000
+empty = 0.198
+episodes_a_day = 2.07
+trips_a_day = 122
+
+[[station]]
+id = 576188379
+name = "Vigée-Lebrun - Anselme Payen"
+docks = 24
+type = "empty"
+full = 0.001
+empty = 0.150
+episodes_a_day = 2.04
+trips_a_day = 92
+
+[[station]]
+id = 66491379
+name = "Place des Abbesses"
+docks = 12
+type = "empty"
+full = 0.006
+empty = 0.214
+episodes_a_day = 2.02
+trips_a_day = 108
+
+[[station]]
+id = 2002864789
+name = "Strasbourg - Saint-Denis"
+docks = 16
+type = "full"
+full = 0.179
+empty = 0.001
+episodes_a_day = 1.61
+trips_a_day = 202
+
+[[station]]
+id = 48800374
+name = "Place de l'Hôtel de Ville"
+docks = 14
+type = "full"
+full = 0.195
+empty = 0.012
+episodes_a_day = 1.52
+trips_a_day = 158
+
+[[station]]
+id = 1396728955
+name = "Bastille - Beaumarchais"
+docks = 23
+type = "full"
+full = 0.128
+empty = 0.027
+episodes_a_day = 1.50
+trips_a_day = 210
+
+[[station]]
+id = 49859500
+name = "Charenton - Diderot"
+docks = 18
+type = "full"
+full = 0.118
+empty = 0.032
+episodes_a_day = 1.46
+trips_a_day = 218
+
+[[station]]
+id = 37874517
+name = "Saint-Sulpice"
+docks = 21
+type = "full"
+full = 0.179
+empty = 0.008
+episodes_a_day = 1.43
+trips_a_day = 160
+
+[[station]]
+id = 100855693
+name = "Sabot - Rennes"
+docks = 26
+type = "full"
+full = 0.197
+empty = 0.000
+episodes_a_day = 1.41
+trips_a_day = 156
+
+[[station]]
+id = 16965900639
+name = "Payenne - Square George Caïn"
+docks = 24
+type = "full"
+full = 0.121
+empty = 0.000
+episodes_a_day = 1.41
+trips_a_day = 113
+
+[[station]]
+id = 37521
+name = "Petites Ecuries - Faubourg Poissonnière"
+docks = 17
+type = "full"
+full = 0.129
+empty = 0.011
+episodes_a_day = 1.39
+trips_a_day = 177
+
+[[station]]
+id = 27313492
+name = "Petites Ecuries - Faubourg Saint-Denis"
+docks = 28
+type = "full"
+full = 0.081
+empty = 0.005
+episodes_a_day = 1.39
+trips_a_day = 342
+
+[[station]]
+id = 128834707
+name = "Jean-Jacques Rousseau - Deux Ecus"
+docks = 22
+type = "full"
+full = 0.214
+empty = 0.005
+episodes_a_day = 1.39
+trips_a_day = 133
+
+[[station]]
+id = 101011685
+name = "Charenton - Prague"
+docks = 26
+type = "full"
+full = 0.122
+empty = 0.004
+episodes_a_day = 1.37
+trips_a_day = 244
+
+[[station]]
+id = 569583918
+name = "Choiseul - Quatre Septembre"
+docks = 44
+type = "full"
+full = 0.218
+empty = 0.038
+episodes_a_day = 1.37
+trips_a_day = 109
+
+[[station]]
+id = 54000537
+name = "Saint-Gilles - Turenne"
+docks = 18
+type = "full"
+full = 0.096
+empty = 0.003
+episodes_a_day = 1.35
+trips_a_day = 169
+
+[[station]]
+id = 41610121
+name = "Censier - Jardin des Plantes"
+docks = 28
+type = "full"
+full = 0.155
+empty = 0.000
+episodes_a_day = 1.33
+trips_a_day = 176
+
+[[station]]
+id = 82328045
+name = "Victoria - Place du Chatelet"
+docks = 22
+type = "full"
+full = 0.138
+empty = 0.011
+episodes_a_day = 1.33
+trips_a_day = 180
+
+[[station]]
+id = 276989966
+name = "Oratoire - Rivoli"
+docks = 17
+type = "full"
+full = 0.306
+empty = 0.006
+episodes_a_day = 1.33
+trips_a_day = 71
+
+[[station]]
+id = 54000547
+name = "Quatre Vents - Carrefour de l'Odéon"
+docks = 37
+type = "full"
+full = 0.151
+empty = 0.000
+episodes_a_day = 1.30
+trips_a_day = 223
+
+[[station]]
+id = 16043228469
+name = "Perrault - Place du Louvre"
+docks = 28
+type = "full"
+full = 0.182
+empty = 0.008
+episodes_a_day = 1.30
+trips_a_day = 154
+
+[[station]]
+id = 66491370
+name = "Jacques Callot - Mazarine"
+docks = 28
+type = "full"
+full = 0.146
+empty = 0.000
+episodes_a_day = 1.28
+trips_a_day = 149
+
+[[station]]
+id = 82336035
+name = "Saint-Germain - Ciseaux"
+docks = 18
+type = "full"
+full = 0.178
+empty = 0.005
+episodes_a_day = 1.28
+trips_a_day = 182
+
+[[station]]
+id = 1057009034
+name = "Henri Chevreau - Couronnes"
+docks = 27
+type = "empty"
+full = 0.001
+empty = 0.262
+episodes_a_day = 1.98
+trips_a_day = 99
+
+[[station]]
+id = 27415297
+name = "Square Raymond Souplex"
+docks = 52
+type = "empty"
+full = 0.000
+empty = 0.180
+episodes_a_day = 1.96
+trips_a_day = 147
+
+[[station]]
+id = 302725495
+name = "Gare SNCF Vanves-Malakoff"
+docks = 51
+type = "empty"
+full = 0.000
+empty = 0.128
+episodes_a_day = 1.96
+trips_a_day = 163
+
+[[station]]
+id = 101751231
+name = "Saint-Amand - Labrouste"
+docks = 36
+type = "empty"
+full = 0.001
+empty = 0.196
+episodes_a_day = 1.93
+trips_a_day = 167
+
+[[station]]
+id = 653069115
+name = "Claude Vellefaux - Sambre et Meuse"
+docks = 34
+type = "empty"
+full = 0.000
+empty = 0.126
+episodes_a_day = 1.93
+trips_a_day = 131
+
+[[station]]
+id = 52474
+name = "Belleville -  Pré Saint-Gervais"
+docks = 35
+type = "empty"
+full = 0.000
+empty = 0.349
+episodes_a_day = 1.91
+trips_a_day = 80
+
+[[station]]
+id = 102313219
+name = "Belliard - Damrémont"
+docks = 34
+type = "empty"
+full = 0.000
+empty = 0.153
+episodes_a_day = 1.91
+trips_a_day = 115
+
+[[station]]
+id = 27033125
+name = "Pierre Ginier - Clichy"
+docks = 16
+type = "empty"
+full = 0.001
+empty = 0.221
+episodes_a_day = 1.89
+trips_a_day = 168
+
+[[station]]
+id = 102314792
+name = "Etienne Jodelle - Saint Ouen"
+docks = 33
+type = "empty"
+full = 0.000
+empty = 0.223
+episodes_a_day = 1.89
+trips_a_day = 151
+
+[[station]]
+id = 54000604
+name = "Ordener - Poissonniers"
+docks = 35
+type = "empty"
+full = 0.000
+empty = 0.148
+episodes_a_day = 1.87
+trips_a_day = 117
+
+[[station]]
+id = 216473073
+name = "Tardieu - Chappe"
+docks = 18
+type = "empty"
+full = 0.000
+empty = 0.298
+episodes_a_day = 1.87
+trips_a_day = 98
+
+[[station]]
+id = 27363504
+name = "Jacquier - Didot"
+docks = 30
+type = "empty"
+full = 0.000
+empty = 0.262
+episodes_a_day = 1.85
+trips_a_day = 89
+
+[[station]]
+id = 36298
+name = "Jean-Baptiste Pigalle - La Bruyere"
+docks = 17
+type = "empty"
+full = 0.000
+empty = 0.221
+episodes_a_day = 1.83
+trips_a_day = 144
+
+[[station]]
+id = 13718041
+name = "Square Simon Bolivar"
+docks = 24
+type = "empty"
+full = 0.000
+empty = 0.255
+episodes_a_day = 1.83
+trips_a_day = 113
+
+[[station]]
+id = 27415547
+name = "Square Etienne Jarousse"
+docks = 25
+type = "empty"
+full = 0.000
+empty = 0.097
+episodes_a_day = 1.83
+trips_a_day = 139
+
+[[station]]
+id = 101738550
+name = "Didot - Place de Moro-Giafferi"
+docks = 38
+type = "empty"
+full = 0.000
+empty = 0.208
+episodes_a_day = 1.83
+trips_a_day = 126
+
+[[station]]
+id = 125469898
+name = "Square Léon"
+docks = 33
+type = "empty"
+full = 0.000
+empty = 0.271
+episodes_a_day = 1.83
+trips_a_day = 81
+
+[[station]]
+id = 235513935
+name = "Carducci - Place Hannah Arendt"
+docks = 27
+type = "empty"
+full = 0.000
+empty = 0.270
+episodes_a_day = 1.83
+trips_a_day = 103
+
+[[station]]
+id = 1056947780
+name = "Faubourg Poissonnière - Dunkerque"
+docks = 30
+type = "empty"
+full = 0.000
+empty = 0.192
+episodes_a_day = 1.83
+trips_a_day = 96
+
+[[station]]
+id = 27415194
+name = "Gergovie - Alésia"
+docks = 54
+type = "empty"
+full = 0.000
+empty = 0.181
+episodes_a_day = 1.80
+trips_a_day = 137

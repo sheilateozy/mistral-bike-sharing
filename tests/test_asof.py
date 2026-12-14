@@ -363,6 +363,49 @@ async def test_the_rows_at_and_before_the_clock_are_all_there(
     assert await rows("SELECT plan_run_id, which FROM plan_scores") == [[OLD_PLAN, "draft"]]
 
 
+async def test_forecasts_at_the_hourly_knots_read_through_the_view_up_to_the_clock(
+    replay: queries.ClockedQueries, migrator: sqlalchemy.Engine
+) -> None:
+    # Revision d4628aaecff8 widened the level check to Timestral's 21 knots and
+    # indexed agent.forecasts after the view was made: the view must still give
+    # every column, a knot row at the clock, and nothing after it.
+    knots = f"""
+INSERT INTO agent.forecasts (forecast_run_id, source, as_of, run_kind, station_id, target,
+  target_ts, hours_ahead, level, value) VALUES
+  ('{NOW_RUN}', 'baseline', {C}, 'replay', 1, 'bikes_available', {C} + interval '30 minutes',
+   1, 0.01, 2),
+  ('{LATER_RUN}', 'baseline', {C} + interval '1 day', 'replay', 1, 'bikes_available',
+   {C} + interval '1 day' + interval '30 minutes', 1, 0.99, {POISON})
+"""
+    with migrator.begin() as connection:
+        connection.execute(sqlalchemy.text(knots))
+    try:
+        result = await ask(
+            replay, "SELECT level, value FROM forecasts WHERE target = 'bikes_available'"
+        )
+        with migrator.connect() as connection:
+            columns = {
+                relation: list(
+                    connection.scalars(
+                        sqlalchemy.text(
+                            "SELECT attname FROM pg_attribute WHERE attrelid = CAST(:r AS regclass)"
+                            " AND attnum > 0 AND NOT attisdropped ORDER BY attnum"
+                        ),
+                        {"r": relation},
+                    )
+                )
+                for relation in ("agent.forecasts", "asof.forecasts")
+            }
+    finally:
+        with migrator.begin() as connection:
+            connection.execute(
+                sqlalchemy.text("DELETE FROM agent.forecasts WHERE target = 'bikes_available'")
+            )
+
+    assert result.rows == [[0.01, 2]]
+    assert columns["asof.forecasts"] == columns["agent.forecasts"]
+
+
 @pytest.mark.parametrize(
     "query",
     [
