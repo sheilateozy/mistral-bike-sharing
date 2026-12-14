@@ -46,8 +46,13 @@ esac
 """
 
 
-def run(tmp_path: pathlib.Path, keys: str = "", **env: str) -> subprocess.CompletedProcess[str]:
-    """Run the script with fake gcloud and kubectl first on the PATH, and `keys` on stdin."""
+def run(
+    tmp_path: pathlib.Path, keys: str = "", env_file: pathlib.Path | None = None, **env: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the script with fake gcloud and kubectl first on the PATH, and `keys` on stdin.
+
+    With `env_file`, its path is the script's third argument.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     (tmp_path / "created").mkdir(exist_ok=True)
@@ -56,7 +61,8 @@ def run(tmp_path: pathlib.Path, keys: str = "", **env: str) -> subprocess.Comple
         fake.write_text(textwrap.dedent(body))
         fake.chmod(0o755)
     return subprocess.run(
-        ["/bin/bash", str(SCRIPT), "the-project", "the-context"],
+        ["/bin/bash", str(SCRIPT), "the-project", "the-context"]
+        + ([str(env_file)] if env_file else []),
         input=keys,
         capture_output=True,
         text=True,
@@ -108,7 +114,7 @@ def test_both_secrets_are_made_through_stdin_and_nothing_is_printed(
 def test_nothing_is_made_when_the_password_cannot_be_read(
     tmp_path: pathlib.Path, env: dict[str, str]
 ) -> None:
-    result = run(tmp_path, keys="m\ne\n", **env)
+    result = run(tmp_path, "m\ne\n", None, **env)
 
     assert result.returncode != 0
     assert " create " not in calls(tmp_path)
@@ -150,3 +156,73 @@ def test_a_secret_with_an_empty_key_is_refused_not_kept(tmp_path: pathlib.Path) 
     assert result.returncode != 0
     assert " create " not in calls(tmp_path)
     assert "delete secret agent-job-keys" in result.stderr
+
+
+def _env_file(tmp_path: pathlib.Path, text: str) -> pathlib.Path:
+    """A .env file holding `text`."""
+    path = tmp_path / "dot.env"
+    path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "MISTRAL_API_KEY={mistral}",
+        'export MISTRAL_API_KEY="{mistral}"',
+        "MISTRAL_API_KEY='{mistral}'\r",
+    ],
+    ids=["plain", "export-double-quoted", "single-quoted-crlf"],
+)
+def test_the_keys_can_come_from_a_dot_env_file_with_nothing_typed(
+    tmp_path: pathlib.Path, line: str
+) -> None:
+    mistral, exa = secrets.token_hex(16), secrets.token_hex(16)
+    env_file = _env_file(
+        tmp_path,
+        f"# keys\nOTHER=x\n{line.format(mistral=mistral)}\n\nEXA_API_KEY={exa}\nDATABASE_URL=y\n",
+    )
+
+    result = run(
+        tmp_path,
+        keys="typed-mistral\ntyped-exa\n",
+        env_file=env_file,
+        FAKE_HAS="velib-db-llm-replay",
+        FAKE_STORED_password="YWJj",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert created(tmp_path) == {
+        "agent-job-keys": f"MISTRAL_API_KEY={mistral}\nEXA_API_KEY={exa}\n",
+    }
+    shown = result.stdout + result.stderr + calls(tmp_path)
+    assert mistral not in shown
+    assert exa not in shown
+    assert str(env_file) not in calls(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["EXA_API_KEY=e\n", "MISTRAL_API_KEY=\nEXA_API_KEY=e\n", "MISTRAL_API_KEY=m\nEXA_API_KEY=''\n"],
+    ids=["mistral-missing", "mistral-empty", "exa-empty-quotes"],
+)
+def test_a_dot_env_file_missing_a_key_makes_nothing(tmp_path: pathlib.Path, text: str) -> None:
+    result = run(
+        tmp_path,
+        keys="typed-mistral\ntyped-exa\n",
+        env_file=_env_file(tmp_path, text),
+        FAKE_HAS="velib-db-llm-replay",
+        FAKE_STORED_password="YWJj",
+    )
+
+    assert result.returncode != 0
+    assert " create " not in calls(tmp_path)
+    assert "agent-job-keys was not made" in result.stderr
+
+
+def test_a_dot_env_file_that_is_not_there_makes_nothing(tmp_path: pathlib.Path) -> None:
+    result = run(tmp_path, keys="m\ne\n", env_file=tmp_path / "nowhere.env", FAKE_PASSWORD="p")
+
+    assert result.returncode != 0
+    assert "nowhere.env is not a file" in result.stderr
+    assert calls(tmp_path) == ""
