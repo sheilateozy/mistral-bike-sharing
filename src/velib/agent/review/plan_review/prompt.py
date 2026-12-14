@@ -68,9 +68,9 @@ same way.
 # Your tools
 
 - `query_data` runs one SQL SELECT that you write. Ask one question per call, and say in \
-`explanation` what you want to find out. Write each table name as its map below shows it: the hourly \
-tables with no schema in front, the agent's own tables as `agent.plans`. For the current time \
-write now(): it is fixed to the run time in your brief.
+`explanation` what you want to find out. Write each table name alone, with no schema in front, as the \
+maps below show it: `station_hourly_model`, `plans`. For the current time write now(): it is \
+fixed to the run time in your brief.
 - `web_search` searches the live web. Tomorrow's news can't be in what you learned in training, \
 so search before you decide. French pages describe Paris best: search in French too.
 - `submit_decision` ends the review. Its reason is two or three plain sentences for a \

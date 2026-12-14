@@ -2,8 +2,9 @@
 
 import datetime
 import decimal
+import secrets
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import pytest
@@ -497,3 +498,70 @@ async def test_the_models_queries_read_now_as_the_plans_run_time(
     assert asked.result["query_as_run"] == (
         "select ('2026-12-12 00:30:00+00'::timestamptz), ('2026-12-12'::date)"
     )
+
+
+@pytest.fixture
+async def replay_engine(database_url: str) -> AsyncIterator[sqlalchemy.ext.asyncio.AsyncEngine]:
+    """The engine `query_data` uses in a replay: a login in `llm_asof_ro` and nothing else."""
+    owner = sqlalchemy.create_engine(database_url)
+    password = secrets.token_hex(16)
+    with owner.begin() as connection:
+        connection.execute(sqlalchemy.text("DROP ROLE IF EXISTS review_replay_login"))
+        connection.execute(
+            sqlalchemy.text(
+                f"CREATE ROLE review_replay_login LOGIN PASSWORD '{password}' IN ROLE llm_asof_ro"
+            )
+        )
+    url = owner.url.set(username="review_replay_login", password=password)
+    engine = sql.make_query_engine(url.render_as_string(hide_password=False))
+    yield engine
+    await engine.dispose()
+    with owner.begin() as connection:
+        connection.execute(sqlalchemy.text("DROP ROLE review_replay_login"))
+    owner.dispose()
+
+
+@pytest.mark.usefixtures("night")
+async def test_a_review_through_the_replay_login_reads_nothing_after_the_plans_clock(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    query_engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    replay_engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    session_factory: SessionFactory,
+) -> None:
+    """The same review, with the live login and then with the replay login and schema asof."""
+    newest = call(
+        "query_data",
+        "c2",
+        query="select max(ts) from station_status_15min where station_id = 11",
+        explanation="The newest check of the shut neighbour.",
+    )
+    answers = []
+    for login, schemas in ((query_engine, ("public", tables.SCHEMA)), (replay_engine, ("asof",))):
+        await run.review_plan_run(
+            TONIGHT,
+            engine=engine,
+            model=ScriptedModel(says(SEARCH), says(newest), says(KEEP)),
+            queries=sql.QueryRunner(login, schemas),
+            search=ListedSearch(pages("Rien à signaler"), pages("Rien à signaler")),
+            clock=lambda: T0,
+            new_run_id=uuid.uuid4,
+        )
+        (asked,) = await rows(
+            session_factory,
+            tables.ToolCall,
+            tables.ToolCall.tool == "query_data",
+            tables.ToolCall.agent_run_id.not_in([answer.agent_run_id for answer in answers]),
+        )
+        answers.append(asked)
+        async with session_factory() as session:
+            await session.execute(
+                sqlalchemy.update(tables.Plan)
+                .where(tables.Plan.plan_run_id == TONIGHT)
+                .values(review="pending", final_move=None, published_at=None, agent_run_id=None)
+            )
+            await session.commit()
+
+    live, replay = (answer.result["rows"] for answer in answers)
+    # The live login reads the check stamped 15 minutes after the plan's clock; the replay can't.
+    assert live == [["2026-12-12T00:45:00+00:00"]]
+    assert replay == [["2026-12-12T00:30:00+00:00"]]

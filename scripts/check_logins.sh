@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Finish and prove the two extra database logins, "agent" and "llm".
+# Finish and prove the three extra database logins, "agent", "llm" and "llm_replay".
 #
 #   scripts/check_logins.sh
 #
-# Run it after the roles migration has run and `terraform apply` has created the
+# Run it after the roles migrations have run and `terraform apply` has created the
 # logins. It is safe to run again. It opens a `kubectl port-forward` to the
 # database proxy inside a collector pod (the database has no public address),
 # reads each password from Secret Manager, and then:
 #
-#   1. sets the llm login's own defaults: read-only transactions and a
+#   1. sets the llm and llm_replay logins' own defaults: read-only transactions and a
 #      30-second limit per statement. PostgreSQL lets a login set these for
 #      itself. They are defaults a session can switch off, not a guard: the
 #      guard is that the login holds no right to write.
@@ -69,12 +69,15 @@ if ! grep -q "Forwarding from 127.0.0.1:${port}" "$forward_log"; then
   exit 1
 fi
 
-# Two lines on the pipe: the agent's password, then the llm's.
+# Three lines on the pipe: the agent's password, then the llm's, then the llm_replay's.
 {
   gcloud secrets versions access latest --project "$project" \
     --secret "$(jq -r .agent <<<"$secrets")"
   echo
   gcloud secrets versions access latest --project "$project" \
     --secret "$(jq -r .llm <<<"$secrets")"
+  echo
+  gcloud secrets versions access latest --project "$project" \
+    --secret "$(jq -r .llm_replay <<<"$secrets")"
   echo
 } | uv run python scripts/check_logins.py --port "$port" --database "$database"

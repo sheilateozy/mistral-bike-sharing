@@ -1,14 +1,18 @@
-# Two more database logins, next to the collector's: one for the agent's own
-# code and one for SQL that an LLM writes.
+# Three more database logins, next to the collector's: one for the agent's own
+# code, one for SQL that an LLM writes on a live night, and one for SQL an LLM
+# writes when a past night is replayed.
 #
-#   agent  member of the role agent_rw: reads everything, writes only schema "agent"
-#   llm    member of the role llm_ro:   reads a fixed list of tables, writes nothing
+#   agent       member of the role agent_rw:    reads everything, writes only schema "agent"
+#   llm         member of the role llm_ro:      reads a fixed list of tables, writes nothing
+#   llm_replay  member of the role llm_asof_ro: reads only the views of schema "asof",
+#               which keep the rows known at the run's clock; writes nothing
 #
 # What each role may do is set in a database migration
-# (migrations/versions/5d48d6a6f74e_*.py), because only the login that owns the
-# tables can grant rights on them. That migration must have run before these
-# logins are created: a login is made as a member of its role, and the role
-# must exist. In a brand-new environment that takes two applies: first
+# (migrations/versions/5d48d6a6f74e_*.py and 09e155908d2c_*.py), because only
+# the login that owns the tables can grant rights on them. A login's migration
+# must have run before the login is created: a login is made as a member of its
+# role, and the role must exist. On live, apply 09e155908d2c before the plan that
+# adds llm_replay. In a brand-new environment that takes two applies: first
 # everything but the logins (`terraform plan -out=FILE` with a `-target` for
 # each other file's resources, or simply before this file is added), then the
 # deploy, which runs the migrations, then the logins.
@@ -25,11 +29,12 @@
 locals {
   # Login name => the one database role it is a member of.
   password_logins = {
-    agent = "agent_rw"
-    llm   = "llm_ro"
+    agent      = "agent_rw"
+    llm        = "llm_ro"
+    llm_replay = "llm_asof_ro"
   }
 
-  # Raise this number to replace both passwords: Terraform then makes new ones,
+  # Raise this number to replace every password: Terraform then makes new ones,
   # stores them as new secret versions and sets them on the logins.
   password_version = 1
 }

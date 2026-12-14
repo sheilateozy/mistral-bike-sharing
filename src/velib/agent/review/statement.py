@@ -41,13 +41,39 @@ internal array type names `_time` and `_timetz`, and the input functions
 `time_in` and `timetz_in`, still give a time of day. Nobody writes these by
 accident.
 
+It refuses every function that changes a setting (`set_config`) or runs SQL
+written inside a text (`query_to_xml` and its kin, `ts_rewrite`, `ts_stat`),
+whatever schema is in front, and any function named with a database in front
+(`db.pg_catalog.now()`), which every other check here would misread. The names
+are also refused anywhere in the plain text, as a check apart from the tree. A
+setting holds the run's clock, which the views of schema `asof` cut their rows
+at: this gate is the guard that keeps the LLM from moving it. The runner's
+read-back of the clock catches only a query that leaves it moved; a query that
+moves it and sets it back, or that fails with row values in its error, is
+stopped here or not at all.
+
+Known limit of this guard, found in the last review and accepted by the owner:
+the gate reads function names only where the tree shows a function call. So it
+misses a one-argument function called in field form, `(x).f`, which PostgreSQL
+reads as `f(x)`, above all when the name is spelled with a U& escape
+(`U&"ts\005fstat"`), which the plain-text check can't see either. Through
+`ts_stat` such a query runs SQL written inside a text, which this gate never
+reads: that SQL can move the clock, read rows after it, and set it back, so the
+runner's read-back sees nothing. The same forms reach the real time (`(ts).age`,
+or `clock_timestamp()` inside the text) and the `pg_stat_get_*` counters. The
+test `test_a_field_form_function_reads_past_the_clock` in tests/test_asof.py
+shows the leak and is marked as an expected failure. Two smaller ones: the view
+bodies in `pg_views.definition` show the clock setting's name, and a replay's
+search path shows the schema's name. The second guard for all of these is the
+eval judge, which reads every query of every run.
+
 What this guard is: the correctness guard for "what time is it" in the LLM's
 SQL, so every query of a run agrees on one clock. What it is not: the data
 cutoff for a replayed night. It does not hide the present. A text built while
 the query runs, such as `('to' || 'day')::date`, still reads the real date, and
 so do the newest rows of a live table. Keeping a replayed night from seeing
-later rows is the job of per-run views and an eval-only database login, which
-are not built yet.
+later rows is the job of the views of schema `asof` and the replay login, which
+reads those views and nothing else.
 """
 
 import dataclasses
@@ -86,6 +112,27 @@ _REFUSED_FUNCTIONS: Final = frozenset(
         "pg_control_checkpoint",
         "pg_control_system",
     }
+)
+# Functions that change a setting, or run SQL that is written inside a text, where this
+# gate can't read it. A setting holds the run's clock (`velib.as_of`), which the views
+# of schema `asof` cut their rows at, and the query's limits. PostgreSQL 17, sections
+# 9.28.1 (set_config), 9.15.4 (query_to_xml and its kin) and 12.4.4 (ts_rewrite, ts_stat).
+_SETTING_OR_SQL_FUNCTIONS: Final = frozenset(
+    {
+        "set_config",
+        "query_to_xml",
+        "query_to_xmlschema",
+        "query_to_xml_and_xmlschema",
+        "ts_rewrite",
+        "ts_stat",
+    }
+)
+_SETTING_OR_SQL_REFUSAL: Final = "{name}() isn't available in query_data. Write the SELECT itself."
+# One of those names as a whole word: no letter, digit, `_` or `$` on either side.
+_SETTING_OR_SQL_WORD: Final = re.compile(
+    r"(?<![a-z0-9_$])(?:"
+    + "|".join(sorted(_SETTING_OR_SQL_FUNCTIONS, key=len, reverse=True))
+    + r")(?![a-z0-9_$])"
 )
 _REFUSED_RELATIONS: Final = frozenset({"pg_cursors", "pg_prepared_statements", "pg_prepared_xacts"})
 _STATISTICS_PREFIX: Final = "pg_stat"
@@ -310,6 +357,17 @@ class _Finder(pglast.visitors.Visitor):
     ) -> None:
         """Note a call that gives the current moment; refuse one that leaks the real time."""
         del ancestors
+        parts = [part.sval for part in node.funcname or ()]
+        if len(parts) > 2:
+            # PostgreSQL accepts the current database's name in front of the schema, and
+            # every check below reads a name of one or two parts.
+            raise Refused(
+                f"The function name {'.'.join(parts)} has a database in front, which is "
+                "refused. Write it with no database name, such as now()."
+            )
+        if parts and parts[-1] in _SETTING_OR_SQL_FUNCTIONS:
+            # Whatever schema is in front: none but pg_catalog holds them today.
+            raise Refused(_SETTING_OR_SQL_REFUSAL.format(name=parts[-1]))
         name = _built_in(node.funcname)
         if name is None:
             return
@@ -409,6 +467,13 @@ def _find(query: str, clock: _Clock) -> _Finder:
     if "\x00" in query:
         # The parser stops reading at a NUL, so what follows it would go unchecked.
         raise Refused("The query could not be read: it holds a NUL character.")
+    # A second check, on the plain text and apart from the tree below: a form of name the
+    # tree walk misses (as a database name in front once was) still can't get through.
+    # It matches whole words only, so a longer name the LLM makes up (`counts_stats`) passes.
+    # No table or column here has one of these names, so nothing real is lost.
+    found = _SETTING_OR_SQL_WORD.search(query.lower())
+    if found:
+        raise Refused(_SETTING_OR_SQL_REFUSAL.format(name=found.group()))
     try:
         statements = pglast.parse_sql(query)
     except pglast.parser.ParseError as error:

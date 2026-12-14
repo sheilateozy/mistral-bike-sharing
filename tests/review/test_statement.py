@@ -385,3 +385,93 @@ def test_an_hour_taken_from_a_moment_is_how_to_ask_the_time_of_day() -> None:
         "select extract(hour from ('2026-12-12 00:30:00+00'::timestamptz) "
         "at time zone 'Europe/Paris'), seen::timestamp from rides"
     )
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select set_config('velib.as_of', '2099-01-01', true)",
+        "select pg_catalog.set_config('statement_timeout', '0', false)",
+        "select \"set_config\"('velib.as_of', '2099-01-01', true)",
+        "select SET_CONFIG('velib.as_of', '2099-01-01', true)",
+        "with moved as (select set_config('velib.as_of', 'x', true)) select * from moved",
+        "select * from rides where day > (select set_config('velib.as_of', 'x', true))::date",
+        "select query_to_xml('select 1', true, false, '')",
+        "select pg_catalog.query_to_xmlschema('select 1', true, false, '')",
+        "select query_to_xml_and_xmlschema('select 1', true, false, '')",
+        "select * from ts_stat('select to_tsvector(note) from rides')",
+        "select ts_rewrite('a'::tsquery, 'select ''a''::tsquery, ''b''::tsquery')",
+    ],
+)
+def test_changing_a_setting_or_running_sql_inside_a_text_is_refused(query: str) -> None:
+    with pytest.raises(statement.Refused, match="isn't available"):
+        statement.prepare(query, CLOCK)
+
+
+def test_reading_a_setting_is_left_alone() -> None:
+    query = "select current_setting('velib.as_of') from rides"
+    assert fixed(query) == query
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # A database name in front of the schema: PostgreSQL accepts the current one.
+        "select live_like.pg_catalog.set_config('velib.as_of', '2099-01-01', true)",
+        "select live_like.pg_catalog.now()",
+        "select live_like.pg_catalog.query_to_xml('select 1', true, false, '')",
+        "select a.b.c(1)",
+        "select live_like.pg_catalog.pg_sleep(1)",
+    ],
+)
+def test_a_function_named_with_its_database_is_refused(query: str) -> None:
+    # The text check may refuse first, by the function's own name.
+    with pytest.raises(statement.Refused, match=r"database|isn't available"):
+        statement.prepare(query, CLOCK)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select public.set_config('velib.as_of', 'x', true)",
+        "select asof.ts_stat('select 1')",
+        "select \"pg_catalog\".\"query_to_xml\"('select 1', true, false, '')",
+        "select U&\"set\\005fconfig\"('velib.as_of', 'x', true)",
+        # Escaped, so the plain-text check can't see the name; only the tree check can.
+        "select public.U&\"set\\005fconfig\"('velib.as_of', 'x', true)",
+    ],
+)
+def test_a_setting_or_sql_text_function_is_refused_whatever_schema_is_in_front(
+    query: str,
+) -> None:
+    with pytest.raises(statement.Refused, match="isn't available"):
+        statement.prepare(query, CLOCK)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select 'set_config' as name",
+        "select note from rides where note like '%query_to_xml%'",
+        "select 1 as ts_stat",
+    ],
+)
+def test_the_names_are_refused_anywhere_in_the_text_as_a_second_check(query: str) -> None:
+    """A check on the plain text, apart from the parser's tree, in case the tree misses a form."""
+    with pytest.raises(statement.Refused, match="isn't available"):
+        statement.prepare(query, CLOCK)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select count(*) as counts_stats from rides",
+        "select max(ts) as last_ts_status from rides",
+        "select ts as first_ts_rewrite from rides",
+        "select note as its_station from rides where note = 'query_to_xmls'",
+        "with forecasts_stats as (select 1 as n) select n from forecasts_stats",
+    ],
+)
+def test_the_text_check_leaves_longer_words_alone(query: str) -> None:
+    """The text check matches a whole word only, so a name the LLM makes up isn't refused."""
+    assert fixed(query) == query

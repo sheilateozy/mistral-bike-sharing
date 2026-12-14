@@ -15,7 +15,7 @@ def test_the_prompt_ends_with_both_table_maps_as_they_are() -> None:
 
     assert prompt.system_prompt().endswith(hourly + "\n" + agent)
     assert "station_hourly_model" in hourly
-    assert "agent.plans" in agent
+    assert "`plans`, not `agent.plans`" in agent
 
 
 def test_the_prompt_has_seven_rules_and_three_things_to_look_for() -> None:
