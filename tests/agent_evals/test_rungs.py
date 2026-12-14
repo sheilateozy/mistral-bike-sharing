@@ -1,7 +1,13 @@
 """The ladder's rungs that code works out alone: hindsight's best move and the averages need list."""
 
+import decimal
+
+import pytest
+
+from velib.agent.evals import rungs
 from velib.agent.evals.replay import HourRiders, Move
 from velib.agent.evals.rungs import AveragesNeed, averages_list, averages_need, hindsight
+from velib.agent.job import needs
 
 FILLING = (HourRiders(1, 4), HourRiders(0, 3), HourRiders(5, 0))
 
@@ -52,3 +58,33 @@ def test_the_averages_list_puts_the_most_riders_expected_first_then_the_lower_id
 
     found = averages_list([need(3, 5.0), need(1, 9.0), need(2, 5.0), need(4, 1.0)], length=3)
     assert [n.station_id for n in found] == [1, 2, 3]
+
+
+def test_the_averages_rung_runs_codes_own_work_out_on_a_flat_forecast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rung 1 is code's sizing with the usual flows in place of Timestral's: every one of
+    the 21 levels is the usual value, the bike count is the count now plus the running sum
+    of usual returns minus pick-ups, not clipped. It must call code's functions, not a copy.
+    """
+    calls: list[needs.StationNow] = []
+    real = needs.work_out
+
+    def spy(station: needs.StationNow, *, threshold: decimal.Decimal) -> needs.Need:
+        calls.append(station)
+        return real(station, threshold=threshold)
+
+    monkeypatch.setattr(needs, "work_out", spy)
+    usual = (HourRiders(1, 4), HourRiders(1, 4), HourRiders(1, 4))
+    need = averages_need(7, bikes=14, docks=20, usual=usual)
+
+    assert need == AveragesNeed(
+        station_id=7, move=Move("remove_bikes", 3, 1), riders_expected=12.0, first_step=2
+    )
+    assert len(calls) == 1
+    forecast = calls[0].forecast
+    assert forecast is not None
+    assert [set(step.values()) for step in forecast.bikes] == [{17.0}, {20.0}, {23.0}]
+    assert [set(step.values()) for step in forecast.pickups] == [{1.0}] * 3
+    assert (calls[0].bikes, calls[0].free_docks) == (14, 6)
+    assert rungs.needs is needs

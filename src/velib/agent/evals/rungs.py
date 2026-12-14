@@ -1,10 +1,13 @@
 """The rungs code works out alone: the best move with hindsight, and the averages need list."""
 
 import dataclasses
+import decimal
 from collections.abc import Sequence
 
-from velib.agent.evals.replay import NO_MOVE, Direction, HourRiders, Move, play
-from velib.agent.job.needs import STEPS, whole
+from velib.agent import tables
+from velib.agent.evals.replay import NO_MOVE, HourRiders, Move, play
+from velib.agent.job import needs
+from velib.agent.job.settings import job_settings
 
 # Two sums of riders this close are the same number, so the smaller move wins.
 _SAME = 1e-9
@@ -49,47 +52,44 @@ def averages_need(
 ) -> AveragesNeed | None:
     """The averages rung's need for one station, or None when it is not a candidate.
 
-    The spec's ladder: code's steps with the usual pick-ups and returns in place
-    of Timestral's. The count runs from `bikes`, adding each step's usual returns
-    and taking off its usual pick-ups, with nothing clipped. A rounded count at or
-    above `docks` is full, at or below 0 empty. If it reaches both, the earlier
-    step wins, then adding bikes. The deadline is "now" (hour 0) when the station
-    is full or empty already, else the start of the first step that reaches it.
-    The bikes are sized as code sizes them, on the usual flows: the smallest
-    number that turns away the fewest riders. Riders expected are the usual
-    returns over 3 steps when removing, the usual pick-ups when adding. A station
-    missing a usual value for any of the 3 hours is never a candidate.
+    The spec's ladder: code's own steps (`needs.work_out`, unchanged) run on the usual
+    pick-ups and returns in place of Timestral's. The forecast has all 21 levels equal
+    to the usual value; the bike count is `bikes` plus the running sum of usual returns
+    minus usual pick-ups, not clipped. So code's chance of full or empty is 1 or 0,
+    its deadline and its sizing (`needs.bikes_needed`) are code's, and its riders
+    expected are the usual returns over 3 steps when removing, pick-ups when adding.
+    A station missing a usual value for any of the 3 hours is never a candidate.
     """
-    if usual is None or len(usual) != STEPS:
+    if usual is None or len(usual) != needs.STEPS:
         return None
-    count = float(bikes)
-    fill_step = empty_step = None
-    for step, riders in enumerate(usual, start=1):
+    count, counts = float(bikes), []
+    for riders in usual:
         count += riders.returns - riders.pickups
-        if fill_step is None and whole(count) >= docks:
-            fill_step = step
-        if empty_step is None and whole(count) <= 0:
-            empty_step = step
-    if fill_step is None and empty_step is None:
+        counts.append(count)
+
+    def flat(values: Sequence[float]) -> list[dict[decimal.Decimal, float]]:
+        return [dict.fromkeys(tables.KNOTS, value) for value in values]
+
+    need = needs.work_out(
+        needs.StationNow(
+            station_id=station_id,
+            bikes=bikes,
+            free_docks=docks - bikes,
+            forecast=needs.Forecast(
+                bikes=flat(counts),
+                pickups=flat([riders.pickups for riders in usual]),
+                returns=flat([riders.returns for riders in usual]),
+            ),
+        ),
+        threshold=job_settings().need_list.threshold,
+    )
+    if need.direction is None or need.by_when_step is None or need.first_step is None:
         return None
-    direction: Direction
-    if empty_step is not None and (fill_step is None or empty_step <= fill_step):
-        direction, first_step = "add_bikes", empty_step
-    else:
-        direction, first_step = "remove_bikes", fill_step or 0
-    at_hour = 0 if bikes <= 0 or bikes >= docks else first_step - 1
-    room = docks - bikes if direction == "add_bikes" else bikes
-    best, lowest = 0, play(bikes, docks, usual, NO_MOVE).total
-    for x in range(1, room + 1):
-        lost = play(bikes, docks, usual, Move(direction, x, at_hour)).total
-        if lost < lowest - _SAME:
-            best, lowest = x, lost
-    side = [riders.pickups if direction == "add_bikes" else riders.returns for riders in usual]
     return AveragesNeed(
         station_id=station_id,
-        move=Move(direction, best, at_hour),
-        riders_expected=sum(side),
-        first_step=first_step,
+        move=Move(need.direction, need.bikes_needed or 0, max(need.by_when_step - 1, 0)),
+        riders_expected=need.riders_expected,
+        first_step=need.first_step,
     )
 
 
