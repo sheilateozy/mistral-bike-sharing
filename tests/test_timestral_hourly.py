@@ -98,7 +98,7 @@ async def test_an_hour_whose_rows_are_in_is_forecast_and_saved_as_one_live_run(
 ) -> None:
     await seed(session_factory)
     model = FakeModel(levels=backfill.KNOTS)
-    wall = Clock(LAST_HOUR + 2 * MINUTE)
+    wall = Clock(LAST_HOUR + 8 * MINUTE)
 
     outcome = await run(session_factory, model, LAST_HOUR, wall)
 
@@ -140,7 +140,7 @@ async def test_a_rerun_of_a_saved_hour_does_not_forecast_or_write_again(
     ]
     again = FakeModel(levels=backfill.KNOTS)
 
-    outcome = await run(session_factory, again, LAST_HOUR, Clock(LAST_HOUR + 20 * MINUTE))
+    outcome = await run(session_factory, again, LAST_HOUR, Clock(LAST_HOUR + 30 * MINUTE))
 
     assert outcome == "already_there"
     assert again.calls == []
@@ -162,7 +162,7 @@ async def test_the_job_checks_every_15_seconds_until_the_hours_rows_are_in(
         if sleeps == 2:
             await save(session_factory, StationHour, [station_hour(s, LAST_HOUR) for s in BOTH])
 
-    wall = Clock(LAST_HOUR + 2 * MINUTE, rows_arrive)
+    wall = Clock(LAST_HOUR + 8 * MINUTE, rows_arrive)
     model = FakeModel(levels=backfill.KNOTS)
 
     outcome = await run(session_factory, model, LAST_HOUR, wall)
@@ -181,7 +181,7 @@ async def test_one_station_still_missing_its_row_keeps_the_job_waiting(
         if sleeps == 1:
             await save(session_factory, StationHour, [station_hour(BASTILLE, LAST_HOUR)])
 
-    wall = Clock(LAST_HOUR + 2 * MINUTE, row_arrives)
+    wall = Clock(LAST_HOUR + 8 * MINUTE, row_arrives)
 
     assert await run(session_factory, FakeModel(levels=backfill.KNOTS), LAST_HOUR, wall) == "saved"
     assert wall.sleeps == [15]
@@ -192,15 +192,15 @@ async def test_an_hour_whose_rows_never_come_is_saved_as_missed_and_never_filled
 ) -> None:
     await seed(session_factory)
     clock = LAST_HOUR + HOUR  # no hourly row ends here
-    wall = Clock(clock + 2 * MINUTE)
+    wall = Clock(clock + 8 * MINUTE)
     model = FakeModel(levels=backfill.KNOTS)
 
     outcome = await run(session_factory, model, clock, wall)
 
     assert outcome == "missed"
     assert model.calls == []
-    # It gave up at 10 past: 8 minutes of checks, 15 seconds apart.
-    assert wall.time == clock + 10 * MINUTE
+    # It gave up at 20 past: 12 minutes of checks, 15 seconds apart.
+    assert wall.time == clock + 20 * MINUTE
     assert set(wall.sleeps) == {15}
     [missed] = await runs(session_factory)
     assert missed.forecast_run_id == hourly.run_id(clock)
@@ -212,16 +212,17 @@ async def test_an_hour_whose_rows_never_come_is_saved_as_missed_and_never_filled
     # The rows arrive later and the job runs again: the hour stays missed.
     await save(session_factory, StationHour, [station_hour(s, clock) for s in BOTH])
     late = FakeModel(levels=backfill.KNOTS)
-    assert await run(session_factory, late, clock, Clock(clock + 20 * MINUTE)) == "already_there"
+    assert await run(session_factory, late, clock, Clock(clock + 30 * MINUTE)) == "already_there"
     assert late.calls == []
     assert await forecast_rows(session_factory) == []
 
 
-async def test_rows_already_in_are_forecast_even_after_10_past(
-    session_factory: SessionFactory,
+@pytest.mark.parametrize("minutes", [24, 34])  # a retry, or a slow start
+async def test_rows_already_in_are_forecast_even_after_20_past(
+    session_factory: SessionFactory, minutes: int
 ) -> None:
     await seed(session_factory)
-    wall = Clock(LAST_HOUR + 14 * MINUTE)  # a retry, or a slow start
+    wall = Clock(LAST_HOUR + minutes * MINUTE)
 
     assert await run(session_factory, FakeModel(levels=backfill.KNOTS), LAST_HOUR, wall) == "saved"
 
@@ -239,13 +240,13 @@ class SlowModel(FakeModel):
         return super().forecast(*args, **kwargs)
 
 
-async def test_a_forecast_still_running_at_29_past_saves_the_hour_as_missed(
+async def test_a_forecast_still_running_at_35_past_saves_the_hour_as_missed(
     session_factory: SessionFactory,
 ) -> None:
     await seed(session_factory)
     model = SlowModel()
-    # Half a second before the job's own limit at 29 past.
-    wall = Clock(LAST_HOUR + 29 * MINUTE - datetime.timedelta(seconds=0.5))
+    # Half a second before the job's own limit at 35 past.
+    wall = Clock(LAST_HOUR + 35 * MINUTE - datetime.timedelta(seconds=0.5))
     try:
         outcome = await run(session_factory, model, LAST_HOUR, wall)
     finally:
@@ -279,13 +280,13 @@ async def test_a_model_that_fails_ends_the_try_with_its_error_and_saves_nothing(
     assert await forecast_rows(session_factory) == []
 
 
-async def test_a_job_started_after_29_past_saves_the_hour_as_missed_without_forecasting(
+async def test_a_job_started_after_35_past_saves_the_hour_as_missed_without_forecasting(
     session_factory: SessionFactory,
 ) -> None:
     await seed(session_factory)
     model = FakeModel(levels=backfill.KNOTS)
 
-    outcome = await run(session_factory, model, LAST_HOUR, Clock(LAST_HOUR + 29 * MINUTE))
+    outcome = await run(session_factory, model, LAST_HOUR, Clock(LAST_HOUR + 35 * MINUTE))
 
     assert outcome == "missed"
     assert model.calls == []
@@ -300,7 +301,7 @@ async def test_a_run_sees_only_what_was_known_at_its_clock(
     early = HISTORY[-6]
     model = FakeModel(levels=backfill.KNOTS)
 
-    await run(session_factory, model, early, Clock(early + 2 * MINUTE))
+    await run(session_factory, model, early, Clock(early + 8 * MINUTE))
 
     async with session_factory.begin() as session:
         for table in ("station_hourly", "network_hourly", "station_neighbours_hourly"):
@@ -346,7 +347,7 @@ def test_the_command_stops_at_once_without_a_database_url(
     assert hourly.main(["--database-url-env", "NO_SUCH_URL", "--commit", "abc"]) == 2
 
 
-def test_the_cronjob_runs_at_2_past_every_hour_utc_with_the_agreed_limits() -> None:
+def test_the_cronjob_runs_at_8_past_every_hour_utc_with_the_agreed_limits() -> None:
     manifest = yaml.safe_load((REPO / "deploy/forecast-hourly/cronjob.yaml").read_text())
     spec = manifest["spec"]
     job = spec["jobTemplate"]["spec"]
@@ -354,7 +355,7 @@ def test_the_cronjob_runs_at_2_past_every_hour_utc_with_the_agreed_limits() -> N
 
     assert manifest["kind"] == "CronJob"
     assert manifest["metadata"]["namespace"] == "velib"
-    assert (spec["schedule"], spec["timeZone"]) == ("2 * * * *", "Etc/UTC")
+    assert (spec["schedule"], spec["timeZone"]) == ("8 * * * *", "Etc/UTC")
     assert spec["concurrencyPolicy"] == "Forbid"
     # A start more than 5 minutes late is skipped, so a missed hour is never run late.
     assert spec["startingDeadlineSeconds"] == 300

@@ -1,6 +1,6 @@
 """The live hourly forecast: one Timestral run per clock hour, for the development ten.
 
-A Kubernetes CronJob starts this command at 2 minutes past every hour (UTC). The
+A Kubernetes CronJob starts this command at 8 minutes past every hour (UTC). The
 clock `t` is the hour that has just ended. The command:
 
 1. Does nothing if the run for `t` is already saved, as done or as missed. So a
@@ -8,14 +8,14 @@ clock `t` is the hour that has just ended. The command:
    never filled in later.
 2. Waits for the `station_hourly` row ending at `t` of each of the ten stations,
    checking every 15 seconds. The collector builds that hour at about 7.5
-   minutes past. If the rows are not all in by 10 past, the hour is saved as
+   minutes past. If the rows are not all in by 20 past, the hour is saved as
    missed.
 3. Asks Timestral for the next 3 hours of bikes available, pick-ups and returns,
    at all 21 levels, from every hourly row up to `t`. It saves one live run row
    and its 1,890 forecast rows in one transaction.
 
-The job stops itself at 29 past and saves the hour as missed if the forecast is
-still running then; Kubernetes stops the pod at 30 past whatever happens. An
+The job stops itself at 35 past and saves the hour as missed if the forecast is
+still running then; Kubernetes stops the pod at 36 past whatever happens. An
 hour whose every try crashed has no run row at all: that also counts as missed.
 
 Usage:
@@ -51,9 +51,9 @@ STEPS: Final = backfill.STEPS
 ASKED_STEPS: Final = 3
 POLL_S: Final = 15
 # Counted from the clock: when to stop waiting for the hour's rows, and when the
-# job stops itself (Kubernetes stops the pod at 30 past).
-GIVE_UP_AFTER: Final = datetime.timedelta(minutes=10)
-STOP_AFTER: Final = datetime.timedelta(minutes=29)
+# job stops itself (Kubernetes stops the pod at 36 past).
+GIVE_UP_AFTER: Final = datetime.timedelta(minutes=20)
+STOP_AFTER: Final = datetime.timedelta(minutes=35)
 STATEMENT_TIMEOUT_MS: Final = 60_000
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]

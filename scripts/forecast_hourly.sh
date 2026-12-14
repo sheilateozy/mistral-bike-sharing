@@ -183,7 +183,7 @@ kube apply -k "$overlay" -l velib/step=forecast-hourly
 
 cat <<EOF
 
-Done. The first run starts at 2 minutes past the next hour (UTC). To watch it:
+Done. The first run starts at 8 minutes past the next hour (UTC). To watch it:
   kubectl -n velib get cronjob forecast-hourly
   kubectl -n velib get jobs,pods -l app.kubernetes.io/name=forecast-hourly
   kubectl -n velib logs -l app.kubernetes.io/name=forecast-hourly -c forecast --tail 50

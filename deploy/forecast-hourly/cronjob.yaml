@@ -1,11 +1,11 @@
-# The live hourly forecast: at 2 minutes past every hour (UTC), one pod forecasts
+# The live hourly forecast: at 8 minutes past every hour (UTC), one pod forecasts
 # the development ten for the hour that has just ended and saves the run in
 # agent.forecasts (velib.agent.timestral.hourly says how).
 #
 # If the container fails, or its machine dies, the Job starts a new pod that runs
 # the hour from the start, up to 2 more times. The command does nothing for an
 # hour already saved, so a retry never writes an hour twice. Every try stops at
-# 30 past. A start more than 5 minutes late is skipped, so an hour is never run
+# 36 past. A start more than 5 minutes late is skipped, so an hour is never run
 # late; the hour then has no run row, which counts as missed.
 #
 # scripts/forecast_hourly.sh fills in the values marked "set by the overlay".
@@ -18,7 +18,7 @@ metadata:
     app.kubernetes.io/name: forecast-hourly
     velib/step: forecast-hourly
 spec:
-  schedule: "2 * * * *"
+  schedule: "8 * * * *"
   timeZone: Etc/UTC
   # An hour never overlaps the next: a new start waits out a run still going.
   concurrencyPolicy: Forbid
@@ -31,7 +31,7 @@ spec:
         app.kubernetes.io/name: forecast-hourly
     spec:
       backoffLimit: 2
-      # 28 minutes from the start at 2 past: every try is stopped at 30 past.
+      # 28 minutes from the start at 8 past: every try is stopped at 36 past.
       activeDeadlineSeconds: 1680
       # A pod pushed off its machine (an Autopilot node upgrade or scale-down)
       # didn't fail: its replacement doesn't use up one of the 2 retries.

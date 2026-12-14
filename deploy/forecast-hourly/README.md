@@ -1,19 +1,20 @@
 # Live hourly forecast on the cluster
 
 This folder runs the live hourly forecast (`velib.agent.timestral.hourly`) as a
-Kubernetes CronJob. At 2 minutes past every hour (UTC), one pod forecasts the
+Kubernetes CronJob. At 8 minutes past every hour (UTC), one pod forecasts the
 development ten for the hour that has just ended: bikes available, pick-ups and
 returns, 3 hours ahead, at all 21 levels. It saves one live run in
 `agent.forecast_runs` and its 1,890 rows in `agent.forecasts`.
 
 ## One hour, step by step
 
-1. **2 past.** The CronJob starts a Job, and GKE starts an e2-standard-4 node for
+1. **8 past.** The CronJob starts a Job, and GKE starts an e2-standard-4 node for
    its pod (the `forecast-hourly` compute class, `computeclass.yaml`). The image
    holds Timestral's weights, so the pod never calls the Hugging Face Hub.
 2. **Waits for the hour.** The command checks every 15 seconds for the
    `station_hourly` row ending at the clock of each of the ten stations. The
-   collector builds that hour at about 7.5 minutes past.
+   collector builds that hour at about 7.5 minutes past, so the pod starts just
+   after; it is ready about 2 minutes later.
 3. **Forecasts and saves.** One run row and its forecast rows go in one
    transaction, so a reader never sees half an hour.
 4. **After.** The pod ends and GKE removes the node some minutes later.
@@ -22,12 +23,12 @@ returns, 3 hours ahead, at all 21 levels. It saves one live run in
 
 | What happens | What the job does |
 |---|---|
-| The hour's rows aren't all in by 10 past | Saves the run with status `failed` and `settings.missed = "no_hourly_rows"`. No forecast rows. |
-| The forecast is still running at 29 past | Saves the run as `failed`, `settings.missed = "timeout"`. |
+| The hour's rows aren't all in by 20 past | Saves the run with status `failed` and `settings.missed = "no_hourly_rows"`. No forecast rows. |
+| The forecast is still running at 35 past | Saves the run as `failed`, `settings.missed = "timeout"`. |
 | The container crashes, or its machine dies | The Job starts a new pod, up to 2 more times (`backoffLimit: 2`). A pod pushed off its machine by GKE doesn't use up a retry. |
 | A try finds the hour already saved | Does nothing. So no hour is ever written twice, and a missed hour is never filled in later. |
 | Every try crashed, or the start was more than 5 minutes late | No run row for that clock. That counts as missed too. |
-| Any try still going at 30 past | Kubernetes stops it (`activeDeadlineSeconds: 1680` from the start at 2 past). |
+| Any try still going at 36 past | Kubernetes stops it (`activeDeadlineSeconds: 1680` from the start at 8 past). |
 
 `concurrencyPolicy: Forbid` keeps an hour from overlapping the next.
 
