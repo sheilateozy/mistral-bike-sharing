@@ -344,6 +344,15 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
     assert served["agent_minus_code"]["all"]["mean"] == -1 / 3
     assert served["agent_minus_code"]["all"]["better"] == 1
     assert served["agent_minus_code"]["changes"]["decisions"] == 1
+    # The headline ladder: every rung on the same decided station-hours. The averages rung
+    # has no usual flows here, so it makes no move: 6 turned away, like no move.
+    assert served["rungs"]["averages"]["turned_away"] == 6.0
+    steps = served["steps"]
+    assert (steps["code_minus_averages"]["mean"], steps["code_minus_averages"]["better"]) == (
+        -4 / 3,
+        2,
+    )
+    assert steps["agent_minus_code"]["mean"] == -1 / 3
     assert summary["dev"]["not_scored"] == {"missing_flows": 1}
     # Deadlines: FILLS filled at the end of hour 1 and was flagged "remove" for T: in time.
     # EMPTY was empty already at T, so it is not counted as new trouble. WRONG emptied but
@@ -355,7 +364,7 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
     # The order of the rungs holds under every estimate; a pair's sign can still flip:
     # EMPTY's code-versus-no-move is -1 with hidden riders and 0 without.
     order = summary["dev"]["order"]
-    assert order["served_rate"]["total_order"] == "agent < code < no_move"
+    assert order["served_rate"]["total_order"] == "agent < code < no_move = averages"
     assert order["none"]["same_total_order"] is True
     assert order["none"]["pairs"]["agent_vs_code"] == {"same_sign": 3, "other_sign": 0}
     assert order["none"]["pairs"]["code_vs_no_move"] == {"same_sign": 2, "other_sign": 1}
@@ -382,6 +391,8 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
     report = (tmp_path / "report.md").read_text()
     assert report.startswith("# Move-decision eval: eval-test")
     assert "hourly netting" in report
+    assert "Same stations, whose move is better" in report
+    assert "Whole approach, picking included" in report
 
 
 async def test_the_command_reads_database_url_and_writes_the_files(
@@ -507,7 +518,15 @@ async def test_the_15_minute_replay_sees_trouble_inside_an_hour_that_hourly_nett
     turned away. The best move with hindsight is the same.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    # Usual riders on two earlier working days: 1 return an hour around the clock, so
+    # the averages rung (code's steps on usual flows) sees 10, 11, 12 of 10: full at step 1.
+    history = [
+        station_hour(INSIDE, utc(month, day, hour), returns=1, bikes=5, docks=5)
+        for month, day in ((11, 30), (12, 1))
+        for hour in range(7, 13)
+    ]
     hours = [
+        *history,
         station_hour(INSIDE, T, bikes=9, docks=1),
         station_hour(INSIDE, T + HOUR, pickups=3, returns=3, bikes=7, docks=3),
         station_hour(INSIDE, T + 2 * HOUR, bikes=7, docks=3),
@@ -570,6 +589,9 @@ async def test_the_15_minute_replay_sees_trouble_inside_an_hour_that_hourly_nett
     }
     assert scored["served_rate", "hindsight"]["move"] == "remove_bikes 2 at +0h"
     assert scored["served_rate", "code"]["step"] == "15min"
+    # Rung 1 sizes as code does: remove 2 now leaves 7 + 3 = 10, nobody turned away.
+    assert scored["served_rate", "averages"]["move"] == "remove_bikes 2 at +0h"
+    assert turned_away["served_rate", "averages"] == 0.0
     assert {rung: turned_away["hourly_served_rate", rung] for rung in ("no_move", "code")} == {
         "no_move": 0.0,
         "code": 0.0,

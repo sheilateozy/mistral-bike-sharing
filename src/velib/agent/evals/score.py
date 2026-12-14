@@ -38,7 +38,7 @@ type Row = dict[str, Any]
 HOUR: Final = datetime.timedelta(hours=1)
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 HELD_OUT: Final = (datetime.date(2026, 12, 12), datetime.date(2026, 12, 18))
-RUNGS: Final = ("no_move", "code", "agent", "hindsight")
+RUNGS: Final = ("no_move", "averages", "code", "agent", "hindsight")
 # A whole-day change is applied only if none was applied at the station this long before.
 GAP_HOURS: Final = 2
 _CITATION: Final = re.compile(r"\[(?:q|w)\d+\]")
@@ -488,6 +488,7 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
     day = _paris_day(one.clock)
     ends = [one.clock + step * HOUR for step in range(1, STEPS + 1)]
     flag = one.code.direction or one.agent.direction
+    averages = _averages_move(one.station_id, one.clock, world)
     common = {
         "label": label,
         "clock": one.clock.isoformat(),
@@ -500,6 +501,7 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
         "anomaly_fired": one.anomaly_fired,
         "code_move": _describe(one.code),
         "agent_move": _describe(one.agent),
+        "averages_move": _describe(averages),
         "direction_flip": bool(
             one.code.direction and one.agent.direction and one.code.direction != one.agent.direction
         ),
@@ -528,6 +530,7 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
             continue
         moves = {
             "no_move": NO_MOVE,
+            "averages": averages,
             "code": one.code,
             "agent": one.agent,
             "hindsight": played.best(),
@@ -580,6 +583,21 @@ def _usual_riders(
             return None
         found.append(HourRiders(usual.pickups, usual.returns))
     return found
+
+
+def _averages_move(station_id: int, clock: datetime.datetime, world: World) -> Move:
+    """Rung 1's move for one station at `clock`: code's steps on the usual flows, or no move.
+
+    No trouble expected within 3 hours, no reading, or a usual value missing for any of
+    the 3 hours all mean no move.
+    """
+    start = _start(station_id, clock, world)
+    if start is None:
+        return NO_MOVE
+    need = rungs.averages_need(
+        station_id, bikes=start[0], docks=start[1], usual=_usual_riders(station_id, clock, world)
+    )
+    return NO_MOVE if need is None else need.move
 
 
 def _averages_list(
