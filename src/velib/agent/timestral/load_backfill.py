@@ -1,7 +1,7 @@
 """Loads the hourly back-fill's forecast files into `agent.forecast_runs` and `agent.forecasts`.
 
     uv run python -m velib.agent.timestral.load_backfill --database-url-env VAR \\
-        --files gs://BUCKET/PREFIX --label LABEL [--max-step 3] [--pause 2]
+        --files gs://BUCKET/PREFIX --label LABEL [--groups dev] [--max-step 3] [--pause 2]
 
 `--files` is where the back-fill wrote: a bucket prefix, or a local folder
 holding a copy. What goes in, per station and clock, for steps 1 to `--max-step`:
@@ -13,13 +13,14 @@ level, or above the 0.99 level, over 3 hours).
 One clock is one replay run and one transaction: its run row and its forecast
 rows go in together, so a reader never sees half a clock. A run's id is made from
 the label and the clock, so loading the same files again writes nothing new: a
-clock whose run is already there is skipped. A clock whose two files (the ten
-development stations, the other 40) are not both written yet waits for a later
-load.
+clock whose run is already there is skipped. `--groups` says whose forecasts go in:
+`dev`, the development set of ten (the default: the agent covers only those), or
+`dev,rest` for all 50. A clock whose files for those groups are not all written yet
+waits for a later load.
 
 The database has one CPU and the collector writes to it every minute, so each
-transaction is small (one clock: 9,450 rows), has a statement timeout and a lock
-timeout, and the loader pauses between clocks.
+transaction is small (one clock of the ten: 1,890 rows), has a statement timeout
+and a lock timeout, and the loader pauses between clocks.
 """
 
 import argparse
@@ -57,8 +58,10 @@ MODEL_NAME: Final = "Timestral-209M"
 KEPT_LEVELS: Final[Mapping[forecaster.Target, tuple[decimal.Decimal, ...]]] = dict.fromkeys(
     forecaster.Target, tables.KNOTS
 )
-# The two files of one whole clock.
+# The groups of files a clock can have: the development set, and the other stations.
 GROUPS: Final = frozenset({"dev", "rest"})
+# What the command loads unless told otherwise: the agent covers the development set only.
+DEFAULT_GROUPS: Final = frozenset({"dev"})
 # Fixed, so a run's id depends only on the label and the clock.
 _RUN_ID_NAMESPACE: Final = uuid.UUID("6f0f0c2e-3c1a-4a43-9d39-5b8f6f2b7a11")
 
@@ -162,6 +165,8 @@ def run_row(
     manifest: Mapping[str, Any],
     timings: Sequence[Mapping[str, Any]],
     max_step: int,
+    groups: frozenset[str],
+    stations: int,
 ) -> dict[str, Any]:
     """The `forecast_runs` row of one clock. Its wall-clock times are those of the model calls."""
     ends = [datetime.datetime.fromisoformat(timing["finished_at"]) for timing in timings]
@@ -182,7 +187,8 @@ def run_row(
             },
             "symmetric_averaging": manifest["symmetric_averaging"],
             "covariate_groups": manifest["covariate_groups"],
-            "stations": len(manifest["stations"]),
+            "stations": stations,
+            "groups": sorted(groups),
             "backfill_commit": manifest["repo_commit"],
             "hours_ahead_loaded": max_step,
         },
@@ -209,14 +215,22 @@ async def load(
     label: str,
     *,
     prefix: str = "",
+    groups: frozenset[str] = DEFAULT_GROUPS,
     max_step: int = DEFAULT_MAX_STEP,
     pause: Callable[[], Coroutine[Any, Any, None]] = lambda: asyncio.sleep(DEFAULT_PAUSE_S),
 ) -> dict[str, int]:
-    """Load every whole clock under `prefix` that is not loaded yet; returns counts."""
+    """Load every clock under `prefix` whose `groups` files are all there and not loaded yet.
+
+    Returns counts. Files of other groups are left alone.
+    """
     if not 1 <= max_step <= backfill.STEPS:
         raise ValueError(f"max_step must be 1 to {backfill.STEPS}")
+    if not groups or not groups <= GROUPS:
+        raise ValueError(f"groups must be some of {sorted(GROUPS)}")
     manifest = json.loads(await store.read(prefix + backfill.MANIFEST))
-    stations = manifest["stations"]
+    split = manifest["development_set"]
+    by_group = {"dev": manifest["stations"][:split], "rest": manifest["stations"][split:]}
+    stations = [station for group in sorted(groups) for station in by_group[group]]
     async with session_factory() as session:
         loaded = set(
             await session.scalars(
@@ -235,15 +249,17 @@ async def load(
         if run in loaded:
             counts["already_there"] += 1
             continue
-        names = [files[group] for group in sorted(GROUPS) if group in files]
-        if set(files) != GROUPS or not {timing_name(name) for name in names} <= timed:
+        names = [files[group] for group in sorted(groups) if group in files]
+        if not groups <= set(files) or not {timing_name(name) for name in names} <= timed:
             counts["not_whole_yet"] += 1
             continue
         try:
             table = await _read_table(store, names)
             rows = await asyncio.to_thread(clock_rows, run, as_of, table, stations, max_step)
             timings = [json.loads(await store.read(timing_name(name))) for name in names]
-            run_values = run_row(run, as_of, label, manifest, timings, max_step)
+            run_values = run_row(
+                run, as_of, label, manifest, timings, max_step, groups, len(stations)
+            )
         except (ValueError, KeyError, TypeError) as error:
             # One bad clock is logged and counted, and never stops the later ones.
             counts["refused"] += 1
@@ -289,6 +305,7 @@ async def _main(arguments: argparse.Namespace) -> int:
             store,
             arguments.label,
             prefix=prefix,
+            groups=frozenset(arguments.groups.split(",")),
             max_step=arguments.max_step,
             pause=pause,
         )
@@ -308,9 +325,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--files", required=True, help="gs://bucket/prefix or a local folder")
     parser.add_argument("--label", required=True)
+    parser.add_argument(
+        "--groups",
+        default=",".join(sorted(DEFAULT_GROUPS)),
+        help="which stations to load: dev (the development set), rest, or dev,rest",
+    )
     parser.add_argument("--max-step", type=int, default=DEFAULT_MAX_STEP)
     parser.add_argument("--pause", type=float, default=DEFAULT_PAUSE_S)
     arguments = parser.parse_args(argv)
+    if not frozenset(arguments.groups.split(",")) <= GROUPS:
+        parser.error(f"--groups must be some of {','.join(sorted(GROUPS))}")
     if not 1 <= arguments.max_step <= backfill.STEPS:
         parser.error(f"--max-step must be 1 to {backfill.STEPS}")
     logs.configure_logging("INFO")
