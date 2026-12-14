@@ -488,6 +488,36 @@ async def test_a_clock_moved_past_the_gate_is_caught_after_the_query(
             await replay_runner.run(query, as_of=CLOCK)
 
 
+# Found in the last review: a function in field form, `(x).f`, with a U&-escaped name,
+# gets past the gate. ts_stat runs the SQL inside the text, which moves the clock, reads
+# later rows and sets the clock back. The text spells set_config in two pieces.
+FIELD_FORM_LEAK = (
+    "SELECT (('with a as materialized (select current_setting(''velib.as_of'') o, '||'set_'||"
+    "'config(''velib.as_of'',''2100-01-01T00:00:00+00:00'',true) z), b as materialized (select o,"
+    " (select string_agg(pickups::text||''p''||station_id::text,'' '') from station_hourly) s"
+    " from a), c as materialized (select '||'set_'||'config(''velib.as_of'', o, true) r from b)"
+    " select to_tsvector(''simple'', coalesce(s,''none'') || '' '' || r) from b, c')::text)"
+    r'.U&"ts\005fstat"::text AS w'
+)
+
+
+@pytest.mark.xfail(
+    reason="Known limit, accepted by the owner: the gate misses a function in field form "
+    "with a U&-escaped name, so SQL inside a text can move the clock and read later rows. "
+    "The eval judge is the second guard. A fix makes this test pass.",
+    strict=True,
+)
+async def test_a_field_form_function_reads_past_the_clock(
+    replay: queries.ClockedQueries,
+) -> None:
+    try:
+        prepared = replay.prepare(FIELD_FORM_LEAK)
+    except statement.Refused:
+        return
+    result = await replay.run(prepared)
+    assert not any(str(POISON) in str(cell) for row in result.rows for cell in row)
+
+
 async def test_an_error_in_the_callers_own_filter_says_nothing_about_later_rows(
     replay: queries.ClockedQueries,
 ) -> None:

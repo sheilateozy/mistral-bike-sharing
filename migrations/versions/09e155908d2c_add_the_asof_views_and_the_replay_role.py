@@ -75,6 +75,14 @@ Known limits, left as they are:
   differs, except the actual weather of up to about 45 minutes before C.
 - The agent's rows are trusted to honour their own `as_of`. A run's `settings`
   JSON and a replay's `label` are shown as written.
+- The cut holds only while the clock stays where the backend set it, and the
+  query gate (src/velib/agent/review/statement.py) is what keeps it there. A
+  query that calls a function in field form, `(x).f`, with a U&-escaped name and
+  SQL inside a text (`ts_stat`), gets past the gate, moves the clock, reads rows
+  after it and sets it back; its docstring says how. Anyone can also read these
+  views' bodies in `pg_views.definition`, which name the clock setting, and a
+  replay's search path names this schema. The eval judge, which reads every
+  query of every run, is the second guard.
 
 Rule for later revisions: a table or view added to a table map needs its view
 here, in a new revision, granted to `llm_asof_ro` by name.

@@ -52,6 +52,21 @@ read-back of the clock catches only a query that leaves it moved; a query that
 moves it and sets it back, or that fails with row values in its error, is
 stopped here or not at all.
 
+Known limit of this guard, found in the last review and accepted by the owner:
+the gate reads function names only where the tree shows a function call. So it
+misses a one-argument function called in field form, `(x).f`, which PostgreSQL
+reads as `f(x)`, above all when the name is spelled with a U& escape
+(`U&"ts\005fstat"`), which the plain-text check can't see either. Through
+`ts_stat` such a query runs SQL written inside a text, which this gate never
+reads: that SQL can move the clock, read rows after it, and set it back, so the
+runner's read-back sees nothing. The same forms reach the real time (`(ts).age`,
+or `clock_timestamp()` inside the text) and the `pg_stat_get_*` counters. The
+test `test_a_field_form_function_reads_past_the_clock` in tests/test_asof.py
+shows the leak and is marked as an expected failure. Two smaller ones: the view
+bodies in `pg_views.definition` show the clock setting's name, and a replay's
+search path shows the schema's name. The second guard for all of these is the
+eval judge, which reads every query of every run.
+
 What this guard is: the correctness guard for "what time is it" in the LLM's
 SQL, so every query of a run agrees on one clock. What it is not: the data
 cutoff for a replayed night. It does not hide the present. A text built while
