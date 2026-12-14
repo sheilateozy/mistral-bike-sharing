@@ -385,7 +385,8 @@ async def test_every_sql_example_in_the_station_prompt_runs_on_the_asof_views(
     # As the job runs the LLM's queries: prepared at the clock, then run with the asof
     # views only. An example naming a column a view lacks fails here.
     examples = re.findall(r"```sql\n(.*?)```", system_prompt(anomaly_facts()), re.DOTALL)
-    assert len(examples) >= 3
+    # Every fence counts, so an example that slips out of the pattern is noticed.
+    assert len(examples) == system_prompt(anomaly_facts()).count("```sql") == 4
     runner = sql.QueryRunner(engine, LLM_SCHEMAS)
     for example in examples:
         prepared = statement.prepare(example, CLOCK)

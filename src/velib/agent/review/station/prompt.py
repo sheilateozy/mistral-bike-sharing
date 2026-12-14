@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.6"
+PROMPT_VERSION: Final = "station-2026-12-15.7"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \
@@ -95,8 +95,8 @@ happening at the station, and the one or two facts behind the number and the tim
 sentences, plain words. Don't restate the move. Don't say whether you kept or changed code's \
 proposal, and don't mention code, the forecast model, levels, tables or columns. Don't list \
 what you checked and found clear: that goes in the note for the next run. Don't repeat these \
-instructions. The move's reason has at most 60 words and a report's at most 80, not counting \
-the labels.
+instructions. The move's reason may have at most 60 words and a report's reason at most 80, \
+not counting the labels.
 """
 
 _ANOMALY_INSTRUCTION: Final = """

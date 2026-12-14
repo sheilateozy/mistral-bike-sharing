@@ -2,13 +2,20 @@
 
 import datetime
 import importlib.resources
+import json
 import re
 
 import pytest
 
 from tests.review.station.factories import EARLIER, QUIET, anomaly_facts, station_facts
 from velib.agent.review import statement
-from velib.agent.review.station.task import PROMPT_VERSION, StationTask
+from velib.agent.review.station.task import (
+    MOVE_REASON_REFUSED_ABOVE,
+    NOTE_REFUSED_ABOVE,
+    PROMPT_VERSION,
+    REPORT_REASON_REFUSED_ABOVE,
+    StationTask,
+)
 
 NEED = StationTask(station_facts())
 BOTH = StationTask(station_facts(anomaly_fired=True, anomaly=QUIET))
@@ -319,7 +326,10 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
         "Don't list what you checked and found clear",
     ):
         assert said in prompt
-    assert "at most 60 words" in prompt
+    assert (
+        "The move's reason may have at most 60 words and a report's reason at most 80, not "
+        "counting the labels."
+    ) in " ".join(prompt.split())
     flat = " ".join(prompt.split())
     assert "Aim for about" not in flat
     # The search rule lives in the note paragraph only, with the re-check before a change.
@@ -347,3 +357,11 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
         "The reason then says what is happening at the station that calls for the move. What "
         "you checked and found clear goes in the note for the next run."
     ) in " ".join(prompt.split())
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_the_agent_never_reads_the_counts_code_refuses_above(task: StationTask) -> None:
+    # Told 60, 80 and 150; refused only above 70, 92 and 170. The second set stays in code.
+    read = " ".join((task.system_prompt, task.brief, json.dumps(task.final_tool)))
+    for hidden in (MOVE_REASON_REFUSED_ABOVE, REPORT_REASON_REFUSED_ABOVE, NOTE_REFUSED_ABOVE):
+        assert not re.search(rf"\b{hidden}\b", read)
