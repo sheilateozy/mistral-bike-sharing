@@ -98,7 +98,9 @@ def flow(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
     page.get_by_role(
         "button", name="Anomaly checked at Vigée-Lebrun - Anselme Payen, nothing to act on"
     ).click()
-    expect(page.get_by_role("dialog").get_by_text("Vigée-Lebrun - Anselme Payen")).to_be_visible()
+    expect(
+        page.get_by_role("dialog").get_by_role("heading", name="Vigée-Lebrun - Anselme Payen")
+    ).to_be_visible()
     proof.hold(2)
     page.keyboard.press("Escape")
     expect(page.get_by_role("dialog")).to_be_hidden()
