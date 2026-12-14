@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.2"
+PROMPT_VERSION: Final = "station-2026-12-15.3"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \
@@ -43,7 +43,8 @@ should know. You end the run by calling `submit_decision`.
 # row goes in only when an anomaly fired.
 _INSTRUCTIONS: Final = """\
 **The default.** Keep code's proposal. It comes from the forecast, and the forecast is right in \
-an ordinary hour. Say in the reason what you checked.
+an ordinary hour. The reason then says what is happening at the station that calls for the \
+move. What you checked and found clear goes in the note for the next run.
 
 **When to change the number.** When you've found something the forecast can't know that \
 changes how many riders will come: a match, a concert, a march, a strike, a closed metro line, \

@@ -310,3 +310,9 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     ):
         assert said in prompt
     assert "at most 60 words" in prompt
+    # The default no longer asks for the checks in the reason.
+    assert "Say in the reason what you checked" not in prompt
+    assert (
+        "The reason then says what is happening at the station that calls for the move. What "
+        "you checked and found clear goes in the note for the next run."
+    ) in " ".join(prompt.split())
