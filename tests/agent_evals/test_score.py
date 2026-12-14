@@ -21,6 +21,9 @@ The world, at clock T = 2 Dec 2026 08:00 UTC (a Wednesday, 09:00 in Paris):
   hour 2: real trouble, flagged the wrong way, so not caught. No decision was saved.
 - LATE (5 of 10): full at the end of hour 1, flagged "remove 2" for the start of hour 2:
   the right way but too late. No decision was saved.
+
+Each hour also has its four 15-minute rows, with all of the hour's riders in its last
+quarter, so the 15-minute replay (the main one) and the hourly one agree on this world.
 """
 
 import asyncio
@@ -29,19 +32,76 @@ import datetime
 import json
 import pathlib
 import uuid
+from typing import cast
 
 import pytest
 
-from tests.agent_rows import HOUR, SessionFactory, save, save_calendar, station_hour, utc
+from tests.agent_rows import (
+    HOUR,
+    SessionFactory,
+    save,
+    save_calendar,
+    station_hour,
+    station_status,
+    utc,
+)
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
 from velib.agent.evals.score import score_label
-from velib.models import Base, Station, StationHour
+from velib.models import Base, Flow, Station, StationHour, StationStatus
 
 T = utc(12, 2, 8)
 FILLS, EMPTY, BROKEN, DEAD, WRONG, LATE = 11, 12, 13, 14, 15, 16
 STATIONS = (FILLS, EMPTY, BROKEN, DEAD, WRONG, LATE)
 LABEL = "eval-test"
+QUARTER = datetime.timedelta(minutes=15)
+
+
+def _quarters(hour: dict[str, object]) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """The four 15-minute status rows and the flow rows of one `station_hourly` row.
+
+    All riders and van moves go in the last quarter. Minutes empty and full fill the
+    quarters from the last one back. The hour's missing flow rows are its first ones.
+    """
+    status, flows = [], []
+    station_id, end = cast("int", hour["station_id"]), cast("datetime.datetime", hour["ts"])
+    empty, full = cast("int", hour["readings_empty"]), cast("int", hour["readings_full"])
+    for back in range(4):
+        ts = end - back * QUARTER
+        status.append(
+            station_status(
+                station_id,
+                ts,
+                bikes=hour["bikes"],
+                docks=hour["docks"],
+                readings_got=15,
+                readings_empty=min(15, max(0, empty - 15 * back)),
+                readings_full=min(15, max(0, full - 15 * back)),
+                is_dead=hour["is_dead"],
+            )
+        )
+        if back < cast("int", hour["flow_marks"]):
+            last = back == 0
+            flows.append(
+                {
+                    "station_id": station_id,
+                    "ts": ts,
+                    **{
+                        key: hour[key] if last else 0
+                        for key in ("pickups", "returns", "truck_in", "truck_out")
+                    },
+                    "steps": 15,
+                }
+            )
+    return status, flows
+
+
+async def _save_hours(session_factory: SessionFactory, hours: list[dict[str, object]]) -> None:
+    """Save hourly rows and the 15-minute rows they are made of."""
+    await save(session_factory, StationHour, hours)
+    quarters = [_quarters(hour) for hour in hours]
+    await save(session_factory, StationStatus, [row for status, _ in quarters for row in status])
+    await save(session_factory, Flow, [row for _, flows in quarters for row in flows])
 
 
 def _need(hour_id: uuid.UUID, station_id: int, rank: int, **move: object) -> dict[str, object]:
@@ -136,7 +196,7 @@ async def _build(session_factory: SessionFactory) -> None:
         for ts in (utc(11, 30, 9), utc(12, 1, 9))
         for station_id in (EMPTY, DEAD)
     ]
-    await save(session_factory, StationHour, hours)
+    await _save_hours(session_factory, hours)
     hour_id = uuid.uuid4()
     await save(
         session_factory,
@@ -250,6 +310,11 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
         "hindsight": 0.0,
     }
     assert turned_away[EMPTY, "none", "no_move"] == 0.0
+    # Hourly netting gives the same answers here: every rider is in one quarter.
+    assert {
+        rung: turned_away[FILLS, "hourly_served_rate", rung]
+        for rung in ("no_move", "code", "agent", "hindsight")
+    } == {"no_move": 4.0, "code": 1.0, "agent": 0.0, "hindsight": 0.0}
     assert {
         turned_away[DEAD, "served_rate", rung] for rung in ("no_move", "code", "hindsight")
     } == {0.0}
@@ -358,9 +423,8 @@ async def test_the_whole_day_carries_the_count_and_skips_a_move_too_soon_after_a
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     first = utc(12, 1, 23)
     riders = {T + HOUR: (1, 4), T + 2 * HOUR: (0, 3), T + 3 * HOUR: (5, 0)}
-    await save(
+    await _save_hours(
         session_factory,
-        StationHour,
         [
             station_hour(
                 DAY_STATION,
@@ -429,3 +493,86 @@ async def test_the_whole_day_carries_the_count_and_skips_a_move_too_soon_after_a
         "agent": 1.0,
     }
     assert (day["code_moves"], day["agent_moves"]) == ("1", "1")
+
+
+INSIDE = 31
+
+
+async def test_the_15_minute_replay_sees_trouble_inside_an_hour_that_hourly_netting_hides(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """A station at 9 of 10 gets 3 returns in the first quarter of hour 1 and 3 pick-ups in
+    the last. Netted by the hour, nothing happens: 9 -> 9. In quarters, 9 + 3 overflows by
+    2 riders with no dock, then 10 - 3 = 7. Code says remove 2 now: 7 -> 10 -> 7, nobody
+    turned away. The best move with hindsight is the same.
+    """
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    hours = [
+        station_hour(INSIDE, T, bikes=9, docks=1),
+        station_hour(INSIDE, T + HOUR, pickups=3, returns=3, bikes=7, docks=3),
+        station_hour(INSIDE, T + 2 * HOUR, bikes=7, docks=3),
+        station_hour(INSIDE, T + 3 * HOUR, bikes=7, docks=3),
+    ]
+    await save(session_factory, StationHour, hours)
+    status = [row for hour in hours for row in _quarters(hour)[0]]
+    flows = [row for hour in hours for row in _quarters(hour)[1]]
+    first_quarter = next(row for row in flows if row["ts"] == T + QUARTER)
+    last_quarter = next(row for row in flows if row["ts"] == T + HOUR)
+    first_quarter["returns"], last_quarter["returns"] = 3, 0
+    await save(session_factory, StationStatus, status)
+    await save(session_factory, Flow, flows)
+    hour_id = uuid.uuid4()
+    await save(
+        session_factory,
+        tables.AgentHour,
+        [
+            {
+                "hour_id": hour_id,
+                "clock": T,
+                "run_kind": tables.RunKind.REPLAY,
+                "label": "inside-test",
+                "status": tables.HourStatus.OK,
+                "why": None,
+                "forecast_run_id": None,
+                "started_at": T,
+                "finished_at": T,
+            }
+        ],
+    )
+    await save(
+        session_factory,
+        tables.Need,
+        [_need(hour_id, INSIDE, 1, direction="remove_bikes", bikes_needed=2, deadline_ts=T)],
+    )
+    await save(
+        session_factory,
+        tables.StationDecision,
+        [
+            _decision(
+                hour_id,
+                INSIDE,
+                source=tables.DecisionSource.AGENT,
+                decision=tables.Decision.KEEP,
+                direction="remove_bikes",
+                bikes_needed=2,
+                deadline_ts=T,
+            )
+        ],
+    )
+
+    await score_label(session_factory, label="inside-test", out_dir=tmp_path, stations=[INSIDE])
+
+    scored = {(row["fill"], row["rung"]): row for row in _rows(tmp_path / "decisions.csv")}
+    turned_away = {key: float(row["turned_away"]) for key, row in scored.items()}
+    assert {rung: turned_away["served_rate", rung] for rung in ("no_move", "code")} == {
+        "no_move": 2.0,
+        "code": 0.0,
+    }
+    assert scored["served_rate", "hindsight"]["move"] == "remove_bikes 2 at +0h"
+    assert scored["served_rate", "code"]["step"] == "15min"
+    assert {rung: turned_away["hourly_served_rate", rung] for rung in ("no_move", "code")} == {
+        "no_move": 0.0,
+        "code": 0.0,
+    }
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["main_fill"] == "served_rate"

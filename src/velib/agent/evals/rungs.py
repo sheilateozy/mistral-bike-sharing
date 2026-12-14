@@ -23,23 +23,24 @@ class AveragesNeed:
     first_step: int
 
 
-def hindsight(start: int, docks: int, riders: Sequence[HourRiders]) -> Move:
+def hindsight(start: int, docks: int, riders: Sequence[HourRiders], *, per_hour: int = 1) -> Move:
     """The move that turns away the fewest of `riders`: the hindsight rung's answer.
 
-    Every direction, number of bikes (up to the room there is) and hour (0 to 2)
-    is tried. Of moves that tie, the fewest bikes wins, then the earliest hour,
-    then adding. So a station where nothing helps gets no move.
+    `riders` are in slices, `per_hour` of them to an hour. Every direction, number
+    of bikes (up to the room there is) and hour (0 to 2) is tried: a move is made at
+    the start of an hour, as code's and the agent's are. Of moves that tie, the
+    fewest bikes wins, then the earliest hour, then adding. So a station where
+    nothing helps gets no move. The move returned counts its time in hours.
     """
     best, lowest = NO_MOVE, play(start, docks, riders, NO_MOVE).total
     for bikes in range(1, docks + 1):
-        for at_hour in range(len(riders)):
+        for at_hour in range(len(riders) // per_hour):
             for direction, room in (("add_bikes", docks - start), ("remove_bikes", start)):
                 if bikes > room:
                     continue
-                move = Move(direction, bikes, at_hour)
-                lost = play(start, docks, riders, move).total
+                lost = play(start, docks, riders, Move(direction, bikes, at_hour * per_hour)).total
                 if lost < lowest - _SAME:
-                    best, lowest = move, lost
+                    best, lowest = Move(direction, bikes, at_hour), lost
     return best
 
 

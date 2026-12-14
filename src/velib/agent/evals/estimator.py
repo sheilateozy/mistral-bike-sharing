@@ -42,7 +42,9 @@ type Row = dict[str, Any]
 
 # The estimates checked: the main one and the averages forecast's. Scaled versions
 # (x0.5, x1.5) are the main one's bias times the scale, so they aren't run.
-CHECKED: Final = tuple(fill for fill in score.FILLS if fill.source and fill.scale == 1.0)
+CHECKED: Final = tuple(
+    fill for fill in score.FILLS if fill.source and fill.scale == 1.0 and fill.step == "15min"
+)
 SIDES: Final = ("pickups", "returns")
 # Paris clock hours counted as day: those starting 06:00 to 19:00.
 DAY_HOURS: Final = range(6, 20)

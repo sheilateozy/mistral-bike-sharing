@@ -29,7 +29,7 @@ from velib.agent.evals import report, rungs
 from velib.agent.evals.replay import NO_MOVE, HourRiders, Move, TurnedAway, hour_riders, play
 from velib.agent.job.needs import STEPS
 from velib.agent.job.settings import job_settings
-from velib.models import StationHour
+from velib.models import Flow, StationHour, StationStatus
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 type Usual = Mapping[tuple[int, int, bool], readers.UsualHour]
@@ -44,28 +44,49 @@ GAP_HOURS: Final = 2
 _CITATION: Final = re.compile(r"\[(?:q|w)\d+\]")
 
 
+QUARTER: Final = datetime.timedelta(minutes=15)
+QUARTERS_IN_AN_HOUR: Final = 4
+
+type Step = Literal["15min", "hourly"]
+
+
 @dataclasses.dataclass(frozen=True)
 class FillRule:
-    """One way to estimate the riders of the minutes a station sat empty or full.
+    """One way to replay real riders: the step riders are played in, and the hidden-rider estimate.
 
-    `source` is the usual rate it scales: `served` is riders per minute the station
-    could serve them (`readers.served_rates`), `seen` the mean of the hours in which
-    demand was seen (`readers.usual_hours`, the averages forecast). None adds no
-    hidden riders at all: the count of riders seen, a floor.
+    `step` is the slice riders are netted in: `15min` plays the four quarter-hour rows
+    of each hour (`flows_15min`, `station_status_15min`), `hourly` the hour's row of
+    `station_hourly`. Within a slice, returns and pick-ups cancel first.
+
+    `source` is the usual rate the hidden riders come from: `served` is riders per
+    minute the station could serve them (`readers.served_rates`), `seen` the mean of
+    the hours in which demand was seen (`readers.usual_hours`, the averages forecast).
+    None adds no hidden riders at all: the count of riders seen, a floor. `scale`
+    multiplies the rate, to show how much a result leans on it.
     """
 
     name: str
     source: Literal["served", "seen"] | None
     scale: float
+    step: Step
+
+    @property
+    def per_hour(self) -> int:
+        """Slices in an hour."""
+        return QUARTERS_IN_AN_HOUR if self.step == "15min" else 1
 
 
-FILLS: Final = (
-    FillRule("served_rate", "served", 1.0),
-    FillRule("served_rate_x0.5", "served", 0.5),
-    FillRule("served_rate_x1.5", "served", 1.5),
-    FillRule("seen_hours", "seen", 1.0),
-    FillRule("none", None, 0.0),
+_ESTIMATES: Final = (
+    ("served_rate", "served", 1.0),
+    ("served_rate_x0.5", "served", 0.5),
+    ("served_rate_x1.5", "served", 1.5),
+    ("seen_hours", "seen", 1.0),
+    ("none", None, 0.0),
 )
+# The 15-minute replay is the spec's main version; hourly netting is played beside it.
+FILLS: Final = tuple(
+    FillRule(name, source, scale, "15min") for name, source, scale in _ESTIMATES
+) + tuple(FillRule(f"hourly_{name}", source, scale, "hourly") for name, source, scale in _ESTIMATES)
 MAIN_FILL: Final = FILLS[0].name
 
 
@@ -91,11 +112,41 @@ class Usuals:
 
 @dataclasses.dataclass(frozen=True)
 class World:
-    """Everything read from the database for one label."""
+    """Everything read from the database for one label: hourly and 15-minute rows, by (station, end)."""
 
     hours: dict[tuple[int, datetime.datetime], StationHour]
+    flows: dict[tuple[int, datetime.datetime], Flow]
+    status: dict[tuple[int, datetime.datetime], StationStatus]
     calendar: dict[datetime.datetime, readers.CalendarHour]
     usuals: dict[datetime.datetime, Usuals]
+
+
+@dataclasses.dataclass(frozen=True)
+class Played:
+    """One station's real riders over some hours, in a rule's slices, ready to replay.
+
+    `hidden_pickups` and `hidden_returns` are the riders the estimate added to those counted.
+    """
+
+    start: int
+    docks: int
+    riders: list[HourRiders]
+    per_hour: int
+    hidden_pickups: float
+    hidden_returns: float
+
+    def lost(self, *moves: Move) -> TurnedAway:
+        """Riders turned away under `moves`, each made at the start of its hour."""
+        return play(
+            self.start,
+            self.docks,
+            self.riders,
+            *(dataclasses.replace(move, at_hour=move.at_hour * self.per_hour) for move in moves),
+        )
+
+    def best(self) -> Move:
+        """The hindsight rung's move on these riders."""
+        return rungs.hindsight(self.start, self.docks, self.riders, per_hour=self.per_hour)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -264,6 +315,24 @@ async def _read_world(
         ends |= {*day_ends, day_ends[0] - HOUR}
     rows = await readers.real_hours(session, stations, sorted(ends))
     calendar = await readers.calendar_hours(session, sorted(ends))
+    window = (
+        sqlalchemy.and_(Flow.ts > min(ends) - HOUR, Flow.ts <= max(ends)),
+        sqlalchemy.and_(StationStatus.ts > min(ends) - HOUR, StationStatus.ts <= max(ends)),
+    )
+    flows = {
+        (row.station_id, row.ts): row
+        for row in await session.scalars(
+            sqlalchemy.select(Flow).where(Flow.station_id.in_(stations), window[0])
+        )
+    }
+    status = {
+        (row.station_id, row.ts): row
+        for row in await session.scalars(
+            sqlalchemy.select(StationStatus).where(
+                StationStatus.station_id.in_(stations), window[1]
+            )
+        )
+    }
     usuals = {
         moment: Usuals(
             served=await readers.served_rates(session, stations, moment),
@@ -271,7 +340,7 @@ async def _read_world(
         )
         for moment in moments
     }
-    return World(hours=rows, calendar=calendar, usuals=usuals)
+    return World(hours=rows, flows=flows, status=status, calendar=calendar, usuals=usuals)
 
 
 def _paris_day(clock: datetime.datetime) -> datetime.date:
@@ -308,32 +377,79 @@ def _problem(row: StationHour | None) -> str | None:
     return None
 
 
-def _riders(
-    station_id: int, ends: Sequence[datetime.datetime], usuals: Usuals, rule: FillRule, world: World
-) -> list[HourRiders]:
-    """The real riders of `station_id` in the hours ending at `ends`: counted plus hidden.
+def _slices(
+    station_id: int, end: datetime.datetime, rule: FillRule, world: World
+) -> list[tuple[int, int, int, int]] | str | None:
+    """The counted riders and minutes empty and full of each slice of the hour ending at `end`.
 
-    A dead station's riders aren't counted (spec): its hours have none.
+    Each slice is (pick-ups, returns, minutes empty, minutes full). Returns why the
+    hour can't be trusted instead, or None for a dead station's hour, which has no
+    riders (spec: a dead station's riders aren't counted). An hour or quarter-hour
+    with a missing row, missing flows, or a closed station can't be trusted.
     """
+    if rule.step == "hourly":
+        row = world.hours.get((station_id, end))
+        problem = _problem(row)
+        if problem or row is None or row.is_dead:
+            return problem
+        return [(row.pickups or 0, row.returns or 0, row.readings_empty, row.readings_full)]
     found = []
-    for end in ends:
-        row = world.hours[station_id, end]
-        if row.is_dead:
-            found.append(HourRiders(0.0, 0.0))
+    for quarter in range(QUARTERS_IN_AN_HOUR - 1, -1, -1):
+        mark = end - quarter * QUARTER
+        status, flow = world.status.get((station_id, mark)), world.flows.get((station_id, mark))
+        if status is None:
+            return "missing_status"
+        if status.is_dead:
+            return None
+        if not (status.is_installed and status.is_renting and status.is_returning):
+            return "out_of_service"
+        if flow is None:
+            return "missing_flows"
+        found.append((flow.pickups, flow.returns, status.readings_empty, status.readings_full))
+    return found
+
+
+def _played(
+    station_id: int,
+    at: datetime.datetime,
+    hours: int,
+    usuals: Usuals,
+    rule: FillRule,
+    world: World,
+) -> Played | str:
+    """The real riders of the `hours` hours after `at`, in `rule`'s slices, or why not.
+
+    Counted riders plus hidden ones: per slice, the usual rate per hour over 60 times
+    the minutes the station sat empty (pick-ups) or full (returns). The rate is the
+    one for the Paris clock hour the slice falls in.
+    """
+    start = _start(station_id, at, world)
+    if start is None:
+        return "no_reading"
+    riders, hidden_pickups, hidden_returns = [], 0.0, 0.0
+    for end in (at + step * HOUR for step in range(1, hours + 1)):
+        slices = _slices(station_id, end, rule, world)
+        if isinstance(slices, str):
+            return slices
+        if slices is None:
+            riders += [HourRiders(0.0, 0.0)] * rule.per_hour
             continue
         day = world.calendar[end]
-        pickups, returns = usuals.rate(rule, (station_id, day.paris_hour, day.working_day))
-        found.append(
-            hour_riders(
-                row.pickups or 0,
-                row.returns or 0,
-                row.readings_empty,
-                row.readings_full,
-                pickups,
-                returns,
-            )
-        )
-    return found
+        rate = usuals.rate(rule, (station_id, day.paris_hour, day.working_day))
+        for pickups, returns, empty, full in slices:
+            seen = HourRiders(float(pickups), float(returns))
+            found = hour_riders(pickups, returns, empty, full, *rate)
+            hidden_pickups += found.pickups - seen.pickups
+            hidden_returns += found.returns - seen.returns
+            riders.append(found)
+    return Played(start[0], start[1], riders, rule.per_hour, hidden_pickups, hidden_returns)
+
+
+def _window(
+    station_id: int, at: datetime.datetime, hours: int, rule: FillRule, world: World
+) -> Played | str:
+    """`_played` with the usual rates as known at `at`: what a decision at `at` could have known."""
+    return _played(station_id, at, hours, world.usuals[at], rule, world)
 
 
 def _start(station_id: int, at: datetime.datetime, world: World) -> tuple[int, int] | None:
@@ -342,17 +458,6 @@ def _start(station_id: int, at: datetime.datetime, world: World) -> tuple[int, i
     if row is None or row.bikes is None or row.docks is None:
         return None
     return row.bikes, row.bikes + row.docks
-
-
-def _not_scored(station_id: int, clock: datetime.datetime, world: World) -> str | None:
-    """Why a station-hour can't be scored, or None."""
-    if _start(station_id, clock, world) is None:
-        return "no_reading"
-    for step in range(1, STEPS + 1):
-        problem = _problem(world.hours.get((station_id, clock + step * HOUR)))
-        if problem:
-            return problem
-    return None
 
 
 def _describe(move: Move) -> str:
@@ -382,7 +487,6 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
     """One row per estimate and rung for one decision."""
     day = _paris_day(one.clock)
     ends = [one.clock + step * HOUR for step in range(1, STEPS + 1)]
-    why = _not_scored(one.station_id, one.clock, world)
     flag = one.code.direction or one.agent.direction
     common = {
         "label": label,
@@ -405,42 +509,44 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
         and one.code.at_hour != one.agent.at_hour,
         "truck_helped": _truck_helped(flag, _truck(one.station_id, ends, world)),
         "cites_tool": bool(one.reason and _CITATION.search(one.reason)),
-        "scored": why is None,
-        "why_not_scored": why or "",
     }
     rows = []
     for rule in FILLS:
-        if why is not None:
+        played = _window(one.station_id, one.clock, STEPS, rule, world)
+        if isinstance(played, str):
             rows += [
-                common | {"fill": rule.name, "rung": rung, "move": "", "turned_away": ""}
+                common
+                | {
+                    "fill": rule.name,
+                    "step": rule.step,
+                    "rung": rung,
+                    "scored": False,
+                    "why_not_scored": played,
+                }
                 for rung in RUNGS
             ]
             continue
-        start, docks = _start(one.station_id, one.clock, world) or (0, 0)
-        riders = _riders(one.station_id, ends, world.usuals[one.clock], rule, world)
-        seen = _riders(one.station_id, ends, world.usuals[one.clock], FILLS[-1], world)
         moves = {
             "no_move": NO_MOVE,
             "code": one.code,
             "agent": one.agent,
-            "hindsight": rungs.hindsight(start, docks, riders),
+            "hindsight": played.best(),
         }
-        before = play(start, docks, riders, NO_MOVE).total
+        before = played.lost(NO_MOVE).total
         for rung, move in moves.items():
-            lost = play(start, docks, riders, move)
+            lost = played.lost(move)
             rows.append(
                 common
                 | {
                     "fill": rule.name,
+                    "step": rule.step,
                     "rung": rung,
-                    "start": start,
-                    "docks": docks,
-                    "hidden_pickups": round(
-                        sum(r.pickups for r in riders) - sum(r.pickups for r in seen), 3
-                    ),
-                    "hidden_returns": round(
-                        sum(r.returns for r in riders) - sum(r.returns for r in seen), 3
-                    ),
+                    "scored": True,
+                    "why_not_scored": "",
+                    "start": played.start,
+                    "docks": played.docks,
+                    "hidden_pickups": round(played.hidden_pickups, 3),
+                    "hidden_returns": round(played.hidden_returns, 3),
                     "move": _describe(move),
                     **_lost(lost),
                     "riders_saved": round(before - lost.total, 6),
@@ -501,8 +607,6 @@ def _averages_rows(
 ) -> list[Row]:
     """One row per estimate for one station on the averages list."""
     day = _paris_day(clock)
-    why = _not_scored(need.station_id, clock, world)
-    ends = [clock + step * HOUR for step in range(1, STEPS + 1)]
     common = {
         "label": label,
         "clock": clock.isoformat(),
@@ -511,22 +615,25 @@ def _averages_rows(
         "station_id": need.station_id,
         "move": _describe(need.move),
         "riders_expected": round(need.riders_expected, 3),
-        "scored": why is None,
-        "why_not_scored": why or "",
     }
     rows = []
     for rule in FILLS:
-        if why is not None:
-            rows.append(common | {"fill": rule.name})
+        played = _window(need.station_id, clock, STEPS, rule, world)
+        if isinstance(played, str):
+            rows.append(
+                common
+                | {"fill": rule.name, "step": rule.step, "scored": False, "why_not_scored": played}
+            )
             continue
-        start, docks = _start(need.station_id, clock, world) or (0, 0)
-        riders = _riders(need.station_id, ends, world.usuals[clock], rule, world)
-        before = play(start, docks, riders, NO_MOVE).total
-        after = play(start, docks, riders, need.move).total
+        before = played.lost(NO_MOVE).total
+        after = played.lost(need.move).total
         rows.append(
             common
             | {
                 "fill": rule.name,
+                "step": rule.step,
+                "scored": True,
+                "why_not_scored": "",
                 "no_move": round(before, 6),
                 "turned_away": round(after, 6),
                 "riders_saved": round(before - after, 6),
@@ -563,7 +670,6 @@ def _every_rows(
         ),
     }
     day = _paris_day(clock)
-    why = _not_scored(station_id, clock, world)
     common: Row = {
         "label": label,
         "clock": clock.isoformat(),
@@ -571,23 +677,18 @@ def _every_rows(
         "period": _period(day),
         "station_id": station_id,
         **{f"{rung}_move": _describe(move) for rung, move in moves.items() if rung != "no_move"},
-        "scored": why is None,
-        "why_not_scored": why or "",
     }
-    if why is not None:
-        return [common | {"fill": rule.name} for rule in FILLS]
-    start, docks = _start(station_id, clock, world) or (0, 0)
-    ends = [clock + step * HOUR for step in range(1, STEPS + 1)]
     rows = []
     for rule in FILLS:
-        riders = _riders(station_id, ends, world.usuals[clock], rule, world)
+        played = _window(station_id, clock, STEPS, rule, world)
+        head = common | {"fill": rule.name, "step": rule.step}
+        if isinstance(played, str):
+            rows.append(head | {"scored": False, "why_not_scored": played})
+            continue
         rows.append(
-            common
-            | {"fill": rule.name}
-            | {
-                rung: round(play(start, docks, riders, move).total, 6)
-                for rung, move in moves.items()
-            }
+            head
+            | {"scored": True, "why_not_scored": ""}
+            | {rung: round(played.lost(move).total, 6) for rung, move in moves.items()}
         )
     return rows
 
@@ -609,9 +710,6 @@ def _whole_day_rows(
     """
     ends = day_hour_ends(day)
     day_start = ends[0] - HOUR
-    start = _start(station_id, day_start, world)
-    problems = [_problem(world.hours.get((station_id, end))) for end in ends]
-    why = "no_reading" if start is None else next((p for p in problems if p), None)
     in_day = lambda clock: _paris_day(clock) == day
     proposals = {
         "no_move": [],
@@ -638,22 +736,22 @@ def _whole_day_rows(
         "paris_date": day.isoformat(),
         "period": _period(day),
         "station_id": station_id,
-        "scored": why is None,
-        "why_not_scored": why or "",
     }
-    if why is not None or start is None:
-        return [common | {"fill": rule.name} for rule in FILLS]
     rows = []
     for rule in FILLS:
-        riders = _riders(station_id, ends, world.usuals[day_start], rule, world)
-        row: Row = common | {"fill": rule.name}
+        played = _played(station_id, day_start, len(ends), world.usuals[day_start], rule, world)
+        row: Row = common | {"fill": rule.name, "step": rule.step}
+        if isinstance(played, str):
+            rows.append(row | {"scored": False, "why_not_scored": played})
+            continue
+        row |= {"scored": True, "why_not_scored": ""}
         for rung, moves in proposals.items():
             applied = _applied(moves)
             shifted = [
                 dataclasses.replace(move, at_hour=int((clock - day_start) / HOUR) + move.at_hour)
                 for clock, move in applied
             ]
-            row[rung] = round(play(start[0], start[1], riders, *shifted).total, 6)
+            row[rung] = round(played.lost(*shifted).total, 6)
             row[f"{rung}_moves"] = len(applied)
         rows.append(row)
     return rows

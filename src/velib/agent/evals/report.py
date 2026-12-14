@@ -292,7 +292,9 @@ def summarise(label: str, scored: Scored, fills: Sequence[str]) -> dict[str, Any
         in_period = [row for row in scored.decisions if row["period"] == period]
         if not in_period:
             continue
-        one = {(row["clock"], row["station_id"]): row for row in in_period}
+        one = {
+            (row["clock"], row["station_id"]): row for row in in_period if row["fill"] == fills[0]
+        }
         deadline: dict[str, dict[str, int]] = {}
         for row in scored.deadlines:
             if row["period"] == period:
@@ -346,11 +348,12 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
     lines = [f"# Move-decision eval: {summary['label']}", ""]
     lines += [
         (
-            "These scores use hourly netting: in each hour, returns and pick-ups cancel before "
-            "anyone is turned away. The spec's main version, 15-minute slices, can't run until "
-            "the 15-minute rows are loaded. Hourly netting can't see a station that empties and "
-            "refills inside one hour: it looks fine. So every rung's riders turned away are "
-            "likely a floor."
+            "These scores play the real riders in 15-minute slices, the spec's main version: "
+            "in each slice, returns and pick-ups cancel before anyone is turned away. A station "
+            "that empties and refills inside 15 minutes still looks fine, so every rung's "
+            "riders turned away are a floor. The `hourly_` estimates use hourly netting "
+            "instead (they cancel over the whole hour) and show how much the step size moves "
+            "the totals."
         ),
         "",
         "Riders turned away over the 3 hours after each clock, replaying the real riders.",
