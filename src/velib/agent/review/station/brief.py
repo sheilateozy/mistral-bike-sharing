@@ -189,13 +189,15 @@ def _earlier(earlier: Sequence[EarlierAnswer]) -> str:
             + f": {report.reason}"
             for report in answer.reports
         ]
-        if answer.note_for_next_run:
-            lines.append(f"- Note for the next run: {answer.note_for_next_run}")
         blocks.append("\n".join(lines))
+    # Only the newest answer's note: each run rewrites the note from the one before.
+    newest = earlier[-1]
+    if newest.note_for_next_run:
+        blocks.append(f"Your note from {newest.paris_time}: {newest.note_for_next_run}")
     return (
         "## Earlier answers for this station\n\n"
-        "Every answer saved for this station in the last 6 hours, oldest first, with the note "
-        "each left for the next run. With keep, the move shown is code's proposal then. You "
+        "Every answer saved for this station in the last 6 hours, oldest first, then the note "
+        "you left yourself in the newest one. With keep, the move shown is code's proposal then. You "
         "can't see what the operator did with this advice.\n\n" + "\n\n".join(blocks)
     )
 

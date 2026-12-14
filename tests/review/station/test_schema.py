@@ -36,7 +36,8 @@ def test_the_schema_has_the_verified_shape_for_a_need_list_station() -> None:
     )
     note = schema["properties"]["note_for_next_run"]
     assert note["type"] == ["string", "null"]
-    assert "80 words" in note["description"]
+    assert "At most 120 words" in note["description"]
+    assert "operator" not in note["description"]
     assert (move["type"], move["additionalProperties"]) == ("object", False)
     assert move["required"] == ["decision", "direction", "bikes_needed", "by_when", "reason"]
     props = move["properties"]
@@ -172,7 +173,9 @@ def test_the_reasons_carry_their_length_limits_and_reports_are_only_for_action()
     schema = parameters(StationTask(station_facts()))
     move = schema["properties"]["move"]["properties"]
     reports = schema["properties"]["reports"]
-    assert "At most 4 sentences" in move["reason"]["description"]
-    assert "At most 3 sentences" in reports["items"]["properties"]["reason"]["description"]
+    assert "At most 3 sentences and 60 words" in move["reason"]["description"]
+    report_reason = reports["items"]["properties"]["reason"]["description"]
+    assert "At most 4 sentences and 80 words" in report_reason
+    assert "how the count was estimated" in report_reason
     assert "act on" in reports["description"]
     assert "usual case" in reports["description"]

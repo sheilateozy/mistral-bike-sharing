@@ -263,7 +263,9 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     )
     await _earlier_hour(session_factory, "other-set", "agent", "From another set entirely.")
     await _earlier_hour(session_factory, "job-test", "fallback", "Code's own move.", back=2)
-    await _earlier_hour(session_factory, "job-test", "agent", "Six hours back.", back=6)
+    await _earlier_hour(
+        session_factory, "job-test", "agent", "Six hours back.", back=6, note="A stale note."
+    )
     await _earlier_hour(session_factory, "job-test", "agent", "Seven hours back.", back=7)
     models = StationModels()
 
@@ -273,7 +275,9 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     assert "Bikes pile up by noon." in fills_brief
     assert "[q1]" not in fills_brief
     # The note it left comes with it, brackets stripped too.
-    assert "Note for the next run: No transport strike today; market until 13:30." in fills_brief
+    assert "No transport strike today; market until 13:30." in fills_brief
+    # Only the newest answer's note is shown.
+    assert "A stale note." not in fills_brief
     assert "another set" not in fills_brief
     # Only the agent's own answers, from the last 6 hours.
     assert "Six hours back." in fills_brief

@@ -12,15 +12,23 @@ from typing import Any, Final, Literal
 import pydantic
 
 from velib.agent.review.station import brief, prompt
-from velib.agent.review.station.answer import NOW, DecisionAnswer, MoveAnswer, ReportAnswer
+from velib.agent.review.station.answer import (
+    NOW,
+    DecisionAnswer,
+    MoveAnswer,
+    ReportAnswer,
+    strip_citations,
+)
 from velib.agent.review.station.facts import StationFacts
 from velib.agent.review.tools import tool
 
 TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION
 SUBMIT_DECISION: Final = "submit_decision"
-# The longest note for the next run, in words (split on spaces).
-NOTE_MAX_WORDS: Final = 80
+# The longest texts of an answer, in words, counted without citation labels.
+NOTE_MAX_WORDS: Final = 120
+MOVE_REASON_MAX_WORDS: Final = 60
+REPORT_REASON_MAX_WORDS: Final = 80
 
 # The kinds of report every run may give, and those only a run where an anomaly fired may.
 REPORT_KINDS: Final = ("station_fault", "faulty_bikes", "access_blocked", "other")
@@ -30,6 +38,11 @@ _KEEP_NULL: Final = (
     "With keep, leave direction, bikes_needed and by_when null; code fills in its own proposal."
 )
 _CITE: Final = "Put a label right after each fact, such as [context], [q1] or [q1, w2]."
+
+
+def words(text: str | None) -> int:
+    """How many words `text` has, its citation labels left out."""
+    return len(strip_citations(text or "").split())
 
 
 def _strict_object(properties: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -143,16 +156,37 @@ class StationTask:
             for number, report in enumerate(answer.reports, start=1)
             if report.kind != "faulty_bikes" and report.faulty_bikes_count is not None
         ]
-        words = len((answer.note_for_next_run or "").split())
-        if words > NOTE_MAX_WORDS:
-            problems.append(
-                f"note_for_next_run has {words} words; it may have at most {NOTE_MAX_WORDS}. "
-                "Keep only what the next run would otherwise have to find again."
-            )
+        problems += self._length_problems(answer)
         if self.facts.anomaly_fired and not answer.reports:
             problems.append(
                 "An anomaly fired at this station, so reports needs at least one item, "
                 "the first saying why it fired."
+            )
+        return problems
+
+    def _length_problems(self, answer: DecisionAnswer) -> list[str]:
+        """The texts over their word limits, each counted without its labels."""
+        problems = []
+        said = words(answer.move.reason)
+        if said > MOVE_REASON_MAX_WORDS:
+            problems.append(
+                f"move.reason has {said} words without its labels; it may have at most "
+                f"{MOVE_REASON_MAX_WORDS}. Shorten it to what is happening at the station and "
+                "what drives the move."
+            )
+        for number, report in enumerate(answer.reports, start=1):
+            said = words(report.reason)
+            if said > REPORT_REASON_MAX_WORDS:
+                problems.append(
+                    f"Report {number}'s reason has {said} words without its labels; it may have "
+                    f"at most {REPORT_REASON_MAX_WORDS}. Shorten it."
+                )
+        said = words(answer.note_for_next_run)
+        if said > NOTE_MAX_WORDS:
+            problems.append(
+                f"note_for_next_run has {said} words without its labels; it may have at most "
+                f"{NOTE_MAX_WORDS}. Keep only what your next run would otherwise have to find "
+                "again."
             )
         return problems
 
@@ -180,8 +214,10 @@ class StationTask:
                     },
                     "reason": {
                         "type": "string",
-                        "description": "At most 3 sentences, for the operator: what is wrong and "
-                        f"what to do. No table or column names. {_CITE}",
+                        "description": "At most 4 sentences and "
+                        f"{REPORT_REASON_MAX_WORDS} words: what is wrong, the evidence for it, and "
+                        "what it means for the operator. For faulty_bikes, how the count was "
+                        f"estimated. {_CITE}",
                     },
                 }
             ),
@@ -224,21 +260,21 @@ class StationTask:
                 },
                 "reason": {
                     "type": "string",
-                    "description": "At most 4 sentences, always filled, for keep too. The first "
-                    "gives the decision and its main cause. Written for the operator: no list of "
-                    "what you ruled out, no repeating your instructions, no table or column "
-                    f"names. {_CITE}",
+                    "description": "At most 3 sentences and "
+                    f"{MOVE_REASON_MAX_WORDS} words, always filled, for keep too. The operator "
+                    "reads it on the station's card, under the move. It says what is happening "
+                    f"at the station and what drives the move. {_CITE}",
                 },
             },
             description="The bikes to move at this station: keep code's proposal or change it.",
         )
         note = {
             "type": ["string", "null"],
-            "description": f"At most {NOTE_MAX_WORDS} words, never shown to the operator. What "
-            "the next run for this station should know and needn't find out again: facts you "
-            "checked today, each with its hours or dates (such as no transport strike today, or "
-            "a street market here until 13:30), and events later today. Null when there is "
-            "nothing worth passing on.",
+            "description": f"At most {NOTE_MAX_WORDS} words. A note you leave for yourself: you "
+            "will read it when you next run for this station, usually an hour later. It holds "
+            "what that run needn't find out again: each fact with the hours or dates it holds "
+            'for and when it was checked, such as "no transport strike today (checked 09:00)" '
+            'or "street market here until 13:30". Null when there is nothing worth passing on.',
         }
         return tool(
             SUBMIT_DECISION,

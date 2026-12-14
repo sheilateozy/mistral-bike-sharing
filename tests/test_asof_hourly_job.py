@@ -9,7 +9,15 @@ from typing import Any
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.agent.tables import AgentHour, Anomaly, Forecast, ForecastRun, Need, StationDecision
+from velib.agent.tables import (
+    AgentHour,
+    Anomaly,
+    Forecast,
+    ForecastRun,
+    ForecastScore,
+    Need,
+    StationDecision,
+)
 from velib.models import Base
 
 # ruff: noqa: S608 - every statement here is built from view names and times in this file
@@ -20,7 +28,11 @@ CLOCK = datetime.datetime(2026, 12, 12, 14, tzinfo=UTC)
 # What no view may show: which run set a row came from, its ids, and wall-clock times.
 HIDDEN = {"hour_id", "run_kind", "label", "agent_run_id", "saved_at"}
 NEW_VIEWS = {"needs": Need, "anomalies": Anomaly, "decisions": StationDecision}
-FORECAST_VIEWS = {"forecast_runs": ForecastRun, "forecasts": Forecast}
+FORECAST_VIEWS = {
+    "forecast_runs": ForecastRun,
+    "forecasts": Forecast,
+    "forecast_scores": ForecastScore,
+}
 
 type Row = dict[str, Any]
 
