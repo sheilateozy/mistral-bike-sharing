@@ -25,10 +25,11 @@ MODEL_CLIENTS = {"Anthropic", "AsyncAnthropic", "OpenAI", "AsyncOpenAI"}
 SECRET_NAME = re.compile(r"(^|_)(key|token|secret|password)$")
 DATED_MODEL = re.compile(r"claude-[a-z0-9-]+-20\d{6}")
 SUPPRESSION = re.compile(r"#\s*(?:ruff:\s*)?(?:noqa|ty:\s*ignore|type:\s*ignore)", re.IGNORECASE)
-# Rule codes or names after the directive, then a reason.
+# Rule codes or names after the directive, then a reason with at least one real word.
+# The reason may start with a one-letter word ("- a lost connection ...").
 EXPLAINED = re.compile(
     r"#\s*(?:ruff:\s*)?(?:noqa:\s*[A-Z]+\d+(?:[,\s]+[A-Z]+\d+)*|ty:\s*ignore\[[^\]]+\])"
-    r"[\s#:-]+\w{2,}.*",
+    r"[\s#:-]+.*?\w{2,}.*",
     re.IGNORECASE,
 )
 # ty is set to ignore these (respect-type-ignore-comments = false), so they do nothing.
@@ -42,7 +43,19 @@ SQL_BUILDERS = {
     "sqlalchemy.sql.text",
     "sqlalchemy.sql.expression.text",
     "sqlmodel.text",
+    "sqlalchemy.DDL",
+    "sqlalchemy.schema.DDL",
+    "sqlalchemy.sql.ddl.DDL",
 }
+# Fine for a bare name or number (literal_column("total")), raw SQL for anything more,
+# such as literal_column("count(*) FILTER (WHERE ...)").
+LITERAL_COLUMN = {
+    "sqlalchemy.literal_column",
+    "sqlalchemy.sql.literal_column",
+    "sqlalchemy.sql.expression.literal_column",
+    "sqlmodel.literal_column",
+}
+PLAIN_COLUMN = re.compile(r'\s*("?[\w.]+"?|\*)\s*')
 # Calls flagged when their first argument is a statement written as a string. psycopg's
 # sql.SQL is here, not above, so pieces such as SQL(", ") aren't flagged.
 TAKES_SQL = {"execute", "executemany", "executescript", "copy", "SQL"}
@@ -318,6 +331,11 @@ def check_raw_sql(tree: ast.Module, source: str) -> Iterator[Problem]:
         if (
             ast.unparse(node.func) in SQL_BUILDERS
             or name == "exec_driver_sql"
+            or (
+                ast.unparse(node.func) in LITERAL_COLUMN
+                and first is not None
+                and not PLAIN_COLUMN.fullmatch(first)
+            )
             or (name in TAKES_SQL and first is not None and SQL_START.match(first))
         ):
             flagged.append(node)
