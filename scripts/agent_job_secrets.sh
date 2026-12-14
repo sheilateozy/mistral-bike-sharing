@@ -102,6 +102,9 @@ if ! already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY; then
     fi
     IFS= read -rs mistral || true
     IFS= read -rs exa || true
+    # A key pasted from a Windows file ends in a carriage return: not part of the key.
+    mistral="${mistral%$'\r'}"
+    exa="${exa%$'\r'}"
   fi
   if [[ -z "$mistral" || -z "$exa" ]]; then
     echo "An API key was empty or missing; agent-job-keys was not made." >&2

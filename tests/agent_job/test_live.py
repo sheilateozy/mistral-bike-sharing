@@ -18,6 +18,7 @@ from tests.review.fakes import ListedSearch, pages
 from velib.agent import tables
 from velib.agent.job import run
 from velib.agent.review import sql
+from velib.agent.review.station.prompt import PROMPT_VERSION
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -127,9 +128,8 @@ async def test_a_run_still_going_at_35_past_is_stopped_and_gets_the_fallback(
 
     # Without the stop the hour would never end: the test fails instead of hanging.
     async with asyncio.timeout(10):
-        summary = await _live_hour(
-            session_factory, engine, clock, StationModels(fail=(), hang=(scene.FILLS,))
-        )
+        models = StationModels(fail=(), hang=(scene.FILLS,))
+        summary = await _live_hour(session_factory, engine, clock, models)
 
     assert summary.runs == {scene.FILLS: "fallback", scene.SURGE: "agent", scene.BOTH: "agent"}
     async with session_factory() as session:
@@ -141,7 +141,8 @@ async def test_a_run_still_going_at_35_past_is_stopped_and_gets_the_fallback(
     # Its configuration is saved even though it never finished.
     assert stopped.settings is not None
     assert stopped.settings["max_turns"] == 100
-    assert stopped.settings["tools"][-1]["function"]["name"] == "submit_decision"
+    assert stopped.settings["prompt_version"] == PROMPT_VERSION
+    assert stopped.settings["tools"] == models.tools[scene.NAMES[scene.FILLS]]
 
 
 async def _live_hour_row(
@@ -180,6 +181,22 @@ async def test_a_live_hour_records_the_earlier_hours_that_never_finished_as_miss
         scene.CLOCK - scene.HOUR: ("missed", "The job never ran for this hour."),
         scene.CLOCK: ("ok", None),
     }
+
+
+async def test_hours_never_run_are_recorded_at_most_2_days_back(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await scene.build(session_factory, live=True)
+    # The job was off for 5 days: only the last 2 days of lost hours are written.
+    await _live_hour_row(session_factory, scene.CLOCK - 5 * 24 * scene.HOUR, tables.HourStatus.OK)
+
+    await _live_hour(session_factory, engine, WallClock(scene.CLOCK + 8 * MINUTE), StationModels())
+
+    missed = sorted(
+        at for at, row in (await _hours(session_factory)).items() if row.status == "missed"
+    )
+    assert len(missed) == 48
+    assert (missed[0], missed[-1]) == (scene.CLOCK - 48 * scene.HOUR, scene.CLOCK - scene.HOUR)
 
 
 async def test_the_first_live_hour_records_no_earlier_hours(

@@ -35,6 +35,8 @@ class StationModels:
         anomaly_kind: str = "ordinary",
     ) -> None:
         self.briefs: list[str] = []
+        # The tools each call was sent, by the station's name.
+        self.tools: dict[str, list[dict[str, Any]]] = {}
         self._fail = [scene.NAMES[station] for station in fail]
         self._hang = [scene.NAMES[station] for station in hang]
         self._anomaly_kind = anomaly_kind
@@ -43,9 +45,12 @@ class StationModels:
         self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
     ) -> model.ModelReply:
         """Fail, hang, or submit a keep that cites the context."""
-        del tools, cache_key
+        del cache_key
         brief = str(messages[1]["content"])
         self.briefs.append(brief)
+        for name in scene.NAMES.values():
+            if name in brief:
+                self.tools[name] = list(tools)
         if any(name in brief for name in self._fail):
             raise model.ModelCallFailed("The model gave no reply.")
         if any(name in brief for name in self._hang):
