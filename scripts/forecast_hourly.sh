@@ -34,10 +34,9 @@ fi
 tag="$(git rev-parse --short HEAD)"
 commit="$(git rev-parse HEAD)"
 overlay=deploy/overlays/live-forecast-hourly
-# Also read by the agent job: keep in step with velib.agent.timestral.hourly.SECRET_NAME.
+# Made by scripts/agent_db_secret.sh; the agent job reads the same Secret. A test
+# keeps this name, the CronJob's and hourly.SECRET_NAME in step.
 secret_name=velib-db-agent
-# The key inside it that holds the password.
-secret_key="password"
 
 output() {
   terraform -chdir=infra output -raw "$1"
@@ -175,18 +174,10 @@ preview_step() {
   echo "---"
 }
 
-# The agent login's password goes from Secret Manager straight into a Kubernetes
-# Secret, through a pipe: it is never printed, put on a command line or written to
-# a file, and Terraform never sees it. An existing Secret is kept.
+# The agent login's password: from Secret Manager into the Kubernetes Secret the
+# pod reads, never printed. An existing Secret with a password is kept.
 echo "==> Secret ${secret_name} (the agent login's password)"
-if [[ -n "$(kube -n velib get secret "$secret_name" --ignore-not-found -o name)" ]]; then
-  echo "Kept the existing Secret. After a password change, delete it and run this again:"
-  echo "  kubectl -n velib delete secret ${secret_name}"
-else
-  gcloud secrets versions access latest --project "$project_id" --secret "$agent_secret" \
-    | kube -n velib create secret generic "$secret_name" --from-file="${secret_key}=/dev/stdin"
-  kube -n velib label secret "$secret_name" app.kubernetes.io/part-of=velib-agent
-fi
+scripts/agent_db_secret.sh "$project_id" "$agent_secret" "$context"
 
 # The compute class goes first, for real: the cluster refuses a CronJob (even in
 # a dry run) that names a compute class it doesn't have yet.

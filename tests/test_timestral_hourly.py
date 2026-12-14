@@ -513,8 +513,9 @@ def test_the_cronjob_runs_at_8_past_every_hour_utc_with_the_agreed_limits() -> N
     assert env["DATABASE_URL"]["value"].startswith(
         "postgresql+psycopg://agent:$(AGENT_DB_PASSWORD)@"
     )
-    script = (REPO / "scripts/forecast_hourly.sh").read_text()
-    assert f"secret_name={hourly.SECRET_NAME}\n" in script
+    scripts = REPO / "scripts"
+    assert f"secret_name={hourly.SECRET_NAME}\n" in (scripts / "forecast_hourly.sh").read_text()
+    assert f"\nname={hourly.SECRET_NAME}\n" in (scripts / "agent_db_secret.sh").read_text()
     [proxy] = pod["initContainers"]
     # Automatic IAM login would send a Google token instead of the agent's password.
     assert "--auto-iam-authn" not in proxy["args"]

@@ -23,7 +23,8 @@ returns, 3 hours ahead, at all 21 levels. It saves one live run in
 
 | What happens | What the job does |
 |---|---|
-| The hour's rows aren't all in by 20 past | Saves the run with status `failed` and `settings.missed = "no_hourly_rows"`. No forecast rows. |
+| Some of the ten still lack their hour at 20 past | Forecasts the stations that have it and lists the others in `settings.missing_stations`. |
+| None of the ten has its hour by 20 past | Saves the run with status `failed` and `settings.missed = "no_hourly_rows"`. No forecast rows. |
 | The forecast is still running at 35 past | Saves the run as `failed`, `settings.missed = "timeout"`. |
 | The container crashes, or its machine dies | The Job starts a new pod, up to 2 more times (`backoffLimit: 2`). A pod pushed off its machine by GKE doesn't use up a retry. |
 | A try finds the hour already saved | Does nothing. So no hour is ever written twice, and a missed hour is never filled in later. |
@@ -36,9 +37,10 @@ returns, 3 hours ahead, at all 21 levels. It saves one live run in
 
 The command logs in as `agent` (role `agent_rw`: reads every table, writes only
 schema `agent`), with one connection and a one-minute statement limit. Its
-password lives in Secret Manager; `scripts/forecast_hourly.sh` pipes it into the
-Kubernetes Secret `velib-db-agent` (key `password`) without printing it, and the
-pod reads it from there. The `cloud-sql-proxy` sidecar reaches the database with
+password lives in Secret Manager; `scripts/agent_db_secret.sh` (run by
+`scripts/forecast_hourly.sh`) puts it into the Kubernetes Secret `velib-db-agent`
+(key `password`) without printing it, and refuses to make or keep an empty one.
+The pod reads it from there. The `cloud-sql-proxy` sidecar reaches the database with
 the collector's Google identity but without automatic IAM login, so the agent's
 password is what logs in. Live runs are labelled `hourly` with `run_kind = live`;
 the back-filled ones are `replay`. Their run ids differ, so the two never mix.

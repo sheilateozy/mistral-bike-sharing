@@ -44,7 +44,8 @@ from velib.models import StationHour
 
 log = structlog.get_logger()
 
-# The Kubernetes Secret that holds the `agent` login's password (key `password`).
+# The Kubernetes Secret that holds the `agent` login's password (key `password`),
+# made by scripts/agent_db_secret.sh. The CronJob names it; a test checks they agree.
 SECRET_NAME: Final = "velib-db-agent"  # noqa: S105 - the name of a secret, not its value
 # The label of every live hourly run. Its run ids differ from every replay label's.
 LABEL: Final = "hourly"
