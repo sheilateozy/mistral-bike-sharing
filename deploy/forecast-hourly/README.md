@@ -34,10 +34,14 @@ returns, 3 hours ahead, at all 21 levels. It saves one live run in
 
 ## Database
 
-The pod logs in as the collector (its Google identity, through the same
-`cloud-sql-proxy` sidecar as the back-fill), with one connection and a one-minute
-statement limit. Live runs are labelled `hourly` with `run_kind = live`; the
-back-filled ones are `replay`. Their run ids differ, so the two never mix.
+The command logs in as `agent` (role `agent_rw`: reads every table, writes only
+schema `agent`), with one connection and a one-minute statement limit. Its
+password lives in Secret Manager; `scripts/forecast_hourly.sh` pipes it into the
+Kubernetes Secret `velib-db-agent` (key `password`) without printing it, and the
+pod reads it from there. The `cloud-sql-proxy` sidecar reaches the database with
+the collector's Google identity but without automatic IAM login, so the agent's
+password is what logs in. Live runs are labelled `hourly` with `run_kind = live`;
+the back-filled ones are `replay`. Their run ids differ, so the two never mix.
 
 ## Putting it live, pausing, removing
 

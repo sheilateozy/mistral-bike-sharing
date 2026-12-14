@@ -2,6 +2,7 @@
 
 import datetime
 import pathlib
+import secrets
 import threading
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -23,6 +24,7 @@ from tests.test_timestral_inputs import (
     seed,
     station_hour,
 )
+from velib import db
 from velib.agent import tables
 from velib.agent.timestral import backfill, forecaster, hourly, inputs, load_backfill
 from velib.models import StationHour
@@ -115,6 +117,7 @@ async def test_an_hour_whose_rows_are_in_is_forecast_and_saved_as_one_live_run(
     assert saved.settings["asked_steps"] == 3
     assert saved.settings["steps"] == 3
     assert saved.settings["stations"] == 2
+    assert saved.settings["missing_stations"] == []
     assert saved.settings["levels"] == [str(level) for level in tables.KNOTS]
     assert saved.settings["repo_commit"] == "abc"
     rows = await forecast_rows(session_factory)
@@ -185,6 +188,25 @@ async def test_one_station_still_missing_its_row_keeps_the_job_waiting(
 
     assert await run(session_factory, FakeModel(levels=backfill.KNOTS), LAST_HOUR, wall) == "saved"
     assert wall.sleeps == [15]
+
+
+async def test_at_20_past_the_stations_with_their_row_are_forecast_and_the_rest_listed(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory, {(BASTILLE, LAST_HOUR): None})
+    wall = Clock(LAST_HOUR + 8 * MINUTE)
+
+    outcome = await run(session_factory, FakeModel(levels=backfill.KNOTS), LAST_HOUR, wall)
+
+    assert outcome == "saved"
+    assert wall.time == LAST_HOUR + 20 * MINUTE
+    [saved] = await runs(session_factory)
+    assert saved.status == tables.ForecastRunStatus.OK
+    assert saved.settings["stations"] == 1
+    assert saved.settings["missing_stations"] == [BASTILLE]
+    rows = await forecast_rows(session_factory)
+    assert {row.station_id for row in rows} == {ODEON}
+    assert len(rows) == PER_STATION
 
 
 async def test_an_hour_whose_rows_never_come_is_saved_as_missed_and_never_filled_in(
@@ -340,6 +362,41 @@ async def test_the_engine_has_one_connection_a_statement_limit_and_utc(database_
         await engine.dispose()
 
 
+async def test_the_agent_login_may_do_all_the_job_does(
+    session_factory: SessionFactory, database_url: str
+) -> None:
+    await seed(session_factory)
+    secret = secrets.token_hex(16)  # made here, so no password sits in the file
+    async with session_factory.begin() as session:
+        await session.execute(sqlalchemy.text("DROP ROLE IF EXISTS hourly_test_agent"))
+        await session.execute(
+            sqlalchemy.text(
+                f"CREATE ROLE hourly_test_agent LOGIN PASSWORD '{secret}' IN ROLE agent_rw"
+            )
+        )
+    url = sqlalchemy.engine.make_url(database_url).set(
+        username="hourly_test_agent", password=secret
+    )
+    agent_engine = hourly.engine(url.render_as_string(hide_password=False))
+    try:
+        outcome = await hourly.run_hour(
+            db.make_session_factory(agent_engine),
+            FakeModel(levels=backfill.KNOTS),
+            LAST_HOUR,
+            BOTH,
+            now=Clock(LAST_HOUR + 8 * MINUTE).now,
+            commit="abc",
+        )
+    finally:
+        await agent_engine.dispose()
+        async with session_factory.begin() as session:
+            await session.execute(sqlalchemy.text("DROP OWNED BY hourly_test_agent"))
+            await session.execute(sqlalchemy.text("DROP ROLE hourly_test_agent"))
+
+    assert outcome == "saved"
+    assert len(await forecast_rows(session_factory)) == 2 * PER_STATION
+
+
 def test_the_command_stops_at_once_without_a_database_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -364,3 +421,17 @@ def test_the_cronjob_runs_at_8_past_every_hour_utc_with_the_agreed_limits() -> N
     assert pod["restartPolicy"] == "Never"
     [container] = pod["containers"]
     assert container["command"] == ["python", "-m", "velib.agent.timestral.hourly"]
+    # The narrow agent login, its password from the Secret only, never the collector's.
+    env = {item["name"]: item for item in container["env"]}
+    assert env["AGENT_DB_PASSWORD"]["valueFrom"]["secretKeyRef"] == {
+        "name": hourly.SECRET_NAME,
+        "key": "password",
+    }
+    assert env["DATABASE_URL"]["value"].startswith(
+        "postgresql+psycopg://agent:$(AGENT_DB_PASSWORD)@"
+    )
+    script = (REPO / "scripts/forecast_hourly.sh").read_text()
+    assert f"secret_name={hourly.SECRET_NAME}\n" in script
+    [proxy] = pod["initContainers"]
+    # Automatic IAM login would send a Google token instead of the agent's password.
+    assert "--auto-iam-authn" not in proxy["args"]

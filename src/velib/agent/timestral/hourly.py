@@ -8,8 +8,9 @@ clock `t` is the hour that has just ended. The command:
    never filled in later.
 2. Waits for the `station_hourly` row ending at `t` of each of the ten stations,
    checking every 15 seconds. The collector builds that hour at about 7.5
-   minutes past. If the rows are not all in by 20 past, the hour is saved as
-   missed.
+   minutes past. If some rows are still missing at 20 past, it forecasts the
+   stations that have theirs and lists the others in the run's settings; if
+   none has its row, the hour is saved as missed.
 3. Asks Timestral for the next 3 hours of bikes available, pick-ups and returns,
    at all 21 levels, from every hourly row up to `t`. It saves one live run row
    and its 1,890 forecast rows in one transaction.
@@ -43,6 +44,8 @@ from velib.models import StationHour
 
 log = structlog.get_logger()
 
+# The Kubernetes Secret that holds the `agent` login's password (key `password`).
+SECRET_NAME: Final = "velib-db-agent"  # noqa: S105 - the name of a secret, not its value
 # The label of every live hourly run. Its run ids differ from every replay label's.
 LABEL: Final = "hourly"
 # Saved and asked for: steps 1 to 3. A 3-hour ask was measured as accurate as the
@@ -94,6 +97,8 @@ def settings(station_count: int, commit: str) -> dict[str, Any]:
         "symmetric_averaging": forecaster.SYMMETRIC_AVERAGING,
         "covariate_groups": sorted(forecaster.DEFAULT_GROUPS),
         "stations": station_count,
+        # The stations left out because their hour hadn't come by the end of the wait.
+        "missing_stations": [],
         "steps": STEPS,
         "asked_steps": ASKED_STEPS,
         "repo_commit": commit,
@@ -113,16 +118,16 @@ async def _already_saved(session_factory: SessionFactory, run: uuid.UUID) -> boo
 
 async def _rows_in(
     session_factory: SessionFactory, station_ids: Sequence[int], clock: datetime.datetime
-) -> int:
-    """How many of the stations have their `station_hourly` row ending at `clock`."""
+) -> set[int]:
+    """Which of the stations have their `station_hourly` row ending at `clock`."""
     async with session_factory() as session:
-        return (
-            await session.scalar(
-                sqlalchemy.select(sqlalchemy.func.count()).where(
+        return set(
+            await session.scalars(
+                sqlalchemy.select(StationHour.station_id).where(
                     StationHour.station_id.in_(station_ids), StationHour.ts == clock
                 )
             )
-        ) or 0
+        )
 
 
 def _in_daemon_thread[T](work: Callable[[], T]) -> Awaitable[T]:
@@ -195,15 +200,25 @@ async def run_hour(
         return "missed"
 
     stop_at = clock + STOP_AFTER
-    while (found := await _rows_in(session_factory, station_ids, clock)) < len(station_ids):
+    while len(found := await _rows_in(session_factory, station_ids, clock)) < len(station_ids):
         if now() >= clock + GIVE_UP_AFTER:
-            return await missed("no_hourly_rows", hourly_rows_found=found)
+            # Past the wait: forecast the stations that have their row, list the rest.
+            break
         await sleep(POLL_S)
+    if not found:
+        return await missed("no_hourly_rows", hourly_rows_found=0)
     if now() >= stop_at:
         return await missed("timeout")
+    ready = [station for station in station_ids if station in found]
+    row["settings"] |= {
+        "stations": len(ready),
+        "missing_stations": [station for station in station_ids if station not in found],
+    }
+    if len(ready) < len(station_ids):
+        log.warning("stations_without_their_hour", missing=row["settings"]["missing_stations"])
 
     async with session_factory() as session:
-        built = await inputs.build_inputs(session, station_ids, clock, horizon_hours=ASKED_STEPS)
+        built = await inputs.build_inputs(session, ready, clock, horizon_hours=ASKED_STEPS)
     try:
         result = await asyncio.wait_for(
             _in_daemon_thread(

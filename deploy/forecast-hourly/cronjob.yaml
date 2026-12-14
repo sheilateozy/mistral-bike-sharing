@@ -46,8 +46,8 @@ spec:
             app.kubernetes.io/name: forecast-hourly
         spec:
           restartPolicy: Never
-          # The collector's identity: its Google service account can log in to
-          # the database and owns the agent's tables.
+          # The collector's Google identity, used only by the database helper to
+          # reach the database. The command logs in as `agent` (see DATABASE_URL).
           serviceAccountName: collector
           nodeSelector:
             cloud.google.com/compute-class: forecast-hourly
@@ -58,14 +58,15 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           initContainers:
-            # The same database helper as in deploy/base/migrate-job.yaml. As a
-            # sidecar it is stopped by Kubernetes once the forecast has finished.
+            # The database helper of deploy/base/migrate-job.yaml, without
+            # automatic IAM login: that would send a Google token in place of the
+            # agent's password. As a sidecar it is stopped by Kubernetes once the
+            # forecast has finished.
             - name: cloud-sql-proxy
               image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
               restartPolicy: Always
               args:
                 - --private-ip
-                - --auto-iam-authn
                 - --structured-logs
                 - --port=5432
                 - --health-check
@@ -109,11 +110,21 @@ spec:
                 - --commit
                 - $(FORECAST_COMMIT)
               env:
-                - name: DATABASE_URL
+                # The `agent` login (role agent_rw): reads every table, writes only
+                # schema agent. Its password comes from the Secret, which
+                # scripts/forecast_hourly.sh fills from Secret Manager.
+                - name: AGENT_DB_PASSWORD
                   valueFrom:
-                    configMapKeyRef:
-                      name: collector-config
-                      key: DATABASE_URL
+                    secretKeyRef:
+                      name: velib-db-agent
+                      key: password
+                # Set by the overlay, from `terraform output database_name`.
+                - name: DATABASE_NAME
+                  value: set-by-the-overlay
+                # Kubernetes fills in $(...) from the variables above. The password is
+                # letters and digits only, so it needs no escaping in a URL.
+                - name: DATABASE_URL
+                  value: postgresql+psycopg://agent:$(AGENT_DB_PASSWORD)@127.0.0.1:5432/$(DATABASE_NAME)
                 # The commit the image was built from, saved with each run. Set
                 # by the overlay.
                 - name: FORECAST_COMMIT

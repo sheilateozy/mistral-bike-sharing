@@ -5,9 +5,10 @@
 #   scripts/forecast_hourly.sh
 #
 # Needs: the collector released (scripts/deploy.sh) with migration d4628aaecff8
-# applied, infra/build.tf applied (the Cloud Build API, the build's service
-# account and its source bucket), jq, kubeconform, python3, and gcloud signed in
-# with the gke-gcloud-auth-plugin installed. No local Docker.
+# applied, infra/build.tf and infra/logins.tf applied (the Cloud Build API, the
+# build's service account and source bucket; the `agent` login and its password
+# in Secret Manager), jq, kubeconform, python3, and gcloud signed in, able to read
+# that secret, with the gke-gcloud-auth-plugin installed. No local Docker.
 #
 # Before anything is applied, the script checks the objects against the
 # Kubernetes API's rules, asks the cluster to check them too (a dry run), and
@@ -33,6 +34,10 @@ fi
 tag="$(git rev-parse --short HEAD)"
 commit="$(git rev-parse HEAD)"
 overlay=deploy/overlays/live-forecast-hourly
+# Also read by the agent job: keep in step with velib.agent.timestral.hourly.SECRET_NAME.
+secret_name=velib-db-agent
+# The key inside it that holds the password.
+secret_key="password"
 
 output() {
   terraform -chdir=infra output -raw "$1"
@@ -44,6 +49,8 @@ cluster="$(output cluster_name)"
 image="$(output image_repository)/forecast"
 build_account="$(output build_service_account)"
 build_source_bucket="$(output build_source_bucket)"
+database="$(output database_name)"
+agent_secret="$(terraform -chdir=infra output -json login_password_secrets | jq -r .agent)"
 
 echo "==> Connecting to the cluster"
 # kubectl logs in through Google's plugin, which gcloud installs next to itself
@@ -139,10 +146,8 @@ patches:
                 containers:
                   - name: forecast
                     env:
-                      - name: DATABASE_URL
-                        valueFrom:
-                          configMapKeyRef:
-                            name: ${settings}
+                      - name: DATABASE_NAME
+                        value: "${database}"
                       - name: FORECAST_COMMIT
                         value: "${commit}"
 EOF
@@ -169,6 +174,19 @@ preview_step() {
   fi
   echo "---"
 }
+
+# The agent login's password goes from Secret Manager straight into a Kubernetes
+# Secret, through a pipe: it is never printed, put on a command line or written to
+# a file, and Terraform never sees it. An existing Secret is kept.
+echo "==> Secret ${secret_name} (the agent login's password)"
+if [[ -n "$(kube -n velib get secret "$secret_name" --ignore-not-found -o name)" ]]; then
+  echo "Kept the existing Secret. After a password change, delete it and run this again:"
+  echo "  kubectl -n velib delete secret ${secret_name}"
+else
+  gcloud secrets versions access latest --project "$project_id" --secret "$agent_secret" \
+    | kube -n velib create secret generic "$secret_name" --from-file="${secret_key}=/dev/stdin"
+  kube -n velib label secret "$secret_name" app.kubernetes.io/part-of=velib-agent
+fi
 
 # The compute class goes first, for real: the cluster refuses a CronJob (even in
 # a dry run) that names a compute class it doesn't have yet.
