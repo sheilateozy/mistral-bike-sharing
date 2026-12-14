@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
 # The forecast image: Timestral, PyTorch (CPU only) and the forecast back-fill.
-# Build it from the repo root:
-#   docker buildx build --platform linux/amd64 -f docker/forecast.Dockerfile .
-# Same layout as light.Dockerfile. Every base image is pinned by digest, so a
+# Built in Cloud Build by docker/forecast.cloudbuild.yaml (scripts/forecast_backfill.sh
+# starts it), not on a laptop: see deploy/forecast-backfill/README.md. Same layout as light.Dockerfile. Every base image is pinned by digest, so a
 # rebuild can't silently pick up a different one.
 
 FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv

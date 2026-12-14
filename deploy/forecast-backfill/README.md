@@ -27,28 +27,105 @@ resources, so applying or deleting the Job never changes them. The release names
 the settings `collector-config-<hash>`; the script reads the current name from the
 running collector.
 
-Each pod asks for 4 CPUs, 8 GiB of memory and 2 GiB of disk. With the default 2
-workers that is about 8.5 CPUs, which fits the project's CPU quota (about 9 free).
+Each `backfill` container asks for 3.5 CPUs, 8 GiB of memory and 2 GiB of disk.
+The pods run only on nodes of the `forecast-backfill` compute class
+(`computeclass.yaml`): e2-standard-8 machines (8 vCPU, 32 GB) with a 40 GB boot disk.
+
+## Quota: why this node, and why 3.5 CPUs
+
+Two of the project's regional quotas leave little room:
+
+- **CPUs.** About 9 vCPU are free. The cluster's big node is already 92% requested,
+  so the Job needs a new node. E2 machines count toward this quota, and one
+  8-vCPU node fits; a second would not.
+- **SSD_TOTAL_GB (250 GB).** The two existing nodes' 100 GB pd-balanced boot disks
+  use 200 GB. A new node with Autopilot's default 100 GB boot disk would need 300 GB
+  and fail to start. Autopilot allows only pd-balanced boot disks, but a custom
+  compute class may set their size: 40 GB brings the total to 240 GB. That holds the
+  node's system, the image (1.2 GB compressed) and the pods' 2 GiB of scratch
+  space each.
+
+An e2-standard-8 node offers about 7.91 CPUs to pods, and GKE's own per-node pods
+(logging, metrics, networking) take about 0.55 of them. Two workers at 3.5 CPUs plus
+their 0.1-CPU database helpers need 7.2, so both fit on the one node. With 4 CPUs
+each (8.2) the second pod would wait for a second node the quota can't give.
+`whenUnsatisfiable: DoNotScaleUp` keeps GKE from falling back to another machine
+type: pods that can't get an e2-standard-8 wait (Pending) instead. Keep `--workers`
+at 2 unless the quotas grow.
+
+## What the node costs
+
+A compute class that names a machine type switches Autopilot from billing the pods'
+requests to billing the whole node: the VM, its disk, and an Autopilot management
+premium on the node's CPUs, memory and disk
+([GKE pricing](https://cloud.google.com/kubernetes-engine/pricing), "Autopilot
+workloads that select specific hardware"). On-demand prices in Paris (europe-west9),
+from Google's Cloud Billing catalog, 14 December 2026:
+
+| Item | Per hour |
+|---|---|
+| e2-standard-8 VM: 8 vCPU at $0.025302, 32 GB at $0.003391 | $0.311 |
+| 40 GB pd-balanced boot disk at $0.116 per GB-month | $0.006 |
+| Autopilot premium: 8 vCPU at $0.00464, 32 GB at $0.00058, plus the disk's | $0.056 |
+| Total | about $0.37 |
+
+That is about $9 a day while the node runs, and at most about $18 for a run that
+reaches the Job's two-day limit. The node is billed whether the pods are busy or
+not, but only while it exists: GKE removes it once the Job's pods are gone (the Job
+finished, failed or was deleted), usually within minutes.
 
 ## Run it
 
 From the repo root, on a clean Git tree, after the collector is released:
 
 ```bash
-scripts/forecast_backfill.sh --workers 2 --first 2026-11-03T09:00Z --label nov-dec
+scripts/forecast_backfill.sh --label nov-dec
 ```
 
-`--last` defaults to the last whole UTC hour minus one hour; pass it to choose
-another. The script:
+`--workers` defaults to 2. `--first` defaults to 2026-11-19T23:00Z (midnight in
+Paris on 20 November, the start of the back-fill window). `--last` defaults to the
+last whole UTC hour minus one hour. Pass any of them to choose another. The script:
 
 1. checks the arguments and that the tree has no uncommitted changes;
 2. connects to the cluster and finds the collector's settings;
-3. builds the `velib-forecast` image for x86, pushes it, and keeps its digest;
+3. builds the `velib-forecast` image in Cloud Build, which pushes it to Artifact
+   Registry, and keeps its digest (see "The image build" below);
 4. writes `deploy/overlays/live-forecast-backfill/` (ignored by Git) with the image
    digest, the Job name `forecast-backfill-<commit>`, the worker count and the run's
    arguments;
-5. checks the result with kubeconform, then asks the cluster for a dry run, prints
-   the difference, and creates the Job.
+5. checks the result with kubeconform;
+6. for the compute class, then for the Job: asks the cluster for a dry run, prints
+   the difference, and applies it. The compute class goes first, and the script
+   waits until GKE reports it healthy, because the cluster refuses a Job (even in
+   a dry run) that names a compute class it doesn't have yet.
+
+## The image build
+
+The image is built in Cloud Build, never on a laptop. It holds PyTorch and
+Timestral's 837 MB of weights: about 1.2 GB compressed. A local build also leaves
+about 7 GB of Docker cache behind, which once filled a laptop's disk. `docker/forecast.cloudbuild.yaml`
+runs `docker build` on `docker/forecast.Dockerfile` with BuildKit, and Cloud Build
+pushes the result as `<image_repository>/forecast:<commit>`. The script reads the
+pushed image's digest from the build's `results.images` and deploys that exact image.
+
+`gcloud builds submit` uploads only what `docker/forecast.gcloudignore` lets
+through: `pyproject.toml`, `uv.lock`, `src/` and the Dockerfile with its
+`.dockerignore`.
+
+Cost: the build runs on Cloud Build's default machine (e2-standard-2). According to
+[Cloud Build pricing](https://cloud.google.com/build/pricing), each billing account
+gets 2,500 build-minutes a month free on that machine, then $0.006 a minute. One
+build takes about 5 to 15 minutes, so a run costs nothing unless the month's free
+minutes are used up, and at most about $0.10 after that. The build's 30-minute
+timeout caps a stuck build. Storing the image in Artifact Registry is billed
+separately, at about $0.10 a GB a month beyond the first 0.5 GB.
+
+Before the first build, the project needs:
+
+- the Cloud Build API (`cloudbuild.googleapis.com`) enabled;
+- a build identity that can push to the `velib` Artifact Registry repository
+  (`roles/artifactregistry.writer`) and write logs (`roles/logging.logWriter`).
+  The build runs as the project's default Cloud Build service account.
 
 `deploy/forecast-backfill/` alone is a template: its run settings are placeholders
 that make the command stop at once, so always go through the script.
@@ -74,7 +151,7 @@ delete it and run the script again with the same `--first`, `--last` and `--labe
 
 ```bash
 kubectl -n velib delete job forecast-backfill-<commit>
-scripts/forecast_backfill.sh --workers 2 --first 2026-11-03T09:00Z --last <same as before> --label nov-dec
+scripts/forecast_backfill.sh --last <same as before> --label nov-dec
 ```
 
 Pass the same `--last` the first run used: its default moves with the clock.
@@ -86,4 +163,9 @@ kubectl -n velib delete job forecast-backfill-<commit>
 ```
 
 This stops every pod and removes the Job. The files already written stay in the
-bucket.
+bucket, and GKE removes the node shortly after. The `forecast-backfill` compute
+class stays: without pods it starts no node and costs nothing. To remove it too:
+
+```bash
+kubectl delete computeclass forecast-backfill
+```

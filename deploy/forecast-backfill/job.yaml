@@ -12,8 +12,10 @@ kind: Job
 metadata:
   # The overlay adds the image tag: a Job can't be changed once created.
   name: forecast-backfill
+  namespace: velib
   labels:
     app.kubernetes.io/name: forecast-backfill
+    velib/step: backfill
 spec:
   completionMode: Indexed
   # Both equal the worker count (set by the overlay): every index runs at once.
@@ -42,6 +44,9 @@ spec:
       # The collector's identity: its Google service account can log in to the
       # database and create and read files in the raw bucket.
       serviceAccountName: collector
+      # Run only on the node computeclass.yaml describes (sized to the quota).
+      nodeSelector:
+        cloud.google.com/compute-class: forecast-backfill
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -139,17 +144,20 @@ spec:
               value: set-by-the-overlay
             - name: BACKFILL_COMMIT
               value: set-by-the-overlay
-            # PyTorch uses one thread per CPU requested below.
+            # PyTorch's threads: one per CPU below, rounded up, so the half CPU
+            # isn't left idle.
             - name: OMP_NUM_THREADS
               value: "4"
-          # On Autopilot, requests and limits must match.
+          # Requests equal limits, as Autopilot wants. 3.5 CPUs, not 4: two pods
+          # with their 100m sidecars (7.2 CPUs) plus GKE's own per-node pods (about
+          # 0.55) must fit the 7.91 CPUs an e2-standard-8 node offers.
           resources:
             requests:
-              cpu: "4"
+              cpu: 3500m
               memory: 8Gi
               ephemeral-storage: 2Gi
             limits:
-              cpu: "4"
+              cpu: 3500m
               memory: 8Gi
               ephemeral-storage: 2Gi
           securityContext:

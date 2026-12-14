@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Build the forecast image, push it, and start the forecast back-fill on the cluster.
+# Build the forecast image in Cloud Build, then start the forecast back-fill on the cluster.
 #
-#   scripts/forecast_backfill.sh --workers 2 --first 2026-11-03T09:00Z --label nov-dec \
-#     [--last 2026-12-14T05:00Z]
+#   scripts/forecast_backfill.sh --label nov-dec [--workers 2] \
+#     [--first 2026-11-19T23:00Z] [--last 2026-12-14T05:00Z]
 #
-#   --workers N  pods that run at once, each on 4 CPUs (default 2: the project's CPU
-#                quota leaves about 9 free)
-#   --first T    the first clock, a whole UTC hour such as 2026-11-03T09:00Z
+#   --workers N  pods that run at once, each on 3.5 CPUs (default 2: both fit the one
+#                e2-standard-8 node the CPU quota allows; see the README)
+#   --first T    the first clock, a whole UTC hour (default 2026-11-19T23:00Z, 00:00 in Paris on 20 November)
 #   --last T     the last clock (default: the last whole UTC hour, minus one hour)
 #   --label L    the run's folder in the raw bucket: forecast-backfill/L/
 #
-# Needs: the collector released (scripts/deploy.sh), Docker running, jq, kubeconform,
-# python3, and gcloud signed in with the gke-gcloud-auth-plugin installed.
+# Needs: the collector released (scripts/deploy.sh), the Cloud Build API enabled
+# with a build identity that may push to the image store, jq, kubeconform, python3,
+# and gcloud signed in with the gke-gcloud-auth-plugin installed. No local Docker.
 #
 # Before the Job is created, the script checks it against the Kubernetes API's
 # rules, asks the cluster to check it too (a dry run), and prints what would change.
@@ -31,7 +32,8 @@ usage() {
 
 hour_pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:00Z$'
 workers=2
-first=""
+# Midnight in Paris on 20 November 2026: the start of the back-fill window.
+first=2026-11-19T23:00Z
 last=""
 label=""
 while (($# > 0)); do
@@ -57,7 +59,7 @@ if [[ ! "$workers" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 if [[ ! "$first" =~ $hour_pattern || ! "$last" =~ $hour_pattern ]]; then
-  echo "--first and --last must be whole UTC hours, such as 2026-11-03T09:00Z." >&2
+  echo "--first and --last must be whole UTC hours, such as 2026-11-19T23:00Z." >&2
   exit 2
 fi
 if [[ "$first" > "$last" ]]; then
@@ -122,25 +124,32 @@ if [[ -n "$(kube -n velib get job "$job" --ignore-not-found -o name)" ]]; then
   exit 1
 fi
 
-echo "==> Building and pushing the image (tag ${tag})"
-gcloud auth configure-docker "${region}-docker.pkg.dev" --quiet
-metadata="$(mktemp)"
-trap 'rm -f "$metadata"' EXIT
-# The cluster's machines are x86, whatever this computer is. Without the build
-# record ("provenance") the push is one plain image, so the digest below names
-# that image itself and not a list wrapped around it.
-docker buildx build \
-  --platform linux/amd64 \
-  --provenance=false \
-  --file docker/forecast.Dockerfile \
-  --tag "${image}:${tag}" \
-  --metadata-file "$metadata" \
-  --push \
-  .
+echo "==> Building and pushing the image in Cloud Build (tag ${tag})"
+# Cloud Build's machines are x86 like the cluster's, so the image needs no
+# platform flag. Only the files docker/forecast.gcloudignore lets through are
+# uploaded. Started in the background, so its log can be followed and its result
+# read separately below.
+build_id="$(gcloud builds submit \
+  --project "$project_id" \
+  --config docker/forecast.cloudbuild.yaml \
+  --ignore-file docker/forecast.gcloudignore \
+  --substitutions "_IMAGE=${image}:${tag}" \
+  --async \
+  --format 'value(id)' \
+  .)"
+echo "Cloud Build ${build_id}:"
+gcloud builds log "$build_id" --project "$project_id" --stream
+build="$(gcloud builds describe "$build_id" --project "$project_id" --format json)"
+status="$(jq -r '.status' <<<"$build")"
+if [[ "$status" != SUCCESS ]]; then
+  echo "Cloud Build ${build_id} ended with ${status}; nothing was started." >&2
+  exit 1
+fi
 # Run the exact bytes that were just pushed, not whatever the tag points to later.
-digest="$(jq -r '."containerimage.digest"' "$metadata")"
+digest="$(jq -r --arg name "${image}:${tag}" \
+  '.results.images[]? | select(.name == $name) | .digest' <<<"$build")"
 if [[ "$digest" != sha256:* ]]; then
-  echo "The build didn't report an image digest." >&2
+  echo "Cloud Build ${build_id} didn't report the image's digest." >&2
   exit 1
 fi
 
@@ -167,6 +176,7 @@ patches:
       kind: Job
       metadata:
         name: forecast-backfill
+        namespace: velib
       spec:
         template:
           spec:
@@ -214,22 +224,38 @@ patches:
 EOF
 
 echo "==> Checking the files against the Kubernetes API's rules"
-kubectl kustomize "$overlay" | kubeconform -strict -summary -
+# The ComputeClass isn't a built-in kind: its rules come from the same catalog of
+# custom resource schemas the commit checks use (scripts/check_infra.py).
+kubectl kustomize "$overlay" | kubeconform -strict -summary \
+  -schema-location default \
+  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+  -
 
-echo "==> Asking the cluster to check the Job (nothing is saved)"
-kube apply -k "$overlay" --dry-run=server >/dev/null
-echo "--- what this creates in the cluster:"
-# diff ends with 1 when it found differences, and with more than 1 on an error.
-found=0
-kube diff -k "$overlay" || found=$?
-if ((found > 1)); then
-  echo "The cluster couldn't compare the Job." >&2
-  exit 1
-fi
-echo "---"
+# Before a step changes anything: ask the cluster to check its objects (a server
+# dry run saves nothing), then print what the step would change.
+preview_step() {
+  local found=0
+  kube apply -k "$overlay" -l "velib/step=$1" --dry-run=server >/dev/null
+  echo "--- what step \"$1\" changes in the cluster (nothing printed = no change):"
+  # diff ends with 1 when it found differences, and with more than 1 on an error.
+  kube diff -k "$overlay" -l "velib/step=$1" || found=$?
+  if ((found > 1)); then
+    echo "The cluster couldn't compare step \"$1\"." >&2
+    exit 1
+  fi
+  echo "---"
+}
+
+# The compute class goes first, for real: the cluster refuses a Job (even in a dry
+# run) that names a compute class it doesn't have yet.
+echo "==> Compute class forecast-backfill (the node the pods run on)"
+preview_step compute-class
+kube apply -k "$overlay" -l velib/step=compute-class
+kube wait --for=condition=Health=True computeclass/forecast-backfill --timeout=120s
 
 echo "==> Starting job ${job}: ${workers} workers, clocks ${first} to ${last}, label ${label}"
-kube apply -k "$overlay"
+preview_step backfill
+kube apply -k "$overlay" -l velib/step=backfill
 
 cat <<EOF
 
@@ -239,4 +265,6 @@ Started. To watch it:
   kubectl -n velib get job ${job}
 To stop it and remove its pods (the files already written stay in the bucket):
   kubectl -n velib delete job ${job}
+GKE removes the node once the pods are gone. The compute class stays; it costs
+nothing without pods.
 EOF

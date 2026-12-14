@@ -1,0 +1,30 @@
+# The one kind of machine the back-fill's pods may start: an e2-standard-8 with a
+# 40 GB boot disk. The project's quota decides both numbers (README.md, "Quota"):
+# 8 vCPU fits the 9 vCPU free, and a 40 GB disk keeps the region's SSD total under
+# 250 GB, where Autopilot's default 100 GB boot disk would go over it.
+#
+# With a machine type named here, Autopilot bills the whole node, not the pods'
+# requests. GKE removes the node once the Job's pods are gone.
+#
+# Fields: https://cloud.google.com/kubernetes-engine/docs/reference/crds/computeclass
+# There is no nodePoolAutoCreation field: on Autopilot, GKE turns node pool
+# auto-creation on by itself (docs/concepts/about-custom-compute-classes).
+apiVersion: cloud.google.com/v1
+kind: ComputeClass
+metadata:
+  name: forecast-backfill
+  labels:
+    app.kubernetes.io/name: forecast-backfill
+    # The script applies this step first: the cluster refuses a Job that names a
+    # compute class it doesn't have yet.
+    velib/step: compute-class
+spec:
+  priorities:
+    - machineType: e2-standard-8
+      storage:
+        # The only boot disk type Autopilot allows.
+        bootDiskType: pd-balanced
+        bootDiskSize: 40
+  # If no such machine can be had, the pods wait (Pending) rather than start on a
+  # bigger or different machine that the quota or the budget didn't plan for.
+  whenUnsatisfiable: DoNotScaleUp
