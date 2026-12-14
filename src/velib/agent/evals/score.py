@@ -35,7 +35,7 @@ from velib.agent.evals.sizing import Rule as Sizing
 from velib.agent.job import inputs
 from velib.agent.job import needs as job_needs
 from velib.agent.job.needs import STEPS
-from velib.agent.job.settings import job_settings
+from velib.agent.job.settings import NeedListSettings, job_settings
 from velib.models import Flow, StationHour, StationStatus
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
@@ -246,9 +246,10 @@ async def score_code_days(
     chosen = job_settings().need_list
     days = [first_day + datetime.timedelta(days=n) for n in range((last_day - first_day).days + 1)]
     end = day_hour_ends(last_day)[-1]
-    decided: list[Decided] = []
-    needs: dict[tuple[datetime.datetime, int], Move] = {}
-    clocks, missing, past_the_end = [], 0, 0
+    read: list[
+        tuple[datetime.datetime, inputs.RunLevels, dict[tuple[int, datetime.datetime], Any]]
+    ] = []
+    missing, past_the_end = 0, 0
     async with session_factory() as session:
         for clock in (hour_end - HOUR for day in days for hour_end in day_hour_ends(day)):
             if clock + STEPS * HOUR > end:
@@ -258,26 +259,34 @@ async def score_code_days(
             if run is None:
                 missing += 1
                 continue
-            clocks.append(clock)
             levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
-            rows = await inputs.hourly_rows(session, stations, [clock])
-            worked = [
-                _sized(
-                    inputs.station_now(station, rows.get((station, clock)), levels),
-                    chosen.threshold,
-                    sizing,
-                )
-                for station in stations
-            ]
-            if drop_zero:
-                worked = [need for need in worked if not need.candidate or need.bikes_needed]
-            listed = job_needs.need_list(worked, length=chosen.length, order=order or chosen.order)
-            for need in listed:
-                move = _need_move(need)
-                needs[clock, need.station_id] = move
-                decided.append(
-                    Decided(clock, need.station_id, "code", "keep", True, False, move, move, None)
-                )
+            read.append((clock, levels, await inputs.hourly_rows(session, stations, [clock])))
+    # Sizing can be CPU-heavy (441 pairs per candidate), so it runs off the event loop.
+    listed = await asyncio.to_thread(
+        lambda: {
+            clock: _code_list(
+                [
+                    inputs.station_now(station, rows.get((station, clock)), levels)
+                    for station in stations
+                ],
+                chosen,
+                order or chosen.order,
+                sizing,
+                drop_zero=drop_zero,
+            )
+            for clock, levels, rows in read
+        }
+    )
+    clocks = list(listed)
+    needs = {
+        (clock, need.station_id): _need_move(need)
+        for clock, found in listed.items()
+        for need in found
+    }
+    decided = [
+        Decided(clock, station_id, "code", "keep", True, False, move, move, None)
+        for (clock, station_id), move in needs.items()
+    ]
     extra = {"clocks_without_forecast": missing, "clocks_past_the_last_day": past_the_end}
     label = f"code {first_day} to {last_day}, {order or chosen.order} order, {sizing} sizing" + (
         ", needs of 0 bikes dropped" if drop_zero else ""
@@ -387,6 +396,21 @@ async def _listed(
         )
         for need in found
     }
+
+
+def _code_list(
+    stations: Sequence[job_needs.StationNow],
+    chosen: NeedListSettings,
+    order: job_needs.Order,
+    rule: Sizing,
+    *,
+    drop_zero: bool,
+) -> list[job_needs.Need]:
+    """Code's need list at one clock, each move sized by `rule`, needs of 0 bikes dropped first if asked."""
+    worked = [_sized(station, chosen.threshold, rule) for station in stations]
+    if drop_zero:
+        worked = [need for need in worked if not need.candidate or need.bikes_needed]
+    return job_needs.need_list(worked, length=chosen.length, order=order)
 
 
 def _sized(

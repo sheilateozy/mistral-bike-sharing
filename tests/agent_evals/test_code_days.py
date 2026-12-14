@@ -8,6 +8,7 @@ code 0. There are no usual flows, so the averages rung makes no move: 4. Station
 holds 5 of 10 with no riders and isn't listed. No other clock of the day has a forecast run.
 """
 
+import asyncio
 import datetime
 import decimal
 import json
@@ -29,6 +30,7 @@ from tests.agent_rows import (
     utc,
 )
 from velib.agent import tables
+from velib.agent.evals import __main__ as evals_command
 from velib.agent.evals.score import score_code_days
 from velib.agent.job import needs
 
@@ -320,10 +322,8 @@ SKEW = 53
 ZERO = (54, 55, 56, 57, 58)
 
 
-async def test_code_days_can_size_with_a_variant_and_drop_needs_of_0_bikes(
-    session_factory: SessionFactory, tmp_path: pathlib.Path
-) -> None:
-    """Six candidates at T, the list in the old order (chance first), 5 places.
+async def _build_skew(session_factory: SessionFactory) -> None:
+    """Save six candidates at T, for a list in the old order (chance first), 5 places.
 
     Five ZERO stations are full now and Timestral sees them full at every level (chance
     0.99) with no riders: listed first, but no number of bikes helps, 0 bikes. SKEW holds
@@ -380,6 +380,11 @@ async def test_code_days_can_size_with_a_variant_and_drop_needs_of_0_bikes(
         skew + [row for station in ZERO for row in _flat_forecast(run, station, full)],
     )
 
+
+async def test_code_days_can_size_with_a_variant_and_drop_needs_of_0_bikes(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    await _build_skew(session_factory)
     listed = {}
     for rule, drop_zero in (("code", False), ("mean_flows", False), ("mean_flows", True)):
         out = tmp_path / f"{rule}-{drop_zero}"
@@ -412,3 +417,104 @@ async def test_code_days_can_size_with_a_variant_and_drop_needs_of_0_bikes(
             order="chance",
             drop_zero=True,
         )
+
+
+STUCK, UNPICKED, FULLNOW = 61, 62, 63
+
+
+async def test_hindsight_plays_every_station_and_its_own_losses_set_the_share(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """Three stations at T, each with 10 docks.
+
+    STUCK holds 5, Timestral sees it empty with 15 pick-ups in hour 1, and 15 come: code
+    adds the 5 there's room for, and even then 5 find no bike. No move turns 10 away,
+    code 5, hindsight (add 5) 5. UNPICKED holds 2 and has no forecast; 4 pick-ups come in
+    hour 1. No rung picks it, so every rung turns 2 away, but hindsight adds 2: 0.
+    FULLNOW is full and stays full with no riders, as its usual hours say: the averages
+    rung lists it, but no number of bikes helps, so it is no move and no flag.
+
+    All stations: no move 10 + 2 = 12, code 5 + 2 = 7, hindsight 5 + 0 = 5, so code saves
+    5 of hindsight's 7. The same stations (STUCK alone): code saves 5 of hindsight's 5.
+    """
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    await _save_hours(
+        session_factory,
+        [
+            station_hour(STUCK, T, bikes=5, docks=5),
+            station_hour(STUCK, T + HOUR, pickups=15, bikes=0, docks=10),
+            station_hour(UNPICKED, T, bikes=2, docks=8),
+            station_hour(UNPICKED, T + HOUR, pickups=4, bikes=0, docks=10),
+            *(
+                station_hour(station, T + step * HOUR, bikes=0, docks=10)
+                for station in (STUCK, UNPICKED)
+                for step in (2, 3)
+            ),
+            *(station_hour(FULLNOW, T + step * HOUR, bikes=10, docks=0) for step in range(4)),
+            # FULLNOW's usual hours, the day before: full, nobody came.
+            *(station_hour(FULLNOW, utc(12, 1, hour), bikes=10, docks=0) for hour in (9, 10, 11)),
+        ],
+    )
+    run = forecast_run(
+        uuid.uuid4(), T, source=tables.Source.TIMESTRAL, run_kind=tables.RunKind.REPLAY
+    )
+    await save(session_factory, tables.ForecastRun, [run])
+    stuck = {
+        tables.Target.BIKES_AVAILABLE: [0.0] * 3,
+        tables.Target.PICKUPS: [15.0, 0.0, 0.0],
+        tables.Target.RETURNS: [0.0] * 3,
+    }
+    await save(session_factory, tables.Forecast, _flat_forecast(run, STUCK, stuck))
+    await score_code_days(
+        session_factory,
+        first_day=DAY,
+        last_day=DAY,
+        out_dir=tmp_path,
+        stations=[STUCK, UNPICKED, FULLNOW],
+    )
+
+    every = {
+        int(row["station_id"]): row
+        for row in _rows(tmp_path / "all_stations.csv")
+        if row["fill"] == "served_rate"
+    }
+    assert (every[UNPICKED]["hindsight_move"], float(every[UNPICKED]["hindsight"])) == (
+        "add_bikes 2 at +0h",
+        0.0,
+    )
+    assert (every[STUCK]["hindsight_move"], float(every[STUCK]["hindsight"])) == (
+        "add_bikes 5 at +0h",
+        5.0,
+    )
+    served = json.loads((tmp_path / "summary.json").read_text())["dev"]["fills"]["served_rate"]
+    shares = {
+        rung: row["share_of_ceiling"] for rung, row in served["all_stations"]["rungs"].items()
+    }
+    assert (shares["code"], shares["hindsight"]) == (5 / 7, 1.0)
+    assert served["rungs"]["code"]["share_of_ceiling"] == 1.0
+    averages = {int(row["station_id"]): row for row in _rows(tmp_path / "averages.csv")}
+    assert set(averages) == {FULLNOW}
+    deadline = json.loads((tmp_path / "summary.json").read_text())["dev"]["deadline"]
+    assert deadline["averages"]["flags"] == 0
+
+
+async def test_the_command_passes_the_order_the_sizing_and_dropping_on(
+    session_factory: SessionFactory,
+    database_url: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _build_skew(session_factory)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(evals_command, "development_stations", lambda: [SKEW, *ZERO])
+    day = DAY.isoformat()
+    flags = ["--order", "chance", "--sizing", "mean_flows", "--drop-zero"]
+    await asyncio.to_thread(
+        evals_command.main, ["--code-days", day, day, *flags, "--out", str(tmp_path)]
+    )
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["label"] == (
+        f"code {day} to {day}, chance order, mean_flows sizing, needs of 0 bikes dropped"
+    )
+    with pytest.raises(SystemExit):
+        evals_command.main(["--label", "x", "--sizing", "mean_flows", "--out", str(tmp_path)])

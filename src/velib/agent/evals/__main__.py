@@ -100,6 +100,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--out", required=True, type=pathlib.Path, help="folder for the results")
     arguments = parser.parse_args(argv)
+    if arguments.label and (arguments.order or arguments.sizing != "code" or arguments.drop_zero):
+        parser.error("--order, --sizing and --drop-zero go with --code-days, not --label")
     configure_logging("INFO")
     asyncio.run(
         _main(

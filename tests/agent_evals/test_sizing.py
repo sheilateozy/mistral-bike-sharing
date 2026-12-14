@@ -5,6 +5,7 @@ Every variant keeps code's direction and deadline and sizes with code's own
 """
 
 import decimal
+from collections.abc import Callable
 
 import pytest
 
@@ -76,3 +77,37 @@ def test_every_variant_plays_codes_own_turned_away(monkeypatch: pytest.MonkeyPat
         calls.clear()
         sizing.bikes(rule, bikes=1, docks=10, direction="add_bikes", at_step=0, forecast=forecast)
         assert calls, rule
+
+
+def _by_level(
+    pickups: Callable[[decimal.Decimal], float], returns: Callable[[decimal.Decimal], float]
+) -> needs.Forecast:
+    """Three equal steps whose pick-ups and returns at each level are given by a function."""
+    steps = lambda value: [{level: value(level) for level in tables.KNOTS}] * 3
+    return needs.Forecast(
+        bikes=steps(lambda _: 5.0), pickups=steps(pickups), returns=steps(returns)
+    )
+
+
+def test_same_level_pairs_a_level_with_itself() -> None:
+    # 5 of 40, adding. Above the 0.50 level, 10 pick-ups and 10 returns an hour; at and
+    # below it, none. A level with itself always nets 0: no bikes. (Pairing each pick-up
+    # level with the middle return, 0, would need 25.) Independent: 110 pairs net -10 an
+    # hour (25 bikes cover them), 110 net +10 (overflow beyond 5 bikes), so any number from
+    # 5 to 25 is as good on average; the smallest is 5.
+    busy = lambda level: 10.0 if level > HIGH else 0.0
+    forecast = _by_level(busy, busy)
+    assert _adding("same_level", 5, 40, forecast) == 0
+    assert _adding("independent", 5, 40, forecast) == 5
+
+
+def test_independent_takes_the_mean_over_pairs_not_the_worst_pair() -> None:
+    # 50 of 100, adding. 30 pick-ups an hour at the 0.95 and 0.99 levels, 30 returns at
+    # 0.99, none elsewhere. 40 pairs empty the station (40 - x riders lost), 19 overflow it
+    # (40 + x lost). On average each bike saves more than it costs up to 40 bikes, so 40;
+    # the worst pair alone would say 0.
+    forecast = _by_level(
+        lambda level: 30.0 if level >= decimal.Decimal("0.95") else 0.0,
+        lambda level: 30.0 if level == decimal.Decimal("0.99") else 0.0,
+    )
+    assert _adding("independent", 50, 100, forecast) == 40
