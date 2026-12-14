@@ -75,7 +75,7 @@ def test_a_keep_of_a_proposal_of_zero_bikes_saves_no_direction() -> None:
 
 
 def test_a_change_with_no_number_cannot_be_saved() -> None:
-    with pytest.raises(ValueError, match="bikes_needed"):
+    with pytest.raises(ValueError, match="no bikes_needed did not pass the checks"):
         final_move(FACTS, answer(decision="change"))
 
 
