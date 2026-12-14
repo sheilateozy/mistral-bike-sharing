@@ -1,0 +1,302 @@
+"""The activity page's API, end to end: real routes on a real Postgres holding a small scene."""
+
+import datetime
+from collections.abc import AsyncIterator
+from typing import Any
+
+import fastapi.testclient
+import psycopg
+import pytest
+import sqlalchemy.exc
+import sqlalchemy.ext.asyncio
+
+from tests.agent_rows import SessionFactory, utc
+from tests.web import scene
+from velib.web.config import WebSettings, get_settings
+from velib.web.main import create_app, get_now
+from velib.web.sources import Sources
+
+UNREACHABLE = "postgresql+psycopg://nobody:nothing@127.0.0.1:9/none"
+
+
+def _client(settings: WebSettings, now: datetime.datetime) -> fastapi.testclient.TestClient:
+    """A test client of the app with `settings`, and the clock fixed at `now`."""
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_now] = lambda: lambda: now
+    return fastapi.testclient.TestClient(app)
+
+
+@pytest.fixture
+async def built(session_factory: SessionFactory) -> None:
+    """The scene, saved in the test database."""
+    await scene.build(session_factory)
+
+
+@pytest.fixture
+async def client(
+    database_url: str, session_factory: SessionFactory
+) -> AsyncIterator[fastapi.testclient.TestClient]:
+    """The app on the scene as the scratch source, with live configured but unreachable."""
+    await scene.build(session_factory)
+    settings = WebSettings(
+        _env_file=None,
+        sources=["scratch", "live"],
+        scratch_database_url=database_url,
+        live_database_url=UNREACHABLE,
+    )
+    with _client(settings, utc(12, 4, 12, 20)) as test_client:
+        yield test_client
+
+
+def _get(client: fastapi.testclient.TestClient, path: str) -> Any:
+    """The JSON body of a GET that must succeed."""
+    response = client.get(path)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _station(hour: dict[str, Any], station_id: int) -> dict[str, Any]:
+    """One station's entry in an hour."""
+    return next(s for s in hour["stations"] if s["station_id"] == station_id)
+
+
+def test_sources_say_which_can_be_read(client: fastapi.testclient.TestClient) -> None:
+    sources = _get(client, "/api/sources")["sources"]
+    assert [(s["name"], s["state"]) for s in sources] == [
+        ("scratch", "ready"),
+        ("live", "unreachable"),
+    ]
+    assert "live database" in sources[1]["message"]
+    assert "nobody" not in sources[1]["message"]  # never a login or URL
+
+
+@pytest.mark.usefixtures("built")
+def test_a_source_switched_off_is_not_offered_or_served(database_url: str) -> None:
+    settings = WebSettings(
+        _env_file=None, sources=["live"], scratch_database_url=database_url, live_database_url=None
+    )
+    with _client(settings, utc(12, 4, 12)) as client:
+        sources = _get(client, "/api/sources")["sources"]
+        assert [(s["name"], s["state"]) for s in sources] == [("live", "not_configured")]
+        assert client.get("/api/sources/scratch/overview").status_code == 404
+
+
+def test_an_unreachable_source_answers_503_in_plain_words(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    response = client.get("/api/sources/live/overview")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Can't reach the live database right now."
+
+
+async def test_a_database_without_agent_tables_says_so(
+    database_url: str, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    async with engine.connect() as connection:
+        await connection.execution_options(isolation_level="AUTOCOMMIT")
+        await connection.execute(sqlalchemy.text("DROP DATABASE IF EXISTS bare"))
+        await connection.execute(sqlalchemy.text("CREATE DATABASE bare"))
+    bare = database_url.rsplit("/", 1)[0] + "/bare"
+    settings = WebSettings(_env_file=None, sources=["live"], live_database_url=bare)
+    with _client(settings, utc(12, 4, 12)) as client:
+        (live,) = _get(client, "/api/sources")["sources"]
+        assert live["state"] == "no_agent_tables"
+        assert live["message"] == "The live database has no agent tables yet."
+        response = client.get("/api/sources/live/overview")
+        assert response.status_code == 503
+        assert response.json()["detail"] == live["message"]
+
+
+def test_overview_has_the_ten_stations_and_each_run_set(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    overview = _get(client, "/api/sources/scratch/overview")
+    assert [s["station_id"] for s in overview["stations"]] == scene.STATIONS
+    first = overview["stations"][0]
+    assert (first["name"], first["latitude"], first["docks"]) == ("Station 1", 48.85, 20)
+    live, replay = overview["run_sets"]
+    assert (live["run_kind"], live["label"]) == ("live", None)
+    assert live["hours"] == [{"clock": "2026-12-04T08:00:00Z", "state": "running"}]
+    # The live set reaches the last whole hour now, 12:00, so hours with no row still show.
+    assert live["last_clock"] == "2026-12-04T12:00:00Z"
+    assert (replay["run_kind"], replay["label"]) == ("replay", "trial")
+    assert replay["hours"] == [
+        {"clock": "2026-12-04T08:00:00Z", "state": "ok"},
+        {"clock": "2026-12-04T10:00:00Z", "state": "missed"},
+    ]
+    assert (replay["first_clock"], replay["last_clock"]) == (
+        "2026-12-04T08:00:00Z",
+        "2026-12-04T10:00:00Z",
+    )
+
+
+def test_an_hour_shows_each_station_with_its_move_reports_and_citations(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    assert (hour["state"], hour["run_kind"], hour["label"]) == ("ok", "replay", "trial")
+    assert len(hour["stations"]) == 10
+
+    a = _station(hour, scene.A)
+    assert a["display"] == "card"
+    assert a["proposal"] == {
+        "rank": 1,
+        "move": {"direction": "add_bikes", "bikes_needed": 4, "by_when": "now"},
+        "chance": 0.65,
+    }
+    decision = a["decision"]
+    assert (decision["source"], decision["decision"]) == ("agent", "keep")
+    assert decision["agent_run_id"] == str(scene.RUN_A)
+    # [context] is dropped; q1 points at tool call 1, w2 at the search, call 2.
+    assert decision["reason"] == [
+        {
+            "text": "Kept the move: the station emptied last hour",
+            "citations": [{"label": "q1", "seq": 1}],
+        },
+        {"text": ", and the march is far away", "citations": [{"label": "w2", "seq": 2}]},
+        {"text": ".", "citations": []},
+    ]
+    (report,) = decision["reports"]
+    assert report["kind"]["kind"] == "faulty_bikes"
+    assert report["kind"]["operator_does"] == "Sends a repair crew for about that many bikes."
+    assert report["kind"]["needs_action"] is True
+    assert report["faulty_bikes_count"] == 3
+
+
+def test_an_anomaly_with_nothing_to_act_on_sits_behind_the_count(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    b = _station(hour, scene.B)
+    assert b["display"] == "checked"
+    assert b["anomaly"]["kind"] == "surge"
+    assert b["decision"]["reports"][0]["kind"]["operator_does"] == "Nothing."
+    # An anomaly whose answer moves bikes, or whose run failed, is worth a card.
+    assert _station(hour, scene.E)["display"] == "card"
+    assert _station(hour, scene.F)["display"] == "card"
+    d = _station(hour, scene.D)
+    assert (d["display"], d["anomaly"]["outcome"], d["decision"]) == ("none", "held_back", None)
+    quiet = _station(hour, scene.STATIONS[9])
+    assert (quiet["display"], quiet["proposal"], quiet["anomaly"]) == ("none", None, None)
+
+
+def test_a_fallback_shows_codes_move_and_still_links_its_failed_run(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    c = _station(hour, scene.C)
+    assert c["display"] == "card"
+    assert c["decision"]["source"] == "fallback"
+    assert c["decision"]["decision"] is None
+    assert c["decision"]["move"]["bikes_needed"] == 6
+    assert c["decision"]["reason"] == []
+    assert c["decision"]["agent_run_id"] == str(scene.RUN_C)
+
+
+def test_missed_hours_and_hours_with_no_row_are_shown_not_hidden(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    missed = _get(client, "/api/sources/scratch/hours/2026-12-04T10:00:00Z?label=trial")
+    assert (missed["state"], missed["why"]) == ("missed", "No forecast by 25 minutes past.")
+    assert {s["display"] for s in missed["stations"]} == {"none"}
+    empty = _get(client, "/api/sources/scratch/hours/2026-12-04T09:00:00Z?label=trial")
+    assert (empty["state"], empty["why"], empty["started_at"]) == ("no_record", None, None)
+    live = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z")
+    assert (live["state"], live["run_kind"], live["label"]) == ("running", "live", None)
+
+
+def test_a_clock_off_the_hour_is_refused(client: fastapi.testclient.TestClient) -> None:
+    response = client.get("/api/sources/scratch/hours/2026-12-04T08:30:00Z?label=trial")
+    assert response.status_code == 422
+
+
+def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient) -> None:
+    trace = _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")
+    assert (trace["station_id"], trace["station_name"]) == (scene.A, "Station 1")
+    assert (trace["run_kind"], trace["label"], trace["status"]) == ("replay", "trial", "ok")
+    assert (trace["model"], trace["turns"], trace["cost_usd"]) == ("mistral-large-4-0", 5, 0.0924)
+    assert trace["system_prompt"] == scene.SYSTEM_PROMPT
+    assert trace["context"] == scene.CONTEXT
+    assert trace["evals"] is None
+    settings = trace["settings"]
+    assert settings["saved_with_run"] is False
+    assert settings["reasoning_effort"] == "high"
+    assert settings["max_turns"] == 100
+    assert [t["name"] for t in settings["lookup_tools"]] == ["query_data", "web_search"]
+
+    kinds = [(s["kind"], s.get("number")) for s in trace["steps"]]
+    assert kinds == [
+        ("turn", 1),
+        ("turn", 2),
+        ("turn", 3),
+        ("note", None),
+        ("turn", 4),
+        ("turn", 5),
+    ]
+    first = trace["steps"][0]
+    assert first["thinking"] == "Look at the station first."
+    (query,) = first["tools"]
+    assert (query["seq"], query["tool"], query["objective"]) == (
+        1,
+        "query_data",
+        "Recent bike counts",
+    )
+    assert query["arguments"]["query"] == scene.SQL
+    assert query["result_ids"] == ["q1"]
+    assert query["result"]["rows"][1] == ["2026-12-04T08:00:00+00:00", 2]
+    assert query["duration_ms"] == 10
+    (search,) = trace["steps"][1]["tools"]
+    assert search["result_ids"] == ["w1", "w2"]
+    assert trace["steps"][2] | {"tools": None} == {
+        "kind": "turn",
+        "number": 3,
+        "thinking": "I have enough.",
+        "text": "I will keep the move.",
+        "tools": None,
+    }
+    assert trace["steps"][3]["text"] == scene.NUDGE
+    (refused,) = trace["steps"][4]["tools"]
+    assert (refused["ok"], refused["error"]) == (False, "[q4] is not a result of this run.")
+    (accepted,) = trace["steps"][5]["tools"]
+    assert accepted["ok"] is True
+    assert accepted["seen"] == '{"accepted": true}'
+    assert trace["decision"]["reports"][0]["kind"]["kind"] == "faulty_bikes"
+
+
+def test_a_failed_runs_trace_shows_its_error_and_the_fallback(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    trace = _get(client, f"/api/sources/scratch/runs/{scene.RUN_C}")
+    assert (trace["status"], trace["error"]) == ("failed", "The model call failed after retries.")
+    assert trace["steps"] == []
+    assert trace["decision"]["source"] == "fallback"
+
+
+def test_an_unknown_run_is_404(client: fastapi.testclient.TestClient) -> None:
+    response = client.get("/api/sources/scratch/runs/00000000-0000-0000-0000-0000000000ff")
+    assert response.status_code == 404
+
+
+async def test_the_page_reads_in_read_only_transactions(database_url: str) -> None:
+    """Even a write sent through the page's own sessions is refused by the database."""
+    settings = WebSettings(_env_file=None, sources=["scratch"], scratch_database_url=database_url)
+    sources = Sources(settings)
+    try:
+        async with sources.session("scratch") as session:
+            with pytest.raises(sqlalchemy.exc.DBAPIError) as raised:
+                await session.execute(sqlalchemy.text("CREATE TABLE nope (x int)"))
+    finally:
+        await sources.close()
+    assert isinstance(raised.value.orig, psycopg.errors.ReadOnlySqlTransaction)
+
+
+async def test_a_slow_query_is_stopped_by_the_server(database_url: str) -> None:
+    settings = WebSettings(_env_file=None, sources=["scratch"], scratch_database_url=database_url)
+    sources = Sources(settings)
+    try:
+        async with sources.session("scratch") as session:
+            timeout = await session.scalar(sqlalchemy.text("SHOW statement_timeout"))
+    finally:
+        await sources.close()
+    assert timeout == "10s"

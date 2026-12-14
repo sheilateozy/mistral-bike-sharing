@@ -1,0 +1,314 @@
+"""What the activity page's API sends: every response body, as Pydantic models.
+
+The frontend's `api.ts` mirrors these types field for field. Times are UTC and
+ISO 8601; the page turns them into Paris time. A clock is the hourly job's time
+t, the end of the last whole hour, as in `agent.agent_hours`.
+"""
+
+import datetime
+import enum
+import uuid
+from typing import Annotated, Any, Literal
+
+import pydantic
+
+from velib.agent import tables
+from velib.agent.tables import (
+    AgentRunStatus,
+    AnomalyKind,
+    AnomalyOutcome,
+    DecisionSource,
+    Direction,
+    Explained,
+    RunKind,
+)
+
+type SourceName = Literal["scratch", "live"]
+
+
+class SourceState(enum.StrEnum):
+    """Whether the page can read a source.
+
+    `no_agent_tables` is a database the page reached that has no agent tables yet.
+    """
+
+    READY = "ready"
+    NOT_CONFIGURED = "not_configured"
+    UNREACHABLE = "unreachable"
+    NO_AGENT_TABLES = "no_agent_tables"
+
+
+class HourState(enum.StrEnum):
+    """Where one clock hour of one run set stands.
+
+    The first three are `agent_hours.status`. `no_record` is an hour with no row
+    at all: for the live set, an hour the job left nothing for; for a replay
+    set, an hour the replay didn't cover.
+    """
+
+    OK = "ok"
+    MISSED = "missed"
+    RUNNING = "running"
+    NO_RECORD = "no_record"
+
+
+class Display(enum.StrEnum):
+    """How a station shows in one hour.
+
+    `card` is a station whose run left something to act on or read. `checked`
+    is a station run only because an anomaly fired, where the agent found
+    nothing for the operator to do: it sits behind the hour's count. `none` is
+    a station with no run and nothing listed.
+    """
+
+    CARD = "card"
+    CHECKED = "checked"
+    NONE = "none"
+
+
+class Source(pydantic.BaseModel):
+    """One source the page may read, and whether it can right now."""
+
+    name: SourceName
+    title: str
+    state: SourceState
+    # A plain sentence for the reader when the state is not `ready`.
+    message: str | None
+
+
+class Sources(pydantic.BaseModel):
+    """The sources this server offers, in the order the switch shows them."""
+
+    sources: list[Source]
+
+
+class Station(pydantic.BaseModel):
+    """One of the ten stations the job runs on, placed on the map."""
+
+    station_id: int
+    name: str
+    latitude: float
+    longitude: float
+    docks: int
+
+
+class HourMark(pydantic.BaseModel):
+    """One clock hour that has a row in a run set."""
+
+    clock: datetime.datetime
+    state: HourState
+
+
+class RunSet(pydantic.BaseModel):
+    """The live runs, or one labelled replay set: each is stepped through on its own.
+
+    `last_clock` is where the arrows stop: for the live set the last whole hour
+    now, so hours the job left nothing for still show; for a replay its newest
+    hour. It is None for a live set with no hour yet.
+    """
+
+    run_kind: RunKind
+    label: str | None
+    hours: list[HourMark]
+    first_clock: datetime.datetime | None
+    last_clock: datetime.datetime | None
+
+
+class Overview(pydantic.BaseModel):
+    """Everything the page needs before it shows an hour: the stations and the run sets."""
+
+    source: SourceName
+    stations: list[Station]
+    run_sets: list[RunSet]
+
+
+class Citation(pydantic.BaseModel):
+    """One label a reason cites, and the tool call it points at.
+
+    `seq` is the tool call's place in its run, so the page can open that step;
+    None when the run has no such result.
+    """
+
+    label: str
+    seq: int | None
+
+
+class Passage(pydantic.BaseModel):
+    """A stretch of a reason's text, then the labels cited right after it (maybe none)."""
+
+    text: str
+    citations: list[Citation]
+
+
+class ReportKind(pydantic.BaseModel):
+    """One kind of report, as the agent's instructions define it."""
+
+    kind: str
+    title: str
+    meaning: str
+    operator_does: str
+    # True for kinds the operator acts on; False for the anomaly kinds that need nothing.
+    needs_action: bool
+
+
+class Report(pydantic.BaseModel):
+    """One thing the agent told the operator about a station."""
+
+    kind: ReportKind
+    faulty_bikes_count: int | None
+    reason: list[Passage]
+
+
+class Move(pydantic.BaseModel):
+    """A truck move: which way, how many bikes, by when. Zero bikes is no move."""
+
+    direction: Direction | None
+    bikes_needed: int
+    by_when: str | None
+
+
+class Proposal(pydantic.BaseModel):
+    """Code's own proposal for a station on the need list."""
+
+    rank: int
+    move: Move
+    # The chance the station fills or empties within 3 hours.
+    chance: float
+
+
+class Anomaly(pydantic.BaseModel):
+    """A station whose trips left the forecast's range over the last 3 hours."""
+
+    kind: AnomalyKind
+    outcome: AnomalyOutcome
+    explained: Explained | None
+    trips_real: int
+    trips_bottom: float
+    trips_middle: float
+    trips_top: float
+
+
+class Decision(pydantic.BaseModel):
+    """What was saved for a station in an hour: by the agent, or code's move as a fallback."""
+
+    source: DecisionSource
+    decision: tables.Decision | None
+    move: Move
+    reason: list[Passage]
+    reports: list[Report]
+    agent_run_id: uuid.UUID | None
+    on_need_list: bool
+    anomaly_fired: bool
+
+
+class StationHour(pydantic.BaseModel):
+    """One station in one hour: what code listed, what fired, and what was decided."""
+
+    station_id: int
+    display: Display
+    proposal: Proposal | None
+    anomaly: Anomaly | None
+    decision: Decision | None
+
+
+class Hour(pydantic.BaseModel):
+    """One clock hour of one run set, with every one of the ten stations."""
+
+    clock: datetime.datetime
+    run_kind: RunKind
+    label: str | None
+    state: HourState
+    # Why the hour was missed, or what failed in it.
+    why: str | None
+    started_at: datetime.datetime | None
+    finished_at: datetime.datetime | None
+    stations: list[StationHour]
+
+
+class ToolDefinition(pydantic.BaseModel):
+    """A tool the model could call, as the API was given it."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+
+
+class RunSettings(pydantic.BaseModel):
+    """The run's settings that are not saved with it, read from the code as it is now.
+
+    `saved_with_run` is False until the run row stores them; the page says so.
+    """
+
+    saved_with_run: bool
+    reasoning_effort: str
+    max_turns: int
+    lookup_tools: list[ToolDefinition]
+
+
+class ToolStep(pydantic.BaseModel):
+    """One tool call of a run: what the model asked for and what it got back.
+
+    `result_ids` are the labels the call's output carries: `q3` for a query, `w1`
+    to `w10` for a search. `seen` is the exact text the model was given back.
+    """
+
+    seq: int
+    tool: str
+    arguments: dict[str, Any]
+    objective: str | None
+    ok: bool
+    error: str | None
+    row_count: int | None
+    duration_ms: int | None
+    result_ids: list[str]
+    result: Any
+    seen: str | None
+
+
+class ModelTurn(pydantic.BaseModel):
+    """One reply of the model: its thinking, any text, and the tool calls it made."""
+
+    kind: Literal["turn"] = "turn"
+    number: int
+    thinking: str
+    text: str
+    tools: list[ToolStep]
+
+
+class CodeNote(pydantic.BaseModel):
+    """A message code sent the model mid-run, such as a nudge to finish."""
+
+    kind: Literal["note"] = "note"
+    text: str
+
+
+type Step = Annotated[ModelTurn | CodeNote, pydantic.Field(discriminator="kind")]
+
+
+class Trace(pydantic.BaseModel):
+    """One agent run, whole: its settings, what it was given, every step, and its result."""
+
+    agent_run_id: uuid.UUID
+    station_id: int
+    station_name: str | None
+    clock: datetime.datetime | None
+    run_kind: RunKind
+    label: str | None
+    task: str
+    model: str
+    prompt_version: str
+    status: AgentRunStatus
+    error: str | None
+    turns: int
+    started_at: datetime.datetime
+    finished_at: datetime.datetime | None
+    input_tokens: int | None
+    output_tokens: int | None
+    cost_usd: float | None
+    settings: RunSettings
+    system_prompt: str
+    context: str
+    steps: list[Step]
+    decision: Decision | None
+    # Eval results (grounding, the trace judge) will go here; not built yet.
+    evals: None = None

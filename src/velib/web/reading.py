@@ -1,0 +1,294 @@
+"""The page's reads: the stations and run sets, one hour of one set, and one run's trace.
+
+Each function takes a read-only session (see `sources.py`) and reads the agent's
+tables through their models in `velib.agent.tables`.
+"""
+
+import datetime
+import itertools
+import uuid
+from collections.abc import Sequence
+
+import sqlalchemy
+import sqlalchemy.ext.asyncio
+
+from velib.agent import tables
+from velib.agent.job.settings import development_stations
+from velib.agent.review import loop, model, tools
+from velib.agent.tables import (
+    AgentHour,
+    AgentRun,
+    AgentRunStatus,
+    Anomaly,
+    AnomalyKind,
+    AnomalyOutcome,
+    DecisionSource,
+    Direction,
+    Explained,
+    Need,
+    NeedStatus,
+    RunKind,
+    StationDecision,
+    ToolCall,
+)
+from velib.models import Station
+from velib.web import kinds, schemas, trace
+
+type Session = sqlalchemy.ext.asyncio.AsyncSession
+
+HOUR = datetime.timedelta(hours=1)
+
+
+def last_whole_hour(now: datetime.datetime) -> datetime.datetime:
+    """The end of the last whole hour at `now`: the live job's newest clock."""
+    return now.astimezone(datetime.UTC).replace(minute=0, second=0, microsecond=0)
+
+
+async def overview(
+    session: Session, source: schemas.SourceName, now: datetime.datetime
+) -> schemas.Overview:
+    """The ten stations, and every run set with its hours; the live set is always there."""
+    ids = development_stations()
+    found = {
+        station.station_id: station
+        for station in await session.scalars(
+            sqlalchemy.select(Station).where(Station.station_id.in_(ids))
+        )
+    }
+    stations = [
+        schemas.Station(
+            station_id=station.station_id,
+            name=station.name,
+            latitude=station.latitude,
+            longitude=station.longitude,
+            docks=station.capacity,
+        )
+        for station in (found.get(station_id) for station_id in ids)
+        if station is not None
+    ]
+    rows = await session.execute(
+        sqlalchemy.select(
+            AgentHour.run_kind, AgentHour.label, AgentHour.clock, AgentHour.status
+        ).order_by(AgentHour.run_kind, AgentHour.label, AgentHour.clock)
+    )
+    by_set = {
+        key: [schemas.HourMark(clock=row.clock, state=row.status) for row in group]
+        for key, group in itertools.groupby(rows, key=lambda row: (row.run_kind, row.label))
+    }
+    live_hours = by_set.pop((RunKind.LIVE, None), [])
+    run_sets = [
+        schemas.RunSet(
+            run_kind=RunKind.LIVE,
+            label=None,
+            hours=live_hours,
+            first_clock=live_hours[0].clock if live_hours else None,
+            last_clock=last_whole_hour(now) if live_hours else None,
+        )
+    ]
+    run_sets += [
+        schemas.RunSet(
+            run_kind=RunKind.REPLAY,
+            label=label,
+            hours=hours,
+            first_clock=hours[0].clock,
+            last_clock=hours[-1].clock,
+        )
+        for (_, label), hours in by_set.items()
+    ]
+    return schemas.Overview(source=source, stations=stations, run_sets=run_sets)
+
+
+async def _labels_of_runs(session: Session, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, dict]:
+    """For each run, its labels mapped to the tool call that made them."""
+    calls = await session.scalars(
+        sqlalchemy.select(ToolCall)
+        .where(ToolCall.agent_run_id.in_(run_ids))
+        .order_by(ToolCall.agent_run_id, ToolCall.seq)
+    )
+    return {
+        run_id: trace.label_index(list(group))
+        for run_id, group in itertools.groupby(calls, key=lambda call: call.agent_run_id)
+    }
+
+
+def _move(direction: str | None, bikes_needed: int, by_when: str | None) -> schemas.Move:
+    """A move as the page shows it."""
+    return schemas.Move(
+        direction=Direction(direction) if direction else None,
+        bikes_needed=bikes_needed,
+        by_when=by_when,
+    )
+
+
+def _decision(row: StationDecision, labels: dict[str, int]) -> schemas.Decision:
+    """A saved decision as the page shows it, its reasons cut into cited passages."""
+    return schemas.Decision(
+        source=DecisionSource(row.source),
+        decision=tables.Decision(row.decision) if row.decision else None,
+        move=_move(row.direction, row.bikes_needed, row.by_when),
+        reason=trace.passages(row.reason, labels),
+        reports=[
+            schemas.Report(
+                kind=kinds.kind_of(report.get("kind", "")),
+                faulty_bikes_count=report.get("faulty_bikes_count"),
+                reason=trace.passages(report.get("reason"), labels),
+            )
+            for report in row.reports
+        ],
+        agent_run_id=row.agent_run_id,
+        on_need_list=row.on_need_list,
+        anomaly_fired=row.anomaly_fired,
+    )
+
+
+def _display(
+    proposal: schemas.Proposal | None, decision: schemas.Decision | None
+) -> schemas.Display:
+    """How a station shows: a card, behind the count of checked anomalies, or not at all.
+
+    Behind the count goes a station run only because an anomaly fired, where the
+    agent's answer moves no bikes and every report is a kind the operator does
+    nothing about. A fallback always gets a card: a failed run is worth seeing.
+    """
+    if decision is None:
+        return schemas.Display.CARD if proposal else schemas.Display.NONE
+    nothing_to_do = (
+        decision.source == "agent"
+        and not decision.on_need_list
+        and decision.move.bikes_needed == 0
+        and not any(report.kind.needs_action for report in decision.reports)
+    )
+    return schemas.Display.CHECKED if nothing_to_do else schemas.Display.CARD
+
+
+async def hour(session: Session, clock: datetime.datetime, label: str | None) -> schemas.Hour:
+    """One clock hour of the live set (`label` None) or of replay set `label`."""
+    run_kind = RunKind.LIVE if label is None else RunKind.REPLAY
+    row = await session.scalar(
+        sqlalchemy.select(AgentHour).where(
+            AgentHour.clock == clock,
+            AgentHour.run_kind == run_kind,
+            AgentHour.label.is_(None) if label is None else AgentHour.label == label,
+        )
+    )
+    proposals: dict[int, schemas.Proposal] = {}
+    anomalies: dict[int, schemas.Anomaly] = {}
+    decisions: dict[int, schemas.Decision] = {}
+    if row is not None:
+        for need in await session.scalars(
+            sqlalchemy.select(Need).where(
+                Need.hour_id == row.hour_id, Need.status == NeedStatus.LISTED
+            )
+        ):
+            proposals[need.station_id] = schemas.Proposal(
+                rank=need.rank or 0,
+                move=_move(need.direction, need.bikes_needed or 0, need.by_when),
+                chance=need.chance or 0.0,
+            )
+        for anomaly in await session.scalars(
+            sqlalchemy.select(Anomaly).where(Anomaly.hour_id == row.hour_id)
+        ):
+            anomalies[anomaly.station_id] = schemas.Anomaly(
+                kind=AnomalyKind(anomaly.kind),
+                outcome=AnomalyOutcome(anomaly.outcome),
+                explained=Explained(anomaly.explained) if anomaly.explained else None,
+                trips_real=anomaly.trips_real,
+                trips_bottom=anomaly.trips_bottom,
+                trips_middle=anomaly.trips_middle,
+                trips_top=anomaly.trips_top,
+            )
+        saved = list(
+            await session.scalars(
+                sqlalchemy.select(StationDecision).where(StationDecision.hour_id == row.hour_id)
+            )
+        )
+        labels = await _labels_of_runs(
+            session, [d.agent_run_id for d in saved if d.agent_run_id is not None]
+        )
+        decisions = {
+            d.station_id: _decision(d, labels.get(d.agent_run_id, {}) if d.agent_run_id else {})
+            for d in saved
+        }
+    stations = [
+        schemas.StationHour(
+            station_id=station_id,
+            display=_display(proposals.get(station_id), decisions.get(station_id)),
+            proposal=proposals.get(station_id),
+            anomaly=anomalies.get(station_id),
+            decision=decisions.get(station_id),
+        )
+        for station_id in development_stations()
+    ]
+    return schemas.Hour(
+        clock=clock,
+        run_kind=run_kind,
+        label=label,
+        state=schemas.HourState(row.status) if row else schemas.HourState.NO_RECORD,
+        why=row.why if row else None,
+        started_at=row.started_at if row else None,
+        finished_at=row.finished_at if row else None,
+        stations=stations,
+    )
+
+
+def _tool_definition(definition: dict) -> schemas.ToolDefinition:
+    """A tool definition in the chat completions shape, flattened for the page."""
+    function = definition["function"]
+    return schemas.ToolDefinition(
+        name=function["name"],
+        description=function["description"],
+        parameters=function["parameters"],
+    )
+
+
+async def run(session: Session, agent_run_id: uuid.UUID) -> schemas.Trace | None:
+    """One agent run's whole trace, or None when the source has no such run."""
+    found = await session.get(AgentRun, agent_run_id)
+    if found is None:
+        return None
+    calls = list(
+        await session.scalars(
+            sqlalchemy.select(ToolCall)
+            .where(ToolCall.agent_run_id == agent_run_id)
+            .order_by(ToolCall.seq)
+        )
+    )
+    station = await session.get(Station, found.station_id)
+    saved = await session.scalar(
+        sqlalchemy.select(StationDecision).where(StationDecision.agent_run_id == agent_run_id)
+    )
+    messages = found.messages or []
+
+    def opening(index: int) -> str:
+        """The content of one of the first two messages: the instructions, the context."""
+        return str(messages[index].get("content", "")) if len(messages) > index else ""
+
+    return schemas.Trace(
+        agent_run_id=found.agent_run_id,
+        station_id=found.station_id,
+        station_name=station.name if station else None,
+        clock=found.clock,
+        run_kind=RunKind(found.run_kind),
+        label=found.label,
+        task=found.task,
+        model=found.model,
+        prompt_version=found.prompt_version,
+        status=AgentRunStatus(found.status),
+        error=found.error,
+        turns=found.turns,
+        started_at=found.started_at,
+        finished_at=found.finished_at,
+        input_tokens=found.input_tokens,
+        output_tokens=found.output_tokens,
+        cost_usd=float(found.cost_usd) if found.cost_usd is not None else None,
+        settings=schemas.RunSettings(
+            saved_with_run=False,
+            reasoning_effort=model.REASONING_EFFORT,
+            max_turns=loop.MAX_TURNS,
+            lookup_tools=[_tool_definition(t) for t in tools.LOOKUP_TOOLS],
+        ),
+        system_prompt=opening(0),
+        context=opening(1),
+        steps=trace.steps(messages, calls),
+        decision=_decision(saved, trace.label_index(calls)) if saved else None,
+    )

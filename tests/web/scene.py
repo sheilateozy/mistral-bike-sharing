@@ -1,0 +1,417 @@
+"""A small, real-shaped record of the hourly job for the activity page's tests.
+
+Two replay hours and one live hour, on the job's ten stations:
+
+- Replay `trial`, 4 Dec 08:00 UTC (09:00 in Paris), state ok:
+  - station A: on the need list, the agent kept code's move; its run made a
+    query (q1), a web search (w1, w2), a refused answer, then an accepted one,
+    with a code nudge between; one `faulty_bikes` report.
+  - station B: only an anomaly fired; the agent found it ordinary and moved nothing.
+  - station C: on the need list, the agent failed, code's move was saved as a fallback.
+  - station D: an anomaly held back as a repeat, so no run.
+  - station E: only an anomaly fired; the agent found it ordinary but moved bikes.
+  - station F: only an anomaly fired; the agent failed, so the fallback moved nothing.
+- Replay `trial`, 4 Dec 10:00 UTC: missed, with a reason. 09:00 has no row.
+- Live, 4 Dec 08:00 UTC: running, nothing saved yet.
+"""
+
+import datetime
+import decimal
+import json
+import uuid
+from typing import Any, Final
+
+from tests.agent_rows import SessionFactory, forecast_run, save, utc
+from velib.agent.job.settings import development_stations
+from velib.agent.tables import (
+    AgentHour,
+    AgentRun,
+    Anomaly,
+    ForecastRun,
+    Need,
+    StationDecision,
+    ToolCall,
+)
+from velib.models import Station
+
+STATIONS: Final = development_stations()
+A, B, C, D, E, F = STATIONS[:6]
+CLOCK: Final = utc(12, 4, 8)
+LABEL: Final = "trial"
+HOUR_ID: Final = uuid.UUID(int=1)
+MISSED_HOUR_ID: Final = uuid.UUID(int=2)
+LIVE_HOUR_ID: Final = uuid.UUID(int=3)
+FORECAST_RUN_ID: Final = uuid.UUID(int=10)
+RUN_A: Final = uuid.UUID(int=21)
+RUN_B: Final = uuid.UUID(int=22)
+RUN_C: Final = uuid.UUID(int=23)
+RUN_E: Final = uuid.UUID(int=25)
+RUN_F: Final = uuid.UUID(int=26)
+SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
+CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."
+REASON_A: Final = (
+    "Kept the move: the station emptied last hour [context, q1], and the march is far away [w2]."
+)
+SQL: Final = "SELECT ts, bikes FROM station_hourly WHERE station_id = 1 LIMIT 3"
+
+
+def _station(index: int, station_id: int) -> dict[str, Any]:
+    """A `stations` row for one of the ten, spread across central Paris."""
+    return {
+        "station_id": station_id,
+        "station_code": str(10_000 + index),
+        "name": f"Station {index + 1}",
+        "latitude": 48.85 + index * 0.003,
+        "longitude": 2.33 + index * 0.004,
+        "capacity": 20 + index,
+        "listed_at": CLOCK,
+    }
+
+
+def _hour(hour_id: uuid.UUID, clock: datetime.datetime, **changed: object) -> dict[str, Any]:
+    """An `agent_hours` row of the replay set, done."""
+    return {
+        "hour_id": hour_id,
+        "clock": clock,
+        "run_kind": "replay",
+        "label": LABEL,
+        "status": "ok",
+        "why": None,
+        "forecast_run_id": FORECAST_RUN_ID,
+        "started_at": clock + datetime.timedelta(minutes=8),
+        "finished_at": clock + datetime.timedelta(minutes=11),
+    } | changed
+
+
+def _need(station_id: int, rank: int, **changed: object) -> dict[str, Any]:
+    """A listed `needs` row: add 4 bikes now."""
+    return {
+        "hour_id": HOUR_ID,
+        "clock": CLOCK,
+        "station_id": station_id,
+        "status": "listed",
+        "rank": rank,
+        "name": None,
+        "bikes_now": 2,
+        "docks": 20,
+        "direction": "add_bikes",
+        "bikes_needed": 4,
+        "by_when": "now",
+        "deadline_ts": CLOCK,
+        "chance": 0.65,
+        "riders_expected": 7.5,
+        "steps": [],
+        "state": {},
+        "threshold": decimal.Decimal("0.01"),
+        "sizing_rule": "middle_flows",
+    } | changed
+
+
+def _anomaly(station_id: int, **changed: object) -> dict[str, Any]:
+    """A surge `anomalies` row, sent to the agent and explained."""
+    return {
+        "hour_id": HOUR_ID,
+        "clock": CLOCK,
+        "station_id": station_id,
+        "kind": "surge",
+        "forecast_run_id": FORECAST_RUN_ID,
+        "trips_real": 30,
+        "trips_bottom": 8.0,
+        "trips_middle": 14.0,
+        "trips_top": 21.0,
+        "pickups_real": 20,
+        "pickups_bottom": 4.0,
+        "pickups_middle": 7.0,
+        "pickups_top": 11.0,
+        "outcome": "sent",
+        "explained": "explained",
+    } | changed
+
+
+def _decision(station_id: int, run_id: uuid.UUID | None, **changed: object) -> dict[str, Any]:
+    """A `decisions` row: the agent kept code's move of 4 bikes now, with no reports."""
+    return {
+        "hour_id": HOUR_ID,
+        "clock": CLOCK,
+        "station_id": station_id,
+        "source": "agent",
+        "agent_run_id": run_id,
+        "on_need_list": True,
+        "anomaly_fired": False,
+        "decision": "keep",
+        "direction": "add_bikes",
+        "bikes_needed": 4,
+        "by_when": "now",
+        "deadline_ts": CLOCK,
+        "reason": "Kept the move [context].",
+        "reports": [],
+        "saved_at": CLOCK + datetime.timedelta(minutes=10),
+    } | changed
+
+
+def _call(call_id: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """One tool call in an assistant message, as the chat completions API sends it."""
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(arguments)},
+    }
+
+
+def _assistant(thinking: str, *calls: dict[str, Any], text: str = "") -> dict[str, Any]:
+    """An assistant message with Mistral's thinking chunk, optional text and tool calls."""
+    content: list[dict[str, Any]] = [
+        {"type": "thinking", "thinking": [{"type": "text", "text": thinking}]}
+    ]
+    if text:
+        content.append({"type": "text", "text": text})
+    return {"role": "assistant", "content": content, "tool_calls": list(calls)}
+
+
+def _tool_message(call_id: str, name: str, result: object) -> dict[str, Any]:
+    """The tool result message that goes back to the model."""
+    return {"role": "tool", "name": name, "tool_call_id": call_id, "content": json.dumps(result)}
+
+
+QUERY_RESULT: Final = {
+    "id": "q1",
+    "row_count": 2,
+    "columns": ["ts", "bikes"],
+    "rows": [["2026-12-04T07:00:00+00:00", 3], ["2026-12-04T08:00:00+00:00", 2]],
+}
+SEARCH_RESULT: Final = {
+    "results": [
+        {
+            "id": "w1",
+            "title": "Marché de Noël",
+            "url": "https://example.org/a",
+            "publishedDate": None,
+            "highlights": ["Opens at 14:00."],
+        },
+        {
+            "id": "w2",
+            "title": "Manifestation",
+            "url": "https://example.org/b",
+            "publishedDate": "2026-12-03",
+            "highlights": ["Leaves République at 14:00."],
+        },
+    ]
+}
+REFUSED: Final = {"error": "[q4] is not a result of this run."}
+ANSWER: Final = {
+    "move": {
+        "decision": "keep",
+        "direction": None,
+        "bikes_needed": None,
+        "by_when": None,
+        "reason": REASON_A,
+    },
+    "reports": [
+        {"kind": "faulty_bikes", "faulty_bikes_count": 3, "reason": "3 bikes never left [q1]."}
+    ],
+}
+NUDGE: Final = "Carry on with query_data or web_search if you need more, then end the run."
+
+
+def _run_a_messages() -> list[dict[str, Any]]:
+    """Station A's whole conversation: query, search, text only, refusal, answer."""
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": CONTEXT},
+        _assistant("Look at the station first.", _call("c1", "query_data", {"query": SQL})),
+        _tool_message("c1", "query_data", QUERY_RESULT),
+        _assistant("Now the news.", _call("c2", "web_search", {"query": "Paris marche"})),
+        _tool_message("c2", "web_search", SEARCH_RESULT),
+        _assistant("I have enough.", text="I will keep the move."),
+        {"role": "user", "content": NUDGE},
+        _assistant("Submit.", _call("c3", "submit_decision", ANSWER | {"reports": []})),
+        _tool_message("c3", "submit_decision", REFUSED),
+        _assistant("Fix it.", _call("c4", "submit_decision", ANSWER)),
+        _tool_message("c4", "submit_decision", {"accepted": True}),
+    ]
+
+
+def _tool_call(seq: int, tool: str, **changed: object) -> dict[str, Any]:
+    """A `tool_calls` row of station A's run."""
+    return {
+        "agent_run_id": RUN_A,
+        "seq": seq,
+        "tool": tool,
+        "result_id": None,
+        "arguments": {},
+        "objective": None,
+        "ok": True,
+        "error": None,
+        "row_count": None,
+        "duration_ms": 10 * seq,
+        "result": None,
+    } | changed
+
+
+def _agent_run(run_id: uuid.UUID, station_id: int, **changed: object) -> dict[str, Any]:
+    """An `agent_runs` row of a station run that ended well."""
+    return {
+        "agent_run_id": run_id,
+        "plan_run_id": None,
+        "station_id": station_id,
+        "run_kind": "replay",
+        "label": LABEL,
+        "model": "mistral-large-4-0",
+        "prompt_version": "station-test.1",
+        "started_at": CLOCK + datetime.timedelta(minutes=8),
+        "finished_at": CLOCK + datetime.timedelta(minutes=9, seconds=30),
+        "turns": 5,
+        "status": "ok",
+        "decision": None,
+        "move": None,
+        "reason": None,
+        "error": None,
+        "input_tokens": 120_000,
+        "output_tokens": 4_000,
+        "cost_usd": decimal.Decimal("0.092400"),
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": CONTEXT},
+        ],
+        "task": "station",
+        "clock": CLOCK,
+    } | changed
+
+
+async def build(session_factory: SessionFactory) -> None:
+    """Save the whole scene."""
+    await save(session_factory, Station, [_station(i, s) for i, s in enumerate(STATIONS)])
+    run = forecast_run(FORECAST_RUN_ID, CLOCK, run_kind="replay", label=LABEL)
+    await save(session_factory, ForecastRun, [run])
+    await save(
+        session_factory,
+        AgentHour,
+        [
+            _hour(HOUR_ID, CLOCK),
+            _hour(
+                MISSED_HOUR_ID,
+                utc(12, 4, 10),
+                status="missed",
+                why="No forecast by 25 minutes past.",
+                forecast_run_id=None,
+                finished_at=None,
+            ),
+            _hour(
+                LIVE_HOUR_ID,
+                CLOCK,
+                run_kind="live",
+                label=None,
+                status="running",
+                finished_at=None,
+            ),
+        ],
+    )
+    await save(session_factory, Need, [_need(A, 1), _need(C, 2, bikes_needed=6)])
+    await save(
+        session_factory,
+        Anomaly,
+        [
+            _anomaly(B),
+            _anomaly(D, kind="quiet", outcome="held_back", explained=None),
+            _anomaly(E),
+            _anomaly(F, explained="not_explained"),
+        ],
+    )
+    await save(
+        session_factory,
+        AgentRun,
+        [
+            _agent_run(RUN_A, A, messages=_run_a_messages()),
+            _agent_run(RUN_B, B),
+            _agent_run(RUN_C, C, status="failed", error="The model call failed after retries."),
+            _agent_run(RUN_E, E),
+            _agent_run(RUN_F, F, status="turn_cap"),
+        ],
+    )
+    await save(
+        session_factory,
+        ToolCall,
+        [
+            _tool_call(
+                1,
+                "query_data",
+                result_id="q1",
+                arguments={"query": SQL, "objective": "Recent bike counts"},
+                objective="Recent bike counts",
+                row_count=2,
+                result=QUERY_RESULT,
+            ),
+            _tool_call(
+                2,
+                "web_search",
+                arguments={"query": "Paris marche", "objective": "Events nearby"},
+                objective="Events nearby",
+                row_count=2,
+                result=SEARCH_RESULT,
+            ),
+            _tool_call(3, "submit_decision", ok=False, error=REFUSED["error"], result=REFUSED),
+            _tool_call(4, "submit_decision", arguments=ANSWER, result={"accepted": True}),
+        ],
+    )
+    await save(
+        session_factory,
+        StationDecision,
+        [
+            _decision(
+                A,
+                RUN_A,
+                reason=REASON_A,
+                reports=ANSWER["reports"],
+            ),
+            _decision(
+                B,
+                RUN_B,
+                on_need_list=False,
+                anomaly_fired=True,
+                direction=None,
+                bikes_needed=0,
+                by_when=None,
+                deadline_ts=None,
+                reason="Nothing to move [context].",
+                reports=[
+                    {
+                        "kind": "ordinary",
+                        "faulty_bikes_count": None,
+                        "reason": "The morning rush [context].",
+                    }
+                ],
+            ),
+            _decision(
+                C,
+                RUN_C,
+                source="fallback",
+                decision=None,
+                bikes_needed=6,
+                reason=None,
+            ),
+            _decision(
+                E,
+                RUN_E,
+                on_need_list=False,
+                anomaly_fired=True,
+                decision="change",
+                bikes_needed=3,
+                reports=[
+                    {"kind": "ordinary", "faulty_bikes_count": None, "reason": "A rush [context]."}
+                ],
+            ),
+            _decision(
+                F,
+                RUN_F,
+                source="fallback",
+                on_need_list=False,
+                anomaly_fired=True,
+                decision=None,
+                direction=None,
+                bikes_needed=0,
+                by_when=None,
+                deadline_ts=None,
+                reason=None,
+            ),
+        ],
+    )
