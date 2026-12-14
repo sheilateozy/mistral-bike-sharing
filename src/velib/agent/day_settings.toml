@@ -1,0 +1,26 @@
+# Settings of the hourly agent job, next to the station list (day_stations.toml).
+# An hourly run only reads this file. Every value was chosen on the development
+# days (20 November to 11 December 2026), on the development ten (the first ten
+# stations of day_stations.toml); nothing was chosen on 12 to 18 December.
+
+[need_list]
+# The fill-or-empty threshold: a station is flagged when its rounded bike count
+# is full at level 1 - threshold, or empty at level threshold, at any of the
+# next 3 hours. Chosen by the spec's rule: the highest allowed value that still
+# flags 9 in 10 cases of real trouble in time. 1% caught 1,092 of 1,116 cases
+# (fill 582 of 599, empty 510 of 517); 5% caught 974, under the bar.
+threshold = "0.01"
+threshold_chosen_on = "2026-11-20 to 2026-12-11"
+# How many candidates make the list.
+length = 5
+# Pick-ups and returns at level 0.50, played hour by hour for 3 hours.
+sizing_rule = "middle_flows"
+
+[anomaly]
+# Trips over the last 3 hours against the forecast made 3 hours earlier, summed
+# over its 3 steps. Chosen to fire about once a day across the ten: 26 first
+# firings in about 22 development days.
+low_level = "0.05"
+high_level = "0.95"
+min_middle = 3
+levels_chosen_on = "2026-11-20 to 2026-12-11"
