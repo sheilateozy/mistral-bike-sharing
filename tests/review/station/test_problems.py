@@ -181,12 +181,12 @@ def _words(count: int) -> str:
     return "Bikes [context] " + " ".join(["pile"] * (count - 1)) + " [q1, w2]."
 
 
-def test_the_note_for_the_next_run_holds_at_most_120_words() -> None:
-    assert problems(note=_words(120)) == []
+def test_the_note_for_the_next_run_holds_at_most_150_words() -> None:
+    assert problems(note=_words(150)) == []
     assert problems(note="") == []
-    (found,) = problems(note=_words(121))
+    (found,) = problems(note=_words(151))
     assert "note_for_next_run" in found
-    assert "121 words" in found
+    assert "151 words" in found
 
 
 def test_the_move_s_reason_holds_at_most_60_words_without_its_labels() -> None:

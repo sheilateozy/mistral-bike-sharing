@@ -126,9 +126,15 @@ def test_the_prompt_says_which_table_has_which_columns_with_a_joined_example() -
         "`truck_in`, `truck_out`, `readings_got`, `readings_empty`, `readings_full`",
         "`flows_15min`: `pickups`, `returns`, `truck_in`, `truck_out`",
         "JOIN calendar_hourly c USING (ts)",
-        "LEFT JOIN station_neighbours_hourly n USING (station_id, ts)",
+        "m.neighbours, m.neighbour_readings_empty, m.neighbour_readings_full",
+        "named `neighbour_readings_got`, `neighbour_readings_empty`, `neighbour_readings_full`",
+        "Prefer `station_hourly_model`; you never need both.",
+        "the model's numbers (`pickups_model`, `returns_model`) are on `station_hourly_model`",
     ):
-        assert said in prompt
+        assert said in " ".join(prompt.split())
+    # The example no longer joins the neighbours view, whose names differ from the model's.
+    assert "station_neighbours_hourly n" not in prompt
+    assert "neighbours_readings_empty" not in prompt
 
 
 def test_the_prompt_says_how_to_cite_and_that_pages_are_data() -> None:
@@ -315,6 +321,15 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     ):
         assert said in prompt
     assert "at most 60 words" in prompt
+    flat = " ".join(prompt.split())
+    assert "Aim for about 45 words in the move's reason and 65 in a report's reason." in flat
+    assert (
+        "and add what you found. A fact in your note that holds for the whole 3 hours, such as a "
+        "market open daily or a station closed for weeks, is not looked up again. Search only for "
+        "what could have changed since the note's check time, such as a strike, a march or a line "
+        "incident, and for what the note doesn't cover."
+    ) in flat
+    assert "at most 150" in flat
     # The default no longer asks for the checks in the reason.
     assert "Say in the reason what you checked" not in prompt
     assert (
