@@ -8,9 +8,11 @@ import datetime
 import itertools
 import uuid
 from collections.abc import Sequence
+from typing import Final
 
 import sqlalchemy
 import sqlalchemy.ext.asyncio
+import sqlalchemy.orm
 
 from velib.agent import tables
 from velib.agent.job.settings import development_stations
@@ -44,12 +46,21 @@ def last_whole_hour(now: datetime.datetime) -> datetime.datetime:
     return now.astimezone(datetime.UTC).replace(minute=0, second=0, microsecond=0)
 
 
+# Which runs each source shows: live shows the live job's runs only, so a backtest can
+# never appear there; scratch holds development runs and shows the replay sets.
+KIND_OF_SOURCE: Final[dict[schemas.SourceName, RunKind]] = {
+    "live": RunKind.LIVE,
+    "scratch": RunKind.REPLAY,
+}
+
+
 async def overview(
     session: Session, source: schemas.SourceName, now: datetime.datetime
 ) -> schemas.Overview:
-    """The ten stations, and every run set with its hours, the one run most recently first.
+    """The ten stations, and the run sets this source shows, each with its hours.
 
-    The live set is always there; with no hour yet it comes last.
+    Live has one set, the live job's, there even before its first hour. Scratch has
+    the replay sets, the one run most recently first.
     """
     ids = development_stations()
     found = {
@@ -69,44 +80,41 @@ async def overview(
         for station in (found.get(station_id) for station_id in ids)
         if station is not None
     ]
+    kind = KIND_OF_SOURCE[source]
     rows = await session.execute(
-        sqlalchemy.select(
-            AgentHour.run_kind,
-            AgentHour.label,
-            AgentHour.clock,
-            AgentHour.status,
-            AgentHour.started_at,
-        ).order_by(AgentHour.run_kind, AgentHour.label, AgentHour.clock)
+        sqlalchemy.select(AgentHour.label, AgentHour.clock, AgentHour.status, AgentHour.started_at)
+        .where(AgentHour.run_kind == kind)
+        .order_by(AgentHour.label, AgentHour.clock)
     )
-    by_set = {
-        key: list(group)
-        for key, group in itertools.groupby(rows, key=lambda row: (row.run_kind, row.label))
+    by_label = {
+        label: list(group) for label, group in itertools.groupby(rows, key=lambda row: row.label)
     }
-    live_rows = by_set.pop((RunKind.LIVE, None), [])
-    live_hours = [schemas.HourMark(clock=row.clock, state=row.status) for row in live_rows]
-    run_sets = [
-        schemas.RunSet(
-            run_kind=RunKind.LIVE,
-            label=None,
-            hours=live_hours,
-            first_clock=live_hours[0].clock if live_hours else None,
-            last_clock=last_whole_hour(now) if live_hours else None,
-            last_run_at=max((row.started_at for row in live_rows), default=None),
-        )
-    ]
-    run_sets += [
-        schemas.RunSet(
-            run_kind=RunKind.REPLAY,
-            label=label,
-            hours=[schemas.HourMark(clock=row.clock, state=row.status) for row in set_rows],
-            first_clock=set_rows[0].clock,
-            last_clock=set_rows[-1].clock,
-            last_run_at=max(row.started_at for row in set_rows),
-        )
-        for (_, label), set_rows in by_set.items()
-    ]
-    oldest = datetime.datetime.min.replace(tzinfo=datetime.UTC)
-    run_sets.sort(key=lambda run_set: run_set.last_run_at or oldest, reverse=True)
+    if kind == RunKind.LIVE:
+        live_rows = by_label.get(None, [])
+        run_sets = [
+            schemas.RunSet(
+                run_kind=RunKind.LIVE,
+                label=None,
+                hours=[schemas.HourMark(clock=row.clock, state=row.status) for row in live_rows],
+                first_clock=live_rows[0].clock if live_rows else None,
+                last_clock=last_whole_hour(now) if live_rows else None,
+                last_run_at=max((row.started_at for row in live_rows), default=None),
+            )
+        ]
+    else:
+        run_sets = [
+            schemas.RunSet(
+                run_kind=RunKind.REPLAY,
+                label=label,
+                hours=[schemas.HourMark(clock=row.clock, state=row.status) for row in set_rows],
+                first_clock=set_rows[0].clock,
+                last_clock=set_rows[-1].clock,
+                last_run_at=max(row.started_at for row in set_rows),
+            )
+            for label, set_rows in by_label.items()
+            if label is not None
+        ]
+        run_sets.sort(key=lambda run_set: run_set.last_run_at or now, reverse=True)
     return schemas.Overview(source=source, stations=stations, run_sets=run_sets)
 
 
@@ -253,10 +261,64 @@ def _tool_definition(definition: dict) -> schemas.ToolDefinition:
     )
 
 
-async def run(session: Session, agent_run_id: uuid.UUID) -> schemas.Trace | None:
-    """One agent run's whole trace, or None when the source has no such run."""
+async def _proposal(session: Session, found: AgentRun) -> schemas.Proposal | None:
+    """Code's own proposal for the run's station in the run's hour, if code listed it."""
+    need = await session.scalar(
+        sqlalchemy.select(Need)
+        .join(AgentHour, AgentHour.hour_id == Need.hour_id)
+        .where(
+            AgentHour.clock == found.clock,
+            AgentHour.run_kind == found.run_kind,
+            _same_label(AgentHour.label, found.label),
+            Need.station_id == found.station_id,
+            Need.status == NeedStatus.LISTED,
+        )
+    )
+    if need is None:
+        return None
+    return schemas.Proposal(
+        rank=need.rank or 0,
+        move=_move(need.direction, need.bikes_needed or 0, need.by_when),
+        chance=need.chance or 0.0,
+    )
+
+
+def _same_label(
+    column: sqlalchemy.orm.InstrumentedAttribute[str | None], label: str | None
+) -> sqlalchemy.ColumnElement[bool]:
+    """A filter on a run set's label, where the live set's label is NULL."""
+    return column.is_(None) if label is None else column == label
+
+
+async def _neighbour(session: Session, found: AgentRun, *, later: bool) -> uuid.UUID | None:
+    """The station's nearest run before (or after) this one, in the same run set."""
+    if found.clock is None:
+        return None
+    order = (
+        (AgentRun.clock, AgentRun.started_at)
+        if later
+        else (
+            AgentRun.clock.desc(),
+            AgentRun.started_at.desc(),
+        )
+    )
+    return await session.scalar(
+        sqlalchemy.select(AgentRun.agent_run_id)
+        .where(
+            AgentRun.station_id == found.station_id,
+            AgentRun.run_kind == found.run_kind,
+            _same_label(AgentRun.label, found.label),
+            AgentRun.clock > found.clock if later else AgentRun.clock < found.clock,
+        )
+        .order_by(*order)
+        .limit(1)
+    )
+
+
+async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schemas.Trace | None:
+    """One agent run's whole trace, or None when the source shows no such run."""
     found = await session.get(AgentRun, agent_run_id)
-    if found is None:
+    if found is None or found.run_kind != kind:
         return None
     calls = list(
         await session.scalars(
@@ -303,4 +365,7 @@ async def run(session: Session, agent_run_id: uuid.UUID) -> schemas.Trace | None
         context=opening(1),
         steps=trace.steps(messages, calls),
         decision=_decision(saved, trace.label_index(calls)) if saved else None,
+        proposal=await _proposal(session, found),
+        previous_run=await _neighbour(session, found, later=False),
+        next_run=await _neighbour(session, found, later=True),
     )

@@ -13,7 +13,10 @@ from collections.abc import AsyncGenerator, Callable
 from typing import Annotated, Final
 
 import fastapi
+import fastapi.responses
+import sqlalchemy.exc
 
+from velib.agent.tables import RunKind
 from velib.web import reading, schemas
 from velib.web.config import WebSettings, get_settings
 from velib.web.sources import Sources
@@ -85,6 +88,9 @@ async def hour(
             fastapi.status.HTTP_422_UNPROCESSABLE_CONTENT,
             "A clock is a whole hour with its time zone, such as 2026-12-04T08:00:00Z.",
         )
+    # Live shows the live set only (no label); scratch shows replay sets only (a label).
+    if (reading.KIND_OF_SOURCE[name] == RunKind.LIVE) != (label is None):
+        raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
     async with sources.session(name) as session:
         return await reading.hour(session, clock.astimezone(datetime.UTC), label)
 
@@ -95,16 +101,30 @@ async def run(
 ) -> schemas.Trace:
     """One agent run's whole trace."""
     async with sources.session(name) as session:
-        found = await reading.run(session, agent_run_id)
+        found = await reading.run(session, agent_run_id, reading.KIND_OF_SOURCE[name])
     if found is None:
         raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run.")
     return found
+
+
+async def database_failed(request: fastapi.Request, error: Exception) -> fastapi.responses.Response:
+    """A database that fails mid-request: a plain sentence, never the error's own text.
+
+    Registered for `sqlalchemy.exc.DBAPIError` only; Starlette types handlers by `Exception`.
+    """
+    cause = error.orig if isinstance(error, sqlalchemy.exc.DBAPIError) else error
+    logger.warning("Database failed on %s: %s", request.url.path, type(cause).__name__)
+    return fastapi.responses.JSONResponse(
+        {"detail": "Can't read this database right now. Try again shortly."},
+        status_code=fastapi.status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
 
 
 def create_app() -> fastapi.FastAPI:
     """The app: the API, plus the built page when there is one."""
     app = fastapi.FastAPI(title="Agent activity")
     app.include_router(api)
+    app.add_exception_handler(sqlalchemy.exc.DBAPIError, database_failed)
     if FRONTEND_BUILD.is_dir():
         app.frontend("/", directory=FRONTEND_BUILD, fallback="index.html")
     else:

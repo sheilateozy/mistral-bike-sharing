@@ -149,6 +149,8 @@ class ReportKind(pydantic.BaseModel):
     title: str
     meaning: str
     operator_does: str
+    # The same as an instruction to the operator, such as "Send a technician."
+    what_to_do: str
     # True for kinds the operator acts on; False for the anomaly kinds that need nothing.
     needs_action: bool
 
@@ -313,4 +315,10 @@ class Trace(pydantic.BaseModel):
     steps: list[Step]
     decision: Decision | None
     # Eval results (grounding, the trace judge) will go here; not built yet.
+    # Code's own proposal for this station and hour, when code listed it: what a
+    # "keep" kept, and what a "change" changed.
+    proposal: Proposal | None
+    # The station's nearest runs before and after this one in the same run set.
+    previous_run: uuid.UUID | None
+    next_run: uuid.UUID | None
     evals: None = None

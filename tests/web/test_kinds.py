@@ -28,3 +28,16 @@ def test_what_the_operator_does_matches_the_agents_instructions() -> None:
 def test_only_the_anomaly_kinds_need_nothing_from_the_operator() -> None:
     needing_nothing = {kind.kind for kind in KINDS.values() if not kind.needs_action}
     assert needing_nothing == set(ANOMALY_REPORT_KINDS)
+
+
+def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
+    todo = {kind.kind: kind.what_to_do for kind in KINDS.values()}
+    assert todo == {
+        "station_fault": "Send a technician.",
+        "faulty_bikes": "Send a repair crew for these bikes.",
+        "access_blocked": "Keep trucks away until it reopens.",
+        "other": "Read the note above and decide.",
+        "unusual_demand": "Nothing to fix. The move covers it.",
+        "ordinary": "Nothing.",
+        "unexplained": "Nothing for now.",
+    }

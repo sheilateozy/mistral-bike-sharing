@@ -41,6 +41,8 @@ LABEL: Final = "trial"
 HOUR_ID: Final = uuid.UUID(int=1)
 MISSED_HOUR_ID: Final = uuid.UUID(int=2)
 LIVE_HOUR_ID: Final = uuid.UUID(int=3)
+OLDER_HOUR_ID: Final = uuid.UUID(int=4)
+OLDER_LABEL: Final = "older"
 FORECAST_RUN_ID: Final = uuid.UUID(int=10)
 RUN_A: Final = uuid.UUID(int=21)
 RUN_B: Final = uuid.UUID(int=22)
@@ -49,6 +51,9 @@ RUN_E: Final = uuid.UUID(int=25)
 RUN_F: Final = uuid.UUID(int=26)
 RUN_G: Final = uuid.UUID(int=27)
 RUN_H: Final = uuid.UUID(int=28)
+# A's next run in the same set, at 11:00; and a live run of A, which only live may show.
+RUN_A_LATER: Final = uuid.UUID(int=29)
+RUN_A_LIVE: Final = uuid.UUID(int=30)
 SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
 CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."
 REASON_A: Final = (
@@ -298,6 +303,13 @@ async def build(session_factory: SessionFactory) -> None:
                 forecast_run_id=None,
                 finished_at=None,
             ),
+            # Another replay set, run on 3 December, before "trial".
+            _hour(
+                OLDER_HOUR_ID,
+                utc(12, 3, 8),
+                label=OLDER_LABEL,
+                forecast_run_id=None,
+            ),
             _hour(
                 LIVE_HOUR_ID,
                 CLOCK,
@@ -334,6 +346,8 @@ async def build(session_factory: SessionFactory) -> None:
             _agent_run(RUN_E, E),
             _agent_run(RUN_F, F, status="turn_cap"),
             _agent_run(RUN_G, G),
+            _agent_run(RUN_A_LATER, A, clock=utc(12, 4, 11)),
+            _agent_run(RUN_A_LIVE, A, run_kind="live", label=None),
             _agent_run(RUN_H, H),
         ],
     )
