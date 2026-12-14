@@ -103,10 +103,11 @@ class StationTask:
         proposal = self.facts.proposal
         if move.decision == "keep":
             # A keep that repeats code's proposal is a keep; one with other numbers is unclear.
-            if sent not in (
-                (None, None, None),
-                (proposal.direction, proposal.bikes_needed, proposal.by_when),
-            ):
+            # With 0 bikes the schema says direction and by_when are null, so both forms match.
+            repeats = {(proposal.direction, proposal.bikes_needed, proposal.by_when)}
+            if proposal.bikes_needed == 0:
+                repeats.add((None, 0, None))
+            if sent != (None, None, None) and sent not in repeats:
                 problems.append(
                     "You sent keep with move.direction, move.bikes_needed and move.by_when that "
                     f"differ from code's proposal ({brief.proposal_words(self.facts)}): which do "

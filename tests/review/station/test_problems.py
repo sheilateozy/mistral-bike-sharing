@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from tests.review.station.factories import anomaly_facts, station_facts
+from velib.agent.review.station.facts import Proposal
 from velib.agent.review.station.task import StationTask
 
 
@@ -31,6 +32,24 @@ def test_a_plain_keep_passes() -> None:
 def test_a_keep_that_repeats_codes_proposal_is_accepted_as_a_keep() -> None:
     # Code proposes taking 6 away by 15:00.
     assert problems(direction="remove_bikes", bikes_needed=6, by_when="15:00") == []
+
+
+@pytest.mark.parametrize(
+    "move",
+    [
+        {"direction": None, "bikes_needed": 0, "by_when": None},  # as the schema says for 0
+        {"direction": "remove_bikes", "bikes_needed": 0, "by_when": None},  # as code holds it
+    ],
+)
+def test_a_keep_that_repeats_a_proposal_of_no_bikes_is_accepted(move: dict[str, Any]) -> None:
+    # Code proposes removing bikes, but no number of bikes helps.
+    task = StationTask(
+        station_facts(proposal=Proposal(direction="remove_bikes", bikes_needed=0, by_when=None))
+    )
+    fields = {"decision": "keep", "reason": "Fine [context]."} | move
+    answer = task.answer_type.model_validate({"move": fields, "reports": []})
+
+    assert task.problems(answer) == []
 
 
 @pytest.mark.parametrize(
