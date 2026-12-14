@@ -3,8 +3,8 @@
 The wording is the table in the agent's own instructions
 (`velib.agent.review.station.prompt`), so the page tells the reader exactly what
 the agent was told a report sets in motion. A test holds the two together.
-`what_to_do` says the same thing to the operator, as an instruction, and `title`
-names the kind in the operator's words.
+`what_to_do` says the same thing to the operator, as an instruction, or is None when
+the reason itself must say it; `title` names the kind in the operator's words.
 """
 
 from typing import Final
@@ -40,10 +40,10 @@ KINDS: Final = {
         ),
         ReportKind(
             kind="other",
-            title="Something else",
-            meaning="Something the operator should know that fits no other kind.",
-            operator_does="Reads the reason.",
-            what_to_do="Read the note above and decide.",
+            title="Needs a look",
+            meaning="Something the operator should act on that fits no other kind.",
+            operator_does="Reads the reason and acts on it.",
+            what_to_do=None,
             needs_action=True,
         ),
         ReportKind(
@@ -81,6 +81,6 @@ def kind_of(name: str) -> ReportKind:
         title=name,
         meaning="",
         operator_does="Reads the reason.",
-        what_to_do="Read the note above and decide.",
+        what_to_do=None,
         needs_action=True,
     )

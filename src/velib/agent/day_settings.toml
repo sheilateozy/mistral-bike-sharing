@@ -13,8 +13,22 @@ threshold = "0.01"
 threshold_chosen_on = "2026-11-20 to 2026-12-11"
 # How many candidates make the list.
 length = 5
+# How candidates are sorted before the first `length` are taken.
+# chance_times_riders: chance of full or empty times riders expected, highest first;
+# ties to the higher chance, then the lower station id. On the 528 development clocks
+# its picks turned away an estimated 8,504 riders against 8,214 for sorting by chance.
+# chance: chance, then riders expected, then the lower id; kept to rerun the old order.
+order = "chance_times_riders"
 # Pick-ups and returns at level 0.50, played hour by hour for 3 hours.
 sizing_rule = "middle_flows"
+
+[web_search]
+# What the agent is shown of one search: the first `results` pages, each cut to
+# `chars_per_result` characters of the passages Exa picked as matching the query.
+# Every page stays whole in the saved trace. Unlimited, a search sent about
+# 18,000 characters, again on every later turn of the run.
+results = 5
+chars_per_result = 1500
 
 [anomaly]
 # Trips over the last 3 hours against the forecast made 3 hours earlier, summed

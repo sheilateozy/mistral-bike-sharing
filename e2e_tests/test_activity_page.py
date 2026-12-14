@@ -142,10 +142,12 @@ def test_each_station_with_a_run_has_a_card_in_the_operators_words(
         # The card speaks to the operator: no agent-versus-code wording, no jargon.
         expect(card).not_to_contain_text("code's move")
         expect(card).not_to_contain_text("Need list")
+        expect(card).not_to_contain_text("null")
         for report in station["decision"]["reports"]:
             if report["reason"]:
                 expect(card).to_contain_text(report["reason"][0]["text"].strip()[:30])
-            expect(card).to_contain_text(f"What to do: {report['kind']['what_to_do']}")
+            if report["kind"]["what_to_do"]:
+                expect(card).to_contain_text(f"What to do: {report['kind']['what_to_do']}")
         top = (station["proposal"] or {}).get("rank") == 1
         expect(card.get_by_text("Most urgent")).to_have_count(1 if top else 0)
 

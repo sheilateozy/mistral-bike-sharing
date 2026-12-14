@@ -19,6 +19,8 @@ from velib.agent.review.tools import tool
 TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION
 SUBMIT_DECISION: Final = "submit_decision"
+# The longest note for the next run, in words (split on spaces).
+NOTE_MAX_WORDS: Final = 80
 
 # The kinds of report every run may give, and those only a run where an anomaly fired may.
 REPORT_KINDS: Final = ("station_fault", "faulty_bikes", "access_blocked", "other")
@@ -89,8 +91,9 @@ class StationTask:
         return self._answer_type
 
     def reasons_of(self, answer: DecisionAnswer) -> Sequence[str]:
-        """The move's reason and each report's reason."""
-        return [answer.move.reason, *(report.reason for report in answer.reports)]
+        """The move's reason, each report's reason, and the note: every label in them must exist."""
+        note = [answer.note_for_next_run] if answer.note_for_next_run else []
+        return [answer.move.reason, *(report.reason for report in answer.reports), *note]
 
     def problems(self, answer: DecisionAnswer) -> list[str]:
         """The checks on how the answer's parts fit together, one sentence each.
@@ -103,10 +106,11 @@ class StationTask:
         proposal = self.facts.proposal
         if move.decision == "keep":
             # A keep that repeats code's proposal is a keep; one with other numbers is unclear.
-            if sent not in (
-                (None, None, None),
-                (proposal.direction, proposal.bikes_needed, proposal.by_when),
-            ):
+            # With 0 bikes the schema says direction and by_when are null, so both forms match.
+            repeats = {(proposal.direction, proposal.bikes_needed, proposal.by_when)}
+            if proposal.bikes_needed == 0:
+                repeats.add((None, 0, None))
+            if sent != (None, None, None) and sent not in repeats:
                 problems.append(
                     "You sent keep with move.direction, move.bikes_needed and move.by_when that "
                     f"differ from code's proposal ({brief.proposal_words(self.facts)}): which do "
@@ -139,6 +143,12 @@ class StationTask:
             for number, report in enumerate(answer.reports, start=1)
             if report.kind != "faulty_bikes" and report.faulty_bikes_count is not None
         ]
+        words = len((answer.note_for_next_run or "").split())
+        if words > NOTE_MAX_WORDS:
+            problems.append(
+                f"note_for_next_run has {words} words; it may have at most {NOTE_MAX_WORDS}. "
+                "Keep only what the next run would otherwise have to find again."
+            )
         if self.facts.anomaly_fired and not answer.reports:
             problems.append(
                 "An anomaly fired at this station, so reports needs at least one item, "
@@ -151,8 +161,9 @@ class StationTask:
         facts = self.facts
         reports: dict[str, Any] = {
             "type": "array",
-            "description": "One item for each thing the operator should know. Empty when there "
-            "is nothing to report.",
+            "description": "One item for each thing the operator should act on. Empty when there "
+            "is nothing to act on, which is the usual case. Never a heads-up that ends in no "
+            "action: that goes in note_for_next_run or nowhere.",
             "items": _strict_object(
                 {
                     "kind": {
@@ -169,7 +180,8 @@ class StationTask:
                     },
                     "reason": {
                         "type": "string",
-                        "description": f"One or two sentences. {_CITE}",
+                        "description": "At most 3 sentences, for the operator: what is wrong and "
+                        f"what to do. No table or column names. {_CITE}",
                     },
                 }
             ),
@@ -212,19 +224,29 @@ class StationTask:
                 },
                 "reason": {
                     "type": "string",
-                    "description": "One or two sentences, always filled, for keep too: what "
-                    f"you checked and why this move. {_CITE}",
+                    "description": "At most 4 sentences, always filled, for keep too. The first "
+                    "gives the decision and its main cause. Written for the operator: no list of "
+                    "what you ruled out, no repeating your instructions, no table or column "
+                    f"names. {_CITE}",
                 },
             },
             description="The bikes to move at this station: keep code's proposal or change it.",
         )
+        note = {
+            "type": ["string", "null"],
+            "description": f"At most {NOTE_MAX_WORDS} words, never shown to the operator. What "
+            "the next run for this station should know and needn't find out again: facts you "
+            "checked today, each with its hours or dates (such as no transport strike today, or "
+            "a street market here until 13:30), and events later today. Null when there is "
+            "nothing worth passing on.",
+        }
         return tool(
             SUBMIT_DECISION,
             "End the run with your answer for this station. Call it on its own, after you have "
             f"read the results of your other calls. {_KEEP_NULL} If a check fails you get the "
             "problems back and can submit again.",
-            {"move": move, "reports": reports},
-            ["move", "reports"],
+            {"move": move, "reports": reports, "note_for_next_run": note},
+            ["move", "reports", "note_for_next_run"],
         )
 
     def _build_answer_type(self) -> type[DecisionAnswer]:

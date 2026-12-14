@@ -149,8 +149,9 @@ class ReportKind(pydantic.BaseModel):
     title: str
     meaning: str
     operator_does: str
-    # The same as an instruction to the operator, such as "Send a technician."
-    what_to_do: str
+    # The same as an instruction to the operator, such as "Send a technician."; None when
+    # the report's own reason says what to do.
+    what_to_do: str | None
     # True for kinds the operator acts on; False for the anomaly kinds that need nothing.
     needs_action: bool
 

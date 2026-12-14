@@ -102,3 +102,12 @@ def test_only_the_first_hour_it_fires_is_sent() -> None:
     assert anomaly.outcome(fired, before=skipped) == "sent"
     assert anomaly.outcome(fired, before=anomaly.read(window([5, 4, 4], [0, 0, 0]))) == "held_back"
     assert anomaly.outcome(calm, before=fired) is None
+
+
+def test_a_station_both_quiet_and_surging_is_read_as_a_surge() -> None:
+    # Pick-ups 15 beat their top (3 x 4 = 12), while trips 15 sit below their bottom
+    # (3 x (5 + 1) = 18): a crowd took the bikes and no one brought any back.
+    both = window([5, 5, 5], [0, 0, 0], p_low=5.0, r_low=1.0, p_mid=4.5, p_high=4.0)
+    reading = anomaly.read(both)
+    assert reading.trips_real <= reading.trips_bottom
+    assert reading.kind == "surge"

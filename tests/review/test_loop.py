@@ -479,3 +479,30 @@ async def test_a_query_that_is_not_one_select_is_refused_and_the_run_goes_on(
         "select count(*) from rides", as_of=datetime.datetime.now(datetime.UTC)
     )
     assert remaining.rows == [[3]]
+
+
+async def test_a_limited_search_shows_the_model_the_cut_pages_and_saves_the_whole_answer(
+    runner: sql.QueryRunner,
+) -> None:
+    web = search.LimitedSearch(
+        ListedSearch(pages("Marche", "Trafic", "Météo")),
+        search.SearchLimits(results=2, chars_per_result=10),
+    )
+    scripted = ScriptedModel(
+        says(call("web_search", "c1", query="manifestation Paris", objective="Find the route.")),
+        says(call("submit_decision", "c2", decision="keep", reason="Nothing near [w2].")),
+    )
+
+    record = await run(scripted, runner, web)
+
+    shown = tool_content(record.messages[3])
+    assert [page["id"] for page in shown["results"]] == ["w1", "w2"]
+    assert shown["results"][0]["highlights"] == ["Départ à…"]
+    assert "full_results" not in shown
+    (searched, _submitted) = record.tool_calls
+    assert searched.result["results"] == shown["results"]
+    assert [page["title"] for page in searched.result["full_results"]] == [
+        "Marche", "Trafic", "Météo",
+    ]  # fmt: skip
+    assert searched.result["full_results"][0]["highlights"] == ["Départ à 14h de République."]
+    assert searched.row_count == 2

@@ -192,6 +192,8 @@ def run_row(
             "groups": sorted(groups),
             "backfill_commit": manifest["repo_commit"],
             "hours_ahead_loaded": max_step,
+            # How many hours Timestral was asked for; the first `max_step` were kept.
+            "asked_steps": manifest["asked_steps"],
         },
         "as_of": as_of,
         "run_kind": tables.RunKind.REPLAY,

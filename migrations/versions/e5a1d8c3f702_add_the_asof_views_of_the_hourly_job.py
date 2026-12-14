@@ -142,7 +142,9 @@ SELECT anomaly.clock,
        anomaly.pickups_middle,
        anomaly.pickups_top,
        anomaly.outcome,
-       anomaly.explained
+       -- The verdict is written when the station's run ends, after the clock: a
+       -- run at C never sees it for C itself, live or in a replay of a live hour.
+       CASE WHEN anomaly.clock < {CLOCK} THEN anomaly.explained END AS explained
 FROM agent.anomalies AS anomaly
 WHERE anomaly.clock <= {CLOCK}
   AND {_counts("anomaly", "'ok', 'running'")}
@@ -159,7 +161,8 @@ SELECT decision.clock,
        decision.by_when,
        decision.deadline_ts,
        decision.reason,
-       decision.reports
+       decision.reports,
+       decision.note_for_next_run
 FROM agent.decisions AS decision
 WHERE decision.clock < {CLOCK}
   AND {_counts("decision", "'ok'")}

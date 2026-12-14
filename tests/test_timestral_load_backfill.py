@@ -167,6 +167,8 @@ async def test_the_development_set_alone_loads_without_waiting_for_the_rest(
     assert list(stations) == [ODEON]
     assert {run.settings["stations"] for run in runs} == {1}
     assert {tuple(run.settings["groups"]) for run in runs} == {("dev",)}
+    # The back-filled runs came from a 24-hour ask, the live ones from a 3-hour ask.
+    assert {run.settings["asked_steps"] for run in runs} == {backfill.ASKED_STEPS}
 
 
 async def test_a_development_load_ignores_a_rest_file_whose_timing_is_not_written_yet(

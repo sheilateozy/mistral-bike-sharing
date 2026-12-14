@@ -238,6 +238,19 @@ async def test_a_missed_hour_never_counts_and_a_running_one_counts_for_the_lists
     assert await stations_seen(engine, "decisions") == [2]
 
 
+async def test_an_anomaly_s_verdict_shows_only_for_hours_before_the_clock(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    # A live hour at the clock already explained, as a replay of that clock would find it.
+    await save_hours(engine, [hour(1, CLOCK - HOUR), hour(2, CLOCK)])
+    async with engine.begin() as connection:
+        await connection.execute(sqlalchemy.update(Anomaly).values(explained="explained"))
+
+    seen = await at_clock(engine, "SELECT station_id, explained FROM asof.anomalies ORDER BY 1")
+
+    assert seen == [(1, "explained"), (2, None)]
+
+
 async def view_columns(engine: sqlalchemy.ext.asyncio.AsyncEngine, relation: str) -> list[str]:
     """The column names of `relation`, in order."""
     async with engine.connect() as connection:

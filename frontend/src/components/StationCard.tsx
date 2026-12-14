@@ -118,7 +118,9 @@ export function StationCard({
                   <Passages passages={report.reason} runId={runId} />
                 </p>
               )}
-              <p className="todo">What to do: {report.kind.what_to_do}</p>
+              {report.kind.what_to_do && (
+                <p className="todo">What to do: {report.kind.what_to_do}</p>
+              )}
             </li>
           ))}
         </ul>

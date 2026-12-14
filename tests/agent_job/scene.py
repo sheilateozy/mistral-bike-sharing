@@ -51,16 +51,17 @@ _SHAPE = {
 _BIKES_NOW = {FILLS: 17, SURGE: 10, BOTH: 3, CALM: 10}
 
 
-def _run(as_of: datetime.datetime) -> dict[str, Any]:
-    """A finished replay Timestral run made at `as_of`, with an id fixed by its clock."""
+def _run(as_of: datetime.datetime, *, live: bool = False) -> dict[str, Any]:
+    """A finished Timestral run made at `as_of`, with an id fixed by its clock and kind."""
+    kind = tables.RunKind.LIVE if live else tables.RunKind.REPLAY
     return {
-        "forecast_run_id": uuid.uuid5(uuid.NAMESPACE_URL, f"scene-{as_of.isoformat()}"),
+        "forecast_run_id": uuid.uuid5(uuid.NAMESPACE_URL, f"scene-{kind}-{as_of.isoformat()}"),
         "source": tables.Source.TIMESTRAL,
         "model": "timestral-test",
         "settings": {},
         "as_of": as_of,
-        "run_kind": tables.RunKind.REPLAY,
-        "label": "scene",
+        "run_kind": kind,
+        "label": None if live else "scene",
         "started_at": as_of,
         "finished_at": as_of,
         "status": tables.ForecastRunStatus.OK,
@@ -96,8 +97,22 @@ def _forecast_rows(run: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-async def build(session_factory: SessionFactory, *, forecast_at_clock: bool = True) -> None:
-    """Save the scene: stations, a month of calendar, hours up to the clock, and the runs."""
+async def save_forecast(
+    session_factory: SessionFactory, as_of: datetime.datetime, *, live: bool = False
+) -> None:
+    """Save the Timestral run made at `as_of`, with every row."""
+    run = _run(as_of, live=live)
+    await save(session_factory, tables.ForecastRun, [run])
+    await save(session_factory, tables.Forecast, _forecast_rows(run))
+
+
+async def build(
+    session_factory: SessionFactory, *, forecast_at_clock: bool = True, live: bool = False
+) -> None:
+    """Save the scene: stations, a month of calendar, hours up to the clock, and the runs.
+
+    `live` makes the runs live ones, as the live job reads them; else they are a replay's.
+    """
     await save_calendar(session_factory, datetime.date(2026, 11, 1), 40)
     await save(
         session_factory,
@@ -136,6 +151,4 @@ async def build(session_factory: SessionFactory, *, forecast_at_clock: bool = Tr
     if forecast_at_clock:
         clocks.append(CLOCK)
     for as_of in clocks:
-        run = _run(as_of)
-        await save(session_factory, tables.ForecastRun, [run])
-        await save(session_factory, tables.Forecast, _forecast_rows(run))
+        await save_forecast(session_factory, as_of, live=live)

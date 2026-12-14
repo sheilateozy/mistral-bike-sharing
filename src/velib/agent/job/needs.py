@@ -29,6 +29,10 @@ from velib.agent import tables
 type Levels = Mapping[decimal.Decimal, float]
 type Direction = Literal["add_bikes", "remove_bikes"]
 type Skipped = Literal["no_reading", "no_forecast"]
+# How candidates are sorted into the need list (see `need_list`).
+type Order = Literal["chance_times_riders", "chance"]
+# Decimal places kept of chance x riders expected when sorting.
+PRODUCT_DIGITS: Final = 6
 
 STEPS: Final = 3
 MIDDLE: Final = decimal.Decimal("0.50")
@@ -96,7 +100,7 @@ class Need(pydantic.BaseModel):
     station id is then empty. For a station that isn't a candidate, the chances
     are set and the move fields are None. `by_when_step` is 0 for "now", else
     the step whose hour starts at the deadline (1 for t, 2 for t+1, 3 for t+2).
-    `chance` is the chosen direction's chance, the sort key.
+    `chance` is the chosen direction's chance; with `riders_expected` it sets the order.
     """
 
     model_config = pydantic.ConfigDict(frozen=True)
@@ -238,8 +242,23 @@ def work_out(station: StationNow, *, threshold: decimal.Decimal) -> Need:
     )
 
 
-def need_list(worked_out: Sequence[Need], *, length: int) -> list[Need]:
-    """The candidates sorted by chance, then riders expected, then the lower id; the first `length`."""
+def need_list(worked_out: Sequence[Need], *, length: int, order: Order) -> list[Need]:
+    """The first `length` candidates in `order`.
+
+    chance_times_riders: chance times riders expected, highest first; ties go to the
+    higher chance, then the lower id. chance: chance, then riders expected, then the
+    lower id. The first is the spec's; the second is kept so the old order can be run.
+    """
     candidates = [need for need in worked_out if need.candidate]
-    candidates.sort(key=lambda need: (-need.chance, -need.riders_expected, need.station_id))
+    if order == "chance_times_riders":
+        # Rounded so that equal products tie despite float error (0.15 x 12 vs 0.10 x 18).
+        candidates.sort(
+            key=lambda need: (
+                -round(need.chance * need.riders_expected, PRODUCT_DIGITS),
+                -need.chance,
+                need.station_id,
+            )
+        )
+    else:
+        candidates.sort(key=lambda need: (-need.chance, -need.riders_expected, need.station_id))
     return candidates[:length]

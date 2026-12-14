@@ -532,6 +532,9 @@ class AgentRun(Base):
     clock: sqlalchemy.orm.Mapped[datetime.datetime | None] = sqlalchemy.orm.mapped_column(
         TIMESTAMPTZ
     )
+    # The run's own configuration, as it started: model, reasoning effort, turn cap,
+    # prompt version and the tools exactly as sent. NULL for runs saved before it.
+    settings: sqlalchemy.orm.Mapped[dict[str, Any] | None] = sqlalchemy.orm.mapped_column(_json())
 
 
 class ToolCall(Base):
@@ -738,8 +741,10 @@ class StationDecision(Base):
     `keep` or `change` of code's move, and is NULL exactly when the agent failed
     and code's move was saved as it was. `direction`, `bikes_needed`, `by_when`
     and `deadline_ts` are the move that stands, read as in `needs`. `reports` is a
-    JSON list of what the agent reported, `[]` when nothing. `saved_at` is the
-    wall-clock time the row was written.
+    JSON list of what the agent reported, `[]` when nothing.
+    `note_for_next_run` is what the agent left for the station's next run, never
+    shown to the operator; NULL when it left none or for a fallback. `saved_at` is
+    the wall-clock time the row was written.
     """
 
     __tablename__ = "decisions"
@@ -776,4 +781,7 @@ class StationDecision(Base):
     )
     reason: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
     reports: sqlalchemy.orm.Mapped[list[dict[str, Any]]] = sqlalchemy.orm.mapped_column(_json())
+    note_for_next_run: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.Text
+    )
     saved_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)

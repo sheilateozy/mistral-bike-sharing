@@ -11,6 +11,7 @@ import pydantic
 import pytest
 import structlog.testing
 
+from tests.review.fakes import ListedSearch
 from velib.agent.review import search
 
 KEY = pydantic.SecretStr("exa-test-key-123")
@@ -209,3 +210,45 @@ def test_a_cutoff_with_no_time_zone_is_refused() -> None:
     client = search.make_exa_client(KEY, httpx2.MockTransport(Exa()))
     with pytest.raises(ValueError, match="time zone"):
         search.ExaSearch(client, published_before=datetime.datetime(2026, 11, 28, 0, 30))  # noqa: DTZ001 - the naive datetime is the input under test
+
+
+def _page(number: int, *highlights: str) -> search.WebResult:
+    """Page `number`, with `highlights`."""
+    return search.WebResult(
+        title=f"Page {number}", url=f"https://example.org/{number}", highlights=list(highlights)
+    )
+
+
+async def test_a_limited_search_shows_the_first_results_cut_short_and_keeps_them_whole() -> None:
+    long = "Mot " * 30  # 120 characters
+    found = search.SearchResponse(
+        results=[_page(1, "Court.", "Aussi court."), _page(2, long, "Jamais vu."), _page(3, "x")],
+        notices=[{"code": "N"}],
+        cost_usd=0.007,
+    )
+    limited = search.LimitedSearch(
+        ListedSearch(found), search.SearchLimits(results=2, chars_per_result=30)
+    )
+
+    got = await limited.search("q", "o")
+
+    assert [page.title for page in got.results] == ["Page 1", "Page 2"]
+    assert got.results[0].highlights == ["Court.", "Aussi court."]
+    # Cut at a word, with a mark that text was left out, within 30 characters in all.
+    assert got.results[1].highlights == ["Mot Mot Mot Mot Mot Mot Mot…"]
+    assert sum(len(text) for text in got.results[1].highlights) <= 30
+    assert got.full_results == found.results
+    assert (got.notices, got.cost_usd) == (found.notices, found.cost_usd)
+    assert limited.settings == {"results": 2, "chars_per_result": 30}
+
+
+def test_a_page_whose_highlights_fit_is_shown_whole_and_one_over_loses_its_later_passages() -> None:
+    limits = search.SearchLimits(results=5, chars_per_result=20)
+    assert search.cut(_page(1, "0123456789", "abcdefghij"), limits).highlights == [
+        "0123456789",
+        "abcdefghij",
+    ]
+    assert search.cut(_page(1, "0123456789", "abcdefghij", "z"), limits).highlights == [
+        "0123456789",
+        "abcdefghij",
+    ]

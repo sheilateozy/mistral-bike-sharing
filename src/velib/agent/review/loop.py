@@ -18,7 +18,7 @@ from velib.agent.review import tools
 from velib.agent.review.checks import answer_problems
 from velib.agent.review.model import ChatModel, ModelCallFailed
 from velib.agent.review.queries import ClockedQueries
-from velib.agent.review.search import SearchBackend, SearchFailed
+from velib.agent.review.search import LimitedSearch, SearchBackend, SearchFailed
 from velib.agent.review.sql import QueryFailed
 from velib.agent.review.task import Task
 
@@ -78,6 +78,8 @@ class RunRecord(pydantic.BaseModel):
     cost_usd: float
     messages: list[dict[str, Any]]
     tool_calls: list[ToolCallRecord]
+    # The run's configuration as it started (see `run_settings`); kept for a failed run too.
+    settings: dict[str, Any] | None = None
 
 
 class _Outcome(NamedTuple):
@@ -89,6 +91,8 @@ class _Outcome(NamedTuple):
     result_id: str | None = None
     row_count: int | None = None
     objective: str | None = None
+    # Saved in the trace beside `result`, but never sent to the model.
+    trace_only: dict[str, Any] | None = None
 
 
 def _refused(arguments: dict[str, Any], why: str, objective: str | None = None) -> _Outcome:
@@ -144,7 +148,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
                     error=None if outcome.ok else outcome.result["error"],
                     row_count=outcome.row_count,
                     duration_ms=round((time.perf_counter() - started) * 1000),
-                    result=outcome.result,
+                    result={**outcome.result, **(outcome.trace_only or {})},
                 )
             )
             content = json.dumps(outcome.result, ensure_ascii=False)
@@ -226,7 +230,16 @@ class _Run[AnswerT: pydantic.BaseModel]:
         result: dict[str, Any] = {"results": pages}
         if found.notices:
             result["notices"] = found.notices
-        return _Outcome(call.model_dump(), result, row_count=len(pages), objective=call.objective)
+        whole = None
+        if found.full_results is not None:
+            whole = {"full_results": [page.model_dump() for page in found.full_results]}
+        return _Outcome(
+            call.model_dump(),
+            result,
+            row_count=len(pages),
+            objective=call.objective,
+            trace_only=whole,
+        )
 
     def _submit(self, answer: AnswerT, alone: bool) -> _Outcome:
         """Accept the model's final answer if it passes the checks; that ends the run."""
@@ -241,6 +254,25 @@ class _Run[AnswerT: pydantic.BaseModel]:
             return _refused(answer.model_dump(), " ".join(problems))
         self.answer = answer
         return _Outcome(answer.model_dump(), {"accepted": True})
+
+
+def run_settings(task: Task[Any], model: ChatModel, search: SearchBackend) -> dict[str, Any]:
+    """A run's configuration as it starts, saved with the run whatever its end.
+
+    The model's call settings, the turn cap, the prompt version, the tools
+    exactly as the model gets them, this run's final tool included, and the
+    search's limits when it has any.
+    """
+    settings = {
+        **model.settings,
+        "task": task.name,
+        "prompt_version": task.prompt_version,
+        "max_turns": MAX_TURNS,
+        "tools": [*tools.LOOKUP_TOOLS, task.final_tool],
+    }
+    if isinstance(search, LimitedSearch):
+        settings["web_search"] = search.settings
+    return settings
 
 
 async def run_task[AnswerT: pydantic.BaseModel](
@@ -261,6 +293,7 @@ async def run_task[AnswerT: pydantic.BaseModel](
     """
     started_at = clock()
     run = _Run(task, queries, search)
+    settings = {**run_settings(task, model, search), "tools": list(run.tools)}
     status: Literal["ok", "failed", "turn_cap"] = "turn_cap"
     error = None
     turns = input_tokens = output_tokens = 0
@@ -295,6 +328,7 @@ async def run_task[AnswerT: pydantic.BaseModel](
         cost_usd=model_cost_usd + run.search_cost_usd,
         messages=run.messages,
         tool_calls=run.tool_calls,
+        settings=settings,
     )
     logger.info(
         "agent_run_finished",

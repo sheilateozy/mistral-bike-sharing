@@ -36,8 +36,13 @@ def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
         "station_fault": "Send a technician.",
         "faulty_bikes": "Send a repair crew for these bikes.",
         "access_blocked": "Keep trucks away until it reopens.",
-        "other": "Read the note above and decide.",
+        # The reason itself says what to do; a line that only says "read it" is filler.
+        "other": None,
         "unusual_demand": "Nothing to fix. The move covers it.",
         "ordinary": "Nothing.",
         "unexplained": "Nothing for now.",
     }
+
+
+def test_a_report_of_kind_other_reads_as_needing_a_look() -> None:
+    assert KINDS["other"].title == "Needs a look"

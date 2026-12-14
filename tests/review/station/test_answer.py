@@ -19,16 +19,20 @@ from velib.agent.review.station.task import StationTask
 FACTS = station_facts()  # code proposes taking 6 away by 15:00
 
 
-def answer(reports: list[dict[str, Any]] | None = None, **move: Any) -> DecisionAnswer:
+def answer(
+    reports: list[dict[str, Any]] | None = None, note: str | None = None, **move: Any
+) -> DecisionAnswer:
     """An answer checked by this run's own answer model."""
     fields = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
     fields |= {"reason": "Nothing nearby [context]."} | move
-    return StationTask(FACTS).answer_type.model_validate({"move": fields, "reports": reports or []})
+    return StationTask(FACTS).answer_type.model_validate(
+        {"move": fields, "reports": reports or [], "note_for_next_run": note}
+    )
 
 
 def test_a_keep_saves_codes_proposal_with_the_agents_reason_and_reports() -> None:
     report = {"kind": "faulty_bikes", "faulty_bikes_count": 3, "reason": "Never left [q1]."}
-    saved = final_move(FACTS, answer([report]))
+    saved = final_move(FACTS, answer([report], note="No strike today [w1]."))
     assert saved.model_dump() == {
         "decision": "keep",
         "direction": "remove_bikes",
@@ -36,6 +40,7 @@ def test_a_keep_saves_codes_proposal_with_the_agents_reason_and_reports() -> Non
         "by_when": "15:00",
         "reason": "Nothing nearby [context].",
         "reports": [report],
+        "note_for_next_run": "No strike today [w1].",
         "source": "agent",
     }
 
@@ -87,6 +92,7 @@ def test_the_fallback_is_codes_proposal_with_nothing_from_the_agent() -> None:
         by_when="15:00",
         reason=None,
         reports=[],
+        note_for_next_run=None,
         source="fallback",
     )
 

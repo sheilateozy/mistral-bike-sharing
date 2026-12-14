@@ -44,10 +44,11 @@ class MoveAnswer(Arguments):
 
 
 class DecisionAnswer(Arguments):
-    """The arguments of `submit_decision`: the move, and the reports."""
+    """The arguments of `submit_decision`: the move, the reports, and a note for the next run."""
 
     move: MoveAnswer
     reports: list[ReportAnswer]
+    note_for_next_run: str | None
 
 
 class Move(pydantic.BaseModel):
@@ -65,6 +66,7 @@ class Move(pydantic.BaseModel):
     by_when: str | None
     reason: str | None
     reports: list[ReportAnswer]
+    note_for_next_run: str | None
     source: Literal["agent", "fallback"]
 
 
@@ -94,6 +96,7 @@ def final_move(facts: StationFacts, answer: DecisionAnswer) -> Move:
         by_when=by_when,
         reason=move.reason,
         reports=answer.reports,
+        note_for_next_run=answer.note_for_next_run,
         source="agent",
     )
 
@@ -108,6 +111,7 @@ def fallback_move(facts: StationFacts) -> Move:
         by_when=proposal.by_when,
         reason=None,
         reports=[],
+        note_for_next_run=None,
         source="fallback",
     )
 

@@ -68,7 +68,8 @@ export interface ReportKind {
   title: string;
   meaning: string;
   operator_does: string;
-  what_to_do: string;
+  /** An instruction to the operator; null when the reason itself says what to do. */
+  what_to_do: string | null;
   needs_action: boolean;
 }
 

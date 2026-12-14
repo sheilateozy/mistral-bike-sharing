@@ -7,7 +7,6 @@ the station's name in its brief, because the runs go at the same time.
 
 import datetime
 import uuid
-from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -15,42 +14,16 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.agent_job import scene
-from tests.review.fakes import ListedSearch, call, pages, says
+from tests.agent_job.models import NOTE, StationModels
+from tests.review.fakes import ListedSearch, pages
 from velib.agent import tables
 from velib.agent.job import run
-from velib.agent.review import model, sql
+from velib.agent.review import sql
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
 REPLAY = run.RunSet(tables.RunKind.REPLAY, "job-test")
 NOW = scene.CLOCK + datetime.timedelta(minutes=10)
-KEEP = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
-
-
-class StationModels:
-    """Keeps every station's move as code proposed it; BOTH's model call fails."""
-
-    name = "scripted-model"
-
-    def __init__(self) -> None:
-        self.briefs: list[str] = []
-
-    async def complete(
-        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
-    ) -> model.ModelReply:
-        """Fail for BOTH; for anyone else, submit a keep that cites the context."""
-        del tools, cache_key
-        brief = str(messages[1]["content"])
-        self.briefs.append(brief)
-        if scene.NAMES[scene.BOTH] in brief:
-            raise model.ModelCallFailed("The model gave no reply.")
-        reports = []
-        if "an anomaly fired here" in brief:
-            reports = [
-                {"kind": "ordinary", "faulty_bikes_count": None, "reason": "A burst [context]."}
-            ]
-        answer = {"move": KEEP | {"reason": "As code proposes [context]."}, "reports": reports}
-        return says(call("submit_decision", "c1", **answer))
 
 
 async def _hour(
@@ -121,7 +94,9 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
     )
     assert (fills.on_need_list, fills.anomaly_fired) == (True, False)
     assert fills.reason == "As code proposes [context]."
+    assert fills.note_for_next_run == NOTE
     both = decided[scene.BOTH]
+    assert both.note_for_next_run is None
     assert (both.source, both.decision, both.on_need_list, both.anomaly_fired) == (
         "fallback",
         None,
@@ -139,6 +114,23 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
     }
     assert (runs[scene.FILLS].decision, runs[scene.FILLS].move) == ("keep", None)
     assert runs[scene.FILLS].reason == "As code proposes [context]."
+    # Each run keeps its own configuration, with the tools exactly as the model got them.
+    fills_settings = runs[scene.FILLS].settings
+    assert fills_settings is not None
+    assert {key: fills_settings[key] for key in ("model", "task", "max_turns")} == {
+        "model": "scripted-model",
+        "task": "station",
+        "max_turns": 100,
+    }
+    assert fills_settings["web_search"] == {"results": 5, "chars_per_result": 1500}
+    assert [tool["function"]["name"] for tool in fills_settings["tools"]] == [
+        "query_data",
+        "web_search",
+        "submit_decision",
+    ]
+    both_settings = runs[scene.BOTH].settings
+    assert both_settings is not None
+    assert both_settings == {**fills_settings, "tools": both_settings["tools"]}
     for station, saved in runs.items():
         assert (saved.task, saved.clock, saved.label) == ("station", scene.CLOCK, "job-test")
         assert decided[station].agent_run_id == saved.agent_run_id
@@ -205,14 +197,21 @@ async def test_live_evals_run_after_the_answer_is_saved(
     assert summary.runs[scene.FILLS] == "agent"
 
 
-async def _earlier_hour(session_factory: Sessions, label: str, source: str, reason: str) -> None:
-    """A saved hour an hour before the clock, with one decision for FILLS."""
+async def _earlier_hour(
+    session_factory: Sessions,
+    label: str,
+    source: str,
+    reason: str,
+    back: int = 1,
+    note: str | None = None,
+) -> None:
+    """A saved hour `back` hours before the clock, with one decision for FILLS."""
     hour_id = uuid.uuid4()
     async with session_factory.begin() as session:
         session.add(
             tables.AgentHour(
                 hour_id=hour_id,
-                clock=scene.CLOCK - scene.HOUR,
+                clock=scene.CLOCK - back * scene.HOUR,
                 run_kind=tables.RunKind.REPLAY,
                 label=label,
                 status=tables.HourStatus.OK,
@@ -223,7 +222,7 @@ async def _earlier_hour(session_factory: Sessions, label: str, source: str, reas
         session.add(
             tables.StationDecision(
                 hour_id=hour_id,
-                clock=scene.CLOCK - scene.HOUR,
+                clock=scene.CLOCK - back * scene.HOUR,
                 station_id=scene.FILLS,
                 source=source,
                 on_need_list=True,
@@ -234,6 +233,7 @@ async def _earlier_hour(session_factory: Sessions, label: str, source: str, reas
                 by_when="now",
                 reason=reason,
                 reports=[],
+                note_for_next_run=note,
                 saved_at=NOW,
             )
         )
@@ -243,8 +243,17 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory)
-    await _earlier_hour(session_factory, "job-test", "agent", "Bikes pile up [q1] by noon.")
+    await _earlier_hour(
+        session_factory,
+        "job-test",
+        "agent",
+        "Bikes pile up [q1] by noon.",
+        note="No transport strike today [w2]; market until 13:30.",
+    )
     await _earlier_hour(session_factory, "other-set", "agent", "From another set entirely.")
+    await _earlier_hour(session_factory, "job-test", "fallback", "Code's own move.", back=2)
+    await _earlier_hour(session_factory, "job-test", "agent", "Six hours back.", back=6)
+    await _earlier_hour(session_factory, "job-test", "agent", "Seven hours back.", back=7)
     models = StationModels()
 
     await _hour(session_factory, engine, models)
@@ -252,26 +261,13 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     (fills_brief,) = [brief for brief in models.briefs if scene.NAMES[scene.FILLS] in brief]
     assert "Bikes pile up by noon." in fills_brief
     assert "[q1]" not in fills_brief
+    # The note it left comes with it, brackets stripped too.
+    assert "Note for the next run: No transport strike today; market until 13:30." in fills_brief
     assert "another set" not in fills_brief
-
-
-class Unexplained(StationModels):
-    """Answers every anomaly with `unexplained`, and BOTH's call no longer fails."""
-
-    async def complete(
-        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
-    ) -> model.ModelReply:
-        """Keep the move; report the anomaly as unexplained."""
-        del tools, cache_key
-        brief = str(messages[1]["content"])
-        self.briefs.append(brief)
-        reports = []
-        if "an anomaly fired here" in brief:
-            reports = [
-                {"kind": "unexplained", "faulty_bikes_count": None, "reason": "No cause [context]."}
-            ]
-        answer = {"move": KEEP | {"reason": "As code proposes [context]."}, "reports": reports}
-        return says(call("submit_decision", "c1", **answer))
+    # Only the agent's own answers, from the last 6 hours.
+    assert "Six hours back." in fills_brief
+    assert "Code's own move." not in fills_brief
+    assert "Seven hours back." not in fills_brief
 
 
 async def test_an_anomaly_answered_unexplained_is_saved_as_not_explained(
@@ -279,7 +275,9 @@ async def test_an_anomaly_answered_unexplained_is_saved_as_not_explained(
 ) -> None:
     await scene.build(session_factory)
 
-    summary = await _hour(session_factory, engine, Unexplained())
+    summary = await _hour(
+        session_factory, engine, StationModels(fail=(), anomaly_kind="unexplained")
+    )
 
     assert summary.runs[scene.SURGE] == "agent"
     fired = {row.station_id: row.explained for row in await _rows(session_factory, tables.Anomaly)}
