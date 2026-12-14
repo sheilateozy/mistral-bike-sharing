@@ -123,7 +123,9 @@ async def test_code_from_saved_forecasts_is_scored_against_averages_on_the_same_
         for rung in ("no_move", "averages", "code")
     } == {"no_move": 4.0, "averages": 4.0, "code": 0.0}
     summary = json.loads((tmp_path / "summary.json").read_text())
-    assert summary["label"] == "code 2026-12-02 to 2026-12-02, chance_times_riders order"
+    assert (
+        summary["label"] == "code 2026-12-02 to 2026-12-02, chance_times_riders order, code sizing"
+    )
     # Of the day's 24 clocks, the last 2 (21:00 and 22:00 UTC) run past Paris midnight and
     # are left out; 21 of the other 22 have no forecast run.
     assert (summary["clocks_without_forecast"], summary["clocks_past_the_last_day"]) == (21, 2)
@@ -312,3 +314,101 @@ async def test_code_days_follow_the_jobs_list_order_and_can_run_the_old_one(
         listed[order] = {int(row["station_id"]) for row in _rows(out / "decisions.csv")}
     assert BIG in listed[None]
     assert listed["chance"] == set(CROWD[:5])
+
+
+SKEW = 53
+ZERO = (54, 55, 56, 57, 58)
+
+
+async def test_code_days_can_size_with_a_variant_and_drop_needs_of_0_bikes(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """Six candidates at T, the list in the old order (chance first), 5 places.
+
+    Five ZERO stations are full now and Timestral sees them full at every level (chance
+    0.99) with no riders: listed first, but no number of bikes helps, 0 bikes. SKEW holds
+    3 of 20; at the 0.50 level and below its forecast is empty with 1 pick-up an hour, above
+    it 5 bikes and 10 pick-ups: it could empty (chance 0.55), so it comes sixth. Code sizes
+    it on the middle, 1 an hour: 0 bikes. Mean flows size it on 5.29 an hour: add 13 now.
+    Dropping needs of 0 bikes before the top 5 is taken lets SKEW onto the list, if its own
+    sizing gives it a number.
+    """
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    await _save_hours(
+        session_factory,
+        [
+            station_hour(SKEW, T, bikes=3, docks=17),
+            *(
+                station_hour(SKEW, T + step * HOUR, pickups=5, bikes=0, docks=20)
+                for step in (1, 2, 3)
+            ),
+            *(
+                station_hour(station, T + step * HOUR, bikes=10, docks=0)
+                for station in ZERO
+                for step in range(4)
+            ),
+        ],
+    )
+    run = forecast_run(
+        uuid.uuid4(), T, source=tables.Source.TIMESTRAL, run_kind=tables.RunKind.REPLAY
+    )
+    await save(session_factory, tables.ForecastRun, [run])
+    skew = _flat_forecast(
+        run,
+        SKEW,
+        {
+            tables.Target.BIKES_AVAILABLE: [0.0] * 3,
+            tables.Target.PICKUPS: [1.0] * 3,
+            tables.Target.RETURNS: [0.0] * 3,
+        },
+    )
+    for row in skew:
+        if cast("decimal.Decimal", row["level"]) > needs.MIDDLE:
+            row["value"] = {
+                tables.Target.BIKES_AVAILABLE: 5.0,
+                tables.Target.PICKUPS: 10.0,
+                tables.Target.RETURNS: 0.0,
+            }[cast("tables.Target", row["target"])]
+    full = {
+        tables.Target.BIKES_AVAILABLE: [11.0] * 3,
+        tables.Target.PICKUPS: [0.0] * 3,
+        tables.Target.RETURNS: [0.0] * 3,
+    }
+    await save(
+        session_factory,
+        tables.Forecast,
+        skew + [row for station in ZERO for row in _flat_forecast(run, station, full)],
+    )
+
+    listed = {}
+    for rule, drop_zero in (("code", False), ("mean_flows", False), ("mean_flows", True)):
+        out = tmp_path / f"{rule}-{drop_zero}"
+        summary = await score_code_days(
+            session_factory,
+            first_day=DAY,
+            last_day=DAY,
+            out_dir=out,
+            stations=[SKEW, *ZERO],
+            order="chance",
+            sizing=rule,
+            drop_zero=drop_zero,
+        )
+        assert rule in summary["label"]
+        listed[rule, drop_zero] = {
+            int(row["station_id"]): row["code_move"]
+            for row in _rows(out / "decisions.csv")
+            if row["fill"] == "served_rate" and row["rung"] == "code"
+        }
+    assert listed["code", False] == dict.fromkeys(ZERO, "no move")
+    assert listed["mean_flows", False] == dict.fromkeys(ZERO, "no move")
+    assert listed["mean_flows", True] == {SKEW: "add_bikes 13 at +0h"}
+    with pytest.raises(ValueError, match="no decision"):
+        await score_code_days(
+            session_factory,
+            first_day=DAY,
+            last_day=DAY,
+            out_dir=tmp_path / "none",
+            stations=[SKEW, *ZERO],
+            order="chance",
+            drop_zero=True,
+        )

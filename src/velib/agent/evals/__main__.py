@@ -18,7 +18,9 @@ from collections.abc import Sequence
 import structlog
 
 from velib import db
+from velib.agent.evals import sizing
 from velib.agent.evals.score import score_code_days, score_label
+from velib.agent.evals.sizing import Rule as Sizing
 from velib.agent.job import needs
 from velib.agent.job.settings import development_stations
 from velib.config import DatabaseSettings
@@ -31,6 +33,8 @@ async def _main(
     label: str | None,
     days: Sequence[datetime.date] | None,
     order: needs.Order | None,
+    rule: Sizing,
+    drop_zero: bool,
     out_dir: pathlib.Path,
 ) -> None:
     """Score the label, or code on the days, on the database the settings name."""
@@ -45,6 +49,8 @@ async def _main(
                 out_dir=out_dir,
                 stations=development_stations(),
                 order=order,
+                sizing=rule,
+                drop_zero=drop_zero,
             )
         else:
             summary = await score_label(
@@ -81,10 +87,30 @@ def main(argv: Sequence[str] | None = None) -> None:
         choices=typing.get_args(needs.Order.__value__),
         help="with --code-days: the need list's order (default: the job's setting)",
     )
+    parser.add_argument(
+        "--sizing",
+        choices=sizing.RULES,
+        default="code",
+        help="with --code-days: how each move is sized (default: code's own, on the middle)",
+    )
+    parser.add_argument(
+        "--drop-zero",
+        action="store_true",
+        help="with --code-days: drop needs of 0 bikes before the list is taken",
+    )
     parser.add_argument("--out", required=True, type=pathlib.Path, help="folder for the results")
     arguments = parser.parse_args(argv)
     configure_logging("INFO")
-    asyncio.run(_main(arguments.label, arguments.code_days, arguments.order, arguments.out))
+    asyncio.run(
+        _main(
+            arguments.label,
+            arguments.code_days,
+            arguments.order,
+            arguments.sizing,
+            arguments.drop_zero,
+            arguments.out,
+        )
+    )
 
 
 if __name__ == "__main__":

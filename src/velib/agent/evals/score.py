@@ -17,6 +17,7 @@ decision, estimate and rung), `averages.csv`, `whole_day.csv`, `all_stations.csv
 import asyncio
 import dataclasses
 import datetime
+import decimal
 import pathlib
 import re
 import uuid
@@ -28,8 +29,9 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from velib.agent import readers, tables
-from velib.agent.evals import report, rungs
+from velib.agent.evals import report, rungs, sizing
 from velib.agent.evals.replay import NO_MOVE, HourRiders, Move, TurnedAway, hour_riders, play
+from velib.agent.evals.sizing import Rule as Sizing
 from velib.agent.job import inputs
 from velib.agent.job import needs as job_needs
 from velib.agent.job.needs import STEPS
@@ -218,6 +220,8 @@ async def score_code_days(
     out_dir: pathlib.Path,
     stations: Sequence[int],
     order: job_needs.Order | None = None,
+    sizing: Sizing = "code",
+    drop_zero: bool = False,
 ) -> dict[str, Any]:
     """Score code's own need list at every clock of whole Paris days, from saved Timestral runs.
 
@@ -229,8 +233,11 @@ async def score_code_days(
     counted, not scored. A clock whose 3 hours run past `last_day` is left out, so no
     later day is read. Refuses the held-out week.
 
-    `order` sorts the need list; None means the job's own setting. As the job saves
-    it, a move of 0 bikes has no deadline, so it is "now".
+    `order` sorts the need list; None means the job's own setting. A need of 0 bikes
+    is no move, as the job saves it. `sizing` sizes each candidate's move by one of
+    `sizing.RULES` (code's direction and deadline kept; the order doesn't read the
+    number of bikes). With `drop_zero`, candidates of 0 bikes are dropped before the
+    list is taken, so the next one moves up. Refuses a run that lists nobody.
     """
     if first_day > last_day:
         raise ValueError(f"the first day {first_day} comes after the last {last_day}")
@@ -255,12 +262,15 @@ async def score_code_days(
             levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
             rows = await inputs.hourly_rows(session, stations, [clock])
             worked = [
-                job_needs.work_out(
+                _sized(
                     inputs.station_now(station, rows.get((station, clock)), levels),
-                    threshold=chosen.threshold,
+                    chosen.threshold,
+                    sizing,
                 )
                 for station in stations
             ]
+            if drop_zero:
+                worked = [need for need in worked if not need.candidate or need.bikes_needed]
             listed = job_needs.need_list(worked, length=chosen.length, order=order or chosen.order)
             for need in listed:
                 move = _need_move(need)
@@ -269,7 +279,11 @@ async def score_code_days(
                     Decided(clock, need.station_id, "code", "keep", True, False, move, move, None)
                 )
     extra = {"clocks_without_forecast": missing, "clocks_past_the_last_day": past_the_end}
-    label = f"code {first_day} to {last_day}, {order or chosen.order} order"
+    label = f"code {first_day} to {last_day}, {order or chosen.order} order, {sizing} sizing" + (
+        ", needs of 0 bikes dropped" if drop_zero else ""
+    )
+    if not decided:
+        raise ValueError(f"{label}: no decision to score")
     return await _score(session_factory, label, decided, needs, clocks, stations, out_dir, extra)
 
 
@@ -373,6 +387,24 @@ async def _listed(
         )
         for need in found
     }
+
+
+def _sized(
+    station: job_needs.StationNow, threshold: decimal.Decimal, rule: Sizing
+) -> job_needs.Need:
+    """Code's need for one station, its number of bikes from `rule` (`sizing.RULES`)."""
+    need = job_needs.work_out(station, threshold=threshold)
+    if rule == "code" or need.direction is None or station.forecast is None:
+        return need
+    bikes = sizing.bikes(
+        rule,
+        bikes=need.bikes_now or 0,
+        docks=need.docks or 0,
+        direction=need.direction,
+        at_step=need.by_when_step or 0,
+        forecast=station.forecast,
+    )
+    return need.model_copy(update={"bikes_needed": bikes})
 
 
 def _need_move(need: job_needs.Need) -> Move:
