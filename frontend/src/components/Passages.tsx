@@ -2,10 +2,20 @@ import type { Passage } from "../api.ts";
 import { setView, viewHref } from "../url.ts";
 
 /**
- * A reason, with each citation as a link to the tool call it points at.
- * Opening a citation opens that run's trace on that step; a search result is marked too.
+ * A reason, with each citation as a quiet link. A click opens the run's trace at its
+ * final answer, with the box of the cited tool call open. A citation that matches no
+ * tool call of the run stays visible as plain text, marked "no such call".
+ * `onCite` lets the trace open a box in place instead of changing the address.
  */
-export function Passages({ passages, runId }: { passages: Passage[]; runId: string | null }) {
+export function Passages({
+  passages,
+  runId,
+  onCite,
+}: {
+  passages: Passage[];
+  runId: string | null;
+  onCite?: (label: string) => void;
+}) {
   return (
     <>
       {passages.map((passage, index) => (
@@ -15,16 +25,13 @@ export function Passages({ passages, runId }: { passages: Passage[]; runId: stri
           {passage.citations.map((citation) => {
             if (citation.seq === null || runId === null) {
               return (
-                <span key={citation.label} className="cite" title="No such result in this run">
+                <span key={citation.label} className="cite cite-missing">
                   {citation.label}
+                  <span className="missing"> no such call</span>
                 </span>
               );
             }
-            const target = {
-              run: runId,
-              step: `call-${citation.seq}`,
-              cite: citation.label,
-            };
+            const target = { run: runId, step: "answer", cite: citation.label };
             return (
               <a
                 key={citation.label}
@@ -33,7 +40,8 @@ export function Passages({ passages, runId }: { passages: Passage[]; runId: stri
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  setView(target);
+                  if (onCite) onCite(citation.label);
+                  else setView(target);
                 }}
               >
                 {citation.label}

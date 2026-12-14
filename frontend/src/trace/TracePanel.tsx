@@ -188,7 +188,7 @@ function SavedDecision({ trace }: { trace: Trace }) {
       )}
       <dl className="fields">
         <dt>Move</dt>
-        <dd>{moveText(decision.move)}</dd>
+        <dd>{moveText(decision.move, trace.clock ?? "")}</dd>
         {decision.decision === "change" && (
           <>
             <dt>Agent's call</dt>

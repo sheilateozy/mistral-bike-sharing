@@ -1,13 +1,20 @@
 import type { HourState, RunSet } from "../api.ts";
 import { addHours, dateInParis, hoursBetween, timeInParis } from "../time.ts";
 import { setView } from "../url.ts";
-import { Wheel } from "./Wheel.tsx";
 
-const STOP_WIDTH = 11;
+/** What an hour's stop says on hover. */
+const STATE_WORDS: Record<HourState | "none", string> = {
+  ok: "the agent ran",
+  missed: "missed",
+  running: "still running",
+  no_record: "nothing saved",
+  none: "no run",
+};
 
 /**
- * Back and next arrows, one hour a press, with the day drawn as a route: one stop
- * per hour of the Paris day, the current hour a wheel. Stops show each hour's state.
+ * Back and next arrows, one hour a press, with the Paris day drawn as a row of stops:
+ * hours with runs filled, missed hours in the alert colour, the rest faint. It sits
+ * in the page, under the headline, so it never covers a card.
  */
 export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }) {
   const first = runSet.first_clock;
@@ -19,14 +26,13 @@ export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }
   // Keyed by instant, not by text, so "…Z" and "…+00:00" name the same hour.
   const states = new Map(runSet.hours.map((mark) => [Date.parse(mark.clock), mark.state]));
   const day = dateInParis(clock);
-  // The day's 24 stops: walk back from this clock to the first hour of its Paris day.
+  // The day's stops: walk back from this clock to the first hour of its Paris day.
   let start = clock;
   while (dateInParis(addHours(start, -1)) === day) start = addHours(start, -1);
   const stops: { clock: string; state: HourState | "none" }[] = [];
   for (let at = start; dateInParis(at) === day; at = addHours(at, 1)) {
     stops.push({ clock: at, state: states.get(Date.parse(at)) ?? "none" });
   }
-  const here = stops.findIndex((stop) => stop.clock === clock);
   const inRange = (at: string) =>
     first !== null && last !== null && hoursBetween(first, at) >= 0 && hoursBetween(at, last) >= 0;
 
@@ -44,25 +50,23 @@ export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }
         </svg>
       </button>
       <div className="route">
-        {stops.map((stop) => (
-          <button
-            key={stop.clock}
-            type="button"
-            className="stop"
-            data-state={stop.state}
-            disabled={!inRange(stop.clock)}
-            aria-label={`${timeInParis(stop.clock)}${stop.state === "none" ? "" : `, ${stop.state}`}`}
-            aria-current={stop.clock === clock}
-            onClick={() => setView({ hour: stop.clock, run: null, step: null })}
-          />
-        ))}
-        <span className="wheel" style={{ left: here * STOP_WIDTH - 6.5 }} aria-hidden="true">
-          <Wheel size={24} color="var(--add)" />
-        </span>
+        {stops.map((stop) => {
+          const label = `${timeInParis(stop.clock)}, ${STATE_WORDS[stop.state]}`;
+          return (
+            <button
+              key={stop.clock}
+              type="button"
+              className="stop"
+              data-state={stop.state}
+              data-label={label}
+              disabled={!inRange(stop.clock)}
+              aria-label={label}
+              aria-current={stop.clock === clock}
+              onClick={() => setView({ hour: stop.clock, run: null, step: null })}
+            />
+          );
+        })}
       </div>
-      <span className="stepper-time" aria-live="polite">
-        {timeInParis(clock)}
-      </span>
       <button
         type="button"
         className="arrow"

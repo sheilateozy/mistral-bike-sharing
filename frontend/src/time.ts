@@ -14,6 +14,11 @@ const parisTime = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
   hourCycle: "h23",
 });
+const parisDayMonth = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Paris",
+  day: "numeric",
+  month: "short",
+});
 const parisDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Paris",
   year: "numeric",
@@ -39,6 +44,11 @@ export function hoursBetween(a: string, b: string): number {
 /** "Friday 4 December". */
 export function dayInParis(clock: string): string {
   return parisDay.format(new Date(clock)).replace(",", "");
+}
+
+/** "4 Dec". */
+export function dayMonthInParis(clock: string): string {
+  return parisDayMonth.format(new Date(clock));
 }
 
 /** "09:00". */

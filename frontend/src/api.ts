@@ -68,6 +68,7 @@ export interface ReportKind {
   title: string;
   meaning: string;
   operator_does: string;
+  what_to_do: string;
   needs_action: boolean;
 }
 
@@ -205,6 +206,11 @@ export interface Trace {
   context: string;
   steps: (ModelTurn | CodeNote)[];
   decision: Decision | null;
+  /** Code's own proposal for this station and hour, when code listed it. */
+  proposal: Proposal | null;
+  /** The station's nearest runs before and after this one, in the same run set. */
+  previous_run: string | null;
+  next_run: string | null;
   evals: null;
 }
 

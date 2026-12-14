@@ -15,7 +15,7 @@ import pytest
 expect = playwright.sync_api.expect
 
 SET = "dev-job-check"
-PAGE = f"?source=scratch&set=replay&label={SET}"
+PAGE = f"?source=scratch&label={SET}"
 HOUR = "2026-12-04T08:00:00Z"
 
 
@@ -41,13 +41,23 @@ def _open_hour(page: playwright.sync_api.Page, base_url: str) -> None:
     expect(page.get_by_role("heading", level=1)).to_contain_text("Friday 4 December, 09:00")
 
 
-def test_the_hour_shows_in_paris_time_and_is_marked_a_replay(
+def _headline(page: playwright.sync_api.Page) -> playwright.sync_api.Locator:
+    """The hour's headline, which must exist, so a check inside it can't pass on nothing."""
+    headline = page.get_by_role("region", name="This hour")
+    expect(headline).to_have_count(1)
+    return headline
+
+
+def test_the_hour_shows_in_paris_time_with_its_runs_beside_the_switch(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     _open_hour(page, base_url)
-    expect(page.get_by_text("Replay", exact=True)).to_be_visible()
-    headline = page.get_by_role("region").filter(has=page.get_by_role("heading", level=1))
-    expect(headline.get_by_text("Live", exact=True)).to_have_count(0)
+    headline = _headline(page)
+    expect(headline.get_by_role("combobox", name="Run set")).to_have_value(SET)
+    # A backtest never wears a "Live" or "Replay" label: only the switch says Live.
+    expect(headline.get_by_text("Replay", exact=True)).to_have_count(0)
+    expect(headline.get_by_text("Live", exact=True)).to_have_count(1)
+    expect(headline.get_by_role("button", name="Live", exact=True)).to_have_count(1)
 
 
 def _slot_names(page: playwright.sync_api.Page) -> list[str]:
@@ -72,18 +82,43 @@ def test_each_station_keeps_its_slot_from_hour_to_hour(
     assert _slot_names(page) == before
 
 
-def test_the_run_list_puts_the_latest_run_first(
+def test_the_run_list_puts_the_latest_run_first_with_its_hours(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     response = page.request.get(f"{base_url}/api/sources/scratch/overview")
     sets = response.json()["run_sets"]
     newest = max((s for s in sets if s["last_run_at"]), key=lambda s: s["last_run_at"])
     page.goto(f"{base_url}/?source=scratch")
-    options = page.get_by_role("combobox", name="Runs to show").get_by_role("option")
-    expect(options.first).to_contain_text(newest["label"] or "Live")
+    options = page.get_by_role("combobox", name="Run set").get_by_role("option")
+    expect(options).to_have_count(len(sets))
+    expect(options.first).to_have_text(re.compile(rf"^{newest['label']}, \d+ Dec, \d\d:00"))
 
 
-def test_each_station_with_a_run_has_a_card_with_its_move(
+def test_a_set_switch_never_shows_the_old_sets_hour_under_the_new_one(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    other = next(
+        s["label"]
+        for s in page.request.get(f"{base_url}/api/sources/scratch/overview").json()["run_sets"]
+        if s["label"] != SET
+    )
+    _open_hour(page, base_url)
+    expect(page.get_by_role("article").first).to_be_visible()
+    held: list[playwright.sync_api.Route] = []
+    page.route(f"**/hours/**label={other}", held.append)
+    # Wait until the new set's hour is asked for and held, so it is still loading below.
+    with page.expect_request(f"**/hours/**label={other}"):
+        page.get_by_role("combobox", name="Run set").select_option(other)
+    expect(page.get_by_role("status")).to_contain_text("Reading this hour")
+    expect(page.get_by_role("article")).to_have_count(0)
+    expect(page.get_by_role("button", name=re.compile("checked"))).to_have_count(0)
+    for route in held:
+        route.continue_()
+    page.unroute(f"**/hours/**label={other}")
+    expect(page.get_by_role("article").first).to_be_visible()
+
+
+def test_each_station_with_a_run_has_a_card_in_the_operators_words(
     page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
 ) -> None:
     _open_hour(page, base_url)
@@ -95,21 +130,24 @@ def test_each_station_with_a_run_has_a_card_with_its_move(
         expect(
             page.get_by_role("button", name=re.compile(rf"{len(checked)} anomal(y|ies) checked"))
         ).to_be_visible()
+    reports = [r for s in with_card if s["decision"] for r in s["decision"]["reports"]]
+    # The check below must have something to look at.
+    assert any(r["reason"] and r["reason"][0]["text"].strip() for r in reports)
     for station in with_card:
         if station["decision"] is None:
             continue
         bikes = station["decision"]["move"]["bikes_needed"]
         card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
-        expect(card).to_contain_text(f"{bikes} bike" if bikes else "No truck")
+        expect(card).to_contain_text(f"{bikes} bike" if bikes else "No move needed")
         # The card speaks to the operator: no agent-versus-code wording, no jargon.
         expect(card).not_to_contain_text("code's move")
         expect(card).not_to_contain_text("Need list")
         for report in station["decision"]["reports"]:
-            words = "".join(passage["text"] for passage in report["reason"]).strip()
-            if words:
-                expect(card).to_contain_text(words[:40])
-        if station["proposal"]:
-            expect(card).to_contain_text(re.compile("most urgent station this hour", re.IGNORECASE))
+            if report["reason"]:
+                expect(card).to_contain_text(report["reason"][0]["text"].strip()[:30])
+            expect(card).to_contain_text(f"What to do: {report['kind']['what_to_do']}")
+        top = (station["proposal"] or {}).get("rank") == 1
+        expect(card.get_by_text("Most urgent")).to_have_count(1 if top else 0)
 
 
 def test_arrows_step_one_hour_and_keys_do_too(
@@ -123,7 +161,7 @@ def test_arrows_step_one_hour_and_keys_do_too(
     expect(page.get_by_role("heading", level=1)).to_contain_text("09:00")
     page.get_by_role("button", name="Previous hour").click()
     expect(page.get_by_role("heading", level=1)).to_contain_text("08:00")
-    expect(page.get_by_text(re.compile("This replay didn't cover this hour"))).to_be_visible()
+    expect(page.get_by_text("These runs didn't cover this hour.")).to_be_visible()
 
 
 def test_a_card_opens_its_trace_and_a_citation_opens_its_tool_call(

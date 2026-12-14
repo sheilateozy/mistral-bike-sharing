@@ -1,6 +1,6 @@
 import type { Station, StationHour } from "../api.ts";
 import paris from "../map/paris.json";
-import { stationTone } from "./moves.ts";
+import { moveOf, moveTone } from "./moves.ts";
 
 /** Where a latitude and longitude fall on the map drawing (same projection as the shapes). */
 function project(station: Station): { x: number; y: number } {
@@ -23,9 +23,9 @@ function frame(stations: Station[]): { x: number; y: number; width: number; heig
   const room = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 0.3;
   let width = Math.max(...xs) - Math.min(...xs) + 2 * room;
   let height = Math.max(...ys) - Math.min(...ys) + 2 * room;
-  // A landscape frame, about 4 by 3, so the map fills the middle column.
-  width = Math.min(paris.width, Math.max(width, height * 1.3));
-  height = Math.min(paris.height, Math.max(height, width / 1.3));
+  // A near-square frame, so the map fills its narrow middle column.
+  width = Math.min(paris.width, Math.max(width, height * 1.05));
+  height = Math.min(paris.height, Math.max(height, width / 1.05));
   const middleX = (Math.max(...xs) + Math.min(...xs)) / 2;
   const middleY = (Math.max(...ys) + Math.min(...ys)) / 2;
   const x = Math.min(Math.max(middleX - width / 2, 0), paris.width - width);
@@ -33,26 +33,33 @@ function frame(stations: Station[]): { x: number; y: number; width: number; heig
   return { x, y, width, height };
 }
 
-/** Paris, its river and canals, and a wheel for each of the ten stations. */
+/**
+ * Paris, its river and canals, and a dot for each of the ten stations. A station with
+ * something to do wears its card's marker: the move's colour, and its rank on code's
+ * list as a number (a ring when an anomaly alone brought it). Hovering a dot or its
+ * card lights both and names the station.
+ */
 export function ParisMap({
   stations,
   hour,
-  letters,
+  hot,
+  onHot,
 }: {
   stations: Station[];
   hour: Map<number, StationHour>;
-  letters: Map<number, string>;
+  hot: number | null;
+  onHot: (id: number | null) => void;
 }) {
   const view = frame(stations);
-  // Dots and letters keep the same size on screen however far the map is zoomed in.
-  const size = (view.width / paris.width) * 1.6;
+  // One unit of a dot is about one screen pixel: the map is drawn about 320 pixels wide.
+  const size = view.width / 320;
   return (
-    <figure className="map" aria-label="Map of the ten stations in Paris">
+    <figure className="map">
       <svg
         viewBox={[view.x, view.y, view.width, view.height].map((n) => n.toFixed(1)).join(" ")}
         role="img"
+        aria-label="Map of the ten stations in Paris"
       >
-        <title>Map of Paris with the ten stations</title>
         {paris.districts.map((district) => (
           <path key={district.number} className="district" d={district.path} />
         ))}
@@ -60,42 +67,53 @@ export function ParisMap({
           // biome-ignore lint/suspicious/noArrayIndexKey: the shapes are fixed and never reorder
           <path key={index} className="water" d={path} />
         ))}
-        {stations.map((station) => {
-          const { x, y } = project(station);
-          const state = hour.get(station.station_id);
-          const tone = state ? stationTone(state) : "none";
-          const active = state?.display === "card";
-          const radius = active ? 9 : 5;
-          return (
-            <g
-              key={station.station_id}
-              className="dot"
-              data-tone={tone}
-              data-station={station.station_id}
-              transform={`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${size.toFixed(3)})`}
-            >
-              <circle className="rim" r={radius} />
-              {active &&
-                [0, 45, 90, 135].map((angle) => (
-                  <line
-                    key={angle}
-                    className="spoke"
-                    x1="0"
-                    y1={-radius}
-                    x2="0"
-                    y2={radius}
-                    transform={`rotate(${angle})`}
-                  />
-                ))}
-              <circle className="hub" r={active ? 2.4 : 1.6} />
-              <text className="dot-letter" x={radius + 4} y="5">
-                {letters.get(station.station_id)}
-              </text>
-            </g>
-          );
-        })}
+        {/* The lit dot draws last, so it sits on top of any neighbour it overlaps. */}
+        {[...stations]
+          .sort((a, b) => Number(a.station_id === hot) - Number(b.station_id === hot))
+          .map((station) => {
+            const { x, y } = project(station);
+            const state = hour.get(station.station_id);
+            const active = state?.display === "card";
+            const rank = state?.proposal?.rank;
+            const lit = hot === station.station_id;
+            return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: hover only lights the card too; the card itself is the control
+              <g
+                key={station.station_id}
+                className="dot"
+                data-active={active}
+                data-hot={lit}
+                data-tone={active ? moveTone(moveOf(state)) : "still"}
+                data-station={station.station_id}
+                transform={`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${size.toFixed(3)})`}
+                onMouseEnter={() => onHot(station.station_id)}
+                onMouseLeave={() => onHot(null)}
+              >
+                <title>{station.name}</title>
+                <circle className="rim" r={active ? (lit ? 12 : 10) : lit ? 5 : 3.5} />
+                {active && rank !== undefined && (
+                  <text className="rank" y="4">
+                    {rank}
+                  </text>
+                )}
+                {lit && (
+                  <text className="dot-name" x={active ? 16 : 9} y="4">
+                    {station.name}
+                  </text>
+                )}
+              </g>
+            );
+          })}
       </svg>
-      <figcaption className="credit">{paris.credit}</figcaption>
+      <figcaption>
+        <span className="legend">
+          <span className="key" data-tone="add" /> Add bikes
+          <span className="key" data-tone="remove" /> Remove bikes
+          <span className="key" data-tone="still" /> No move needed
+          <span className="key-note">1 = most urgent</span>
+        </span>
+        <span className="credit">{paris.credit}</span>
+      </figcaption>
     </figure>
   );
 }

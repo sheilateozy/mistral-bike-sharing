@@ -1,9 +1,8 @@
 /*
  * Blue hour over Paris. One deep ink-blue ground; each accent means one thing:
- *   saffron  add bikes (a station running empty)
- *   mint     remove bikes (a station filling up)
- *   rose     the operator must act, or a run failed
- *   lilac    a replay: a backtest on past data, never live
+ *   amber  add bikes (a station running empty)
+ *   teal   remove bikes (a station filling up)
+ *   rose   the operator must act, or something failed
  */
 :root {
   --ground: #172340;
@@ -20,7 +19,6 @@
   --add: #f2b441;
   --remove: #5fd0b0;
   --alert: #f27d95;
-  --replay: #b8a6f4;
   --focus: #ffe08a;
   --serif: "Fraunces Variable", Georgia, serif;
   --sans: "Figtree Variable", system-ui, sans-serif;
@@ -85,27 +83,31 @@ a {
 /* ---------- Page frame ---------- */
 
 .page {
-  max-width: 1500px;
+  max-width: 1480px;
   margin: 0 auto;
-  padding: 20px clamp(16px, 3vw, 40px) 120px;
+  padding: 16px clamp(20px, 2.6vw, 40px) 32px;
 }
 
-.page {
-  position: relative;
-}
+/* ---------- Headline and development controls ---------- */
 
-/* Only the source switch lives here, so it sits at the top right beside the headline. */
-.topbar {
-  position: absolute;
-  top: 28px;
-  right: clamp(16px, 3vw, 40px);
-}
-
-.controls {
+.headline {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
   align-items: center;
+  justify-content: space-between;
+  gap: 16px 32px;
+  flex-wrap: wrap;
+}
+
+.headline h1 {
+  font-size: clamp(1.7rem, 2.4vw, 2.3rem);
+  line-height: 1.1;
+}
+
+.dev-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.86rem;
 }
 
 .switch {
@@ -120,7 +122,7 @@ a {
 .switch button {
   border: 0;
   background: transparent;
-  padding: 5px 14px;
+  padding: 4px 12px;
   border-radius: 999px;
   cursor: pointer;
   color: var(--ink-soft);
@@ -139,24 +141,19 @@ a {
 .picker {
   appearance: none;
   font: inherit;
-  font-weight: 600;
   color: var(--ink);
   background-color: var(--raise-2);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23ece7db' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 14px center;
+  background-position: right 12px center;
   border: 1px solid var(--land-edge);
   border-radius: 999px;
-  padding: 7px 40px 7px 16px;
+  padding: 5px 34px 5px 14px;
   cursor: pointer;
-  transition:
-    background-color 150ms,
-    border-color 150ms;
 }
 
 .picker:hover {
   background-color: var(--line);
-  border-color: var(--ink-faint);
 }
 
 .picker option {
@@ -164,57 +161,131 @@ a {
   color: var(--ink);
 }
 
-/* ---------- Headline ---------- */
+/* ---------- The hour bar: stepper, notices, checked anomalies ---------- */
 
-.headline {
-  display: grid;
-  gap: 10px;
-  padding: 12px 0 26px;
-  max-width: 62rem;
-}
-
-.headline h1 {
-  font-size: clamp(1.9rem, 4.2vw, 3.1rem);
-  line-height: 1.08;
-}
-
-.kind-line {
+.hour-bar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
   align-items: center;
+  gap: 10px 28px;
+  flex-wrap: wrap;
+  margin: 6px 0 14px;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stepper .arrow {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--land-edge);
+  background: var(--raise);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.stepper .arrow:hover:not(:disabled) {
+  background: var(--raise-2);
+}
+
+.stepper .arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.route {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.stop {
+  position: relative;
+  width: 14px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.stop::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  translate: -50% -50%;
+  background: var(--line);
+}
+
+.stop[data-state="ok"]::before {
+  width: 8px;
+  height: 8px;
+  background: var(--ink-soft);
+}
+
+.stop[data-state="running"]::before {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+  border: 1.5px solid var(--ink-soft);
+}
+
+.stop[data-state="missed"]::before,
+.stop[data-state="no_record"]::before {
+  width: 8px;
+  height: 8px;
+  background: var(--alert);
+}
+
+.stop[aria-current="true"]::before {
+  width: 12px;
+  height: 12px;
+  background: var(--ink);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ink) 25%, transparent);
+}
+
+.stop:disabled {
+  cursor: default;
+}
+
+/* The hour on hover, above its stop. */
+.stop:hover::after,
+.stop:focus-visible::after {
+  content: attr(data-label);
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--ground-deep);
+  color: var(--ink);
+  font-size: 0.78rem;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.notice {
+  margin: 0;
   color: var(--ink-soft);
 }
 
-.tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: 999px;
-  padding: 2px 10px;
-  font-size: 0.86rem;
-  font-weight: 600;
-}
-
-.tag-replay {
-  color: var(--replay);
-  background: color-mix(in oklab, var(--replay) 14%, transparent);
-}
-
-.tag-live {
-  color: var(--remove);
-  background: color-mix(in oklab, var(--remove) 14%, transparent);
-}
-
-/* The agent overruled code's move: rare, so it stands out in the trace. */
-.tag-change {
-  color: var(--focus);
-  background: color-mix(in oklab, var(--focus) 14%, transparent);
-}
-
-.tag-alert {
+.notice-alert {
   color: var(--alert);
-  background: color-mix(in oklab, var(--alert) 14%, transparent);
+}
+
+.checked {
+  position: relative;
 }
 
 .checked-toggle {
@@ -222,77 +293,328 @@ a {
   border: 0;
   padding: 0;
   color: var(--ink-soft);
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
   cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
 }
 
 .checked-list {
-  margin: 4px 0 0;
-  padding: 0;
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 4;
+  width: min(560px, 90vw);
+  margin: 0;
+  padding: 6px;
   list-style: none;
+  background: var(--raise-2);
+  border-radius: var(--radius);
+  box-shadow: 0 18px 40px rgb(5 10 25 / 50%);
+}
+
+.checked-row {
   display: grid;
-  gap: 4px;
-  color: var(--ink-soft);
-}
-
-.checked-list button {
-  background: none;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  padding: 8px 10px;
   border: 0;
-  padding: 0;
-  cursor: pointer;
+  border-radius: 8px;
+  background: transparent;
   text-align: left;
-  color: var(--ink);
+  cursor: pointer;
 }
 
-.notice {
-  border-left: 3px solid var(--alert);
-  padding: 6px 0 6px 14px;
-  color: var(--ink);
-  max-width: 48rem;
+.checked-row:hover {
+  background: var(--line);
 }
 
-.notice-quiet {
-  border-left-color: var(--ink-faint);
+.checked-name {
+  font-weight: 600;
+}
+
+.checked-kind {
   color: var(--ink-soft);
+}
+
+.checked-reason {
+  color: var(--ink-faint);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---------- Map and station slots ---------- */
 
 .stage {
-  position: relative;
   display: grid;
-  grid-template-columns: minmax(250px, 310px) minmax(0, 1fr) minmax(250px, 310px);
-  gap: 28px;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.62fr) minmax(0, 1fr);
+  gap: 24px;
   align-items: start;
 }
 
 .stage[aria-busy="true"] .slots,
 .stage[aria-busy="true"] .map {
-  opacity: 0.55;
+  opacity: 0.5;
   transition: opacity 200ms;
 }
 
-.leaders {
+.slots {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.slot-quiet {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 4px;
+  font-size: 0.82rem;
+  color: var(--ink-faint);
+  border-radius: 6px;
+}
+
+.slot-quiet .name {
+  font: inherit;
+  color: var(--ink-soft);
+  margin: 0;
+}
+
+.slot-quiet[data-hot="true"] {
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+}
+
+.card {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 10px 16px 10px;
+  background: var(--raise);
+  border-radius: var(--radius);
+  outline: 1px solid transparent;
+  transition:
+    background 150ms,
+    outline-color 150ms;
+}
+
+.card[data-hot="true"] {
+  background: var(--raise-2);
+  outline-color: var(--land-edge);
+}
+
+/* The whole card opens the trace; citations and "Show more" sit above it. */
+.card .open-trace::after {
+  content: "";
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  overflow: visible;
-  /* Above the map, so each line reaches its station's dot. */
+  border-radius: var(--radius);
+}
+
+.card .cite,
+.card .more {
+  position: relative;
   z-index: 1;
 }
 
-.leaders path {
-  fill: none;
-  stroke: var(--ink-faint);
-  stroke-width: 1;
-  stroke-dasharray: 2 4;
-  opacity: 0.7;
+.card p {
+  margin: 0;
 }
 
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.card h3 {
+  font-size: 1.08rem;
+  line-height: 1.2;
+}
+
+.card .why {
+  color: var(--ink-faint);
+  font-size: 0.82rem;
+}
+
+/* A station's mark, the same on its card and its map dot. */
+.marker {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ground-deep);
+  background: var(--ink-faint);
+}
+
+.marker:empty {
+  background: transparent;
+  border: 2px solid var(--ink-faint);
+}
+
+.marker[data-tone="add"] {
+  background: var(--add);
+  border-color: var(--add);
+}
+
+.marker[data-tone="remove"] {
+  background: var(--remove);
+  border-color: var(--remove);
+}
+
+.marker[data-tone="add"]:empty,
+.marker[data-tone="remove"]:empty {
+  background: transparent;
+}
+
+.move {
+  font-family: var(--serif);
+  font-size: 1.22rem;
+  line-height: 1.15;
+}
+
+.move[data-tone="add"] {
+  color: var(--add);
+}
+
+.move[data-tone="remove"] {
+  color: var(--remove);
+}
+
+.not-final {
+  color: var(--ink-faint);
+  font-size: 0.86rem;
+}
+
+.reason {
+  font-size: 0.87rem;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
+.card[data-folded="true"] .reason,
+.card[data-folded="true"] .report-reason {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card[data-folded="true"] .report-reason {
+  -webkit-line-clamp: 2;
+}
+
+/* A report that needs nothing from the operator folds to its kind and one line. */
+.card[data-folded="true"] .report[data-action="false"] .report-reason {
+  -webkit-line-clamp: 1;
+}
+
+.card[data-folded="true"] .report[data-action="false"] .todo {
+  display: none;
+}
+
+.more {
+  justify-self: start;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-faint);
+  font-size: 0.82rem;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.reports {
+  display: grid;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A report the operator must act on carries the third accent, rose. */
+.report {
+  font-size: 0.84rem;
+  line-height: 1.4;
+  border-left: 2px solid var(--alert);
+  padding-left: 10px;
+}
+
+.report[data-action="false"] {
+  border-left-color: var(--line);
+}
+
+.report .kind {
+  font-weight: 650;
+}
+
+.report .report-reason {
+  color: var(--ink-soft);
+  margin: 1px 0 2px;
+}
+
+.report .todo {
+  color: var(--ink);
+}
+
+.open-trace {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.card:hover .open-trace {
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Citations stay quiet on the operator's screen: the sentence reads first. */
+.cite {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--ink-faint);
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  font-size: 0.72em;
+  text-decoration: none;
+  vertical-align: 0.1em;
+}
+
+a.cite:hover {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 16%, transparent);
+}
+
+.cite-missing {
+  background: none;
+  text-decoration: line-through;
+}
+
+.cite-missing .missing {
+  text-decoration: none;
+  display: inline-block;
+  font-style: italic;
+}
+
+/* ---------- The map ---------- */
+
 .map {
+  margin: 0;
   position: sticky;
   top: 16px;
 }
@@ -314,324 +636,106 @@ a {
   fill: var(--water);
 }
 
-.credit {
-  font-size: 0.74rem;
-  color: var(--ink-faint);
-  text-align: right;
-  margin-top: 4px;
-}
-
-.dot .rim {
-  fill: var(--ground-deep);
-  stroke: var(--ink-faint);
-  stroke-width: 1.5;
-}
-
-.dot .hub {
-  fill: var(--ink-faint);
-}
-
-.dot .spoke {
-  stroke: var(--ink-faint);
-  stroke-width: 0.9;
-}
-
-.dot-letter {
-  display: none;
-  font-family: var(--sans);
-  font-size: 15px;
-  font-weight: 700;
-  fill: var(--ink);
-}
-
-.dot[data-tone="add"] .rim,
-.dot[data-tone="add"] .spoke {
-  stroke: var(--add);
-}
-.dot[data-tone="add"] .hub {
-  fill: var(--add);
-}
-.dot[data-tone="remove"] .rim,
-.dot[data-tone="remove"] .spoke {
-  stroke: var(--remove);
-}
-.dot[data-tone="remove"] .hub {
-  fill: var(--remove);
-}
-.dot[data-tone="alert"] .rim,
-.dot[data-tone="alert"] .spoke {
-  stroke: var(--alert);
-}
-.dot[data-tone="alert"] .hub {
-  fill: var(--alert);
-}
-.dot[data-tone="still"] .rim,
-.dot[data-tone="still"] .spoke {
-  stroke: var(--ink);
-}
-.dot[data-tone="still"] .hub {
-  fill: var(--ink);
-}
-
-.slots {
-  display: grid;
-  gap: 14px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.slot-quiet {
-  padding: 8px 4px;
-  color: var(--ink-faint);
-  display: grid;
-}
-
-.slot-quiet .name {
-  color: var(--ink-soft);
-  font: inherit;
-  margin: 0;
-}
-
-.card {
-  background: var(--raise);
-  border-radius: var(--radius);
-  padding: 14px 16px 12px;
-  display: grid;
-  gap: 8px;
-  position: relative;
-  transition: background 150ms;
-}
-
-.card:has(.open-trace):hover {
-  background: var(--raise-2);
-}
-
-/* The whole card opens the trace; citations sit above it and open their own step. */
-.card .open-trace::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius);
-}
-
-.card .cite {
-  position: relative;
-  z-index: 1;
-}
-
-.slot-letter {
-  display: none;
-  font-weight: 700;
-  color: var(--ink);
-  margin-right: 6px;
-}
-
-.card p {
-  margin: 0;
-}
-
-.card h3 {
-  font-size: 1.12rem;
-  line-height: 1.2;
-}
-
-.card .why {
-  color: var(--ink-faint);
-  font-size: 0.84rem;
-}
-
-.move {
-  font-family: var(--serif);
-  font-size: 1.35rem;
-  line-height: 1.15;
-  font-variation-settings:
-    "SOFT" 80,
-    "WONK" 1;
-}
-
-.move[data-tone="add"] {
-  color: var(--add);
-}
-.move[data-tone="remove"] {
-  color: var(--remove);
-}
-.move[data-tone="still"] {
-  color: var(--ink);
-}
-
-.verdict {
-  font-size: 0.86rem;
-  color: var(--ink-soft);
-}
-
-.verdict-alert {
-  color: var(--alert);
-}
-
-.reason {
-  font-size: 0.9rem;
-  color: var(--ink-soft);
-}
-
-.reports {
-  list-style: none;
-  margin: 2px 0 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-
-.report {
-  font-size: 0.88rem;
-  border-left: 2px solid var(--alert);
-  padding-left: 10px;
-}
-
-.report[data-action="false"] {
-  border-left-color: var(--ink-faint);
-}
-
-.report .kind {
-  font-weight: 650;
-}
-
-.report .report-reason {
-  color: var(--ink-soft);
-  margin: 2px 0 4px;
-}
-
-.report .does {
-  color: var(--ink-soft);
-}
-
-.open-trace {
-  justify-self: start;
-  background: none;
-  border: 0;
-  padding: 2px 0;
-  color: var(--ink-soft);
-  font-size: 0.86rem;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.cite {
-  display: inline-block;
-  margin: 0 1px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: color-mix(in oklab, var(--ink) 9%, transparent);
-  color: var(--ink);
-  font-size: 0.78em;
-  font-weight: 600;
-  text-decoration: none;
-  vertical-align: 0.08em;
-}
-
-.cite:hover {
-  background: color-mix(in oklab, var(--ink) 18%, transparent);
-}
-
-/* ---------- Hour stepper: a route with a stop per hour ---------- */
-
-.stepper {
-  position: fixed;
-  right: clamp(12px, 3vw, 36px);
-  bottom: 18px;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 14px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--ground-deep) 92%, transparent);
-  box-shadow: 0 8px 30px rgb(4 8 20 / 45%);
-  backdrop-filter: blur(6px);
-}
-
-.stepper .arrow {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  border: 0;
-  background: var(--raise-2);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
-
-.stepper .arrow:disabled {
-  opacity: 0.35;
+.dot {
   cursor: default;
 }
 
-.route {
+.dot .rim {
+  fill: var(--ink-faint);
+  stroke: var(--ground-deep);
+  stroke-width: 1.5;
+  transition: r 120ms;
+}
+
+.dot[data-active="false"] .rim {
+  fill: var(--land-edge);
+}
+
+.dot[data-tone="add"] .rim {
+  fill: var(--add);
+}
+
+.dot[data-tone="remove"] .rim {
+  fill: var(--remove);
+}
+
+/* An anomaly-only station: a ring, like its card's marker. */
+.dot[data-active="true"]:not(:has(.rank)) .rim {
+  fill: var(--ground-deep);
+  stroke: var(--ink-faint);
+  stroke-width: 2.5;
+}
+
+.dot[data-active="true"][data-tone="add"]:not(:has(.rank)) .rim {
+  stroke: var(--add);
+}
+
+.dot[data-active="true"][data-tone="remove"]:not(:has(.rank)) .rim {
+  stroke: var(--remove);
+}
+
+.dot .rank {
+  fill: var(--ground-deep);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.dot-name {
+  fill: var(--ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--ground-deep);
+  stroke-width: 4px;
+  pointer-events: none;
+}
+
+.map figcaption {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 0.76rem;
+  color: var(--ink-faint);
+}
+
+.legend {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0;
-  position: relative;
+  gap: 4px 6px;
 }
 
-.route::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 1px;
-  background: var(--line);
-}
-
-.stop {
-  position: relative;
-  width: 11px;
-  height: 22px;
-  border: 0;
-  background: none;
-  padding: 0;
-  cursor: pointer;
-}
-
-.stop::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 8px;
-  width: 5px;
-  height: 5px;
+.key {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  background: var(--line);
+  margin-left: 6px;
+  background: var(--land-edge);
 }
 
-.stop[data-state="ok"]::after {
-  background: var(--ink-soft);
+.key:first-child {
+  margin-left: 0;
 }
-.stop[data-state="running"]::after {
+
+.key[data-tone="add"] {
   background: var(--add);
 }
-.stop[data-state="missed"]::after {
-  background: var(--alert);
+
+.key[data-tone="remove"] {
+  background: var(--remove);
 }
 
-.wheel {
-  position: absolute;
-  left: -6px;
-  top: -1px;
-  width: 24px;
-  height: 24px;
-  pointer-events: none;
-  transition:
-    left 320ms cubic-bezier(0.3, 0.7, 0.2, 1),
-    transform 320ms;
+.key-note {
+  margin-left: 10px;
 }
 
-.stepper-time {
-  font-family: var(--serif);
-  font-size: 1.25rem;
-  min-width: 3.2em;
-  text-align: center;
+.credit {
+  opacity: 0.8;
 }
 
 /* ---------- States ---------- */
@@ -1072,65 +1176,4 @@ dl.fields dd {
 .footnote {
   color: var(--ink-faint);
   font-size: 0.82rem;
-}
-
-/* ---------- Narrow screens ---------- */
-
-@media (max-width: 1000px) {
-  .stage {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .map {
-    position: static;
-    order: -1;
-  }
-  .leaders {
-    display: none;
-  }
-  .dot-letter {
-    display: inline;
-  }
-  .slot-letter {
-    display: inline-block;
-  }
-  .panel {
-    width: 100vw;
-    grid-template-rows: auto auto minmax(0, 1fr);
-  }
-  .panel-body {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 32vh) minmax(0, 1fr);
-  }
-  .steps {
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    padding-bottom: 14px;
-  }
-  .panel-head {
-    padding: 16px 16px 10px;
-  }
-  .evals-slot {
-    margin: 0 16px 10px;
-  }
-  .detail {
-    padding: 16px 16px 60px;
-  }
-}
-
-@media (max-width: 560px) {
-  .stepper {
-    left: 12px;
-    right: 12px;
-    justify-content: space-between;
-    padding: 8px 10px;
-  }
-  .route {
-    display: none;
-  }
-  .facts {
-    gap: 6px 18px;
-  }
-  .panel-title h2 {
-    font-size: 1.4rem;
-  }
 }

@@ -1,13 +1,12 @@
 /**
  * The page's state lives in the address bar, so any view can be shared as a link:
- * `?source=scratch&set=replay&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<id>&step=call-4`.
- * `set` is `live` or `replay`; a replay names its `label`. `cite` marks one search result.
+ * `?source=scratch&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<id>&step=answer&cite=q3`.
+ * Live has one run set; scratch names its set by `label`. `cite` opens one cited tool call.
  */
 import { useSyncExternalStore } from "react";
 
 export interface View {
   source: string | null;
-  set: string | null;
   label: string | null;
   hour: string | null;
   run: string | null;
@@ -15,7 +14,7 @@ export interface View {
   cite: string | null;
 }
 
-const KEYS: (keyof View)[] = ["source", "set", "label", "hour", "run", "step", "cite"];
+const KEYS: (keyof View)[] = ["source", "label", "hour", "run", "step", "cite"];
 const CHANGED = "view-changed";
 
 function read(): string {
