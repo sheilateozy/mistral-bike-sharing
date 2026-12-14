@@ -30,8 +30,9 @@ When a row counts as known at the clock C, per table:
   the row is built up to; nothing in it is newer than the mark.
 - `station_hourly`, `network_hourly`, `station_neighbours_hourly`: `ts <= C`. `ts`
   is the END of the hour, and each row is built from that hour's 15-minute rows.
-- `station_hourly_model`: built here on the three hourly views above and
-  `calendar_hourly`, all joined on the same hour.
+- `station_hourly_model`: built here on the three hourly tables, cut at
+  `station_hourly.ts <= C`; the other two join on the same hour, so they are
+  cut by it. Calendar columns come from `asof.calendar_hourly`.
 - `weather_forecasts` (read through `weather_forecasts_hourly`): `fetched_at <= C`,
   the time the forecast reached us, never the time it forecasts.
 - `weather_actuals` (read through `weather_actuals_hourly`): `target_time <= C`.
@@ -149,8 +150,12 @@ CROSS JOIN LATERAL (
 JOIN public.calendar_days AS days ON days.day = paris.paris_date
 WHERE {CLOCK} IS NOT NULL
 """,
-    # As public.station_hourly_model (revision c105ed40a7b2), on the cut views.
-    "station_hourly_model": """
+    # As public.station_hourly_model (revision c105ed40a7b2), cut at the hour table. The
+    # other two tables join on the same hour, so no row of theirs after C can match. Built
+    # on the tables, not on the cut views above: a barrier view is
+    # never merged into the query around it, and three of them joined here made a 7-day
+    # query read every neighbour row (2.8 s against 0.1 s, at live size on a laptop).
+    "station_hourly_model": f"""
 WITH rule AS (SELECT 45 AS min_minutes_seen, 0.5 AS closed_share_that_hides)
 SELECT hour.station_id,
        hour.ts,
@@ -190,12 +195,13 @@ SELECT hour.station_id,
        calendar.day_type,
        calendar.is_public_holiday,
        calendar.is_school_holiday
-FROM asof.station_hourly AS hour
+FROM public.station_hourly AS hour
 CROSS JOIN rule
-LEFT JOIN asof.network_hourly AS network ON network.ts = hour.ts
-LEFT JOIN asof.station_neighbours_hourly AS around
+LEFT JOIN public.network_hourly AS network ON network.ts = hour.ts
+LEFT JOIN public.station_neighbours_hourly AS around
        ON around.station_id = hour.station_id AND around.ts = hour.ts
 LEFT JOIN asof.calendar_hourly AS calendar ON calendar.ts = hour.ts
+WHERE hour.ts <= {CLOCK}
 """,
     # As public.weather_actuals_hourly (revision acd15b51044b), on the steps known at C.
     "weather_actuals_hourly": f"""
