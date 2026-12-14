@@ -19,8 +19,11 @@ from velib.agent.review.task import Task
 # The label of the facts code hands every run at its start; it always exists.
 CONTEXT: Final = "context"
 
+# One citation label, as a regular expression.
+LABEL: Final = rf"(?:{CONTEXT}|[qw][1-9]\d*)"
+
 _BRACKET: Final = re.compile(r"\[([^\[\]]*)\]")
-_LABEL: Final = re.compile(rf"{CONTEXT}|[qw][1-9]\d*")
+_LABEL: Final = re.compile(LABEL)
 
 
 def _labels(inside: str) -> list[str] | None:

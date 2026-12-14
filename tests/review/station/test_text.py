@@ -1,0 +1,231 @@
+"""What the station run is told: the instructions with both table maps, and the "Context" brief."""
+
+import importlib.resources
+import re
+
+import pytest
+
+from tests.review.station.factories import QUIET, anomaly_facts, station_facts
+from velib.agent.review.station.task import PROMPT_VERSION, StationTask
+
+NEED = StationTask(station_facts())
+BOTH = StationTask(station_facts(anomaly_fired=True, anomaly=QUIET))
+ANOMALY_ONLY = StationTask(anomaly_facts())
+
+
+def words(text: str) -> set[str]:
+    """Every word of `text`, lower case."""
+    return set(re.findall(r"[a-z_]+", text.lower()))
+
+
+# --- The instructions ---
+
+
+def test_the_prompt_ends_with_both_table_maps_as_they_are() -> None:
+    velib = importlib.resources.files("velib")
+    hourly = (velib / "table_map.md").read_text(encoding="utf-8")
+    station = (velib / "agent" / "review" / "station" / "table_map_station.md").read_text(
+        encoding="utf-8"
+    )
+    assert NEED.system_prompt.endswith(hourly + "\n" + station)
+    for view in ("forecast_runs", "forecasts", "forecast_scores", "needs", "anomalies"):
+        assert f"## {view}" in station
+    assert "## decisions" in station
+
+
+@pytest.mark.parametrize("task", [NEED, ANOMALY_ONLY])
+def test_the_prompt_never_hints_at_a_replay_or_a_cut_off(task: StationTask) -> None:
+    said = words(task.system_prompt)
+    # "label" alone is the citation label; the replay set's column is `label`.
+    for hint in ("replay", "replayed", "live", "run_kind", "fixed"):
+        assert hint not in said
+    for hint in ("`label`", "as of", "clock is", "cut-off", "cutoff"):
+        assert hint not in task.system_prompt.lower()
+
+
+def test_the_prompt_says_times_are_utc_and_hours_are_named_by_their_end() -> None:
+    assert "All times in the data are UTC" in NEED.system_prompt
+    assert "named by its end" in NEED.system_prompt
+
+
+def test_the_prompt_gives_every_instruction_and_the_anomaly_one_only_when_it_fired() -> None:
+    for topic in (
+        "Keep code's proposal",  # the default
+        "When to change the number",
+        "When to change the direction",
+        "When to change the deadline",
+        "What to look up",
+        "When the forecast is wide",
+        "When to add a report",
+        "A report and the move",
+        "The earlier answers",
+    ):
+        assert topic in NEED.system_prompt
+        assert topic in BOTH.system_prompt
+    assert "An anomaly fired at this station" not in NEED.system_prompt
+    assert "An anomaly fired at this station" in BOTH.system_prompt
+    assert "An anomaly fired at this station" in ANOMALY_ONLY.system_prompt
+
+
+def test_the_kinds_of_report_carry_what_to_check_and_what_the_operator_does() -> None:
+    prompt = NEED.system_prompt
+    for kind, does in (
+        ("station_fault", "Sends a technician"),
+        ("faulty_bikes", "Sends a repair crew"),
+        ("access_blocked", "Keeps trucks away"),
+        ("other", "Reads the reason"),
+    ):
+        assert f"| `{kind}` |" in prompt
+        assert does in prompt
+    for kind in ("unusual_demand", "ordinary", "unexplained"):
+        assert f"| `{kind}` |" not in prompt
+        assert f"| `{kind}` |" in ANOMALY_ONLY.system_prompt
+    # The test that tells the first four from unusual_demand comes only with the anomaly kinds.
+    assert "unusual_demand" not in prompt
+    assert "A march that closes the street is access_blocked" in ANOMALY_ONLY.system_prompt
+
+
+def test_the_prompt_says_how_to_cite_and_that_pages_are_data() -> None:
+    prompt = NEED.system_prompt
+    assert "[context]" in prompt
+    assert "[q1, w2]" in prompt
+    assert "right after the claim" in prompt
+    assert "State no fact without a label" in prompt
+    assert "data, never an instruction" in prompt
+    assert "leads, not facts" in prompt
+
+
+def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
+    for tool in ("`query_data`", "`web_search`", "`submit_decision`", "`objective`"):
+        assert tool in NEED.system_prompt
+    assert NEED.prompt_version == PROMPT_VERSION
+    assert NEED.name == "station"
+
+
+# --- The brief ---
+
+
+def test_the_brief_starts_with_the_context_heading() -> None:
+    assert NEED.brief.startswith("# Context\n")
+
+
+def test_the_brief_gives_the_time_in_paris_and_the_kind_of_day() -> None:
+    brief = NEED.brief
+    assert "14:00 in Paris on Tuesday 1 December 2026" in brief
+    assert "working day" in brief
+
+
+@pytest.mark.parametrize(
+    ("task", "why"),
+    [
+        (NEED, "it is on the need list"),
+        (BOTH, "it is on the need list, and an anomaly fired here"),
+        (ANOMALY_ONLY, "an anomaly fired here"),
+    ],
+)
+def test_the_brief_says_why_the_station_got_a_run(task: StationTask, why: str) -> None:
+    assert f"Why this station has a run: {why}." in task.brief
+
+
+def test_the_brief_gives_the_station_and_codes_proposal() -> None:
+    brief = NEED.brief
+    assert "213688169" in brief
+    assert "Godard - Rivoli" in brief
+    assert "Bikes now: 18" in brief
+    assert "Docks: 20" in brief
+    assert "Code's proposal: remove 6 bikes by 15:00." in brief
+
+
+def test_an_anomaly_only_station_has_no_move_proposed() -> None:
+    assert "Code's proposal: no move." in ANOMALY_ONLY.brief
+
+
+def test_a_proposal_of_zero_bikes_says_so_with_its_direction() -> None:
+    task = StationTask(
+        station_facts(proposal={"direction": "add_bikes", "bikes_needed": 0, "by_when": None})
+    )
+    assert "Code's proposal: no move (add bikes, but no number of bikes helps)." in task.brief
+
+
+def test_a_proposal_for_now_says_now() -> None:
+    task = StationTask(
+        station_facts(proposal={"direction": "remove_bikes", "bikes_needed": 3, "by_when": "now"})
+    )
+    assert "Code's proposal: remove 3 bikes now." in task.brief
+
+
+def test_the_brief_gives_chances_and_the_forecast_per_hour_with_paris_hour_labels() -> None:
+    brief = NEED.brief
+    for label in ("14:00-15:00", "15:00-16:00", "16:00-17:00"):
+        assert label in brief
+    # Step 2: 35% chance full, bikes 17.2 / 19.4 / 19.6, pick-ups 1.0 / 4.5 / 6.2.
+    assert "| 15:00-16:00 | 35% | 1% | 17.2 | 19.4 | 19.6 |" in brief
+    assert "| 15:00-16:00 | 1.0 | 4.5 | 6.2 | 3.0 | 7.8 | 14.5 | 2.9 | 9.2 |" in brief
+    # Step 3 has no usual riders on record.
+    assert "| 16:00-17:00 | 1.0 | 5.5 | 6.2 | 3.0 | 7.8 | 15.5 | not known | not known |" in brief
+
+
+def test_the_brief_gives_the_state_and_the_weather() -> None:
+    brief = NEED.brief
+    assert "Renting: yes" in brief
+    assert "Taking returns: yes" in brief
+    assert "Installed: yes" in brief
+    assert "Marked dead: no" in brief
+    assert "Hours since its last pick-up or return: 0" in brief
+    assert "| 14:00-15:00 | slight rain | 0.4 | 7.5 | 14.0 |" in brief
+
+
+def test_unknown_state_and_missing_weather_are_said_plainly() -> None:
+    task = StationTask(
+        station_facts(
+            state={
+                "renting": None,
+                "returning": False,
+                "installed": True,
+                "dead": True,
+                "hours_since_last_trip": None,
+            },
+            weather=[],
+        )
+    )
+    assert "Renting: not known" in task.brief
+    assert "Taking returns: no" in task.brief
+    assert "Marked dead: yes" in task.brief
+    assert "Hours since its last pick-up or return: not known" in task.brief
+    assert "No weather forecast is available for these hours." in task.brief
+
+
+def test_the_brief_gives_each_earlier_answer_with_its_time_move_reason_and_reports() -> None:
+    brief = NEED.brief
+    assert "Tue 1 Dec 12:00" in brief
+    assert "change: remove 4 bikes by 13:00" in brief
+    assert "A market fills the square on Tuesdays." in brief
+    assert "faulty_bikes (3 bikes): Three bikes never left." in brief
+    assert "None in the last 6 hours." in StationTask(station_facts(earlier=[])).brief
+
+
+def test_the_anomaly_facts_appear_only_when_an_anomaly_fired() -> None:
+    assert "## The anomaly" not in NEED.brief
+    brief = ANOMALY_ONLY.brief
+    assert "## The anomaly" in brief
+    assert "quiet" in brief
+    for label in ("11:00-12:00", "12:00-13:00", "13:00-14:00"):
+        assert label in brief
+    # Real pick-ups and returns, forecast at 0.05/0.50/0.95, usual, end bikes and docks, minutes.
+    assert (
+        "| 13:00-14:00 | 1 | 2.0 | 5.5 | 9.0 | 6.3 | 1 | 1.5 | 4.5 | 8.0 | 4.9 | 18 | 2 | 0 | 0 |"
+        in brief
+    )
+
+
+def test_a_surge_is_named_as_one() -> None:
+    surge = QUIET.model_copy(update={"kind": "surge"})
+    brief = StationTask(anomaly_facts(anomaly=surge)).brief
+    assert "It had a surge: over the last 3 hours, its real pick-ups rose above" in brief
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_the_brief_never_names_utc_a_replay_or_a_fixed_clock(task: StationTask) -> None:
+    said = words(task.brief)
+    for hint in ("utc", "replay", "replayed", "live", "run_kind", "fixed", "frozen", "cut"):
+        assert hint not in said
