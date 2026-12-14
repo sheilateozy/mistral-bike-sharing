@@ -14,6 +14,7 @@ from tests.review.fakes import call, says
 from velib.agent.review import model
 
 KEEP = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
+NOTE = "No strike today [context]; market here until 13:30."
 
 
 class StationModels:
@@ -53,5 +54,9 @@ class StationModels:
         if "an anomaly fired here" in brief:
             reason = "Looked at the hours [context]."
             reports = [{"kind": self._anomaly_kind, "faulty_bikes_count": None, "reason": reason}]
-        answer = {"move": KEEP | {"reason": "As code proposes [context]."}, "reports": reports}
+        answer = {
+            "move": KEEP | {"reason": "As code proposes [context]."},
+            "reports": reports,
+            "note_for_next_run": NOTE,
+        }
         return says(call("submit_decision", "c1", **answer))

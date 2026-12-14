@@ -189,12 +189,14 @@ def _earlier(earlier: Sequence[EarlierAnswer]) -> str:
             + f": {report.reason}"
             for report in answer.reports
         ]
+        if answer.note_for_next_run:
+            lines.append(f"- Note for the next run: {answer.note_for_next_run}")
         blocks.append("\n".join(lines))
     return (
         "## Earlier answers for this station\n\n"
-        "Every answer saved for this station in the last 6 hours, oldest first. With keep, the "
-        "move shown is code's proposal then. They are leads, not facts, and nothing says the "
-        "advice was carried out.\n\n" + "\n\n".join(blocks)
+        "Every answer saved for this station in the last 6 hours, oldest first, with the note "
+        "each left for the next run. With keep, the move shown is code's proposal then. You "
+        "can't see what the operator did with this advice.\n\n" + "\n\n".join(blocks)
     )
 
 

@@ -128,6 +128,7 @@ class EarlierAnswer(_Fact):
     by_when: str | None
     reason: str
     reports: list[EarlierReport]
+    note_for_next_run: str | None  # the note that answer left for this run
 
 
 class StationFacts(_Fact):

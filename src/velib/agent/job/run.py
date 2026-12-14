@@ -253,6 +253,11 @@ async def _earlier_answers(
                 "bikes_needed": row.bikes_needed,
                 "by_when": row.by_when,
                 "reason": station_answer.strip_citations(row.reason or ""),
+                "note_for_next_run": (
+                    None
+                    if row.note_for_next_run is None
+                    else station_answer.strip_citations(row.note_for_next_run)
+                ),
                 "reports": [
                     {
                         "kind": report["kind"],
@@ -461,6 +466,7 @@ async def _save_answer(
                 deadline_ts=station_answer.deadline_of(station, move.by_when),
                 reason=store.storable(move.reason),
                 reports=store.storable([report.model_dump() for report in move.reports]),
+                note_for_next_run=store.storable(move.note_for_next_run),
                 saved_at=now(),
             )
         )

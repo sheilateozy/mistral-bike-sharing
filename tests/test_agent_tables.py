@@ -224,6 +224,7 @@ COLUMNS = {
         "deadline_ts",
         "reason",
         "reports",
+        "note_for_next_run",
         "saved_at",
     ],
 }
@@ -480,6 +481,7 @@ def station_decision(**changed: object) -> Row:
         "deadline_ts": CLOCK,
         "reason": "Works close the station's neighbour [w1].",
         "reports": [{"text": "Two docks are broken.", "cites": ["q1"]}],
+        "note_for_next_run": "No strike today [w1].",
         "saved_at": CLOCK + datetime.timedelta(minutes=13),
     } | changed
 

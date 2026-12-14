@@ -223,6 +223,7 @@ def upgrade() -> None:
         sa.Column("deadline_ts", sa.DateTime(timezone=True), nullable=True),
         sa.Column("reason", sa.Text(), nullable=True),
         sa.Column("reports", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("note_for_next_run", sa.Text(), nullable=True),
         sa.Column("saved_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint(
             "source IN ('agent', 'fallback')", name=op.f("ck_decisions_source_known")

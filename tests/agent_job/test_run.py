@@ -14,7 +14,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.agent_job import scene
-from tests.agent_job.models import StationModels
+from tests.agent_job.models import NOTE, StationModels
 from tests.review.fakes import ListedSearch, pages
 from velib.agent import tables
 from velib.agent.job import run
@@ -94,7 +94,9 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
     )
     assert (fills.on_need_list, fills.anomaly_fired) == (True, False)
     assert fills.reason == "As code proposes [context]."
+    assert fills.note_for_next_run == NOTE
     both = decided[scene.BOTH]
+    assert both.note_for_next_run is None
     assert (both.source, both.decision, both.on_need_list, both.anomaly_fired) == (
         "fallback",
         None,
@@ -196,7 +198,12 @@ async def test_live_evals_run_after_the_answer_is_saved(
 
 
 async def _earlier_hour(
-    session_factory: Sessions, label: str, source: str, reason: str, back: int = 1
+    session_factory: Sessions,
+    label: str,
+    source: str,
+    reason: str,
+    back: int = 1,
+    note: str | None = None,
 ) -> None:
     """A saved hour `back` hours before the clock, with one decision for FILLS."""
     hour_id = uuid.uuid4()
@@ -226,6 +233,7 @@ async def _earlier_hour(
                 by_when="now",
                 reason=reason,
                 reports=[],
+                note_for_next_run=note,
                 saved_at=NOW,
             )
         )
@@ -235,7 +243,13 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory)
-    await _earlier_hour(session_factory, "job-test", "agent", "Bikes pile up [q1] by noon.")
+    await _earlier_hour(
+        session_factory,
+        "job-test",
+        "agent",
+        "Bikes pile up [q1] by noon.",
+        note="No transport strike today [w2]; market until 13:30.",
+    )
     await _earlier_hour(session_factory, "other-set", "agent", "From another set entirely.")
     await _earlier_hour(session_factory, "job-test", "fallback", "Code's own move.", back=2)
     await _earlier_hour(session_factory, "job-test", "agent", "Six hours back.", back=6)
@@ -247,6 +261,8 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     (fills_brief,) = [brief for brief in models.briefs if scene.NAMES[scene.FILLS] in brief]
     assert "Bikes pile up by noon." in fills_brief
     assert "[q1]" not in fills_brief
+    # The note it left comes with it, brackets stripped too.
+    assert "Note for the next run: No transport strike today; market until 13:30." in fills_brief
     assert "another set" not in fills_brief
     # Only the agent's own answers, from the last 6 hours.
     assert "Six hours back." in fills_brief

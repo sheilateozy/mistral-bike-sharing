@@ -71,6 +71,7 @@ EARLIER = EarlierAnswer(
     reports=[
         EarlierReport(kind="faulty_bikes", faulty_bikes_count=3, reason="Three bikes never left.")
     ],
+    note_for_next_run="No transport strike today. Market until 13:30.",
 )
 
 
