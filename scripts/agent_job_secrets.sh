@@ -85,17 +85,24 @@ if ! already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY; then
       name="${line%%=*}"
       [[ "$line" == *=* ]] || continue
       value="${line#*=}"
-      for quote in '"' "'"; do
-        if ((${#value} >= 2)) && [[ "${value:0:1}" == "$quote" && "${value: -1}" == "$quote" ]]; then
-          value="${value:1:${#value}-2}"
+      # As python-dotenv reads it: a quoted value ends at its closing quote; an
+      # unquoted one ends at " #" (a comment), trailing spaces dropped.
+      quote="${value:0:1}"
+      if [[ "$quote" == '"' || "$quote" == "'" ]]; then
+        rest="${value:1}"
+        if [[ "$rest" == *"$quote"* ]]; then
+          value="${rest%%"$quote"*}"
         fi
-      done
+      else
+        value="${value%% #*}"
+        value="${value%"${value##*[![:space:]]}"}"
+      fi
       case "$name" in
         MISTRAL_API_KEY) mistral="$value" ;;
         EXA_API_KEY) exa="$value" ;;
       esac
     done <"$env_file"
-    unset line value
+    unset line value rest
   else
     if [[ -t 0 ]]; then
       echo "Paste the Mistral API key, then Enter, then the Exa API key, then Enter:" >&2

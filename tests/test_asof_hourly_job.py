@@ -309,6 +309,43 @@ async def test_a_live_forecast_run_hides_the_replays_at_the_same_clock_and_sourc
     assert values == [(2.0,), (5.0,)]
 
 
+async def test_scores_show_only_for_the_runs_the_forecast_views_show(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    # A live run and a replay at the same clock and source: only the live one's scores show.
+    runs = [
+        forecast_run(1, run_kind="replay", label="set1"),
+        forecast_run(2),
+    ]
+    await insert(engine, ForecastRun, runs)
+    await insert(
+        engine,
+        ForecastScore,
+        [
+            {
+                "forecast_run_id": run["forecast_run_id"],
+                "source": run["source"],
+                "as_of": run["as_of"],
+                "run_kind": run["run_kind"],
+                "station_id": 1,
+                "target": "pickups",
+                "target_ts": run["as_of"] + HOUR,
+                "hours_ahead": 1,
+                "actual": 3.0,
+                "middle": float(run["forecast_run_id"].int),
+                "error": 0.0,
+            }
+            for run in runs
+        ],
+    )
+
+    shown = await at_clock(
+        engine, "SELECT middle FROM asof.forecast_scores ORDER BY 1", CLOCK + 2 * HOUR
+    )
+
+    assert shown == [(2.0,)]
+
+
 async def test_a_forecast_query_for_one_station_and_clock_reads_by_index(
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
 ) -> None:
