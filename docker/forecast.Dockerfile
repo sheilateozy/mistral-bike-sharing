@@ -48,11 +48,15 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # revision come from forecaster.load_model(), the same call the back-fill makes,
 # so the image holds exactly the weights the code asks for. The cache mount keeps
 # the download between local builds; `cp -a` keeps the cache's links intact.
+# `chmod a+rX`: the Hub writes some cache files readable by their owner only
+# (root here), and the pod runs as user 10001, which then logs "Permission denied"
+# for them. Everyone may read, nobody but root may write.
 RUN --mount=type=cache,target=/root/.cache/huggingface \
     HF_HOME=/root/.cache/huggingface /app/.venv/bin/python -c \
     "from velib.agent.timestral import forecaster; forecaster.load_model()" \
     && mkdir -p /opt/hf \
-    && cp -a /root/.cache/huggingface/hub /opt/hf/hub
+    && cp -a /root/.cache/huggingface/hub /opt/hf/hub \
+    && chmod -R a+rX /opt/hf
 
 # --- Stage 2: the image that runs. No uv, no git, no build cache, no source tree. ---
 FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
