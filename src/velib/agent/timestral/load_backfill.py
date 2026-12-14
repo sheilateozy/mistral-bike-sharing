@@ -16,7 +16,8 @@ the label and the clock, so loading the same files again writes nothing new: a
 clock whose run is already there is skipped. `--groups` says whose forecasts go in:
 `dev`, the development set of ten (the default: the agent covers only those), or
 `dev,rest` for all 50. A clock whose files for those groups are not all written yet
-waits for a later load.
+waits for a later load. A run's id doesn't depend on the groups, so loading more
+groups after a `dev` load needs a new label.
 
 The database has one CPU and the collector writes to it every minute, so each
 transaction is small (one clock of the ten: 1,890 rows), has a statement timeout
