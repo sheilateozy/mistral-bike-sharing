@@ -3,6 +3,8 @@
 #
 #   gcloud builds submit --config docker/forecast.cloudbuild.yaml \
 #     --ignore-file docker/forecast.gcloudignore \
+#     --service-account <terraform output build_service_account> \
+#     --gcs-source-staging-dir gs://<terraform output build_source_bucket>/source \
 #     --substitutions _IMAGE=<region>-docker.pkg.dev/<project>/velib/forecast:<commit> .
 #
 # Schema: https://cloud.google.com/build/docs/build-config-file-schema

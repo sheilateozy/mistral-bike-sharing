@@ -120,12 +120,29 @@ minutes are used up, and at most about $0.10 after that. The build's 30-minute
 timeout caps a stuck build. Storing the image in Artifact Registry is billed
 separately, at about $0.10 a GB a month beyond the first 0.5 GB.
 
-Before the first build, the project needs:
+`infra/build.tf` sets up what the build needs, and must be applied before the
+first build:
 
-- the Cloud Build API (`cloudbuild.googleapis.com`) enabled;
-- a build identity that can push to the `velib` Artifact Registry repository
-  (`roles/artifactregistry.writer`) and write logs (`roles/logging.logWriter`).
-  The build runs as the project's default Cloud Build service account.
+- the Cloud Build API (`cloudbuild.googleapis.com`);
+- the build's own service account, `velib-build`, with no key file. It may push
+  to the `velib` image repository (`roles/artifactregistry.writer` on that
+  repository only), write the build's log (`roles/logging.logWriter`, which
+  `logging: CLOUD_LOGGING_ONLY` needs) and read the uploaded source
+  (`roles/storage.objectViewer` on the source bucket only);
+- the source bucket, `<project>-velib-build-source`. The script uploads to it with
+  `--gcs-source-staging-dir`, so gcloud never creates its own
+  `<project>_cloudbuild` bucket. Uploads are deleted after 7 days. Nothing in it
+  can be made public.
+
+The script passes the account and the bucket from `terraform output`
+(`build_service_account`, `build_source_bucket`).
+
+The person who runs the script needs, on top of what the cluster steps need:
+permission to start builds (`roles/cloudbuild.builds.editor`), to act as
+`velib-build` (`roles/iam.serviceAccountUser` on that account), to upload to the
+source bucket (`roles/storage.objectCreator` on it) and to read the build's log
+(`roles/logging.viewer`). The project's owner already has all of these, so
+Terraform grants none of them.
 
 `deploy/forecast-backfill/` alone is a template: its run settings are placeholders
 that make the command stop at once, so always go through the script.

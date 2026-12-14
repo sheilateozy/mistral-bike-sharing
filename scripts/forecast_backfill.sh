@@ -10,9 +10,10 @@
 #   --last T     the last clock (default: the last whole UTC hour, minus one hour)
 #   --label L    the run's folder in the raw bucket: forecast-backfill/L/
 #
-# Needs: the collector released (scripts/deploy.sh), the Cloud Build API enabled
-# with a build identity that may push to the image store, jq, kubeconform, python3,
-# and gcloud signed in with the gke-gcloud-auth-plugin installed. No local Docker.
+# Needs: the collector released (scripts/deploy.sh), infra/build.tf applied (the
+# Cloud Build API, the build's service account and its source bucket), jq,
+# kubeconform, python3, and gcloud signed in with the gke-gcloud-auth-plugin
+# installed. No local Docker.
 #
 # Before the Job is created, the script checks it against the Kubernetes API's
 # rules, asks the cluster to check it too (a dry run), and prints what would change.
@@ -90,6 +91,8 @@ project_id="$(output project_id)"
 region="$(output region)"
 cluster="$(output cluster_name)"
 image="$(output image_repository)/forecast"
+build_account="$(output build_service_account)"
+build_source_bucket="$(output build_source_bucket)"
 
 echo "==> Connecting to the cluster"
 # kubectl logs in through Google's plugin, which gcloud installs next to itself
@@ -127,12 +130,15 @@ fi
 echo "==> Building and pushing the image in Cloud Build (tag ${tag})"
 # Cloud Build's machines are x86 like the cluster's, so the image needs no
 # platform flag. Only the files docker/forecast.gcloudignore lets through are
-# uploaded. Started in the background, so its log can be followed and its result
-# read separately below.
+# uploaded, to the bucket infra/build.tf keeps for them, and the build runs as
+# the service account set up there. Started in the background, so its log can be
+# followed and its result read separately below.
 build_id="$(gcloud builds submit \
   --project "$project_id" \
   --config docker/forecast.cloudbuild.yaml \
   --ignore-file docker/forecast.gcloudignore \
+  --service-account "$build_account" \
+  --gcs-source-staging-dir "gs://${build_source_bucket}/source" \
   --substitutions "_IMAGE=${image}:${tag}" \
   --async \
   --format 'value(id)' \
