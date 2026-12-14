@@ -68,7 +68,8 @@ RUN groupadd --system --gid 10001 velib \
 WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
-# Owned by root and only readable by the app: nothing at run time changes the weights.
+# Owned by root, readable by everyone, writable by no one else: nothing at run time
+# changes the weights.
 COPY --from=builder /opt/hf /opt/hf
 
 # HF_HUB_OFFLINE: read the weights baked in above and never call the Hub.

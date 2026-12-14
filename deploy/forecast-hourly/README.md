@@ -63,13 +63,14 @@ Runs already saved stay in the database either way.
 
 The project's SSD_TOTAL_GB quota is 250 GB and can't be raised. Autopilot's default
 nodes (two today) use 200 GB of it, a 100 GB pd-balanced boot disk each, and at least
-one of them always stays: GKE's own system pods (kube-dns, metrics-server and others) live on them and can't
-move to a custom compute class, whose nodes carry a `cloud.google.com/compute-class`
+one of them always stays: GKE's own system pods (kube-dns, metrics-server and others) live on them
+and can't move to a custom compute class, whose nodes carry a `cloud.google.com/compute-class`
 taint. A pod that names no compute class may get a new default node, which needs
 another 100 GB and is refused.
 
 So any new Job or CronJob must name a compute class with a small boot disk, like
 this one (`computeclass.yaml`, 40 GB), in its `nodeSelector`. Even then only one
 such node fits at a time (200 + 40 = 240; a second makes 280), so a job must not need
-its own node while the hourly forecast's node exists (from about 8 past until GKE
-removes it, by about 25 past).
+its own node while the hourly forecast's node exists: from about 8 past until the
+pod ends and GKE removes the node, seen at about 15 past, and at worst about 40 past
+(the pod's 28-minute limit plus GKE's delay).
