@@ -35,7 +35,7 @@ Key: `(forecast_run_id, station_id, target, target_ts, level)`.
 | `target` | What is forecast: `pickups` (riders who want a bike in the hour), `returns` (riders who want a free dock in the hour) or `bikes_available` (bikes in the station at the end of the hour). Pickups and returns are what riders want, not what the station can serve. |
 | `target_ts` | The END of the forecast hour. |
 | `hours_ahead` | 1 to 24: whole hours from the last hour that had ended at `as_of`. With `as_of` 00:30, the hour ending 01:00 is 1. |
-| `level` | The forecast level: 0.10, 0.25, 0.50, 0.75 or 0.90. 0.50 is the middle forecast. The run thinks the real number falls below the 0.25 value one time in four, and below the 0.75 value three times in four. The baseline has only 0.50. |
+| `level` | The forecast level. 0.50 is the middle forecast. The run thinks the real number falls below the 0.25 value one time in four, and below the 0.75 value three times in four. A nightly run saves 0.10, 0.25, 0.50, 0.75 and 0.90. An hourly run saves those five for `pickups` and `returns`, but all 21 levels for `bikes_available`: 0.01, 0.05, then every 0.05 up to 0.95, then 0.99. The low and high ones say how likely the station is to empty or fill. The baseline has only 0.50. |
 | `value` | The forecast number, in riders or bikes. |
 | `source`, `as_of`, `run_kind` | Copied from the run. |
 

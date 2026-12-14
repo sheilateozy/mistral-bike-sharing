@@ -103,7 +103,8 @@ class ForecastInputs:
         as_of: The run's clock. Nothing stamped after it is in here.
         station_ids: The stations, in the order of every array's first axis.
         hours: The history hours, oldest first, with no hour left out.
-        target_hours: The `HORIZON_HOURS` hours to forecast, straight after `hours`.
+        target_hours: The hours to forecast, straight after `hours`: `HORIZON_HOURS` unless
+            the caller asked for another number.
         pickups: Riders' pick-ups per hour, shaped (stations, history). Scaled to a
             full hour, and NaN for a hidden hour, as `station_hourly_model` gives them.
         returns: The same for returns.
@@ -127,8 +128,12 @@ async def build_inputs(
     session: sqlalchemy.ext.asyncio.AsyncSession,
     station_ids: Sequence[int],
     as_of: datetime.datetime,
+    horizon_hours: int = HORIZON_HOURS,
 ) -> ForecastInputs:
     """Read what was known at `as_of` about `station_ids` and lay it out for Timestral.
+
+    `horizon_hours` is how many hours after the history are forecast: the length
+    of `target_hours` and of the known covariates' future part.
 
     History starts at the oldest hourly row any of the stations has, and ends at the
     last hour that had ended at `as_of`: an hour ending exactly at `as_of` is in.
@@ -155,7 +160,7 @@ async def build_inputs(
         raise ValueError(f"no hourly row at or before {as_of.isoformat()} for {without_history}")
     first_hour = min(row.ts for row in hour_rows)
     history = int((last_hour - first_hour) / HOUR) + 1
-    every_hour = tuple(first_hour + HOUR * step for step in range(history + HORIZON_HOURS))
+    every_hour = tuple(first_hour + HOUR * step for step in range(history + horizon_hours))
     place = {hour: index for index, hour in enumerate(every_hour)}
     station = {station_id: index for index, station_id in enumerate(station_ids)}
 

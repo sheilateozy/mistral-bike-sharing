@@ -15,7 +15,6 @@ import numpy
 
 from velib.agent.timestral.inputs import (
     GROUP_ROWS,
-    HORIZON_HOURS,
     CovariateGroup,
     FloatArray,
     ForecastInputs,
@@ -86,8 +85,9 @@ class Forecast:
         station_ids: The stations, in the order of the first axis of `values`.
         target_hours: The hours forecast, each named by its end, in UTC.
         covariate_groups: The covariate groups the model was given.
-        values: Shaped (stations, targets, hours, levels), in the order of `Target`
-            and of `LEVELS`. Never below zero.
+        values: Shaped (stations, targets, hours, levels), in the order of `targets`
+            and of the levels asked for (`LEVELS` unless told otherwise). Never below zero.
+        targets: The targets forecast, in `Target`'s order.
     """
 
     as_of: datetime.datetime
@@ -95,6 +95,7 @@ class Forecast:
     target_hours: tuple[datetime.datetime, ...]
     covariate_groups: frozenset[CovariateGroup]
     values: FloatArray
+    targets: tuple[Target, ...] = tuple(Target)
 
 
 def load_model() -> QuantileModel:
@@ -116,16 +117,25 @@ def forecast(
     model: QuantileModel,
     inputs: ForecastInputs,
     groups: Collection[CovariateGroup] = DEFAULT_GROUPS,
+    *,
+    levels: Sequence[float] = LEVELS,
+    targets: Collection[Target] = tuple(Target),
 ) -> Forecast:
-    """Forecast every station's three targets for the 24 hours after the inputs end.
+    """Forecast every station's targets for the hours of `inputs.target_hours`.
 
     `groups` names the covariate groups to give the model. The default is all of
-    them; the evals switch groups off to measure what each adds. This call computes
-    for seconds and holds the CPU: from async code, run it in a thread.
+    them; the evals switch groups off to measure what each adds. `levels` are the
+    quantile levels kept, `targets` the series kept; without pick-ups and returns
+    the demand call is skipped. This call computes for seconds and holds the CPU:
+    from async code, run it in a thread.
 
     Raises:
-        ValueError: The model does not give one of `LEVELS`.
+        ValueError: The model does not give one of `levels`, or no target is asked for.
     """
+    kept = tuple(target for target in Target if target in targets)
+    if not kept:
+        raise ValueError("forecast at least one target")
+    horizon = len(inputs.target_hours)
     known = _stack(
         [inputs.known[name] for g in _KNOWN_GROUPS if g in groups for name in GROUP_ROWS[g]]
     )
@@ -137,19 +147,28 @@ def forecast(
     # Bikes available say where the day starts, so they are a past covariate of demand.
     # In the availability call they are the target, so they are not a covariate there.
     bikes_as_covariate = [inputs.bikes] if CovariateGroup.PAST_SERIES in groups else []
-    demand = _quantiles(
-        model,
-        numpy.stack([inputs.pickups, inputs.returns], axis=1),
-        _stack(bikes_as_covariate + past),
-        known,
-    )
-    availability = _quantiles(model, inputs.bikes[:, numpy.newaxis], _stack(past), known)
+    parts = []
+    if Target.PICKUPS in kept or Target.RETURNS in kept:
+        demand = _quantiles(
+            model,
+            numpy.stack([inputs.pickups, inputs.returns], axis=1),
+            _stack(bikes_as_covariate + past),
+            known,
+            horizon,
+            levels,
+        )
+        parts.append(demand[:, [Target.PICKUPS in kept, Target.RETURNS in kept]])
+    if Target.BIKES_AVAILABLE in kept:
+        parts.append(
+            _quantiles(model, inputs.bikes[:, numpy.newaxis], _stack(past), known, horizon, levels)
+        )
     return Forecast(
         as_of=inputs.as_of,
         station_ids=inputs.station_ids,
         target_hours=inputs.target_hours,
         covariate_groups=frozenset(groups),
-        values=numpy.concatenate([demand, availability], axis=1),
+        values=numpy.concatenate(parts, axis=1),
+        targets=kept,
     )
 
 
@@ -159,26 +178,31 @@ def _stack(rows: Sequence[FloatArray]) -> FloatArray | None:
 
 
 def _quantiles(
-    model: QuantileModel, context: FloatArray, past: FloatArray | None, known: FloatArray | None
+    model: QuantileModel,
+    context: FloatArray,
+    past: FloatArray | None,
+    known: FloatArray | None,
+    horizon: int,
+    levels: Sequence[float],
 ) -> FloatArray:
-    """One model call; the answer at `LEVELS`, shaped (stations, variates, hours, levels).
+    """One model call; the answer at `levels`, shaped (stations, variates, hours, levels).
 
     Timestral clips at zero itself when a series' whole history is non-negative. The
     clip here does not depend on that rule: a count is never negative.
     """
     answer = model.forecast(
         context,
-        HORIZON_HOURS,
+        horizon,
         past_covariates=past,
         known_covariates=known,
         symmetric_averaging=SYMMETRIC_AVERAGING,
         clip_nonnegative=True,
     )
     model_levels = list(answer.quantile_levels)
-    missing = [level for level in LEVELS if level not in model_levels]
+    missing = [level for level in levels if level not in model_levels]
     if missing:
         raise ValueError(f"the model gives no forecast at the levels {missing}")
     kept = numpy.asarray(answer.quantiles, dtype=numpy.float64)[
-        ..., [model_levels.index(level) for level in LEVELS]
+        ..., [model_levels.index(level) for level in levels]
     ]
     return numpy.maximum(kept, 0.0)
