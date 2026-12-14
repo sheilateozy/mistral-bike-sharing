@@ -71,7 +71,7 @@ def add_run(
             tool=storable(call.tool),
             result_id=call.result_id,
             arguments=storable(call.arguments),
-            explanation=storable(call.objective),
+            objective=storable(call.objective),
             ok=call.ok,
             error=storable(call.error),
             row_count=call.row_count,

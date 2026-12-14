@@ -1,9 +1,10 @@
 """The agent's tables, in their own Postgres schema `agent`.
 
-Three writers share them. The forecasters write `forecast_runs` and `forecasts`.
+Four writers share them. The forecasters write `forecast_runs` and `forecasts`.
 The plan code writes `plans`, `plan_curves` and, once the day has happened,
 `plan_scores` and `forecast_scores`. The LLM review writes `agent_runs` and
-`tool_calls`, and fills in the review columns of `plans`.
+`tool_calls`, and fills in the review columns of `plans`. The hourly job writes
+`agent_hours` and, per hour, `needs`, `anomalies` and `decisions`.
 
 Rules every table follows:
 
@@ -122,6 +123,8 @@ class Task(enum.StrEnum):
 
     PLAN_REVIEW = "plan_review"
     ANOMALY_TRIAGE = "anomaly_triage"
+    # One station of the hourly job: on the need list, or with trips outside the range.
+    STATION = "station"
 
 
 class Decision(enum.StrEnum):
@@ -129,6 +132,65 @@ class Decision(enum.StrEnum):
 
     KEEP = "keep"
     CHANGE = "change"
+
+
+class HourStatus(enum.StrEnum):
+    """Where one clock hour of the hourly job stands.
+
+    `missed` is an hour the job could not do: no fresh forecast, or a failure
+    before any station run. `why` on the hour row says which.
+    """
+
+    RUNNING = "running"
+    OK = "ok"
+    MISSED = "missed"
+
+
+class NeedStatus(enum.StrEnum):
+    """Why a station has a row in an hour's need list.
+
+    `listed` is a station on the list. The other two are stations the job could
+    not judge: no fresh bike count, or no forecast for it.
+    """
+
+    LISTED = "listed"
+    NO_READING = "no_reading"
+    NO_FORECAST = "no_forecast"
+
+
+class Direction(enum.StrEnum):
+    """Which way a truck moves bikes at a station."""
+
+    ADD_BIKES = "add_bikes"
+    REMOVE_BIKES = "remove_bikes"
+
+
+class AnomalyKind(enum.StrEnum):
+    """Which side of the forecast's range a station's trips fell on: below it, or above it."""
+
+    QUIET = "quiet"
+    SURGE = "surge"
+
+
+class AnomalyOutcome(enum.StrEnum):
+    """Whether an anomaly went to the agent, or was held back (by a cap, say)."""
+
+    SENT = "sent"
+    HELD_BACK = "held_back"
+
+
+class Explained(enum.StrEnum):
+    """Whether the agent found a reason for a sent anomaly."""
+
+    EXPLAINED = "explained"
+    NOT_EXPLAINED = "not_explained"
+
+
+class DecisionSource(enum.StrEnum):
+    """Who made a station's saved decision: the agent, or code's own move when the agent failed."""
+
+    AGENT = "agent"
+    FALLBACK = "fallback"
 
 
 # The forecast levels a nightly run saves. 0.50 is the middle forecast.
@@ -418,8 +480,8 @@ class AgentRun(Base):
     """One LLM run for one station, written when the run ends.
 
     `task` says what the run was for. A plan review belongs to one station's
-    plan. An anomaly triage has no plan, so its `plan_run_id` is NULL and the
-    foreign key to `plans` does not apply to it.
+    plan. An anomaly triage and a station run of the hourly job have no plan, so
+    their `plan_run_id` is NULL and the foreign key to `plans` does not apply.
 
     `decision`, `move` and `reason` are what a plan review submitted, and are
     NULL when the run failed or ran out of turns. `messages` is everything the
@@ -466,6 +528,10 @@ class AgentRun(Base):
     messages: sqlalchemy.orm.Mapped[list[dict[str, Any]]] = sqlalchemy.orm.mapped_column(_json())
     # A row saved without a task is a plan review, the only task there was at first.
     task: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(server_default=Task.PLAN_REVIEW)
+    # The hourly job's clock for a station run; NULL for the other tasks.
+    clock: sqlalchemy.orm.Mapped[datetime.datetime | None] = sqlalchemy.orm.mapped_column(
+        TIMESTAMPTZ
+    )
 
 
 class ToolCall(Base):
@@ -488,9 +554,226 @@ class ToolCall(Base):
     result_id: sqlalchemy.orm.Mapped[str | None]
     arguments: sqlalchemy.orm.Mapped[dict[str, Any]] = sqlalchemy.orm.mapped_column(_json())
     # The LLM's own phrase for what the call is meant to find out.
-    explanation: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
+    objective: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
     ok: sqlalchemy.orm.Mapped[bool]
     error: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
     row_count: sqlalchemy.orm.Mapped[int | None]
     duration_ms: sqlalchemy.orm.Mapped[int | None]
     result: sqlalchemy.orm.Mapped[Any] = sqlalchemy.orm.mapped_column(_json(), nullable=True)
+
+
+def _hour() -> sqlalchemy.ForeignKey:
+    """A foreign key to the hour a row belongs to: deleting the hour deletes the row."""
+    return sqlalchemy.ForeignKey(f"{SCHEMA}.agent_hours.hour_id", ondelete="CASCADE")
+
+
+def _station_key() -> sqlalchemy.orm.MappedColumn[int]:
+    """A station id that is the second half of a row's key, after `hour_id`."""
+    return sqlalchemy.orm.mapped_column(
+        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
+    )
+
+
+class AgentHour(Base):
+    """One clock hour of the hourly job, for one run set: the live one, or one replay set.
+
+    `clock` is the job's time t: the end of the last whole hour, in UTC. The live
+    job has one row per clock, and so does each replay set (`label`), so a replay
+    never writes over a live hour. A rerun of the same clock in the same set
+    deletes the old row, which deletes its lists and decisions too, and writes a
+    new one. `forecast_run_id` is the forecast run the lists were built on.
+    `started_at` and `finished_at` are wall-clock times of the job itself.
+    """
+
+    __tablename__ = "agent_hours"
+    __table_args__ = (
+        _one_of("run_kind", RunKind, "run_kind_known"),
+        _one_of("status", HourStatus, "status_known"),
+        sqlalchemy.CheckConstraint(
+            f"(run_kind = '{RunKind.LIVE}' AND label IS NULL)"
+            f" OR (run_kind = '{RunKind.REPLAY}' AND label IS NOT NULL)",
+            name="label_only_on_replays",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    hour_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(primary_key=True)
+    clock: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
+    run_kind: sqlalchemy.orm.Mapped[str]
+    label: sqlalchemy.orm.Mapped[str | None]
+    status: sqlalchemy.orm.Mapped[str]
+    # Why the hour was missed, or what failed in it.
+    why: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
+    forecast_run_id: sqlalchemy.orm.Mapped[uuid.UUID | None] = sqlalchemy.orm.mapped_column(
+        _forecast_run()
+    )
+    started_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
+    finished_at: sqlalchemy.orm.Mapped[datetime.datetime | None] = sqlalchemy.orm.mapped_column(
+        TIMESTAMPTZ
+    )
+
+
+# One row per clock per run set. A live row's label is NULL, and NULLs never clash in
+# a plain unique index, so the NULL is read as ''.
+sqlalchemy.Index(
+    "uq_agent_hours_clock_run_kind_label",
+    AgentHour.clock,
+    AgentHour.run_kind,
+    sqlalchemy.func.coalesce(AgentHour.label, ""),
+    unique=True,
+)
+
+
+class Need(Base):
+    """One station of an hour's need list: it may fill or empty in the next 3 hours.
+
+    `rank` is the station's place on the list, 1 to 5, by `chance`: the chance
+    it fills or empties within the 3 hours. A station the job could not judge
+    (no fresh count, no forecast) has a row with no rank and no move.
+    `direction` and `bikes_needed` are code's proposed move, sized by
+    `sizing_rule`; `threshold` is the chance a station needed to be listed.
+    `by_when` is when the truck must be there, as the planner reads it: `now`,
+    or a Paris clock time such as `14:00`. `deadline_ts` is the same moment in
+    UTC, the start of that hour (`now` is stored as the clock). `steps` holds,
+    per hour ahead, the chances, the forecast levels and the usual riders;
+    `state` the station's flags and the hours since its last trip.
+    """
+
+    __tablename__ = "needs"
+    __table_args__ = (
+        _one_of("status", NeedStatus, "status_known"),
+        _one_of("direction", Direction, "direction_known"),
+        sqlalchemy.CheckConstraint("rank BETWEEN 1 AND 5", name="rank_range"),
+        sqlalchemy.CheckConstraint(
+            f"(status = '{NeedStatus.LISTED}') = (rank IS NOT NULL)", name="rank_only_when_listed"
+        ),
+        sqlalchemy.CheckConstraint(
+            f"status <> '{NeedStatus.LISTED}'"
+            " OR (direction IS NOT NULL AND bikes_needed IS NOT NULL AND chance IS NOT NULL)",
+            name="listed_has_a_move",
+        ),
+        sqlalchemy.CheckConstraint("bikes_needed >= 0", name="bikes_needed_not_negative"),
+        sqlalchemy.Index("ix_needs_station_id_clock", "station_id", "clock"),
+        {"schema": SCHEMA},
+    )
+
+    hour_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(
+        _hour(), primary_key=True
+    )
+    # Copied from the hour, so a reader needs no join.
+    clock: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
+    station_id: sqlalchemy.orm.Mapped[int] = _station_key()
+    status: sqlalchemy.orm.Mapped[str]
+    rank: sqlalchemy.orm.Mapped[int | None] = sqlalchemy.orm.mapped_column(sqlalchemy.SmallInteger)
+    name: sqlalchemy.orm.Mapped[str | None]
+    bikes_now: sqlalchemy.orm.Mapped[int | None]
+    docks: sqlalchemy.orm.Mapped[int | None]
+    direction: sqlalchemy.orm.Mapped[str | None]
+    bikes_needed: sqlalchemy.orm.Mapped[int | None]
+    by_when: sqlalchemy.orm.Mapped[str | None]
+    deadline_ts: sqlalchemy.orm.Mapped[datetime.datetime | None] = sqlalchemy.orm.mapped_column(
+        TIMESTAMPTZ
+    )
+    chance: sqlalchemy.orm.Mapped[float | None]
+    riders_expected: sqlalchemy.orm.Mapped[float | None]
+    steps: sqlalchemy.orm.Mapped[list[dict[str, Any]] | None] = sqlalchemy.orm.mapped_column(
+        _json()
+    )
+    state: sqlalchemy.orm.Mapped[dict[str, Any] | None] = sqlalchemy.orm.mapped_column(_json())
+    threshold: sqlalchemy.orm.Mapped[decimal.Decimal] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.Numeric(3, 2)
+    )
+    sizing_rule: sqlalchemy.orm.Mapped[str]
+
+
+class Anomaly(Base):
+    """One station of an hour whose trips over the last 3 hours left the forecast's range.
+
+    `forecast_run_id` is the run made 3 hours before the clock, whose range was
+    used. Trips are pick-ups plus returns over the 3 hours: `trips_real` what
+    happened, and the three others the range's bottom, middle and top summed over
+    the same hours; the `pickups_*` columns are the same for pick-ups alone.
+    `explained` is the agent's verdict, NULL while held back or until its run ends.
+    """
+
+    __tablename__ = "anomalies"
+    __table_args__ = (
+        _one_of("kind", AnomalyKind, "kind_known"),
+        _one_of("outcome", AnomalyOutcome, "outcome_known"),
+        _one_of("explained", Explained, "explained_known"),
+        sqlalchemy.CheckConstraint(
+            f"outcome = '{AnomalyOutcome.SENT}' OR explained IS NULL",
+            name="held_back_not_explained",
+        ),
+        sqlalchemy.Index("ix_anomalies_station_id_clock", "station_id", "clock"),
+        {"schema": SCHEMA},
+    )
+
+    hour_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(
+        _hour(), primary_key=True
+    )
+    clock: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
+    station_id: sqlalchemy.orm.Mapped[int] = _station_key()
+    kind: sqlalchemy.orm.Mapped[str]
+    forecast_run_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(
+        _forecast_run()
+    )
+    trips_real: sqlalchemy.orm.Mapped[int]
+    trips_bottom: sqlalchemy.orm.Mapped[float]
+    trips_middle: sqlalchemy.orm.Mapped[float]
+    trips_top: sqlalchemy.orm.Mapped[float]
+    pickups_real: sqlalchemy.orm.Mapped[int]
+    pickups_bottom: sqlalchemy.orm.Mapped[float]
+    pickups_middle: sqlalchemy.orm.Mapped[float]
+    pickups_top: sqlalchemy.orm.Mapped[float]
+    outcome: sqlalchemy.orm.Mapped[str]
+    explained: sqlalchemy.orm.Mapped[str | None]
+
+
+class StationDecision(Base):
+    """What was decided for one station in one hour: by the agent, or code's move as a fallback.
+
+    `agent_run_id` is the agent's run, when one was saved. `on_need_list` and
+    `anomaly_fired` say why the station was run. `decision` is the agent's
+    `keep` or `change` of code's move, and is NULL exactly when the agent failed
+    and code's move was saved as it was. `direction`, `bikes_needed`, `by_when`
+    and `deadline_ts` are the move that stands, read as in `needs`. `reports` is a
+    JSON list of what the agent reported, `[]` when nothing. `saved_at` is the
+    wall-clock time the row was written.
+    """
+
+    __tablename__ = "decisions"
+    __table_args__ = (
+        _one_of("source", DecisionSource, "source_known"),
+        _one_of("decision", Decision, "decision_known"),
+        _one_of("direction", Direction, "direction_known"),
+        sqlalchemy.CheckConstraint(
+            f"(source = '{DecisionSource.FALLBACK}') = (decision IS NULL)",
+            name="fallback_has_no_decision",
+        ),
+        sqlalchemy.CheckConstraint("bikes_needed >= 0", name="bikes_needed_not_negative"),
+        sqlalchemy.Index("ix_decisions_station_id_clock", "station_id", "clock"),
+        {"schema": SCHEMA},
+    )
+
+    hour_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(
+        _hour(), primary_key=True
+    )
+    clock: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
+    station_id: sqlalchemy.orm.Mapped[int] = _station_key()
+    source: sqlalchemy.orm.Mapped[str]
+    agent_run_id: sqlalchemy.orm.Mapped[uuid.UUID | None] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.ForeignKey(f"{SCHEMA}.agent_runs.agent_run_id")
+    )
+    on_need_list: sqlalchemy.orm.Mapped[bool]
+    anomaly_fired: sqlalchemy.orm.Mapped[bool]
+    decision: sqlalchemy.orm.Mapped[str | None]
+    direction: sqlalchemy.orm.Mapped[str | None]
+    bikes_needed: sqlalchemy.orm.Mapped[int]
+    by_when: sqlalchemy.orm.Mapped[str | None]
+    deadline_ts: sqlalchemy.orm.Mapped[datetime.datetime | None] = sqlalchemy.orm.mapped_column(
+        TIMESTAMPTZ
+    )
+    reason: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
+    reports: sqlalchemy.orm.Mapped[list[dict[str, Any]]] = sqlalchemy.orm.mapped_column(_json())
+    saved_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)

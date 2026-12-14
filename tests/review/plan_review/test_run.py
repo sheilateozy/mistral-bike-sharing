@@ -287,7 +287,7 @@ async def test_a_kept_draft_is_published_with_the_whole_run_saved(
     ]
     # The model's SQL read the agent's own table through its read-only runner.
     assert calls[1].result["rows"] == [[2]]
-    assert calls[1].explanation == "How many plans does this station have?"
+    assert calls[1].objective == "How many plans does this station have?"
 
 
 @pytest.mark.usefixtures("night")

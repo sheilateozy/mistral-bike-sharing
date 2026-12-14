@@ -6,6 +6,7 @@ import secrets
 from collections.abc import Iterator
 
 import alembic.command
+import alembic.config
 import psycopg.errors
 import pytest
 import sqlalchemy
@@ -16,6 +17,7 @@ import velib
 from tests.conftest import alembic_config
 
 BEFORE_ROLES = "3ef84ff0b581"
+BEFORE_HOURLY_JOB = "d4628aaecff8"
 # What the LLM's login may read in the default schema: the table map's tables and views.
 LLM_READS = (
     "station_hourly",
@@ -243,6 +245,19 @@ def test_tables_and_functions_made_later_get_the_same_rules(
             connection.execute(sqlalchemy.text("DROP FUNCTION later_function()"))
 
 
+def apply_again_over_itself(config: alembic.config.Config) -> None:
+    """Apply every revision above `BEFORE_ROLES` once more, each over its own result.
+
+    Revision e5a1d8c3f702 took columns out of two views that 09e155908d2c replaces
+    in place, so the revisions below it run again only with the database below it.
+    """
+    alembic.command.downgrade(config, BEFORE_HOURLY_JOB)
+    alembic.command.stamp(config, BEFORE_ROLES)
+    alembic.command.upgrade(config, "head")
+    alembic.command.stamp(config, BEFORE_HOURLY_JOB)
+    alembic.command.upgrade(config, "head")
+
+
 def test_the_roles_revision_can_be_undone_and_applied_again(
     database_url: str, owner: sqlalchemy.Engine, llm: sqlalchemy.Engine
 ) -> None:
@@ -271,8 +286,7 @@ def test_the_roles_revision_can_be_undone_and_applied_again(
     assert group_roles() == ["agent_rw", "llm_ro"]
     assert refused(llm, "CREATE TEMP TABLE refused_again (n int)")
     # Applying it once more over itself changes nothing and fails on nothing.
-    alembic.command.stamp(config, BEFORE_ROLES)
-    alembic.command.upgrade(config, "head")
+    apply_again_over_itself(config)
     assert group_roles() == ["agent_rw", "llm_ro"]
 
 
@@ -330,7 +344,6 @@ def test_the_roles_revision_can_be_undone_by_a_login_like_the_live_one(live_like
         assert temporary is True
         alembic.command.upgrade(config, "head")
         # Once more over itself, as the same login: nothing fails.
-        alembic.command.stamp(config, BEFORE_ROLES)
-        alembic.command.upgrade(config, "head")
+        apply_again_over_itself(config)
     finally:
         migrator.dispose()
