@@ -1,0 +1,11 @@
+# The hourly agent CronJob, on its own. It runs next to the collector's release and
+# uses two things that release owns: the `collector` service account and the
+# `collector-config` settings. It lists neither as a resource, so applying or
+# deleting it never changes them. The live overlay (ignored by Git) sets the image
+# digest and the settings' real name, as deploy/overlays/example shows for the
+# collector.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - cronjob.yaml
