@@ -27,6 +27,8 @@ import sqlalchemy.ext.asyncio
 from velib.agent import readers, tables
 from velib.agent.evals import report, rungs
 from velib.agent.evals.replay import NO_MOVE, HourRiders, Move, TurnedAway, hour_riders, play
+from velib.agent.job import inputs
+from velib.agent.job import needs as job_needs
 from velib.agent.job.needs import STEPS
 from velib.agent.job.settings import job_settings
 from velib.models import Flow, StationHour, StationStatus
@@ -204,9 +206,82 @@ async def score_label(
         hour_ids = [hour.hour_id for hour in hours]
         decided = await _decided(session, hour_ids)
         needs = await _listed(session, hour_ids)
-        clocks = sorted({hour.clock for hour in hours})
-        days = sorted({_paris_day(clock) for clock in clocks})
-        moments = sorted({*clocks, *(day_hour_ends(day)[0] - HOUR for day in days)})
+    clocks = sorted({hour.clock for hour in hours})
+    return await _score(session_factory, label, decided, needs, clocks, stations, out_dir, {})
+
+
+async def score_code_days(
+    session_factory: SessionFactory,
+    *,
+    first_day: datetime.date,
+    last_day: datetime.date,
+    out_dir: pathlib.Path,
+    stations: Sequence[int],
+) -> dict[str, Any]:
+    """Score code's own need list at every clock of whole Paris days, from saved Timestral runs.
+
+    No agent: at each clock, code's need list is worked out again by the job's own
+    functions (`inputs.forecast_run`, `inputs.station_now`, `needs.work_out`,
+    `needs.need_list`) from the saved run made at that clock. Each listed station is
+    a decision whose agent answer is code's own, so the ladder's code-minus-averages
+    step is code against averages on code's stations. A clock with no saved run is
+    counted, not scored. A clock whose 3 hours run past `last_day` is left out, so no
+    later day is read. Refuses the held-out week.
+    """
+    if last_day >= HELD_OUT[0] or first_day > last_day:
+        raise ValueError(f"{first_day} to {last_day}: days from {HELD_OUT[0]} on are held out")
+    chosen = job_settings().need_list
+    days = [first_day + datetime.timedelta(days=n) for n in range((last_day - first_day).days + 1)]
+    end = day_hour_ends(last_day)[-1]
+    decided: list[Decided] = []
+    needs: dict[tuple[datetime.datetime, int], Move] = {}
+    clocks, missing, past_the_end = [], 0, 0
+    async with session_factory() as session:
+        for clock in (hour_end - HOUR for day in days for hour_end in day_hour_ends(day)):
+            if clock + STEPS * HOUR > end:
+                past_the_end += 1
+                continue
+            run = await inputs.forecast_run(session, clock, live_only=False)
+            if run is None:
+                missing += 1
+                continue
+            clocks.append(clock)
+            levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
+            rows = await inputs.hourly_rows(session, stations, [clock])
+            worked = [
+                job_needs.work_out(
+                    inputs.station_now(station, rows.get((station, clock)), levels),
+                    threshold=chosen.threshold,
+                )
+                for station in stations
+            ]
+            for need in job_needs.need_list(worked, length=chosen.length):
+                move = Move(
+                    need.direction, need.bikes_needed or 0, max((need.by_when_step or 1) - 1, 0)
+                )
+                needs[clock, need.station_id] = move
+                decided.append(
+                    Decided(clock, need.station_id, "code", "keep", True, False, move, move, None)
+                )
+    extra = {"clocks_without_forecast": missing, "clocks_past_the_last_day": past_the_end}
+    label = f"code {first_day} to {last_day}"
+    return await _score(session_factory, label, decided, needs, clocks, stations, out_dir, extra)
+
+
+async def _score(
+    session_factory: SessionFactory,
+    label: str,
+    decided: Sequence[Decided],
+    needs: Mapping[tuple[datetime.datetime, int], Move],
+    clocks: Sequence[datetime.datetime],
+    stations: Sequence[int],
+    out_dir: pathlib.Path,
+    extra: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Score `decided` and every rung around them at `clocks`; write the files; return the summary."""
+    days = sorted({_paris_day(clock) for clock in clocks})
+    moments = sorted({*clocks, *(day_hour_ends(day)[0] - HOUR for day in days)})
+    async with session_factory() as session:
         world = await _read_world(session, stations, clocks, days, moments)
 
     decision_rows = [row for one in decided for row in _decision_rows(label, one, world)]
@@ -236,7 +311,7 @@ async def score_label(
         for row in _every_rows(label, clock, station_id, decided, needs, averages_by_clock, world)
     ]
     scored = report.Scored(decision_rows, averages_rows, day_rows, deadline_rows, every_rows)
-    summary = report.summarise(label, scored, [fill.name for fill in FILLS])
+    summary = report.summarise(label, scored, [fill.name for fill in FILLS]) | dict(extra)
     await asyncio.to_thread(report.write_files, out_dir, summary, scored)
     return summary
 
@@ -528,6 +603,7 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
         "paris_date": day.isoformat(),
         "period": _period(day),
         "station_id": one.station_id,
+        "paris_hour": one.clock.astimezone(PARIS).hour,
         "source": one.source,
         "decision": one.kind,
         "on_need_list": one.on_need_list,

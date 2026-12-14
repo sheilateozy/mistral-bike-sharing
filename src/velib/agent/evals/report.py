@@ -183,7 +183,19 @@ def _fill_summary(
             step_by_day[datetime.date.fromisoformat(rungs[higher]["paris_date"])].append(
                 rungs[higher]["turned_away"] - rungs[lower]["turned_away"]
             )
-        steps[name] = dataclasses.asdict(stats.paired(step_by_day))
+        day_signs = collections.Counter(_sign(sum(values)) for values in step_by_day.values())
+        steps[name] = dataclasses.asdict(stats.paired(step_by_day)) | {
+            "days_better": day_signs[-1],
+            "days_worse": day_signs[1],
+            "days_same": day_signs[0],
+        }
+    steps_by = {
+        name: {
+            key: _split(decided.values(), higher, lower, key)
+            for key in ("paris_hour", "station_id")
+        }
+        for name, higher, lower in STEPS
+    }
     whole = [row for row in days if row["fill"] == fill and row["scored"]]
     return {
         "rungs": rung_summary,
@@ -196,6 +208,7 @@ def _fill_summary(
             "share_of_ceiling": _share(averages_saved, clock_ceiling),
         },
         "steps": steps,
+        "steps_by": steps_by,
         "real_vans": {
             "station_hours": len(decided),
             "with_a_van": sum(bool(rungs["code"]["real_van"]) for rungs in decided.values()),
@@ -209,6 +222,27 @@ def _fill_summary(
                 for rung in ("no_move", "code", "agent", "averages")
             },
         },
+    }
+
+
+def _split(
+    decided: Iterable[dict[str, Row]], higher: str, lower: str, key: str
+) -> dict[str, dict[str, Any]]:
+    """One step's differences (higher rung minus lower) grouped by `key`, such as the hour."""
+    groups: dict[str, list[float]] = collections.defaultdict(list)
+    for rungs in decided:
+        groups[str(rungs[higher][key])].append(
+            rungs[higher]["turned_away"] - rungs[lower]["turned_away"]
+        )
+    return {
+        group: {
+            "decisions": len(values),
+            "mean": statistics.fmean(values),
+            "better": sum(_sign(value) < 0 for value in values),
+            "worse": sum(_sign(value) > 0 for value in values),
+            "same": sum(_sign(value) == 0 for value in values),
+        }
+        for group, values in sorted(groups.items(), key=lambda item: int(item[0]))
     }
 
 
