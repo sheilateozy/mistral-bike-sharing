@@ -2,8 +2,8 @@
 
 A read-only web page that shows what the hourly agent did, one hour at a time, and the full trace of every agent run.
 
-- **The hour view is for the operator.** A map of the ten stations and a card for each station the agent ran for: the move (add or remove bikes, how many, by when), the agent's full reason, and each report with what the operator does about it. Anomalies checked with nothing to act on sit behind a count. Every hour says plainly whether it's live or a replay, and a missed hour shows as missed.
-- **The trace view is for the engineer.** Click a card to open the run: model and settings, the system prompt, the context, every model turn and tool call (with its objective, input, output, time and errors), and the saved decision. It flags a run where the agent changed code's move. Citations such as `[q1]` and `[w1]` in a reason link to the tool call that backs them.
+- **The hour view is for the operator.** One laptop screen per hour: a map of the ten stations and a card for each station the agent ran for, with the move (add or remove bikes, how many, by when), the agent's reason, and each report with what to do about it. A card and its map dot share a marker: the move's colour, and the station's rank on code's urgent list. Anomalies checked with nothing to act on sit behind a count that opens a short list. A missed hour shows as missed.
+- **The trace view is for the engineer.** Click a card to open the run: model, effort, turns, run time and cost on top; then the instructions, the context, each thinking turn and tool call (its objective, input, output, time and errors), and the final answer against code's proposal. It flags a run where the agent changed code's move. Citations such as `[q1]` and `[w1]` in a reason open the cited call's box under the final answer. The left and right arrow keys step to the same station's other runs.
 
 The server is FastAPI (`src/velib/web/`). The page is React and Vite (`frontend/`). The server serves the built page from `frontend/dist`.
 
@@ -45,14 +45,14 @@ Every connection opens with `default_transaction_read_only=on` and a 10-second `
 ## Links
 
 The address bar holds the view, so any view can be shared:
-`?source=scratch&set=replay&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<agent_run_id>&step=call-4`.
-`set` is `live` or `replay`; a replay names its `label`. `hour` is the job's clock in UTC (the end of the last whole hour); the page shows it in Paris time.
+`?source=scratch&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<agent_run_id>&step=answer&cite=q3`.
+The live source shows the live job's runs only; scratch shows the replay sets only, each named by its `label`. `hour` is the job's clock in UTC (the end of the last whole hour); the page shows it in Paris time. `cite` opens one cited tool call under the final answer.
 
-The left and right arrow keys step one hour. In the trace, the up and down arrow keys (or `j` and `k`) move between steps, and Escape closes it.
+The left and right arrow keys step one hour. In the trace, the up and down arrow keys (or `j` and `k`) move between steps, left and right go to the station's previous and next run, and Escape closes it.
 
 ## Not saved with each run
 
-Reasoning effort, the turn limit and the tool definitions aren't saved on `agent_runs` yet. The trace shows them from the code as it is now and marks them with an asterisk.
+Reasoning effort, the turn limit and the tool definitions aren't saved on the `agent_runs` rows this page reads yet. The trace shows the effort from the code as it is now, with a hover note saying so. The turn limit and tool definitions are only in the run's raw JSON.
 
 ## Tests
 

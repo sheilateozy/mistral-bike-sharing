@@ -1,19 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ToolStep } from "../api.ts";
-import { FoldBlock, FoldText, Json, Seen } from "./bits.tsx";
+import { FoldText, Json } from "./bits.tsx";
 import { callMeta, callTitle } from "./steps.ts";
+import { isRecord, text } from "./values.ts";
 
 type Row = unknown[];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function text(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  return JSON.stringify(value);
-}
 
 const FIRST_ROWS = 25;
 
@@ -21,7 +12,7 @@ const FIRST_ROWS = 25;
 function RowsTable({ columns, rows }: { columns: string[]; rows: Row[] }) {
   const [all, setAll] = useState(false);
   const shown = all ? rows : rows.slice(0, FIRST_ROWS);
-  if (rows.length === 0) return <p className="footnote">The query returned no rows.</p>;
+  if (rows.length === 0) return <p className="quiet">No rows.</p>;
   return (
     <>
       <div className="table-wrap">
@@ -51,7 +42,7 @@ function RowsTable({ columns, rows }: { columns: string[]; rows: Row[] }) {
         </table>
       </div>
       {rows.length > FIRST_ROWS && (
-        <button type="button" className="fold-toggle" onClick={() => setAll(!all)}>
+        <button type="button" className="link" onClick={() => setAll(!all)}>
           {all ? "Show the first rows only" : `Show all ${rows.length} rows`}
         </button>
       )}
@@ -59,34 +50,30 @@ function RowsTable({ columns, rows }: { columns: string[]; rows: Row[] }) {
   );
 }
 
-/** A query_data call: the SQL, the query as it really ran, and the rows. */
-function QueryDetail({ call }: { call: ToolStep }) {
+/** A query_data call's input: the query once, as it ran, and the model's own text on request. */
+function QueryInput({ call }: { call: ToolStep }) {
+  const [written, setWritten] = useState(false);
   const result = isRecord(call.result) ? call.result : {};
   const sql = text(call.arguments.query);
-  const ran = text(result.query_as_run);
-  const columns = Array.isArray(result.columns) ? result.columns.map(text) : [];
-  const rows = Array.isArray(result.rows) ? result.rows.filter(Array.isArray) : [];
+  const ran = text(result.query_as_run) || sql;
   return (
     <>
-      <h4>Query</h4>
-      <pre className="code">{sql}</pre>
-      {ran && ran !== sql && (
-        <>
-          <h4>As it ran, with the time written out</h4>
-          <pre className="code">{ran}</pre>
-        </>
+      <pre className="code">{written ? sql : ran}</pre>
+      {ran !== sql && (
+        <button type="button" className="link" onClick={() => setWritten(!written)}>
+          {written ? "As it ran" : "As the model wrote it"}
+        </button>
       )}
-      {typeof result.note === "string" && (
-        <p className="footnote">Note to the model: {result.note}</p>
-      )}
-      {call.ok && (
-        <>
-          <h4>Rows</h4>
-          <RowsTable columns={columns} rows={rows} />
-        </>
-      )}
+      {typeof result.note === "string" && <p className="quiet">{result.note}</p>}
     </>
   );
+}
+
+function QueryOutput({ call }: { call: ToolStep }) {
+  const result = isRecord(call.result) ? call.result : {};
+  const columns = Array.isArray(result.columns) ? result.columns.map(text) : [];
+  const rows = Array.isArray(result.rows) ? result.rows.filter(Array.isArray) : [];
+  return <RowsTable columns={columns} rows={rows} />;
 }
 
 interface Page {
@@ -108,156 +95,127 @@ function pagesOf(result: unknown): Page[] {
   }));
 }
 
-/** A web_search call: the search, then each page with its label and the passages found. */
-function SearchDetail({ call, cite }: { call: ToolStep; cite: string | null }) {
+/** A web_search call's pages, each with its label; a cited page is marked and scrolled to. */
+function SearchOutput({ call, cite }: { call: ToolStep; cite: string | null }) {
   const pages = pagesOf(call.result);
   const marked = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    marked.current?.scrollIntoView({ block: "center" });
+    marked.current?.scrollIntoView({ block: "nearest" });
   }, []);
   const notices =
     isRecord(call.result) && Array.isArray(call.result.notices) ? call.result.notices : [];
   return (
     <>
-      <h4>Search</h4>
-      <pre className="code">{text(call.arguments.query)}</pre>
-      {notices.length > 0 && (
-        <p className="footnote">Notes to the model: {notices.map(text).join(" ")}</p>
-      )}
-      {call.ok && (
-        <>
-          <h4>Pages</h4>
-          <ol className="results">
-            {pages.map((page) => (
-              <li
-                key={page.id}
-                className="result"
-                data-cited={page.id === cite}
-                ref={page.id === cite ? marked : undefined}
-              >
-                <span className="cite">{page.id}</span>{" "}
-                <h5 style={{ display: "inline" }}>{page.title || "Untitled page"}</h5>
-                <div className="url">
-                  <a href={page.url} target="_blank" rel="noopener noreferrer">
-                    {page.url}
-                  </a>
-                  {page.publishedDate
-                    ? `, published ${page.publishedDate.slice(0, 10)}`
-                    : ", no date given"}
-                </div>
-                {page.highlights.map((highlight, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: passages keep the search's order
-                  <p key={index} className="highlight">
-                    <FoldText text={highlight} lines={6} />
-                  </p>
-                ))}
-              </li>
+      {notices.length > 0 && <p className="quiet">{notices.map(text).join(" ")}</p>}
+      <ol className="results">
+        {pages.map((page) => (
+          <li
+            key={page.id}
+            className="result"
+            data-cited={page.id === cite}
+            ref={page.id === cite ? marked : undefined}
+          >
+            <span className="cite">{page.id}</span> <h5>{page.title || "Untitled page"}</h5>
+            <div className="url">
+              <a href={page.url} target="_blank" rel="noopener noreferrer">
+                {page.url}
+              </a>
+              {page.publishedDate && `, ${page.publishedDate.slice(0, 10)}`}
+            </div>
+            {page.highlights.map((highlight, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: passages keep the search's order
+              <p key={index} className="highlight">
+                <FoldText text={highlight} lines={6} />
+              </p>
             ))}
-          </ol>
-        </>
-      )}
+          </li>
+        ))}
+      </ol>
     </>
   );
 }
 
-/** A submit_decision call: every field the agent sent, and whether code accepted it. */
-function AnswerDetail({ call }: { call: ToolStep }) {
-  const move = isRecord(call.arguments.move) ? call.arguments.move : {};
-  const reports = Array.isArray(call.arguments.reports)
-    ? call.arguments.reports.filter(isRecord)
-    : [];
-  const show = (value: unknown) => (value === null || value === undefined ? "null" : text(value));
+/** Named fields, skipping empty ones, so nothing reads "null". */
+export function Fields({ value }: { value: Record<string, unknown> }) {
+  const shown = Object.entries(value).filter(([, v]) => v !== null && v !== undefined && v !== "");
   return (
-    <>
-      <h4>Move</h4>
-      <dl className="fields">
-        <dt>Decision</dt>
-        <dd>{show(move.decision)}</dd>
-        <dt>Direction</dt>
-        <dd>{show(move.direction)}</dd>
-        <dt>Bikes needed</dt>
-        <dd>{show(move.bikes_needed)}</dd>
-        <dt>By when</dt>
-        <dd>{show(move.by_when)}</dd>
-        <dt>Reason</dt>
-        <dd>{show(move.reason)}</dd>
-      </dl>
-      <h4>Reports</h4>
-      {reports.length === 0 ? (
-        <p className="footnote">No reports.</p>
-      ) : (
-        reports.map((report, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: reports keep the agent's order
-          <dl key={index} className="fields" style={{ marginBottom: 14 }}>
-            <dt>Kind</dt>
-            <dd>{show(report.kind)}</dd>
-            <dt>Faulty bikes</dt>
-            <dd>{show(report.faulty_bikes_count)}</dd>
-            <dt>Reason</dt>
-            <dd>{show(report.reason)}</dd>
-          </dl>
-        ))
-      )}
-    </>
+    <dl className="fields">
+      {shown.map(([name, v]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd>{isRecord(v) || Array.isArray(v) ? <Json value={v} /> : text(v)}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
-/** One tool call in full: what it was for, what went in, what came out. */
-export function CallDetail({ call, cite }: { call: ToolStep; cite: string | null }) {
+/** The exact payload: what the model sent, and the text it got back. */
+function Raw({ call }: { call: ToolStep }) {
+  let seen: unknown = call.seen;
+  try {
+    seen = call.seen === null ? undefined : JSON.parse(call.seen);
+  } catch {
+    // Not JSON: the text as the model got it.
+  }
+  return (
+    <Json
+      value={
+        seen === undefined ? { input: call.arguments } : { input: call.arguments, model_got: seen }
+      }
+    />
+  );
+}
+
+/**
+ * A call's input and output, readable, with a failure's error first. One quiet link
+ * shows the exact payload instead.
+ */
+export function CallBody({ call, cite }: { call: ToolStep; cite: string | null }) {
   const [raw, setRaw] = useState(false);
-  const meta = callMeta(call);
   return (
-    <>
-      <h3>{callTitle(call)}</h3>
-      <p className="footnote">
-        Tool {call.tool}, call {call.seq} of the run{meta ? `, ${meta}` : ""}
-      </p>
-      {call.objective && (
-        <>
-          <h4>Objective</h4>
-          <p className="objective">{call.objective}</p>
-        </>
-      )}
-      {call.tool === "submit_decision" &&
-        (call.ok ? (
-          <p className="ok-box">Code checked this answer and accepted it. The run ended here.</p>
-        ) : null)}
-      {!call.ok && call.error && (
-        <>
-          <h4>{call.tool === "submit_decision" ? "Refused, and the model was told" : "Error"}</h4>
-          <div className="error-box">{call.error}</div>
-        </>
-      )}
-      <h4>
-        Input and output
-        <span className="raw-switch">
-          <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>
-            Readable
-          </button>
-          <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>
-            Exactly what the model got
-          </button>
-        </span>
-      </h4>
+    <div className="call-body">
+      {!call.ok && call.error && <div className="error-box">{call.error}</div>}
+      <button type="button" className="link raw-link" onClick={() => setRaw(!raw)}>
+        {raw ? "Readable" : "Raw JSON"}
+      </button>
       {raw ? (
-        call.seen === null ? (
-          <p className="footnote">The conversation holds no reply to this call.</p>
-        ) : (
-          <Seen text={call.seen} />
-        )
+        <Raw call={call} />
       ) : (
         <>
-          {call.tool === "query_data" && <QueryDetail call={call} />}
-          {call.tool === "web_search" && <SearchDetail call={call} cite={cite} />}
-          {call.tool === "submit_decision" && <AnswerDetail call={call} />}
-          {!["query_data", "web_search", "submit_decision"].includes(call.tool) && (
-            <Json value={call.result} />
+          <h4>Input</h4>
+          {call.tool === "query_data" && <QueryInput call={call} />}
+          {call.tool === "web_search" && <pre className="code">{text(call.arguments.query)}</pre>}
+          {call.tool !== "query_data" && call.tool !== "web_search" && (
+            <Fields value={call.arguments} />
+          )}
+          {call.ok && call.tool !== "submit_decision" && (
+            <>
+              <h4>Output</h4>
+              {call.tool === "query_data" && <QueryOutput call={call} />}
+              {call.tool === "web_search" && <SearchOutput call={call} cite={cite} />}
+              {call.tool !== "query_data" && call.tool !== "web_search" && (
+                <Json value={call.result} />
+              )}
+            </>
           )}
         </>
       )}
-      <FoldBlock label="the arguments as JSON">
-        <Json value={call.arguments} />
-      </FoldBlock>
+    </div>
+  );
+}
+
+/** One tool call as a step: its name, what it was for, then its input and output. */
+export function CallDetail({ call, cite }: { call: ToolStep; cite: string | null }) {
+  const meta = callMeta(call);
+  return (
+    <>
+      <h3 className="call-title" data-bad={!call.ok}>
+        {callTitle(call)}
+        {meta && <span className="meta">{meta}</span>}
+      </h3>
+      {call.objective && <p className="objective">{call.objective}</p>}
+      <CallBody call={call} cite={cite} />
     </>
   );
 }

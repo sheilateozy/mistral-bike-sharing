@@ -789,7 +789,7 @@ a.cite:hover {
   z-index: 31;
   background: var(--ground-deep);
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   box-shadow: -20px 0 60px rgb(3 6 16 / 50%);
   animation: slide-in 220ms ease-out;
 }
@@ -808,29 +808,63 @@ a.cite:hover {
 }
 
 .panel-head {
-  padding: 22px 28px 14px;
+  padding: 18px 28px 14px;
   display: grid;
-  gap: 8px;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
 }
 
 .panel-title {
   display: flex;
-  justify-content: space-between;
-  align-items: start;
+  align-items: center;
   gap: 16px;
 }
 
 .panel-title h2 {
-  font-size: 1.8rem;
+  font-size: 1.7rem;
   line-height: 1.1;
 }
 
+.panel-hour {
+  color: var(--ink-soft);
+}
+
+.run-arrows {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.arrow {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--land-edge);
+  background: var(--raise);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.arrow:hover:not(:disabled) {
+  background: var(--raise-2);
+}
+
+.arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .close {
+  display: grid;
+  place-items: center;
   border: 0;
   background: var(--raise);
+  color: var(--ink);
   border-radius: 50%;
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   cursor: pointer;
   flex: none;
 }
@@ -838,8 +872,8 @@ a.cite:hover {
 .facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 26px;
-  margin: 6px 0 0;
+  gap: 6px 30px;
+  margin: 0;
 }
 
 .facts div {
@@ -848,7 +882,7 @@ a.cite:hover {
 
 .facts dt {
   color: var(--ink-faint);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
 }
 
 .facts dd {
@@ -856,25 +890,41 @@ a.cite:hover {
   font-variant-numeric: tabular-nums;
 }
 
-.evals-slot {
-  margin: 0 28px 12px;
-  padding: 10px 14px;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius);
-  color: var(--ink-faint);
-  font-size: 0.88rem;
+.facts div[title] dd {
+  text-decoration: underline dotted var(--ink-faint);
+  text-underline-offset: 4px;
+}
+
+.tag-change,
+.tag-alert {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.tag-change {
+  background: var(--focus);
+  color: var(--ground-deep);
+}
+
+.tag-alert {
+  background: color-mix(in oklab, var(--alert) 22%, transparent);
+  color: var(--alert);
 }
 
 .panel-body {
   display: grid;
-  grid-template-columns: minmax(250px, 330px) minmax(0, 1fr);
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
   min-height: 0;
-  border-top: 1px solid var(--line);
 }
 
 .steps {
   overflow-y: auto;
-  padding: 14px 10px 40px 18px;
+  padding: 12px 10px 40px 16px;
   border-right: 1px solid var(--line);
 }
 
@@ -884,10 +934,13 @@ a.cite:hover {
   padding: 0;
 }
 
-.step-group-title {
-  color: var(--ink-faint);
-  font-size: 0.8rem;
-  margin: 14px 8px 4px;
+/* A thin gap before each turn of the model, so the run reads in turns. */
+.steps li[data-kind="turn"] {
+  margin-top: 10px;
+}
+
+.steps li[data-kind="answer"] {
+  margin-top: 14px;
 }
 
 .step {
@@ -895,43 +948,41 @@ a.cite:hover {
   border: 0;
   background: none;
   text-align: left;
-  padding: 7px 10px 7px 26px;
+  padding: 6px 10px;
   border-radius: 8px;
   cursor: pointer;
   display: grid;
   gap: 1px;
-  position: relative;
 }
 
-.step::before {
-  content: "";
-  position: absolute;
-  left: 10px;
-  top: 14px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  border: 1.5px solid var(--ink-faint);
+.step[data-kind="call"],
+.step[data-kind="note"] {
+  padding-left: 24px;
 }
 
-.step[data-kind="call"] {
-  padding-left: 40px;
+.step[data-kind="turn"] .step-name {
+  color: var(--ink-soft);
 }
 
-.step[data-kind="call"]::before {
-  left: 24px;
-  border-radius: 2px;
+.step[data-kind="call"] .step-name > span:first-child {
+  font-family: var(--mono);
+  font-size: 0.84rem;
 }
 
-.step[data-bad="true"]::before {
-  border-color: var(--alert);
-  background: var(--alert);
+.step[data-kind="answer"] .step-name {
+  font-weight: 650;
 }
 
-.step[aria-current="true"] {
-  background: var(--raise);
+/* A failed call: rose, so it stands out in the list. */
+.step[data-bad="true"] {
+  box-shadow: inset 2px 0 0 var(--alert);
 }
 
+.step[data-bad="true"] .step-name > span:first-child {
+  color: var(--alert);
+}
+
+.step[aria-current="true"],
 .step:hover {
   background: var(--raise);
 }
@@ -939,19 +990,20 @@ a.cite:hover {
 .step-name {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 10px;
 }
 
 .step-meta {
   color: var(--ink-faint);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .step-preview {
   color: var(--ink-faint);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -959,36 +1011,94 @@ a.cite:hover {
 
 .detail {
   overflow-y: auto;
-  padding: 22px 30px 60px;
+  padding: 20px 32px 80px;
   min-width: 0;
 }
 
 .detail h3 {
   font-size: 1.35rem;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .detail h4 {
-  font-size: 0.95rem;
-  color: var(--ink-soft);
+  font-size: 0.86rem;
+  color: var(--ink-faint);
+  font-family: var(--sans);
   font-weight: 600;
-  margin: 20px 0 8px;
+  margin: 18px 0 6px;
+}
+
+.detail .meta,
+.answer-reports .meta {
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+  font-weight: 400;
+}
+
+.call-title {
+  font-family: var(--mono) !important;
+  font-size: 1.05rem !important;
+  font-weight: 500;
+}
+
+.call-title[data-bad="true"] {
+  color: var(--alert);
 }
 
 .objective {
   font-family: var(--serif);
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   line-height: 1.35;
-  margin: 0 0 6px;
-  max-width: 60rem;
+  margin: 0 0 8px;
+  max-width: 75ch;
+}
+
+/* Prose the reader reads through: under 80 characters a line. */
+.prose {
+  max-width: 75ch;
+  line-height: 1.55;
+  margin: 0 0 10px;
 }
 
 .thinking {
   white-space: pre-wrap;
-  border-left: 2px solid var(--replay);
-  padding-left: 14px;
   color: var(--ink-soft);
-  max-width: 62rem;
+}
+
+.quiet {
+  color: var(--ink-faint);
+  font-size: 0.84rem;
+  margin: 6px 0;
+}
+
+.link {
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.link:hover {
+  color: var(--ink);
+}
+
+.call-body {
+  position: relative;
+}
+
+.raw-link {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 
 pre.code {
@@ -1007,16 +1117,17 @@ pre.code {
 .error-box {
   border-left: 3px solid var(--alert);
   padding: 8px 12px;
-  background: color-mix(in oklab, var(--alert) 9%, transparent);
+  margin: 0 0 12px;
+  background: color-mix(in oklab, var(--alert) 10%, transparent);
   white-space: pre-wrap;
-  font-family: var(--mono);
-  font-size: 0.82rem;
+  font-size: 0.9rem;
+  max-width: 75ch;
 }
 
-.ok-box {
-  border-left: 3px solid var(--remove);
-  padding: 8px 12px;
-  background: color-mix(in oklab, var(--remove) 8%, transparent);
+.call-body .error-box {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  margin-right: 90px;
 }
 
 .table-wrap {
@@ -1053,35 +1164,37 @@ table.rows td {
   padding: 0;
   margin: 0;
   display: grid;
-  gap: 16px;
+  gap: 14px;
 }
 
 .result {
   border-radius: 8px;
   padding: 6px 10px;
   margin-left: -10px;
+  max-width: 80ch;
 }
 
 .result[data-cited="true"] {
-  background: color-mix(in oklab, var(--add) 10%, transparent);
+  background: color-mix(in oklab, var(--focus) 10%, transparent);
 }
 
 .result h5 {
-  font-size: 1rem;
+  display: inline;
+  font-size: 0.98rem;
   font-weight: 600;
   margin: 0;
 }
 
 .result .url {
   color: var(--ink-faint);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   word-break: break-all;
 }
 
 .highlight {
   white-space: pre-wrap;
   color: var(--ink-soft);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   margin: 6px 0 0;
 }
 
@@ -1093,18 +1206,18 @@ table.rows td {
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
 }
 
 .markdown {
-  max-width: 64rem;
+  max-width: 80ch;
   color: var(--ink);
 }
 
 .markdown h1,
 .markdown h2,
 .markdown h3 {
-  font-size: 1.15rem;
+  font-size: 1.12rem;
   margin: 22px 0 8px;
 }
 
@@ -1143,37 +1256,111 @@ dl.fields {
   margin: 0;
 }
 
+dl.fields div {
+  display: contents;
+}
+
 dl.fields dt {
   color: var(--ink-faint);
+  font-family: var(--mono);
+  font-size: 0.82rem;
 }
 
 dl.fields dd {
   margin: 0;
+  max-width: 75ch;
 }
 
-.raw-switch {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: 10px;
-  vertical-align: middle;
+/* The answer: code's proposal and the agent's move, side by side on a change. */
+.moves {
+  display: flex;
+  gap: 12px 40px;
+  flex-wrap: wrap;
+  margin: 4px 0 14px;
 }
 
-.raw-switch button {
+.moves div {
+  display: grid;
+}
+
+.moves .who {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+}
+
+.move-line {
+  font-family: var(--serif);
+  font-size: 1.25rem;
+}
+
+.moves[data-change="true"] div:last-child .move-line {
+  color: var(--focus);
+}
+
+.answer-reports {
+  margin: 4px 0 18px;
+  max-width: 80ch;
+}
+
+.answer-reports .prose {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+}
+
+/* One folded box per cited tool call, under the answer. */
+.cited {
+  display: grid;
+  gap: 6px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.cited-box {
+  border-radius: var(--radius);
+  background: var(--raise);
+  scroll-margin-top: 12px;
+}
+
+.cited-head {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
   border: 0;
   background: none;
-  color: var(--ink-faint);
-  padding: 2px 8px;
-  border-radius: 6px;
+  padding: 9px 14px;
+  text-align: left;
   cursor: pointer;
-  font-size: 0.82rem;
 }
 
-.raw-switch button[aria-pressed="true"] {
-  background: var(--raise);
-  color: var(--ink);
+.cited-head::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-right: 1.5px solid var(--ink-faint);
+  border-bottom: 1.5px solid var(--ink-faint);
+  rotate: -45deg;
+  translate: 0 -1px;
+  transition: rotate 120ms;
 }
 
-.footnote {
-  color: var(--ink-faint);
-  font-size: 0.82rem;
+.cited-head[aria-expanded="true"]::before {
+  rotate: 45deg;
+}
+
+.cited-tag {
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+
+.cited-objective {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.cited-body {
+  padding: 4px 14px 14px;
 }

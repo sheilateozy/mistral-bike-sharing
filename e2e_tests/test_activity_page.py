@@ -164,32 +164,55 @@ def test_arrows_step_one_hour_and_keys_do_too(
     expect(page.get_by_text("These runs didn't cover this hour.")).to_be_visible()
 
 
-def test_a_card_opens_its_trace_and_a_citation_opens_its_tool_call(
+def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     _open_hour(page, base_url)
-    q_link = re.compile(r"^q\d+$")
-    cited = page.get_by_role("article").filter(has=page.get_by_role("link", name=q_link))
-    cited.first.get_by_role("button", name=re.compile("Open trace")).click()
-    panel = page.get_by_role("dialog")
-    expect(panel).to_be_visible()
-    expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
-    expect(panel.get_by_role("button", name=re.compile("Instructions"))).to_be_visible()
-    panel.get_by_role("button", name=re.compile("Instructions")).click()
-    expect(panel.get_by_role("region", name="Step detail")).to_contain_text("operator")
-    panel.get_by_role("button", name=re.compile("Saved decision")).click()
-    citation = (
-        panel.get_by_role("region", name="Step detail").get_by_role("link", name=q_link).first
-    )
+    citation = page.get_by_role("article").get_by_role("link", name=re.compile(r"^q\d+$")).first
     label = citation.inner_text()
     citation.click()
+    panel = page.get_by_role("dialog")
     detail = panel.get_by_role("region", name="Step detail")
-    expect(detail).to_contain_text("query_data")
+    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
+    box = detail.get_by_role("region", name="Cited tool calls").get_by_role(
+        "button", name=re.compile(rf"\b{label}\b")
+    )
+    expect(box).to_have_attribute("aria-expanded", "true")
     expect(detail.get_by_role("table")).to_be_visible()
+    # A box closes and opens by hand too.
+    box.click()
+    expect(box).to_have_attribute("aria-expanded", "false")
+    box.click()
+    detail.get_by_role("button", name="Go to this call in the steps").click()
     expect(page).to_have_url(re.compile("step=call-"))
-    assert label.startswith("q")
+    expect(detail.get_by_role("heading", level=3)).to_contain_text(f"query_data [{label}")
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
+
+
+def test_the_trace_header_holds_the_run_and_nothing_more(
+    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any]
+) -> None:
+    run = next(s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"])
+    page.goto(f"{base_url}/{PAGE}&hour={HOUR}&run={run['decision']['agent_run_id']}")
+    panel = page.get_by_role("dialog")
+    expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
+    for gone in ("Prompt", "Tokens", "Replay", "Settings and tools", "Evals", "Turn 1"):
+        expect(panel.get_by_text(gone, exact=True)).to_have_count(0)
+    expect(panel.get_by_role("link", name="Raw JSON")).to_have_attribute(
+        "href", re.compile("/api/sources/scratch/runs/")
+    )
+    steps = panel.get_by_role("navigation", name="Steps of the run").get_by_role("button")
+    expect(steps.nth(0)).to_have_text("Instructions")
+    expect(steps.nth(1)).to_have_text("Context")
+    expect(steps.nth(2)).to_contain_text("Thinking")
+    # What the page writes itself never says "null"; the agent's own words are shown as they are.
+    expect(panel.get_by_role("banner")).to_have_count(1)
+    expect(panel.get_by_role("banner")).not_to_contain_text("null")
+    steps.last.click()
+    detail = panel.get_by_role("region", name="Step detail")
+    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
+    expect(detail).not_to_contain_text("null")
 
 
 def test_the_trace_flags_a_changed_move_and_only_that(
@@ -201,23 +224,35 @@ def test_the_trace_flags_a_changed_move_and_only_that(
     _open_hour(page, base_url)
     for station, flagged in ((changed, 1), (kept, 0)):
         card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
-        expect(card).not_to_contain_text("Changed code's move")
-        card.get_by_role("button", name=re.compile("Open trace")).click()
+        expect(card).not_to_contain_text("Changed")
+        card.get_by_role("button", name=re.compile("^Trace")).click()
         panel = page.get_by_role("dialog")
         expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
-        expect(panel.get_by_text("Changed code's move")).to_have_count(flagged)
+        steps = panel.get_by_role("navigation", name="Steps of the run")
+        expect(steps.get_by_text("Changed", exact=True)).to_have_count(flagged)
+        steps.get_by_role("button", name=re.compile("^Final answer")).click()
+        detail = panel.get_by_role("region", name="Step detail")
+        expect(detail.get_by_text("Code's proposal", exact=True)).to_have_count(flagged)
         page.keyboard.press("Escape")
         expect(panel).to_be_hidden()
 
 
-def test_a_shared_link_reopens_the_same_trace_step(
+def test_a_shared_link_reopens_the_same_step_and_arrows_walk_the_stations_runs(
     page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any]
 ) -> None:
     run = next(s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"])
     run_id = run["decision"]["agent_run_id"]
-    page.goto(f"{base_url}/{PAGE}&hour={HOUR}&run={run_id}&step=call-1")
-    detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
-    expect(detail).to_contain_text("Objective")
+    trace = page.request.get(f"{base_url}/api/sources/scratch/runs/{run_id}").json()
+    page.goto(f"{base_url}/{PAGE}&hour={HOUR}&run={run_id}&step=answer")
+    panel = page.get_by_role("dialog")
+    detail = panel.get_by_role("region", name="Step detail")
+    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
+    later = trace["next_run"] or trace["previous_run"]
+    assert later, "the test station needs a run in another hour"
+    page.keyboard.press("ArrowRight" if trace["next_run"] else "ArrowLeft")
+    expect(page).to_have_url(re.compile(f"run={later}"))
+    expect(page).to_have_url(re.compile("step=answer"))
+    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
 
 
 def test_the_live_source_says_plainly_when_it_cannot_be_read(

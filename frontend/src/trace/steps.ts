@@ -5,11 +5,10 @@ import { duration } from "../time.ts";
 export type StepItem =
   | { id: "instructions"; kind: "instructions"; title: string; preview: string }
   | { id: "context"; kind: "context"; title: string; preview: string }
-  | { id: "tools"; kind: "tools"; title: string; preview: string }
   | { id: string; kind: "turn"; title: string; preview: string; turn: ModelTurn }
-  | { id: string; kind: "call"; title: string; preview: string; call: ToolStep; bad: boolean }
+  | { id: string; kind: "call"; title: string; preview: string; call: ToolStep }
   | { id: string; kind: "note"; title: string; preview: string; note: CodeNote }
-  | { id: "decision"; kind: "decision"; title: string; preview: string };
+  | { id: "answer"; kind: "answer"; title: string; preview: string; call: ToolStep | null };
 
 /** The labels a call's output carries, shortened: "q3", "w11 to w20". */
 export function labelsOf(call: ToolStep): string {
@@ -19,20 +18,23 @@ export function labelsOf(call: ToolStep): string {
   return `${ids[0]} to ${ids[ids.length - 1]}`;
 }
 
-/** A tool call's name in the step list. */
+/** A tool call's name: "query_data [q3]", "web_search [w1 to w10]", "query_data, failed". */
 export function callTitle(call: ToolStep): string {
-  if (call.tool === "submit_decision") return call.ok ? "Answer accepted" : "Answer refused";
+  if (call.tool === "submit_decision") return call.ok ? call.tool : `${call.tool}, refused`;
+  if (!call.ok) return `${call.tool}, failed`;
   const labels = labelsOf(call);
-  return labels ? `${call.tool}, ${labels}` : call.tool;
+  return labels ? `${call.tool} [${labels}]` : call.tool;
 }
 
-/** The small numbers at the end of a call's row: time and rows or pages. */
+/** The small numbers at the right of a call: rows or pages, then time. */
 export function callMeta(call: ToolStep): string {
   const parts: string[] = [];
   if (call.tool === "query_data" && call.row_count !== null) {
     parts.push(call.row_count === 1 ? "1 row" : `${call.row_count} rows`);
   }
-  if (call.tool === "web_search" && call.row_count !== null) parts.push(`${call.row_count} pages`);
+  if (call.tool === "web_search" && call.row_count !== null) {
+    parts.push(call.row_count === 1 ? "1 page" : `${call.row_count} pages`);
+  }
   if (call.duration_ms !== null && call.tool !== "submit_decision") {
     parts.push(duration(call.duration_ms));
   }
@@ -43,23 +45,23 @@ function firstLine(text: string): string {
   return text.trim().split("\n")[0] ?? "";
 }
 
-/** Every step of `trace`, in the order the run went. */
+/** Every tool call of the run, in order. */
+export function callsOf(trace: Trace): ToolStep[] {
+  return trace.steps.flatMap((step) => (step.kind === "turn" ? step.tools : []));
+}
+
+/** The accepted submit_decision call that ended the run, if there is one. */
+export function finalCall(trace: Trace): ToolStep | null {
+  return callsOf(trace).find((call) => call.tool === "submit_decision" && call.ok) ?? null;
+}
+
+/** Every step of `trace`, in the order the run went, ending with the final answer. */
 export function stepsOf(trace: Trace): StepItem[] {
   const items: StepItem[] = [
-    {
-      id: "instructions",
-      kind: "instructions",
-      title: "Instructions",
-      preview: "The system prompt",
-    },
-    { id: "context", kind: "context", title: "Context", preview: "The facts code gave the agent" },
-    {
-      id: "tools",
-      kind: "tools",
-      title: "Settings and tools",
-      preview: "What the model could call",
-    },
+    { id: "instructions", kind: "instructions", title: "Instructions", preview: "" },
+    { id: "context", kind: "context", title: "Context", preview: "" },
   ];
+  const final = finalCall(trace);
   let notes = 0;
   for (const step of trace.steps) {
     if (step.kind === "note") {
@@ -76,27 +78,28 @@ export function stepsOf(trace: Trace): StepItem[] {
     items.push({
       id: `turn-${step.number}`,
       kind: "turn",
-      title: `Turn ${step.number}`,
+      title: "Thinking",
       preview: firstLine(step.thinking || step.text),
       turn: step,
     });
     for (const call of step.tools) {
+      // The accepted answer is the last step, under its own name.
+      if (call === final) continue;
       items.push({
         id: `call-${call.seq}`,
         kind: "call",
         title: callTitle(call),
         preview: call.objective ?? "",
         call,
-        bad: !call.ok,
       });
     }
   }
   items.push({
-    id: "decision",
-    kind: "decision",
-    title: "Saved decision",
-    preview:
-      trace.decision?.source === "fallback" ? "Code's move, as a fallback" : "What was saved",
+    id: "answer",
+    kind: "answer",
+    title: final ? "Final answer" : "Saved decision",
+    preview: final ? "submit_decision" : "",
+    call: final,
   });
   return items;
 }
