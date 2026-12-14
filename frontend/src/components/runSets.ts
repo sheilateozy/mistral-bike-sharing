@@ -95,8 +95,17 @@ export function whatItCovers(set: RunSet): string {
   return [hoursCovered(set), runs, rules || null].filter(Boolean).join(" · ");
 }
 
-/** The closed picker's text: when it was run, and the day it covers. */
+/**
+ * The closed picker's text: when it was run, and the days it covers: "Fri 4 Dec", or
+ * "Mon 30 Nov to Tue 8 Dec" when it covers more than one day.
+ */
 export function shortName(set: RunSet, now: number = Date.now()): string {
   const first = set.first_clock;
-  return first === null ? whenRun(set, now) : `${whenRun(set, now)} · ${day(first)}`;
+  const last = set.last_clock;
+  if (first === null) return whenRun(set, now);
+  const days =
+    last === null || dateInParis(first) === dateInParis(last)
+      ? day(first)
+      : `${day(first)} to ${day(last)}`;
+  return `${whenRun(set, now)} · ${days}`;
 }

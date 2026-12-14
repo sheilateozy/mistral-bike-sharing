@@ -63,6 +63,22 @@ def test_the_hour_shows_in_paris_time_with_its_runs_beside_the_switch(
     expect(headline.get_by_role("button", name="Live", exact=True)).to_have_count(1)
 
 
+def test_the_closed_picker_names_the_days_a_set_covers(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """One day by itself; several as a span, from the first to the last."""
+    sets = page.request.get(f"{base_url}/api/sources/scratch/overview").json()["run_sets"]
+    several = next(s for s in sets if s["first_clock"][:10] != s["last_clock"][:10])
+    page.goto(f"{base_url}/?source=scratch&label={several['label']}")
+    expect(page.get_by_role("button", name=re.compile("^Run set: "))).to_have_text(
+        re.compile(r"· \w{3} \d+ \w{3} to \w{3} \d+ \w{3}$")
+    )
+    page.goto(f"{base_url}/{PAGE}")
+    expect(page.get_by_role("button", name=re.compile("^Run set: "))).to_have_text(
+        re.compile(r"· Fri 4 Dec$")
+    )
+
+
 def _cards_by_side(page: playwright.sync_api.Page) -> dict[str, list[str]]:
     """The stations with a card in each column, top to bottom."""
     expect(page.get_by_role("article").first).to_be_visible()
