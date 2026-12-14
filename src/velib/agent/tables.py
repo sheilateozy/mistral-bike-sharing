@@ -221,6 +221,9 @@ class Forecast(Base):
         sqlalchemy.CheckConstraint(
             f"level IN ({', '.join(str(level) for level in LEVELS)})", name="level_known"
         ),
+        # With one run an hour: a station's hours, and the newest run at a clock.
+        sqlalchemy.Index("ix_forecasts_station_id_target_ts", "station_id", "target_ts"),
+        sqlalchemy.Index("ix_forecasts_as_of", "as_of"),
         {"schema": SCHEMA},
     )
 
