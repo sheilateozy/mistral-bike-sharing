@@ -49,6 +49,9 @@ export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }
           <path d="M9 2 4 7l5 5" fill="none" stroke="currentColor" strokeWidth="1.8" />
         </svg>
       </button>
+      <span className="route-end" aria-hidden="true">
+        {stops[0] ? timeInParis(stops[0].clock) : ""}
+      </span>
       <div className="route">
         {stops.map((stop) => {
           const label = `${timeInParis(stop.clock)}, ${STATE_WORDS[stop.state]}`;
@@ -67,6 +70,9 @@ export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }
           );
         })}
       </div>
+      <span className="route-end" aria-hidden="true">
+        {stops.at(-1) ? timeInParis(stops.at(-1)?.clock ?? "") : ""}
+      </span>
       <button
         type="button"
         className="arrow"

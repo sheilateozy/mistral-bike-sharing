@@ -180,8 +180,8 @@ a {
 .stepper .arrow {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   border: 1px solid var(--land-edge);
   background: var(--raise);
@@ -206,8 +206,8 @@ a {
 
 .stop {
   position: relative;
-  width: 14px;
-  height: 22px;
+  width: 18px;
+  height: 28px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -219,16 +219,16 @@ a {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   translate: -50% -50%;
-  background: var(--line);
+  background: var(--land-edge);
 }
 
 .stop[data-state="ok"]::before {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   background: var(--ink-soft);
 }
 
@@ -247,10 +247,20 @@ a {
 }
 
 .stop[aria-current="true"]::before {
-  width: 12px;
-  height: 12px;
-  background: var(--ink);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ink) 25%, transparent);
+  width: 16px;
+  height: 16px;
+  background: var(--focus);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--focus) 30%, transparent);
+}
+
+.route-end {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.notice-running {
+  color: var(--focus);
 }
 
 .stop:disabled {
@@ -349,7 +359,7 @@ a {
 
 .stage {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.62fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 0.9fr) minmax(0, 1fr);
   gap: 24px;
   align-items: start;
 }
@@ -432,7 +442,7 @@ a {
 }
 
 .card h3 {
-  font-size: 1.08rem;
+  font-size: 1.2rem;
   line-height: 1.2;
 }
 
@@ -477,8 +487,21 @@ a {
 
 .move {
   font-family: var(--serif);
-  font-size: 1.22rem;
+  font-size: 1.55rem;
   line-height: 1.15;
+}
+
+/* A card whose run hasn't answered yet: code's proposal, quietly marked. */
+.move[data-pending="true"] {
+  opacity: 0.6;
+}
+
+.move .pending {
+  margin-left: 10px;
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+  vertical-align: 0.2em;
 }
 
 .move[data-tone="add"] {
@@ -495,30 +518,18 @@ a {
 }
 
 .reason {
-  font-size: 0.87rem;
-  line-height: 1.4;
+  font-size: 1rem;
+  line-height: 1.5;
   color: var(--ink-soft);
 }
 
-.card[data-folded="true"] .reason,
-.card[data-folded="true"] .report-reason {
+/* Only text over the agent's limits folds: older runs wrote longer reasons. */
+.card[data-folded="true"] .reason[data-long="true"],
+.card[data-folded="true"] .report-reason[data-long="true"] {
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-.card[data-folded="true"] .report-reason {
-  -webkit-line-clamp: 2;
-}
-
-/* A report that needs nothing from the operator folds to its kind and one line. */
-.card[data-folded="true"] .report[data-action="false"] .report-reason {
-  -webkit-line-clamp: 1;
-}
-
-.card[data-folded="true"] .report[data-action="false"] .todo {
-  display: none;
 }
 
 .more {
@@ -543,8 +554,8 @@ a {
 
 /* A report the operator must act on carries the third accent, rose. */
 .report {
-  font-size: 0.84rem;
-  line-height: 1.4;
+  font-size: 0.95rem;
+  line-height: 1.5;
   border-left: 2px solid var(--alert);
   padding-left: 10px;
 }
@@ -588,9 +599,9 @@ a {
   margin: 0 1px;
   padding: 0 4px;
   border-radius: 4px;
-  color: var(--ink-faint);
-  background: color-mix(in oklab, var(--ink) 6%, transparent);
-  font-size: 0.72em;
+  color: var(--ink-soft);
+  background: color-mix(in oklab, var(--ink) 11%, transparent);
+  font-size: 0.74em;
   text-decoration: none;
   vertical-align: 0.1em;
 }
@@ -613,10 +624,15 @@ a.cite:hover {
 
 /* ---------- The map ---------- */
 
-.map {
-  margin: 0;
+.middle {
   position: sticky;
   top: 16px;
+  display: grid;
+  gap: 18px;
+}
+
+.map {
+  margin: 0;
 }
 
 .map svg {

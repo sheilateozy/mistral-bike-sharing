@@ -80,6 +80,9 @@ export function HourView({
       previous && previous.run_kind === runSet.run_kind && previous.label === runSet.label
         ? previous
         : undefined,
+    // While the agent is still working on the hour, look again every 10 seconds; stop
+    // once the hour has ended.
+    refetchInterval: (query) => (query.state.data?.state === "running" ? 10_000 : false),
   });
   const [hot, setHot] = useState<number | null>(null);
   useHourKeys(runSet, clock, traceOpen);
@@ -143,14 +146,16 @@ export function HourView({
       <div className="hour-bar">
         <HourStepper runSet={runSet} clock={clock} />
         {data && <HourNotice hour={data} />}
-        {data && <CheckedAnomalies hour={data} stations={stations} />}
       </div>
       {hour.isError && <Failure error={hour.error} />}
       {hour.isPending && <Loading what="Reading this hour" />}
       {data && (
         <div className="stage" aria-busy={hour.isPlaceholderData}>
           {column(left, "west of the centre")}
-          <ParisMap stations={stations} hour={byId} hot={hot} onHot={setHot} />
+          <div className="middle">
+            <ParisMap stations={stations} hour={byId} hot={hot} onHot={setHot} />
+            <CheckedAnomalies hour={data} stations={stations} />
+          </div>
           {column(right, "east of the centre")}
         </div>
       )}
@@ -224,7 +229,7 @@ function HourNotice({ hour }: { hour: Hour }) {
     );
   }
   if (hour.state === "running") {
-    return <p className="notice">Still running when this page read it.</p>;
+    return <p className="notice notice-running">The agent is still working on this hour</p>;
   }
   if (hour.state === "no_record") {
     return (

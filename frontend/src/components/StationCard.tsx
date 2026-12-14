@@ -5,14 +5,19 @@ import { moveOf, moveText, moveTone, whyRun } from "./moves.ts";
 import { Passages } from "./Passages.tsx";
 
 /**
- * Past about this many characters, a card folds its reason to three lines and each
- * report's reason to two, behind one "Show more", so an hour fits one laptop screen.
+ * The agent's limits: a move's reason is at most 60 words, a report's at most 80. Text
+ * within them is shown whole; only longer text (from runs before the limits) folds
+ * behind "Show more".
  */
-const LONG_REASON = 300;
-const LONG_REPORT = 220;
+const MOVE_WORDS = 60;
+const REPORT_WORDS = 80;
 
-function length(passages: { text: string }[]): number {
-  return passages.reduce((total, passage) => total + passage.text.length, 0);
+function words(passages: { text: string }[]): number {
+  return passages
+    .map((passage) => passage.text)
+    .join("")
+    .split(/\s+/)
+    .filter(Boolean).length;
 }
 
 /**
@@ -53,9 +58,9 @@ export function StationCard({
   const decision = station.decision;
   const runId = decision?.agent_run_id ?? null;
   const move = moveOf(station);
-  const long =
-    length(decision?.reason ?? []) > LONG_REASON ||
-    (decision?.reports ?? []).some((report) => length(report.reason) > LONG_REPORT);
+  const longReason = words(decision?.reason ?? []) > MOVE_WORDS;
+  const longReport = (decision?.reports ?? []).map((report) => words(report.reason) > REPORT_WORDS);
+  const long = longReason || longReport.some(Boolean);
   const why = whyRun(station);
   return (
     <article
@@ -84,19 +89,17 @@ export function StationCard({
         )}
       </header>
       {move && (
-        <p className="move" data-tone={moveTone(move)}>
+        <p className="move" data-tone={moveTone(move)} data-pending={!decision}>
           {moveText(move, clock)}
-        </p>
-      )}
-      {!decision && (
-        <p className="not-final">
-          {hourState === "running"
-            ? "Not final: the agent is still working on this hour."
-            : "Not final: no answer was saved for this hour."}
+          {!decision && (
+            <span className="pending">
+              {hourState === "running" ? "pending" : "no answer saved"}
+            </span>
+          )}
         </p>
       )}
       {decision && decision.reason.length > 0 && (
-        <p className="reason">
+        <p className="reason" data-long={longReason}>
           <Passages passages={decision.reason} runId={runId} />
         </p>
       )}
@@ -114,7 +117,7 @@ export function StationCard({
                 {report.faulty_bikes_count !== null && `, about ${report.faulty_bikes_count} bikes`}
               </span>
               {report.reason.length > 0 && (
-                <p className="report-reason">
+                <p className="report-reason" data-long={longReport[index]}>
                   <Passages passages={report.reason} runId={runId} />
                 </p>
               )}
