@@ -460,3 +460,18 @@ def test_the_names_are_refused_anywhere_in_the_text_as_a_second_check(query: str
     """A check on the plain text, apart from the parser's tree, in case the tree misses a form."""
     with pytest.raises(statement.Refused, match="can't change a setting or run SQL"):
         statement.prepare(query, CLOCK)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select count(*) as counts_stats from rides",
+        "select max(ts) as last_ts_status from rides",
+        "select ts as first_ts_rewrite from rides",
+        "select note as its_station from rides where note = 'query_to_xmls'",
+        "with forecasts_stats as (select 1 as n) select n from forecasts_stats",
+    ],
+)
+def test_the_text_check_leaves_longer_words_alone(query: str) -> None:
+    """The text check matches a whole word only, so a name the LLM makes up isn't refused."""
+    assert fixed(query) == query

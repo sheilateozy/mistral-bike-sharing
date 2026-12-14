@@ -116,6 +116,12 @@ _SETTING_OR_SQL_REFUSAL: Final = (
     "{name}() is refused: query_data can't change a setting or run SQL written inside a "
     "text. Write the SELECT itself."
 )
+# One of those names as a whole word: no letter, digit, `_` or `$` on either side.
+_SETTING_OR_SQL_WORD: Final = re.compile(
+    r"(?<![a-z0-9_$])(?:"
+    + "|".join(sorted(_SETTING_OR_SQL_FUNCTIONS, key=len, reverse=True))
+    + r")(?![a-z0-9_$])"
+)
 _REFUSED_RELATIONS: Final = frozenset({"pg_cursors", "pg_prepared_statements", "pg_prepared_xacts"})
 _STATISTICS_PREFIX: Final = "pg_stat"
 # The text inputs PostgreSQL reads as the current time (table 8.13 of its manual, and
@@ -451,11 +457,11 @@ def _find(query: str, clock: _Clock) -> _Finder:
         raise Refused("The query could not be read: it holds a NUL character.")
     # A second check, on the plain text and apart from the tree below: a form of name the
     # tree walk misses (as a database name in front once was) still can't get through.
+    # It matches whole words only, so a longer name the LLM makes up (`counts_stats`) passes.
     # No table or column here has one of these names, so nothing real is lost.
-    lowered = query.lower()
-    for name in sorted(_SETTING_OR_SQL_FUNCTIONS):
-        if name in lowered:
-            raise Refused(_SETTING_OR_SQL_REFUSAL.format(name=name))
+    found = _SETTING_OR_SQL_WORD.search(query.lower())
+    if found:
+        raise Refused(_SETTING_OR_SQL_REFUSAL.format(name=found.group()))
     try:
         statements = pglast.parse_sql(query)
     except pglast.parser.ParseError as error:
