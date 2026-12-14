@@ -9,6 +9,7 @@ The only row it writes is deleted again in the same transaction.
 import argparse
 import datetime
 import sys
+from typing import LiteralString
 
 import psycopg
 import psycopg.errors
@@ -72,11 +73,11 @@ def set_defaults(login: psycopg.Connection) -> None:
 
 
 def fails_with(
-    connection: psycopg.Connection, statement: str, errors: tuple[type[Exception], ...]
+    connection: psycopg.Connection, statement: LiteralString, errors: tuple[type[Exception], ...]
 ) -> bool:
     """Whether `statement` fails with one of `errors`; nothing is kept."""
     try:
-        connection.execute(statement)  # ty: ignore[no-matching-overload] # fixed text from this file
+        connection.execute(statement)
     except errors:
         return True
     except psycopg.Error:

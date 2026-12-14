@@ -408,6 +408,55 @@ def test_changing_a_setting_or_running_sql_inside_a_text_is_refused(query: str) 
         statement.prepare(query, CLOCK)
 
 
-def test_reading_a_setting_and_a_function_of_the_same_name_elsewhere_are_left_alone() -> None:
-    query = "select current_setting('velib.as_of'), reports.set_config(1) from rides"
+def test_reading_a_setting_is_left_alone() -> None:
+    query = "select current_setting('velib.as_of') from rides"
     assert fixed(query) == query
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # A database name in front of the schema: PostgreSQL accepts the current one.
+        "select live_like.pg_catalog.set_config('velib.as_of', '2099-01-01', true)",
+        "select live_like.pg_catalog.now()",
+        "select live_like.pg_catalog.query_to_xml('select 1', true, false, '')",
+        "select a.b.c(1)",
+        "select live_like.pg_catalog.pg_sleep(1)",
+    ],
+)
+def test_a_function_named_with_its_database_is_refused(query: str) -> None:
+    # The text check may refuse first, by the function's own name.
+    with pytest.raises(statement.Refused, match=r"database|can't change a setting"):
+        statement.prepare(query, CLOCK)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select public.set_config('velib.as_of', 'x', true)",
+        "select asof.ts_stat('select 1')",
+        "select \"pg_catalog\".\"query_to_xml\"('select 1', true, false, '')",
+        "select U&\"set\\005fconfig\"('velib.as_of', 'x', true)",
+        # Escaped, so the plain-text check can't see the name; only the tree check can.
+        "select public.U&\"set\\005fconfig\"('velib.as_of', 'x', true)",
+    ],
+)
+def test_a_setting_or_sql_text_function_is_refused_whatever_schema_is_in_front(
+    query: str,
+) -> None:
+    with pytest.raises(statement.Refused, match="can't change a setting or run SQL"):
+        statement.prepare(query, CLOCK)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select 'set_config' as name",
+        "select note from rides where note like '%query_to_xml%'",
+        "select 1 as ts_stat",
+    ],
+)
+def test_the_names_are_refused_anywhere_in_the_text_as_a_second_check(query: str) -> None:
+    """A check on the plain text, apart from the parser's tree, in case the tree misses a form."""
+    with pytest.raises(statement.Refused, match="can't change a setting or run SQL"):
+        statement.prepare(query, CLOCK)

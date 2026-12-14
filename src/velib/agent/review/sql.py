@@ -146,8 +146,9 @@ class QueryRunner:
                 if result.returns_rows
                 else QueryResult(columns=[], rows=[])
             )
-            # The gate refuses every way to change a setting. This is the second guard:
-            # a query that moved the clock anyway gets no rows back.
+            # The gate refuses every way to change a setting, and is the guard. This check
+            # only catches a query that leaves the clock moved: one that moves it and sets
+            # it back, or fails with row values in its error, is not caught here.
             after = await connection.scalar(
                 sqlalchemy.select(sqlalchemy.func.current_setting(CLOCK_SETTING))
             )

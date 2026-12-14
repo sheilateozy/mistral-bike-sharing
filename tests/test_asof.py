@@ -453,6 +453,17 @@ async def test_the_real_tables_are_refused_even_by_their_full_name(
             "::tsvector')"
         ),
         "SELECT ts_rewrite('a'::tsquery, 'SELECT ''a''::tsquery, ''b''::tsquery')",
+        # Found in review: a database name in front got past the gate, and a query that
+        # moved the clock and set it back got past the read-back.
+        (
+            "WITH o AS MATERIALIZED (SELECT current_setting('velib.as_of') AS orig),"
+            " m AS MATERIALIZED (SELECT live_like.pg_catalog.set_config('velib.as_of', '2099-01-01',"
+            " true) AS x FROM o), h AS MATERIALIZED (SELECT max(pickups) AS got FROM station_hourly,"
+            " m WHERE m.x IS NOT NULL), r AS MATERIALIZED (SELECT live_like.pg_catalog.set_config("
+            "'velib.as_of', o.orig, true) AS back FROM o, h WHERE h.got IS NOT NULL)"
+            " SELECT h.got, r.back FROM h, r"
+        ),
+        "SELECT live_like.pg_catalog.now()",
         "SET velib.as_of = '2099-01-01'",
         "RESET velib.as_of",
     ],
@@ -465,7 +476,7 @@ async def test_the_query_cannot_move_the_clock(replay: queries.ClockedQueries, q
 async def test_a_clock_moved_past_the_gate_is_caught_after_the_query(
     replay_runner: sql.QueryRunner,
 ) -> None:
-    """The gate is the guard; the runner reads the clock back as a second one."""
+    """The gate is the guard. The runner's read-back catches a query that leaves the clock moved."""
     for query in (
         (
             "SELECT count(*) FROM station_hourly, (SELECT set_config('velib.as_of', '2099-01-01',"

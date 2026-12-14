@@ -42,10 +42,15 @@ internal array type names `_time` and `_timetz`, and the input functions
 accident.
 
 It refuses every function that changes a setting (`set_config`) or runs SQL
-written inside a text (`query_to_xml` and its kin, `ts_rewrite`, `ts_stat`). A
+written inside a text (`query_to_xml` and its kin, `ts_rewrite`, `ts_stat`),
+whatever schema is in front, and any function named with a database in front
+(`db.pg_catalog.now()`), which every other check here would misread. The names
+are also refused anywhere in the plain text, as a check apart from the tree. A
 setting holds the run's clock, which the views of schema `asof` cut their rows
-at; this is the guard that keeps the LLM from moving it. The runner reads the
-clock back after each query as a second one.
+at: this gate is the guard that keeps the LLM from moving it. The runner's
+read-back of the clock catches only a query that leaves it moved; a query that
+moves it and sets it back, or that fails with row values in its error, is
+stopped here or not at all.
 
 What this guard is: the correctness guard for "what time is it" in the LLM's
 SQL, so every query of a run agrees on one clock. What it is not: the data
@@ -106,6 +111,10 @@ _SETTING_OR_SQL_FUNCTIONS: Final = frozenset(
         "ts_rewrite",
         "ts_stat",
     }
+)
+_SETTING_OR_SQL_REFUSAL: Final = (
+    "{name}() is refused: query_data can't change a setting or run SQL written inside a "
+    "text. Write the SELECT itself."
 )
 _REFUSED_RELATIONS: Final = frozenset({"pg_cursors", "pg_prepared_statements", "pg_prepared_xacts"})
 _STATISTICS_PREFIX: Final = "pg_stat"
@@ -330,14 +339,20 @@ class _Finder(pglast.visitors.Visitor):
     ) -> None:
         """Note a call that gives the current moment; refuse one that leaks the real time."""
         del ancestors
+        parts = [part.sval for part in node.funcname or ()]
+        if len(parts) > 2:
+            # PostgreSQL accepts the current database's name in front of the schema, and
+            # every check below reads a name of one or two parts.
+            raise Refused(
+                f"The function name {'.'.join(parts)} has a database in front, which is "
+                "refused. Write it with no database name, such as now()."
+            )
+        if parts and parts[-1] in _SETTING_OR_SQL_FUNCTIONS:
+            # Whatever schema is in front: none but pg_catalog holds them today.
+            raise Refused(_SETTING_OR_SQL_REFUSAL.format(name=parts[-1]))
         name = _built_in(node.funcname)
         if name is None:
             return
-        if name in _SETTING_OR_SQL_FUNCTIONS:
-            raise Refused(
-                f"{name}() is refused: query_data can't change a setting or run SQL written "
-                "inside a text. Write the SELECT itself."
-            )
         if name in _TIME_OF_DAY_FUNCTIONS:
             raise self._clock.time_of_day_refusal()
         if name in _MOMENT_FUNCTIONS or name == _TIMEOFDAY:
@@ -434,6 +449,13 @@ def _find(query: str, clock: _Clock) -> _Finder:
     if "\x00" in query:
         # The parser stops reading at a NUL, so what follows it would go unchecked.
         raise Refused("The query could not be read: it holds a NUL character.")
+    # A second check, on the plain text and apart from the tree below: a form of name the
+    # tree walk misses (as a database name in front once was) still can't get through.
+    # No table or column here has one of these names, so nothing real is lost.
+    lowered = query.lower()
+    for name in sorted(_SETTING_OR_SQL_FUNCTIONS):
+        if name in lowered:
+            raise Refused(_SETTING_OR_SQL_REFUSAL.format(name=name))
     try:
         statements = pglast.parse_sql(query)
     except pglast.parser.ParseError as error:
