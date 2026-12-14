@@ -130,8 +130,8 @@ def trace_view(page: playwright.sync_api.Page, proof: Proof) -> None:
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
 
-    proof.chapter("The live database", "No agent hours yet, said plainly")
-    page.get_by_role("button", name=re.compile("live database", re.IGNORECASE)).click()
+    proof.chapter("The live database", "Not reachable from here, said plainly")
+    page.get_by_role("button", name="Live", exact=True).click()
     expect(page.get_by_role("status")).to_contain_text(re.compile("live database", re.IGNORECASE))
     proof.hold(3)
 

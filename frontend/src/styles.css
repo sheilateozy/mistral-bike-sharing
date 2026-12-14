@@ -389,6 +389,8 @@ a {
 
 .slot-quiet .name {
   color: var(--ink-soft);
+  font: inherit;
+  margin: 0;
 }
 
 .card {
@@ -492,6 +494,11 @@ a {
 
 .report .kind {
   font-weight: 650;
+}
+
+.report .report-reason {
+  color: var(--ink-soft);
+  margin: 2px 0 4px;
 }
 
 .report .does {

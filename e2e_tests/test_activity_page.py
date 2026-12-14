@@ -46,6 +46,30 @@ def test_the_hour_shows_in_paris_time_and_is_marked_a_replay(
 ) -> None:
     _open_hour(page, base_url)
     expect(page.get_by_text("Replay", exact=True)).to_be_visible()
+    headline = page.get_by_role("region").filter(has=page.get_by_role("heading", level=1))
+    expect(headline.get_by_text("Live", exact=True)).to_have_count(0)
+
+
+def _slot_names(page: playwright.sync_api.Page) -> list[str]:
+    """The station in each slot, west column then east, top to bottom."""
+    names = []
+    for side in ("west", "east"):
+        slots = page.get_by_role("list", name=re.compile(f"Stations {side}"))
+        headings = slots.get_by_role("heading", level=3)
+        expect(headings).to_have_count(5)
+        names += headings.all_inner_texts()
+    return names
+
+
+def test_each_station_keeps_its_slot_from_hour_to_hour(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    _open_hour(page, base_url)
+    before = _slot_names(page)
+    assert len(before) == 10
+    page.get_by_role("button", name="Next hour").click()
+    expect(page.get_by_role("heading", level=1)).to_contain_text("10:00")
+    assert _slot_names(page) == before
 
 
 def test_the_run_list_puts_the_latest_run_first(
@@ -80,6 +104,10 @@ def test_each_station_with_a_run_has_a_card_with_its_move(
         # The card speaks to the operator: no agent-versus-code wording, no jargon.
         expect(card).not_to_contain_text("code's move")
         expect(card).not_to_contain_text("Need list")
+        for report in station["decision"]["reports"]:
+            words = "".join(passage["text"] for passage in report["reason"]).strip()
+            if words:
+                expect(card).to_contain_text(words[:40])
         if station["proposal"]:
             expect(card).to_contain_text(re.compile("most urgent station this hour", re.IGNORECASE))
 
@@ -124,6 +152,24 @@ def test_a_card_opens_its_trace_and_a_citation_opens_its_tool_call(
     assert label.startswith("q")
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
+
+
+def test_the_trace_flags_a_changed_move_and_only_that(
+    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
+) -> None:
+    runs = [s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"]]
+    changed = next(s for s in runs if s["decision"]["decision"] == "change")
+    kept = next(s for s in runs if s["decision"]["decision"] == "keep")
+    _open_hour(page, base_url)
+    for station, flagged in ((changed, 1), (kept, 0)):
+        card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
+        expect(card).not_to_contain_text("Changed code's move")
+        card.get_by_role("button", name=re.compile("Open trace")).click()
+        panel = page.get_by_role("dialog")
+        expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
+        expect(panel.get_by_text("Changed code's move")).to_have_count(flagged)
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
 
 
 def test_a_shared_link_reopens_the_same_trace_step(

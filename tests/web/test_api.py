@@ -7,11 +7,13 @@ from typing import Any
 import fastapi.testclient
 import psycopg
 import pytest
+import sqlalchemy
 import sqlalchemy.exc
 import sqlalchemy.ext.asyncio
 
 from tests.agent_rows import SessionFactory, utc
 from tests.web import scene
+from velib.agent.tables import AgentHour, RunKind
 from velib.web.config import WebSettings, get_settings
 from velib.web.main import create_app, get_now
 from velib.web.sources import Sources
@@ -137,6 +139,23 @@ def test_overview_has_the_ten_stations_and_each_run_set(
     )
 
 
+async def test_a_live_set_with_no_hour_yet_comes_last(
+    client: fastapi.testclient.TestClient, session_factory: SessionFactory
+) -> None:
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            sqlalchemy.delete(AgentHour).where(AgentHour.run_kind == RunKind.LIVE)
+        )
+    replay, live = _get(client, "/api/sources/scratch/overview")["run_sets"]
+    assert (replay["label"], live["run_kind"]) == ("trial", "live")
+    assert (live["hours"], live["last_run_at"], live["last_clock"]) == ([], None, None)
+
+
+def test_the_source_switch_is_off_unless_turned_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("WEB_SOURCES", raising=False)
+    assert WebSettings(_env_file=None).sources == ["live"]
+
+
 def test_an_hour_shows_each_station_with_its_move_reports_and_citations(
     client: fastapi.testclient.TestClient,
 ) -> None:
@@ -183,6 +202,11 @@ def test_an_anomaly_with_nothing_to_act_on_sits_behind_the_count(
     assert _station(hour, scene.F)["display"] == "card"
     d = _station(hour, scene.D)
     assert (d["display"], d["anomaly"]["outcome"], d["decision"]) == ("none", "held_back", None)
+    # Nothing to move still needs a card when a person must act, or code listed it.
+    g = _station(hour, scene.G)
+    assert (g["display"], g["decision"]["reports"][0]["kind"]["kind"]) == ("card", "station_fault")
+    h = _station(hour, scene.H)
+    assert (h["display"], h["decision"]["move"]["bikes_needed"]) == ("card", 0)
     quiet = _station(hour, scene.STATIONS[9])
     assert (quiet["display"], quiet["proposal"], quiet["anomaly"]) == ("none", None, None)
 

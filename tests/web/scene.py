@@ -35,7 +35,7 @@ from velib.agent.tables import (
 from velib.models import Station
 
 STATIONS: Final = development_stations()
-A, B, C, D, E, F = STATIONS[:6]
+A, B, C, D, E, F, G, H = STATIONS[:8]
 CLOCK: Final = utc(12, 4, 8)
 LABEL: Final = "trial"
 HOUR_ID: Final = uuid.UUID(int=1)
@@ -47,6 +47,8 @@ RUN_B: Final = uuid.UUID(int=22)
 RUN_C: Final = uuid.UUID(int=23)
 RUN_E: Final = uuid.UUID(int=25)
 RUN_F: Final = uuid.UUID(int=26)
+RUN_G: Final = uuid.UUID(int=27)
+RUN_H: Final = uuid.UUID(int=28)
 SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
 CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."
 REASON_A: Final = (
@@ -306,7 +308,11 @@ async def build(session_factory: SessionFactory) -> None:
             ),
         ],
     )
-    await save(session_factory, Need, [_need(A, 1), _need(C, 2, bikes_needed=6)])
+    await save(
+        session_factory,
+        Need,
+        [_need(A, 1), _need(C, 2, bikes_needed=6), _need(H, 3, bikes_needed=0)],
+    )
     await save(
         session_factory,
         Anomaly,
@@ -315,6 +321,7 @@ async def build(session_factory: SessionFactory) -> None:
             _anomaly(D, kind="quiet", outcome="held_back", explained=None),
             _anomaly(E),
             _anomaly(F, explained="not_explained"),
+            _anomaly(G, kind="quiet"),
         ],
     )
     await save(
@@ -326,6 +333,8 @@ async def build(session_factory: SessionFactory) -> None:
             _agent_run(RUN_C, C, status="failed", error="The model call failed after retries."),
             _agent_run(RUN_E, E),
             _agent_run(RUN_F, F, status="turn_cap"),
+            _agent_run(RUN_G, G),
+            _agent_run(RUN_H, H),
         ],
     )
     await save(
@@ -412,6 +421,35 @@ async def build(session_factory: SessionFactory) -> None:
                 by_when=None,
                 deadline_ts=None,
                 reason=None,
+            ),
+            # G: an anomaly only, no truck, but a dock fault for a technician.
+            _decision(
+                G,
+                RUN_G,
+                on_need_list=False,
+                anomaly_fired=True,
+                direction=None,
+                bikes_needed=0,
+                by_when=None,
+                deadline_ts=None,
+                reason="No truck needed [context].",
+                reports=[
+                    {
+                        "kind": "station_fault",
+                        "faulty_bikes_count": None,
+                        "reason": "Three docks refuse returns [context].",
+                    }
+                ],
+            ),
+            # H: on code's list, the agent kept a move of no bikes.
+            _decision(
+                H,
+                RUN_H,
+                direction=None,
+                bikes_needed=0,
+                by_when=None,
+                deadline_ts=None,
+                reason="Enough bikes for now [context].",
             ),
         ],
     )

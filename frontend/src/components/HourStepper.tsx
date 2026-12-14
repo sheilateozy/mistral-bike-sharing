@@ -16,14 +16,15 @@ export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }
   const canNext = last !== null && hoursBetween(clock, last) > 0;
   const go = (hours: number) => setView({ hour: addHours(clock, hours), run: null, step: null });
 
-  const states = new Map(runSet.hours.map((mark) => [mark.clock, mark.state]));
+  // Keyed by instant, not by text, so "…Z" and "…+00:00" name the same hour.
+  const states = new Map(runSet.hours.map((mark) => [Date.parse(mark.clock), mark.state]));
   const day = dateInParis(clock);
   // The day's 24 stops: walk back from this clock to the first hour of its Paris day.
   let start = clock;
   while (dateInParis(addHours(start, -1)) === day) start = addHours(start, -1);
   const stops: { clock: string; state: HourState | "none" }[] = [];
   for (let at = start; dateInParis(at) === day; at = addHours(at, 1)) {
-    stops.push({ clock: at, state: states.get(at) ?? "none" });
+    stops.push({ clock: at, state: states.get(Date.parse(at)) ?? "none" });
   }
   const here = stops.findIndex((stop) => stop.clock === clock);
   const inRange = (at: string) =>

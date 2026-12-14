@@ -64,6 +64,11 @@ export function StationCard({
                 {report.kind.title}
                 {report.faulty_bikes_count !== null && `, about ${report.faulty_bikes_count} bikes`}
               </span>
+              {report.reason.length > 0 && (
+                <p className="report-reason">
+                  <Passages passages={report.reason} runId={runId} />
+                </p>
+              )}
               <div className="does">Operator: {report.kind.operator_does}</div>
             </li>
           ))}
@@ -93,10 +98,10 @@ export function QuietSlot({
   else if (station?.anomaly?.outcome === "held_back") line = "Anomaly held back as a repeat";
   return (
     <div className="slot-quiet" data-station={place.station_id}>
-      <span className="name">
+      <h3 className="name">
         <span className="slot-letter">{letter}</span>
         {place.name}
-      </span>
+      </h3>
       <span>{line}</span>
     </div>
   );

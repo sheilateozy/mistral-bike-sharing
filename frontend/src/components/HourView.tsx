@@ -131,8 +131,8 @@ export function HourView({
   const checked = (data?.stations ?? []).filter((s) => s.display === "checked");
   const names = new Map(stations.map((s) => [s.station_id, s.name]));
 
-  const column = (list: Station[]) => (
-    <ul className="slots">
+  const column = (list: Station[], side: string) => (
+    <ul className="slots" aria-label={`Stations ${side}`}>
       {list.map((place) => {
         const station = byId.get(place.station_id);
         const letter = letters.get(place.station_id) ?? "";
@@ -195,9 +195,9 @@ export function HourView({
       {data && (
         <div className="stage" ref={stage} aria-busy={hour.isPlaceholderData}>
           <svg className="leaders" ref={lines} aria-hidden="true" />
-          {column(left)}
+          {column(left, "west of the centre")}
           <ParisMap stations={stations} hour={byId} letters={letters} />
-          {column(right)}
+          {column(right, "east of the centre")}
         </div>
       )}
       <HourStepper runSet={runSet} clock={clock} />
