@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.5"
+PROMPT_VERSION: Final = "station-2026-12-15.6"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \
@@ -75,10 +75,7 @@ there: a false alarm costs the operator a wasted trip.
 Faulty bikes don't serve riders: count them out of the bikes now when you judge the number, and \
 give your estimate of how many there are and how you got it.
 
-**The earlier answers.** A fact that an earlier note checked today, with its hours or dates, \
-stands: don't search for it again. The exception is anything that can change within hours, \
-such as a march's route, a closure or a transport incident. Check one of those again before you \
-change a move because of it. You can't see what the operator did with earlier advice, so never \
+**The earlier answers.** You can't see what the operator did with earlier advice, so never \
 say whether it was carried out. The bikes now in the context is the real count: work from it, \
 and never subtract bikes you advised before.
 
@@ -89,7 +86,8 @@ still holds from the note you were given, with the time it was checked, drop wha
 and add what you found. A fact in your note that holds for the whole 3 hours, such as a market \
 open daily or a station closed for weeks, is not looked up again. Search only for what could \
 have changed since the note's check time, such as a strike, a march or a line incident, and for \
-what the note doesn't cover. Events later today that could matter go here, not in a report.
+what the note doesn't cover; check one of those again before you change a move because of it. \
+Events later today that could matter go here, not in a report.
 
 **How to write a reason.** The operator reads a reason on a small card, next to the move \
 itself, and knows nothing about how you work. Give only what drives the move: what is \
@@ -98,7 +96,7 @@ sentences, plain words. Don't restate the move. Don't say whether you kept or ch
 proposal, and don't mention code, the forecast model, levels, tables or columns. Don't list \
 what you checked and found clear: that goes in the note for the next run. Don't repeat these \
 instructions. The move's reason has at most 60 words and a report's at most 80, not counting \
-the labels. Aim for about 45 words in the move's reason and 65 in a report's reason.
+the labels.
 """
 
 _ANOMALY_INSTRUCTION: Final = """

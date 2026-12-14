@@ -103,9 +103,8 @@ def test_the_instructions_carry_the_rules_learned_from_the_first_traces() -> Non
     # Reports only when the operator should act; most runs have none.
     assert 'If the honest ending is "no action needed", it isn\'t a report' in prompt
     assert "Most runs have no report" in prompt
-    # Facts an earlier note checked today stand, except what can change within hours.
-    assert "don't search for it again" in prompt
-    assert "can change within hours" in prompt
+    # A fact the note holds for the 3 hours is not looked up again; what can change is.
+    assert "is not looked up again" in prompt
     # The agent can't see what the operator did.
     assert "never say whether it was carried out" in prompt
     assert "never subtract bikes you advised before" in prompt
@@ -322,12 +321,24 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
         assert said in prompt
     assert "at most 60 words" in prompt
     flat = " ".join(prompt.split())
-    assert "Aim for about 45 words in the move's reason and 65 in a report's reason." in flat
+    assert "Aim for about" not in flat
+    # The search rule lives in the note paragraph only, with the re-check before a change.
+    assert "don't search for it again" not in flat
+    assert (
+        "and for what the note doesn't cover; check one of those again before you change a "
+        "move because of it."
+    ) in flat
+    assert (
+        "**The earlier answers.** You can't see what the operator did with earlier advice, so "
+        "never say whether it was carried out. The bikes now in the context is the real count: "
+        "work from it, and never subtract bikes you advised before."
+    ) in flat
     assert (
         "and add what you found. A fact in your note that holds for the whole 3 hours, such as a "
         "market open daily or a station closed for weeks, is not looked up again. Search only for "
         "what could have changed since the note's check time, such as a strike, a march or a line "
-        "incident, and for what the note doesn't cover."
+        "incident, and for what the note doesn't cover; check one of those again before you "
+        "change a move because of it."
     ) in flat
     assert "at most 150" in flat
     # The default no longer asks for the checks in the reason.
