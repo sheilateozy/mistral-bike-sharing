@@ -110,8 +110,8 @@ def test_the_model_is_told_which_words_were_replaced(clocked: queries.ClockedQue
     prepared = clocked.prepare("select count(*) from rides where day < current_date")
     assert clocked.about(prepared) == {
         "note": (
-            "This run's clock is fixed at 2026-11-28 00:30:00+00. In your query, "
-            "current_date was replaced by that time."
+            "now() and current_date give the time now, 2026-11-28 00:30:00+00. "
+            "Your query ran with current_date written as that time, as query_as_run shows."
         ),
         "query_as_run": "select count(*) from rides where day < ('2026-11-28'::date)",
     }

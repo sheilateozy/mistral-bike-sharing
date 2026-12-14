@@ -224,7 +224,7 @@ QUERY = call(
     "query_data",
     "c2",
     query="select count(*) as plans from plans where station_id = 213688169 limit 1",
-    explanation="How many plans does this station have?",
+    objective="How many plans does this station have?",
 )
 KEEP = call(
     "submit_decision",
@@ -486,7 +486,7 @@ async def test_the_models_queries_read_now_as_the_plans_run_time(
     session_factory: SessionFactory,
 ) -> None:
     what_time = call(
-        "query_data", "c2", query="select now(), current_date", explanation="What time is it?"
+        "query_data", "c2", query="select now(), current_date", objective="What time is it?"
     )
 
     await review(ScriptedModel(says(SEARCH), says(what_time), says(KEEP)), engine, query_engine)
@@ -533,7 +533,7 @@ async def test_a_review_through_the_replay_login_reads_nothing_after_the_plans_c
         "query_data",
         "c2",
         query="select max(ts) from station_status_15min where station_id = 11",
-        explanation="The newest check of the shut neighbour.",
+        objective="The newest check of the shut neighbour.",
     )
     answers = []
     for login, schemas in ((query_engine, ("public", tables.SCHEMA)), (replay_engine, ("asof",))):

@@ -6,6 +6,7 @@ from typing import Any, ClassVar, Final, Literal, Self
 
 import pydantic
 
+from velib.agent.review import checks
 from velib.agent.review.plan_review import prompt
 from velib.agent.review.tools import Arguments, tool
 
@@ -24,10 +25,10 @@ SUBMIT_DECISION_TOOL: Final = tool(
             "description": "'keep' leaves the draft's move as it is. 'change' sets a new move.",
         },
         "move": {
-            "type": "integer",
+            "type": ["integer", "null"],
             "description": "Only with 'change': the bikes the truck brings in (a positive "
             "number) or takes away (a negative number) before 06:00. 0 means no truck. "
-            "Leave it out with 'keep'.",
+            "null with 'keep'.",
         },
         "reason": {
             "type": "string",
@@ -39,7 +40,8 @@ SUBMIT_DECISION_TOOL: Final = tool(
             "that are in your brief or in your results.",
         },
     },
-    ["decision", "reason"],
+    # Strict mode wants every property listed; a keep sends move as null.
+    ["decision", "move", "reason"],
 )
 
 
@@ -54,7 +56,7 @@ class SubmitDecisionArgs(Arguments):
     def _move_goes_with_change(self) -> Self:
         """Refuse a "keep" that carries a move, and a "change" that carries none."""
         if self.decision == "keep" and self.move is not None:
-            raise ValueError("with 'keep', leave move out: the draft's move stands")
+            raise ValueError("with 'keep', move must be null: the draft's move stands")
         if self.decision == "change" and self.move is None:
             raise ValueError("'change' needs a move: the bikes to bring in or take away")
         return self
@@ -84,18 +86,12 @@ class PlanReviewTask:
     final_tool: ClassVar[dict[str, Any]] = SUBMIT_DECISION_TOOL
     answer_type: ClassVar[type[SubmitDecisionArgs]] = SubmitDecisionArgs
 
-    def reason_of(self, answer: SubmitDecisionArgs) -> str:
-        """The reason is the text whose citations and numbers are checked."""
-        return answer.reason
+    def reasons_of(self, answer: SubmitDecisionArgs) -> Sequence[str]:
+        """The reason is the one text whose citations are checked."""
+        return (answer.reason,)
 
-    def own_numbers(self, answer: SubmitDecisionArgs) -> Sequence[str]:
-        """A change may state its own move and the count that move leaves."""
-        if answer.move is None:
-            return ()
-        return (str(abs(answer.move)), str(self.station.count_at_0130 + answer.move))
-
-    def problems(self, answer: SubmitDecisionArgs, cited: int) -> list[str]:
-        """The checks on a change: not the draft's own move, inside the docks, and cited."""
+    def problems(self, answer: SubmitDecisionArgs) -> list[str]:
+        """The checks on a change: not the draft's own move, inside the docks, and citing a result."""
         if answer.move is None:
             return []
         problems = []
@@ -112,7 +108,8 @@ class PlanReviewTask:
                 f"It holds {station.count_at_0130} now and has {station.docks} docks, so the "
                 f"move must leave between 0 and {station.docks}."
             )
-        if cited == 0:
+        # Whether each label exists is the shared check's job; here a change needs one.
+        if not any(label != checks.CONTEXT for label in checks.citations(answer.reason)):
             problems.append(
                 "A change must cite its evidence. Put the id of a result of this run in the "
                 "reason, such as [q3] or [w2]."

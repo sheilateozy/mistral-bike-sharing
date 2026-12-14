@@ -31,14 +31,18 @@ class ClockedQueries:
         return await self._runner.run(prepared.sql, as_of=self._clock)
 
     def about(self, prepared: statement.Prepared) -> dict[str, Any]:
-        """What to tell the LLM, and to save, when its query was not run as written."""
+        """What to tell the LLM, and to save, when its query was not run as written.
+
+        The words never hint that the time could be anything but the time now: the
+        LLM must not be able to tell a live run from a replayed hour.
+        """
         if not prepared.replaced:
             return {}
         stamp = statement.stamp(self._clock)
         return {
             "note": (
-                f"This run's clock is fixed at {stamp}. In your query, "
-                f"{', '.join(prepared.replaced)} was replaced by that time."
+                f"now() and current_date give the time now, {stamp}. Your query ran with "
+                f"{', '.join(prepared.replaced)} written as that time, as query_as_run shows."
             ),
             "query_as_run": prepared.sql,
         }
