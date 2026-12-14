@@ -14,7 +14,8 @@ resource "google_artifact_registry_repository" "images" {
   }
 
   # Old images cost storage. Keep the newest 10 of each image and delete the rest
-  # once they are a week old.
+  # once they are 60 days old. 60 days, so nothing an old job still uses goes
+  # missing during a review.
   cleanup_policies {
     id     = "keep-newest-10"
     action = "KEEP"
@@ -24,10 +25,10 @@ resource "google_artifact_registry_repository" "images" {
   }
 
   cleanup_policies {
-    id     = "delete-older-than-a-week"
+    id     = "delete-older-than-60-days"
     action = "DELETE"
     condition {
-      older_than = "7d"
+      older_than = "5184000s"
     }
   }
 
