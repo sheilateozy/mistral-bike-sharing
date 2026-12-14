@@ -104,7 +104,9 @@ async def test_each_call_sees_exactly_what_was_known_at_its_own_clock(
             {"clock": EARLY},
         )
     async with session_factory() as session:
-        only_the_past = await inputs.build_inputs(session, BOTH, EARLY, horizon_hours=3)
+        only_the_past = await inputs.build_inputs(
+            session, BOTH, EARLY, horizon_hours=backfill.ASKED_STEPS
+        )
     direct = FakeModel()
     forecaster.forecast(direct, only_the_past, levels=backfill.KNOTS)
 
@@ -113,7 +115,7 @@ async def test_each_call_sees_exactly_what_was_known_at_its_own_clock(
         numpy.testing.assert_array_equal(seen.context, expected.context)
         numpy.testing.assert_array_equal(seen.past_covariates, expected.past_covariates)
         numpy.testing.assert_array_equal(seen.known_covariates, expected.known_covariates)
-        assert seen.prediction_length == 3
+        assert seen.prediction_length == backfill.ASKED_STEPS
     assert model.calls[0].context.shape[-1] == len(HISTORY) - 5
     assert model.calls[2].context.shape[-1] == len(HISTORY)
 
@@ -125,8 +127,12 @@ async def test_a_call_is_saved_with_every_station_target_step_and_knot(
     store = MemoryObjectStore()
     job = backfill.Job("dev", BOTH, LATE)
 
-    await backfill.run_jobs(session_factory, FakeModel(), [job], store, "fb/")
+    model = FakeModel()
 
+    await backfill.run_jobs(session_factory, model, [job], store, "fb/")
+
+    # The model is asked 24 hours, as for every accuracy figure so far; the file keeps 3.
+    assert {call.prediction_length for call in model.calls} == {24}
     table = pyarrow.parquet.read_table(io.BytesIO(store.objects["fb/" + job.name])).to_pylist()
     assert len(table) == 2 * 3 * 3 * 21
     assert {row["as_of"] for row in table} == {LATE}

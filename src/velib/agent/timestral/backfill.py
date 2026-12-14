@@ -5,7 +5,8 @@
         --last 2026-12-14T06:00Z --worker 0 --workers 2 --commit SHA
 
 What the hourly design reads: for each station and clock hour, the next 3 hours
-of bikes available, pick-ups and returns, at Timestral's 21 quantile knots. Each
+of bikes available, pick-ups and returns, at Timestral's 21 quantile knots. The
+model is asked 24 hours, as when its accuracy was measured, and the first 3 kept. Each
 call is the repo's own path with the clock moved: `build_inputs` as of the clock
 (the whole history, every covariate group), then `forecaster.forecast`. Nothing
 here reads the database itself.
@@ -48,6 +49,10 @@ STATIONS_FILE: Final = "day_stations.toml"
 DEVELOPMENT_SET: Final = 10
 # The hourly design acts on the next 3 hours.
 STEPS: Final = 3
+# Hours the model is asked for. Timestral's numbers for the first hours change
+# with how many hours it is asked (by up to 1.9 bikes for 3 against 24), and its
+# measured accuracy is for 24-hour asks, so it is asked 24 and the first 3 are kept.
+ASKED_STEPS: Final = 24
 # Timestral-209M's 21 quantile knots: the tails are where "full" and "empty" are read.
 KNOTS: Final = (
     0.01,
@@ -80,6 +85,7 @@ TIMINGS: Final = "timings/"
 STATEMENT_TIMEOUT_MS: Final = 60_000
 # The manifest keys a restart must agree with; anything else may change.
 _FIXED_SETTINGS: Final = (
+    "asked_steps",
     "model_repo",
     "model_revision",
     "levels",
@@ -205,6 +211,7 @@ def settings(station_ids: Sequence[int]) -> dict[str, Any]:
         "levels": list(KNOTS),
         "targets": [target.value for target in TARGETS],
         "steps": STEPS,
+        "asked_steps": ASKED_STEPS,
         "covariate_groups": sorted(forecaster.DEFAULT_GROUPS),
         "symmetric_averaging": forecaster.SYMMETRIC_AVERAGING,
         "stations": list(station_ids),
@@ -247,13 +254,16 @@ async def run_jobs(
         started = timer()
         async with session_factory() as session:
             built = await inputs.build_inputs(
-                session, job.station_ids, job.as_of, horizon_hours=STEPS
+                session, job.station_ids, job.as_of, horizon_hours=ASKED_STEPS
             )
         read = timer()
         result = await asyncio.to_thread(
             forecaster.forecast, model, built, levels=KNOTS, targets=TARGETS
         )
         computed = timer()
+        result = dataclasses.replace(
+            result, values=result.values[:, :, :STEPS], target_hours=result.target_hours[:STEPS]
+        )
         buffer = io.BytesIO()
         pyarrow.parquet.write_table(forecast_table(result, KNOTS), buffer, compression="zstd")
         await store.create(prefix + job.name, buffer.getvalue())
