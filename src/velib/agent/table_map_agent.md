@@ -1,10 +1,10 @@
-# The agent's own tables (schema `agent`)
+# The agent's own tables
 
 This map is written to go into an LLM prompt as it is. It covers what the nightly agent writes: forecasts, stocking plans and their scores. The hourly data it is built from has its own map.
 
 ## Rules for every table here
 
-- Every table is in the schema `agent`: write `agent.plans`, not `plans`.
+- Write each table's name alone, with no schema in front: `plans`, not `agent.plans`.
 - All times are UTC. An hour is named by its END, like `ts` in the hourly tables: `target_ts = 2026-12-12 14:00+00` is the hour from 13:00 to 14:00 UTC. To get the Paris day and clock hour, join `calendar_hourly` on `calendar_hourly.ts = target_ts`.
 - `as_of` is the clock a run worked from. It used only data stamped at or before `as_of`. On a live night that is 01:30 in Paris.
 - `run_kind` is `live` for the real nightly run and `replay` for a past night worked out again later. `label` names a set of replays and is NULL on live rows. Never mix the two: filter on `run_kind`.
@@ -12,7 +12,7 @@ This map is written to go into an LLM prompt as it is. It covers what the nightl
 - A NULL means "not known" or "does not apply", never zero.
 - `station_id` is the same id as in the hourly tables.
 
-## agent.forecast_runs: one run of a forecaster
+## forecast_runs: one run of a forecaster
 
 Key: `forecast_run_id`.
 
@@ -26,7 +26,7 @@ Key: `forecast_run_id`.
 | `started_at`, `finished_at` | Wall-clock start and end of the run. |
 | `status` | `ok`, `failed` or `running`. Use only `ok` runs. |
 
-## agent.forecasts: what a run expects, per station and hour
+## forecasts: what a run expects, per station and hour
 
 Key: `(forecast_run_id, station_id, target, target_ts, level)`.
 
@@ -39,7 +39,7 @@ Key: `(forecast_run_id, station_id, target, target_ts, level)`.
 | `value` | The forecast number, in riders or bikes. |
 | `source`, `as_of`, `run_kind` | Copied from the run. |
 
-## agent.forecast_scores: a forecast hour against what happened
+## forecast_scores: a forecast hour against what happened
 
 Key: `(forecast_run_id, station_id, target, target_ts)`. Written once the hour is over, so recent runs have fewer rows.
 
@@ -50,7 +50,7 @@ Key: `(forecast_run_id, station_id, target, target_ts)`. Written once the hour i
 | `error` | `middle - actual`. Above zero: the forecast was too high. NULL when `actual` is NULL. |
 | `target`, `target_ts`, `hours_ahead`, `source`, `as_of`, `run_kind` | As in `forecasts`. |
 
-## agent.plans: one station's stocking plan for one day
+## plans: one station's stocking plan for one day
 
 Key: `(plan_run_id, station_id)`. One plan run is one night: every station planned at the same `as_of`.
 
@@ -73,10 +73,10 @@ Key: `(plan_run_id, station_id)`. One plan run is one night: every station plann
 | `review` | What the review did: `pending`, `kept`, `changed`, `not_reviewed` (the review failed, the draft stands) or `not_needed` (shut or silent). |
 | `final_move` | The move that is published, in bikes. NULL until the review is done. |
 | `reason` | The review's reason, or code's for a shut or silent station. |
-| `agent_run_id` | The review run in `agent.agent_runs`. |
+| `agent_run_id` | The review run in `agent_runs`. |
 | `published_at` | When the plan was published. NULL until then. |
 
-## agent.plan_curves: a plan's turned-away curve
+## plan_curves: a plan's turned-away curve
 
 Key: `(plan_run_id, station_id, start_count)`. One row for every starting count from 0 to `docks`. Shut and silent stations have none.
 
@@ -89,7 +89,7 @@ Key: `(plan_run_id, station_id, start_count)`. One row for every starting count 
 
 The curve is built from the forecast, so when the forecast is wrong the curve is wrong in the same way. It says what a count costs if the forecast is right; it is not evidence that the forecast is right.
 
-## agent.plan_scores: the real day, replayed
+## plan_scores: the real day, replayed
 
 Key: `(plan_run_id, station_id, which)`. Written once the planned day has happened. A station is missing when it was not open at `as_of`, or when part of its real day is not known.
 
@@ -104,13 +104,13 @@ The real day's riders are the ones counted, plus an estimate for the minutes the
 
 ## Not for reading here
 
-`agent.agent_runs` and `agent.tool_calls` are the log of the LLM runs themselves: one row per run and one per tool call.
+`agent_runs` and `tool_calls` are the log of the LLM runs themselves: one row per run and one per tool call.
 
 ## Joins
 
-- A plan and its forecast: `agent.plans.forecast_run_id = agent.forecasts.forecast_run_id`, and the same `station_id`.
+- A plan and its forecast: `plans.forecast_run_id = forecasts.forecast_run_id`, and the same `station_id`.
 - A plan and its curve or its scores: `(plan_run_id, station_id)`.
-- A forecast hour and what happened: `agent.forecast_scores`, or `station_hourly_model` on `station_id` and `ts = target_ts`.
+- A forecast hour and what happened: `forecast_scores`, or `station_hourly_model` on `station_id` and `ts = target_ts`.
 - Paris time of a forecast hour: `calendar_hourly.ts = target_ts`.
 
 ## Example
@@ -119,9 +119,9 @@ How the draft plans of the last week did, per day, against no plan and against t
 
 ```sql
 SELECT plan_date, which, round(sum(turned_away)::numeric, 1) AS riders_turned_away
-FROM agent.plan_scores
-JOIN agent.plans USING (plan_run_id, station_id)
-WHERE run_kind = 'live' AND agent.plan_scores.plan_date > current_date - 7
+FROM plan_scores
+JOIN plans USING (plan_run_id, station_id, plan_date)
+WHERE run_kind = 'live' AND plan_date > current_date - 7
 GROUP BY plan_date, which
 ORDER BY plan_date, which
 ```

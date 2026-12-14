@@ -41,13 +41,19 @@ internal array type names `_time` and `_timetz`, and the input functions
 `time_in` and `timetz_in`, still give a time of day. Nobody writes these by
 accident.
 
+It refuses every function that changes a setting (`set_config`) or runs SQL
+written inside a text (`query_to_xml` and its kin, `ts_rewrite`, `ts_stat`). A
+setting holds the run's clock, which the views of schema `asof` cut their rows
+at; this is the guard that keeps the LLM from moving it. The runner reads the
+clock back after each query as a second one.
+
 What this guard is: the correctness guard for "what time is it" in the LLM's
 SQL, so every query of a run agrees on one clock. What it is not: the data
 cutoff for a replayed night. It does not hide the present. A text built while
 the query runs, such as `('to' || 'day')::date`, still reads the real date, and
 so do the newest rows of a live table. Keeping a replayed night from seeing
-later rows is the job of per-run views and an eval-only database login, which
-are not built yet.
+later rows is the job of the views of schema `asof` and the replay login, which
+reads those views and nothing else.
 """
 
 import dataclasses
@@ -85,6 +91,20 @@ _REFUSED_FUNCTIONS: Final = frozenset(
         "pg_stat_file",
         "pg_control_checkpoint",
         "pg_control_system",
+    }
+)
+# Functions that change a setting, or run SQL that is written inside a text, where this
+# gate can't read it. A setting holds the run's clock (`velib.as_of`), which the views
+# of schema `asof` cut their rows at, and the query's limits. PostgreSQL 17, sections
+# 9.28.1 (set_config), 9.15.4 (query_to_xml and its kin) and 12.4.4 (ts_rewrite, ts_stat).
+_SETTING_OR_SQL_FUNCTIONS: Final = frozenset(
+    {
+        "set_config",
+        "query_to_xml",
+        "query_to_xmlschema",
+        "query_to_xml_and_xmlschema",
+        "ts_rewrite",
+        "ts_stat",
     }
 )
 _REFUSED_RELATIONS: Final = frozenset({"pg_cursors", "pg_prepared_statements", "pg_prepared_xacts"})
@@ -313,6 +333,11 @@ class _Finder(pglast.visitors.Visitor):
         name = _built_in(node.funcname)
         if name is None:
             return
+        if name in _SETTING_OR_SQL_FUNCTIONS:
+            raise Refused(
+                f"{name}() is refused: query_data can't change a setting or run SQL written "
+                "inside a text. Write the SELECT itself."
+            )
         if name in _TIME_OF_DAY_FUNCTIONS:
             raise self._clock.time_of_day_refusal()
         if name in _MOMENT_FUNCTIONS or name == _TIMEOFDAY:

@@ -24,7 +24,7 @@ def test_the_agent_table_map_names_every_column_and_warns_about_the_curve() -> N
     words = set(re.findall(r"\w+", table_map))
 
     agent_tables = [table for table in Base.metadata.sorted_tables if table.schema == tables.SCHEMA]
-    assert [table.fullname for table in agent_tables if table.fullname not in table_map] == []
+    assert [table.name for table in agent_tables if table.name not in words] == []
     assert [
         f"{model.__tablename__}.{column.name}"
         for model in DESCRIBED

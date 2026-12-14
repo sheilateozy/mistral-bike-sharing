@@ -463,5 +463,7 @@ async def test_a_query_that_is_not_one_select_is_refused_and_the_run_goes_on(
     assert (second.ok, second.result_id) == (False, None)
     assert "this run's clock is fixed at" in (second.error or "")
     assert record.status == "ok"
-    remaining = await runner.run("select count(*) from rides")
+    remaining = await runner.run(
+        "select count(*) from rides", as_of=datetime.datetime.now(datetime.UTC)
+    )
     assert remaining.rows == [[3]]

@@ -98,21 +98,12 @@ async def test_what_is_not_one_select_never_reaches_the_database(
         clocked.prepare(query)
 
 
-@pytest.mark.parametrize(
-    "query",
-    ["select lo_create(0)", "select lo_from_bytea(0, 'x')", "select set_config('a.b', 'c', false)"],
-)
+@pytest.mark.parametrize("query", ["select lo_create(0)", "select lo_from_bytea(0, 'x')"])
 async def test_a_select_that_would_write_is_still_refused_by_the_database(
     clocked: queries.ClockedQueries, query: str
 ) -> None:
-    prepared = clocked.prepare(query)
-    if "lo_" in query:
-        with pytest.raises(sql.QueryFailed, match="read-only transaction"):
-            await clocked.run(prepared)
-    else:
-        # A setting is allowed, and is gone with the connection.
-        await clocked.run(prepared)
-        assert await ask(clocked, "select current_setting('a.b', true)") in ([None], [""])
+    with pytest.raises(sql.QueryFailed, match="read-only transaction"):
+        await clocked.run(clocked.prepare(query))
 
 
 def test_the_model_is_told_which_words_were_replaced(clocked: queries.ClockedQueries) -> None:

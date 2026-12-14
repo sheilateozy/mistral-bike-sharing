@@ -385,3 +385,29 @@ def test_an_hour_taken_from_a_moment_is_how_to_ask_the_time_of_day() -> None:
         "select extract(hour from ('2026-12-12 00:30:00+00'::timestamptz) "
         "at time zone 'Europe/Paris'), seen::timestamp from rides"
     )
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select set_config('velib.as_of', '2099-01-01', true)",
+        "select pg_catalog.set_config('statement_timeout', '0', false)",
+        "select \"set_config\"('velib.as_of', '2099-01-01', true)",
+        "select SET_CONFIG('velib.as_of', '2099-01-01', true)",
+        "with moved as (select set_config('velib.as_of', 'x', true)) select * from moved",
+        "select * from rides where day > (select set_config('velib.as_of', 'x', true))::date",
+        "select query_to_xml('select 1', true, false, '')",
+        "select pg_catalog.query_to_xmlschema('select 1', true, false, '')",
+        "select query_to_xml_and_xmlschema('select 1', true, false, '')",
+        "select * from ts_stat('select to_tsvector(note) from rides')",
+        "select ts_rewrite('a'::tsquery, 'select ''a''::tsquery, ''b''::tsquery')",
+    ],
+)
+def test_changing_a_setting_or_running_sql_inside_a_text_is_refused(query: str) -> None:
+    with pytest.raises(statement.Refused, match="can't change a setting or run SQL"):
+        statement.prepare(query, CLOCK)
+
+
+def test_reading_a_setting_and_a_function_of_the_same_name_elsewhere_are_left_alone() -> None:
+    query = "select current_setting('velib.as_of'), reports.set_config(1) from rides"
+    assert fixed(query) == query

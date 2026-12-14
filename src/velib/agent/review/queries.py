@@ -28,7 +28,7 @@ class ClockedQueries:
 
     async def run(self, prepared: statement.Prepared) -> QueryResult:
         """The rows of a prepared query; raises `QueryFailed` with a text for the LLM."""
-        return await self._runner.run(prepared.sql)
+        return await self._runner.run(prepared.sql, as_of=self._clock)
 
     def about(self, prepared: statement.Prepared) -> dict[str, Any]:
         """What to tell the LLM, and to save, when its query was not run as written."""

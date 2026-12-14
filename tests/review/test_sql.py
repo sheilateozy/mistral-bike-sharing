@@ -11,6 +11,26 @@ import sqlalchemy.ext.asyncio
 from tests.review.conftest import READER, REPLAY, SCRATCH
 from velib.agent.review import sql
 
+# The run's clock each query is given. The scratch tables don't read it.
+AS_OF = datetime.datetime(2026, 11, 28, 0, 30, tzinfo=datetime.UTC)
+
+
+# Statements that end the transaction or reset every setting, so the run's clock with it.
+WIPES_THE_CLOCK = frozenset({"commit", "rollback", "reset all"})
+
+
+async def set_up(runner: sql.QueryRunner, setting: str) -> None:
+    """Run `setting` straight on the runner, with no gate in front.
+
+    A statement that also wipes the run's clock gives no rows: the runner reads
+    the clock back after each query.
+    """
+    if setting in WIPES_THE_CLOCK:
+        with pytest.raises(sql.QueryFailed, match="changed the run's clock"):
+            await runner.run(setting, as_of=AS_OF)
+    else:
+        await runner.run(setting, as_of=AS_OF)
+
 
 def count_rides(database_url: str) -> int:
     """How many rows the scratch `rides` table holds, read on a separate connection."""
@@ -22,7 +42,9 @@ def count_rides(database_url: str) -> int:
 
 
 async def test_a_select_returns_its_columns_and_every_row(runner: sql.QueryRunner) -> None:
-    result = await runner.run("select day, pickups from rides where station_id = 7 order by day")
+    result = await runner.run(
+        "select day, pickups from rides where station_id = 7 order by day", as_of=AS_OF
+    )
     assert result.columns == ["day", "pickups"]
     assert result.rows == [["2026-11-25", 10], ["2026-11-26", 20], ["2026-11-27", 30]]
 
@@ -31,7 +53,8 @@ async def test_percent_signs_colons_and_casts_reach_the_database_as_written(
     runner: sql.QueryRunner,
 ) -> None:
     result = await runner.run(
-        "select note, day::text as d, ':x' as tag from rides where note like '%full%' limit 1"
+        "select note, day::text as d, ':x' as tag from rides where note like '%full%' limit 1",
+        as_of=AS_OF,
     )
     assert result.rows == [["50% full", "2026-11-25", ":x"]]
 
@@ -52,9 +75,13 @@ async def test_a_write_fails_and_changes_nothing(
     runner: sql.QueryRunner, database_url: str, write: str
 ) -> None:
     with pytest.raises(sql.QueryFailed, match="read-only transaction"):
-        await runner.run(write)
+        await runner.run(write, as_of=AS_OF)
     assert count_rides(database_url) == 3
-    assert (await runner.run("select pickups from rides order by day")).rows == [[10], [20], [30]]
+    assert (await runner.run("select pickups from rides order by day", as_of=AS_OF)).rows == [
+        [10],
+        [20],
+        [30],
+    ]
 
 
 async def test_a_slow_query_is_cut_at_the_time_limit(
@@ -63,7 +90,7 @@ async def test_a_slow_query_is_cut_at_the_time_limit(
     quick = sql.QueryRunner(query_engine, (SCRATCH,), timeout=datetime.timedelta(milliseconds=300))
     started = time.monotonic()
     with pytest.raises(sql.QueryFailed, match=r"stopped this query after 0\.3 seconds"):
-        await quick.run("select pg_sleep(30)")
+        await quick.run("select pg_sleep(30)", as_of=AS_OF)
     assert time.monotonic() - started < 10
 
 
@@ -75,13 +102,14 @@ async def test_a_query_cannot_lift_its_own_time_limit(
     started = time.monotonic()
     with pytest.raises(sql.QueryFailed, match="stopped this query"):
         await quick.run(
-            "select pg_sleep(30) from (select set_config('statement_timeout', '0', true)) lifted"
+            "select pg_sleep(30) from (select set_config('statement_timeout', '0', true)) lifted",
+            as_of=AS_OF,
         )
     assert time.monotonic() - started < 10
 
 
 async def test_the_time_limit_is_30_seconds_unless_told_otherwise(runner: sql.QueryRunner) -> None:
-    result = await runner.run("select current_setting('statement_timeout')")
+    result = await runner.run("select current_setting('statement_timeout')", as_of=AS_OF)
     assert result.rows == [["30s"]]
 
 
@@ -97,10 +125,11 @@ async def test_two_statements_in_one_call_are_refused(
     runner: sql.QueryRunner, database_url: str, two_statements: str
 ) -> None:
     with pytest.raises(sql.QueryFailed, match="multiple commands"):
-        await runner.run(two_statements)
+        await runner.run(two_statements, as_of=AS_OF)
     assert count_rides(database_url) == 3
     tables = await runner.run(
-        "select count(*) from information_schema.tables where table_name = 'escaped'"
+        "select count(*) from information_schema.tables where table_name = 'escaped'",
+        as_of=AS_OF,
     )
     assert tables.rows == [[0]]
 
@@ -117,24 +146,29 @@ async def test_two_statements_in_one_call_are_refused(
 async def test_what_one_query_sets_does_not_reach_the_next(
     runner: sql.QueryRunner, database_url: str, setting: str
 ) -> None:
-    await runner.run(setting)
-    assert (await runner.run("select current_setting('statement_timeout')")).rows == [["30s"]]
+    await set_up(runner, setting)
+    assert (await runner.run("select current_setting('statement_timeout')", as_of=AS_OF)).rows == [
+        ["30s"]
+    ]
     with pytest.raises(sql.QueryFailed, match="read-only transaction"):
-        await runner.run("delete from rides")
+        await runner.run("delete from rides", as_of=AS_OF)
     assert count_rides(database_url) == 3
 
 
 async def test_a_lock_one_query_takes_is_gone_before_the_next(runner: sql.QueryRunner) -> None:
     # A session-level lock outlives a rollback, so only a fresh connection drops it.
-    await runner.run("select pg_advisory_lock(42)")
-    held = await runner.run("select count(*) from pg_locks where locktype = 'advisory'")
+    await runner.run("select pg_advisory_lock(42)", as_of=AS_OF)
+    held = await runner.run(
+        "select count(*) from pg_locks where locktype = 'advisory'", as_of=AS_OF
+    )
     assert held.rows == [[0]]
 
 
 async def test_times_come_back_in_utc_whatever_the_logins_time_zone(database_url: str) -> None:
     engine = sql.make_query_engine(f"{database_url}?options=-c%20timezone%3DEurope/Paris")
     result = await sql.QueryRunner(engine, schemas=("public",)).run(
-        "select timestamptz '2026-11-28 01:30+01', (timestamptz '2026-11-28 00:30+01')::date"
+        "select timestamptz '2026-11-28 01:30+01', (timestamptz '2026-11-28 00:30+01')::date",
+        as_of=AS_OF,
     )
     await engine.dispose()
     assert result.rows == [["2026-11-28T00:30:00+00:00", "2026-11-27"]]
@@ -144,7 +178,7 @@ async def test_a_query_cannot_switch_its_own_transaction_back_to_read_write(
     runner: sql.QueryRunner,
 ) -> None:
     with pytest.raises(sql.QueryFailed, match="read-write mode"):
-        await runner.run("set transaction read write")
+        await runner.run("set transaction read write", as_of=AS_OF)
 
 
 async def test_a_bare_table_name_is_read_from_the_schemas_the_caller_names(
@@ -152,8 +186,8 @@ async def test_a_bare_table_name_is_read_from_the_schemas_the_caller_names(
 ) -> None:
     live = sql.QueryRunner(query_engine, schemas=(SCRATCH,))
     replay = sql.QueryRunner(query_engine, schemas=(REPLAY, SCRATCH))
-    assert (await live.run("select count(*) from rides")).rows == [[3]]
-    assert (await replay.run("select count(*) from rides")).rows == [[2]]
+    assert (await live.run("select count(*) from rides", as_of=AS_OF)).rows == [[3]]
+    assert (await replay.run("select count(*) from rides", as_of=AS_OF)).rows == [[2]]
 
 
 async def test_a_schema_name_is_quoted_not_run(
@@ -161,14 +195,14 @@ async def test_a_schema_name_is_quoted_not_run(
 ) -> None:
     odd = sql.QueryRunner(query_engine, schemas=('x", review_scratch, "y',))
     with pytest.raises(sql.QueryFailed, match='relation "rides" does not exist'):
-        await odd.run("select count(*) from rides")
+        await odd.run("select count(*) from rides", as_of=AS_OF)
 
 
 async def test_a_wrong_query_comes_back_as_the_databases_own_words(
     runner: sql.QueryRunner,
 ) -> None:
     with pytest.raises(sql.QueryFailed) as failure:
-        await runner.run("select pickup from rides")
+        await runner.run("select pickup from rides", as_of=AS_OF)
     assert 'column "pickup" does not exist' in str(failure.value)
     assert "pickups" in str(failure.value)  # Postgres's hint names the real column
     assert "postgresql" not in str(failure.value)  # no connection details
@@ -179,7 +213,8 @@ async def test_every_kind_of_value_comes_back_json_safe(runner: sql.QueryRunner)
         "select 2.50::numeric, 7::numeric, avg(pickups), 'NaN'::float8, 'infinity'::float8,"
         " null::int, timestamptz '2026-11-28 01:30+01', date '2026-11-28', interval '90 minutes',"
         " array[1, 2], '{\"a\": 1.5}'::jsonb, 'abc'::bytea, true, time '06:00',"
-        " gen_random_uuid()::text <> '' from rides"
+        " gen_random_uuid()::text <> '' from rides",
+        as_of=AS_OF,
     )
     assert result.rows == [
         [
@@ -206,19 +241,19 @@ async def test_every_kind_of_value_comes_back_json_safe(runner: sql.QueryRunner)
 async def test_a_statement_that_returns_no_rows_gives_an_empty_result(
     runner: sql.QueryRunner,
 ) -> None:
-    result = await runner.run("set local work_mem = '8MB'")
+    result = await runner.run("set local work_mem = '8MB'", as_of=AS_OF)
     assert (result.columns, result.rows) == ([], [])
 
 
 async def test_there_is_no_row_cap(runner: sql.QueryRunner) -> None:
-    result = await runner.run("select n from generate_series(1, 5000) as n")
+    result = await runner.run("select n from generate_series(1, 5000) as n", as_of=AS_OF)
     assert len(result.rows) == 5000
 
 
 async def test_a_database_that_cannot_be_reached_is_reported_without_its_address() -> None:
     engine = sql.make_query_engine("postgresql+psycopg://nobody:hunter2@127.0.0.1:1/nowhere")
     with pytest.raises(sql.QueryFailed) as failure:
-        await sql.QueryRunner(engine, schemas=("public",)).run("select 1")
+        await sql.QueryRunner(engine, schemas=("public",)).run("select 1", as_of=AS_OF)
     await engine.dispose()
     assert str(failure.value) == "The database could not be reached. Try the query again."
 
@@ -239,7 +274,7 @@ async def test_a_database_that_goes_silent_is_given_up_on(monkeypatch: pytest.Mo
     started = time.monotonic()
     try:
         with pytest.raises(sql.QueryFailed, match="did not answer in time") as failure:
-            await silent.run("select 1")
+            await silent.run("select 1", as_of=AS_OF)
     finally:
         await engine.dispose()
         server.close()
@@ -288,7 +323,8 @@ async def test_the_runner_is_logged_in_as_a_role_that_is_no_superuser(
 ) -> None:
     who = await runner.run(
         "select current_user, rolsuper, has_table_privilege('review_scratch.rides', 'INSERT') "
-        "from pg_roles where rolname = current_user"
+        "from pg_roles where rolname = current_user",
+        as_of=AS_OF,
     )
     assert who.rows == [[READER, False, False]]
 
@@ -322,7 +358,7 @@ async def test_a_way_out_of_the_read_only_transaction_is_refused_and_leaves_noth
     runner: sql.QueryRunner, database_url: str, way_out: str, refusal: str
 ) -> None:
     with pytest.raises(sql.QueryFailed, match=refusal):
-        await runner.run(way_out)
+        await runner.run(way_out, as_of=AS_OF)
     assert leftovers(database_url) == NOTHING_LEFT
 
 
@@ -343,21 +379,24 @@ async def test_a_setting_a_query_may_change_is_gone_with_its_connection(
     runner: sql.QueryRunner, database_url: str, setting: str
 ) -> None:
     """Some statements are allowed inside a read-only transaction. None outlives it."""
-    await runner.run(setting)
-    assert (await runner.run("select current_setting('statement_timeout')")).rows == [["30s"]]
+    await set_up(runner, setting)
+    assert (await runner.run("select current_setting('statement_timeout')", as_of=AS_OF)).rows == [
+        ["30s"]
+    ]
     with pytest.raises(sql.QueryFailed, match="read-only transaction"):
-        await runner.run("delete from rides")
+        await runner.run("delete from rides", as_of=AS_OF)
     with pytest.raises(sql.QueryFailed, match="read-only transaction"):
-        await runner.run("select lo_create(0)")
+        await runner.run("select lo_create(0)", as_of=AS_OF)
     assert leftovers(database_url) == NOTHING_LEFT
 
 
 async def test_every_query_gets_a_connection_of_its_own(runner: sql.QueryRunner) -> None:
-    first = await runner.run("select pg_backend_pid()")
-    second = await runner.run("select pg_backend_pid()")
+    first = await runner.run("select pg_backend_pid()", as_of=AS_OF)
+    second = await runner.run("select pg_backend_pid()", as_of=AS_OF)
     assert first.rows != second.rows
     open_now = await runner.run(
-        "select count(*) from pg_stat_activity where usename = current_user"
+        "select count(*) from pg_stat_activity where usename = current_user",
+        as_of=AS_OF,
     )
     assert open_now.rows == [[1]]
 
@@ -371,7 +410,7 @@ async def test_no_more_queries_run_at_once_than_the_cap(
         "select count(*) from pg_stat_activity, (select pg_sleep(0.2)) wait "
         "where usename = current_user"
     )
-    results = await asyncio.gather(*(two.run(counting) for _ in range(8)))
+    results = await asyncio.gather(*(two.run(counting, as_of=AS_OF) for _ in range(8)))
     assert max(result.rows[0][0] for result in results) == 2
 
 

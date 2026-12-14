@@ -44,6 +44,10 @@ GRACE_SECONDS: Final = 5.0
 QUERY_CANCELLED: Final = "57014"
 
 
+# The setting the views of schema `asof` read the run's clock from.
+CLOCK_SETTING: Final = "velib.as_of"
+
+
 # How many of the LLM's queries one process runs at the same time. The database
 # has one CPU, and the collector that shares it must never be starved.
 QUERIES_AT_ONCE: Final = 4
@@ -97,8 +101,11 @@ class QueryRunner:
         self._timeout = timeout
         self._turns = asyncio.Semaphore(at_once)
 
-    async def run(self, query: str) -> QueryResult:
-        """The rows `query` returns, all of them.
+    async def run(self, query: str, *, as_of: datetime.datetime) -> QueryResult:
+        """The rows `query` returns, all of them, with the run's clock set to `as_of`.
+
+        `as_of` goes into the setting `velib.as_of`, which the views of schema
+        `asof` cut their rows at. A login that reads other schemas ignores it.
 
         Raises `QueryFailed` with a text for the LLM if the database refuses the
         query, stops it at the time limit, can't be reached, or goes silent.
@@ -107,7 +114,7 @@ class QueryRunner:
         try:
             # The wait for a turn is not counted: each query ahead is itself bounded.
             async with self._turns, asyncio.timeout(give_up_after):
-                return await self._run(query)
+                return await self._run(query, _clock_text(as_of))
         except TimeoutError as error:
             logger.warning("review_query_database_silent", seconds=give_up_after)
             raise QueryFailed(
@@ -119,10 +126,10 @@ class QueryRunner:
             logger.warning("review_query_database_unreachable", error=type(error.orig).__name__)
             raise QueryFailed("The database could not be reached. Try the query again.") from error
 
-    async def _run(self, query: str) -> QueryResult:
-        """Run `query` on a fresh connection, inside the limits."""
+    async def _run(self, query: str, clock: str) -> QueryResult:
+        """Run `query` on a fresh connection, inside the limits and at the clock `clock`."""
         async with self._engine.connect() as connection:
-            await connection.execute(self._limits())
+            await connection.execute(self._limits(clock))
             try:
                 result = await connection.exec_driver_sql(  # noqa: SQL001 - the LLM wrote this query; the limits above and the read-only login bound it
                     query,
@@ -131,18 +138,32 @@ class QueryRunner:
                 )
             except sqlalchemy.exc.DBAPIError as error:
                 raise QueryFailed(self._refusal(error)) from error
-            if not result.returns_rows:
-                return QueryResult(columns=[], rows=[])
-            return QueryResult(
-                columns=list(result.keys()),
-                rows=[[_plain(value) for value in row] for row in result],
+            answer = (
+                QueryResult(
+                    columns=list(result.keys()),
+                    rows=[[_plain(value) for value in row] for row in result],
+                )
+                if result.returns_rows
+                else QueryResult(columns=[], rows=[])
             )
+            # The gate refuses every way to change a setting. This is the second guard:
+            # a query that moved the clock anyway gets no rows back.
+            after = await connection.scalar(
+                sqlalchemy.select(sqlalchemy.func.current_setting(CLOCK_SETTING))
+            )
+            if after != clock:
+                logger.warning("review_query_moved_the_clock")
+                raise QueryFailed(
+                    "The query changed the run's clock, so its rows are not shown. "
+                    "query_data can't change a setting."
+                )
+            return answer
 
-    def _limits(self) -> sqlalchemy.Executable:
+    def _limits(self, clock: str) -> sqlalchemy.Executable:
         """The statement that bounds the transaction the LLM's query runs in.
 
-        Read-only, the time limit, UTC, and the schemas to read. All four last until
-        the transaction ends, and it is always rolled back.
+        Read-only, the time limit, UTC, the schemas to read, and the run's clock.
+        All five last until the transaction ends, and it is always rolled back.
         """
         quote = self._engine.dialect.identifier_preparer.quote_identifier
         milliseconds = round(self._timeout.total_seconds() * 1000)
@@ -153,6 +174,7 @@ class QueryRunner:
             sqlalchemy.func.set_config(
                 "search_path", ", ".join(quote(schema) for schema in self._schemas), True
             ),
+            sqlalchemy.func.set_config(CLOCK_SETTING, clock, True),
         )
 
     def _refusal(self, error: sqlalchemy.exc.DBAPIError) -> str:
@@ -163,6 +185,13 @@ class QueryRunner:
                 "seconds. Ask a narrower question: one station, fewer days, sums and counts."
             )
         return str(error.orig).strip()
+
+
+def _clock_text(as_of: datetime.datetime) -> str:
+    """`as_of` as the text the setting holds: ISO 8601 in UTC, with its offset."""
+    if as_of.tzinfo is None:
+        raise ValueError("the clock needs a time zone, or the views' cut could move")
+    return as_of.astimezone(datetime.UTC).isoformat()
 
 
 def _plain(value: Any) -> Any:
