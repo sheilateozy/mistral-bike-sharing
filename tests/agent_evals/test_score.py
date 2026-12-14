@@ -882,3 +882,21 @@ async def test_a_need_of_0_bikes_with_no_deadline_is_no_move_and_no_flag(
     # Six flags before, WRONG's false one among them; now five, two of them false.
     assert (deadline["code"]["flags"], deadline["code"]["flags_false"]) == (5, 2)
     assert deadline["agent"]["flags"] == 4
+
+
+async def test_an_agent_change_to_no_move_is_no_flag_even_where_code_flagged(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """The agent changed FILLS from code's "remove 3 now" to no move: the agent's flags lose
+    FILLS (4 decided stations, 3 flags left); code keeps its 6 and its catch at FILLS."""
+    await _build(session_factory)
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            sqlalchemy.update(tables.StationDecision)
+            .where(tables.StationDecision.station_id == FILLS)
+            .values(direction=None, bikes_needed=0, deadline_ts=None)
+        )
+    await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
+    deadline = json.loads((tmp_path / "summary.json").read_text())["dev"]["deadline"]
+    assert (deadline["agent"]["flags"], deadline["agent"]["caught_in_time"]) == (3, 0)
+    assert (deadline["code"]["flags"], deadline["code"]["caught_in_time"]) == (6, 1)

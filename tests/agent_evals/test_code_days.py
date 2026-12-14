@@ -13,6 +13,7 @@ import datetime
 import decimal
 import json
 import pathlib
+import threading
 import uuid
 from collections.abc import Mapping
 from typing import Any, cast
@@ -31,6 +32,7 @@ from tests.agent_rows import (
 )
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
+from velib.agent.evals import rungs, sizing
 from velib.agent.evals.score import score_code_days
 from velib.agent.job import needs
 
@@ -518,3 +520,33 @@ async def test_the_command_passes_the_order_the_sizing_and_dropping_on(
     )
     with pytest.raises(SystemExit):
         evals_command.main(["--label", "x", "--sizing", "mean_flows", "--out", str(tmp_path)])
+
+
+async def test_every_replay_and_sizing_runs_off_the_event_loop(
+    session_factory: SessionFactory, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hindsight's search and the sizing variants are CPU work: none of it may run on the
+    thread of the event loop."""
+    loop_thread = threading.get_ident()
+    threads: dict[str, set[int]] = {"hindsight": set(), "bikes": set()}
+    for module, name in ((rungs, "hindsight"), (sizing, "bikes")):
+        real = getattr(module, name)
+
+        def spy(*args: object, real: Any = real, name: str = name, **kwargs: object) -> object:
+            threads[name].add(threading.get_ident())
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, spy)
+    await _build_skew(session_factory)
+    await score_code_days(
+        session_factory,
+        first_day=DAY,
+        last_day=DAY,
+        out_dir=tmp_path,
+        stations=[SKEW, *ZERO],
+        order="chance",
+        sizing="mean_flows",
+        drop_zero=True,
+    )
+    assert all(threads.values())
+    assert not any(loop_thread in found for found in threads.values())

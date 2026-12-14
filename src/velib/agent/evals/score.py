@@ -314,6 +314,25 @@ async def _score(
     async with session_factory() as session:
         world = await _read_world(session, stations, clocks, days, moments)
 
+    # Every replay (hindsight's search above all) is CPU work: it runs off the event loop.
+    summary = await asyncio.to_thread(
+        _score_world, label, decided, needs, clocks, days, stations, world, out_dir, extra
+    )
+    return summary
+
+
+def _score_world(
+    label: str,
+    decided: Sequence[Decided],
+    needs: Mapping[tuple[datetime.datetime, int], Move],
+    clocks: Sequence[datetime.datetime],
+    days: Sequence[datetime.date],
+    stations: Sequence[int],
+    world: World,
+    out_dir: pathlib.Path,
+    extra: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Play every rung on what `world` holds, then write the files and return the summary."""
     decision_rows = [row for one in decided for row in _decision_rows(label, one, world)]
     averages_by_clock = {clock: _averages_list(clock, stations, world) for clock in clocks}
     averages_rows = [
@@ -342,7 +361,7 @@ async def _score(
     ]
     scored = report.Scored(decision_rows, averages_rows, day_rows, deadline_rows, every_rows)
     summary = report.summarise(label, scored, [fill.name for fill in FILLS]) | dict(extra)
-    await asyncio.to_thread(report.write_files, out_dir, summary, scored)
+    report.write_files(out_dir, summary, scored)
     return summary
 
 
