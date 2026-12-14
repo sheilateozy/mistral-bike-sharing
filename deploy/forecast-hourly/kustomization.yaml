@@ -1,0 +1,14 @@
+# The live hourly forecast CronJob, on its own. Like the back-fill, it runs next to
+# the collector's release and uses two things that release owns: the `collector`
+# service account and the `collector-config` settings. It lists neither as a
+# resource, so applying or deleting it never changes them. scripts/forecast_hourly.sh
+# writes the overlay (deploy/overlays/live-forecast-hourly/, ignored by Git) that
+# sets the image, the commit and the settings' real name.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# No `namespace:` field here: kustomize would stamp it on the ComputeClass too,
+# which belongs to the whole cluster. cronjob.yaml names its namespace itself.
+resources:
+  - computeclass.yaml
+  - cronjob.yaml
