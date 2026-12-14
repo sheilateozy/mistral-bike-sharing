@@ -9,6 +9,7 @@ A live run is for the current hour only, so a missed live hour is never filled i
 
 import argparse
 import asyncio
+import contextlib
 import dataclasses
 import datetime
 import sys
@@ -84,34 +85,38 @@ async def _main(asked: Plan) -> int:
     """Wire the real model, search and database together, and run the hour.
 
     A missed hour is saved and is not a failure: Kubernetes must not retry it.
+    Any failure, while wiring up too, is logged by its kind only: the text of a
+    settings or database error can hold an address or a key.
     """
-    review_settings = get_review_settings()
-    stations = await asyncio.to_thread(settings_file.development_stations)
-    engine = db.make_engine(DatabaseSettings().database_url)
-    query_engine = sql.make_query_engine(review_settings.llm_database_url.get_secret_value())
-    exa = search.make_exa_client(review_settings.exa_api_key)
-    mistral = model.make_mistral_client(review_settings.mistral_api_key)
     try:
-        await run_hour(
-            asked.clock,
-            stations=stations,
-            sessions=sqlalchemy.ext.asyncio.async_sessionmaker(engine, expire_on_commit=False),
-            tools=Tools(
-                model=model.MistralChatModel(mistral),
-                queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
-                search_for=lambda _clock: search.ExaSearch(exa, asked.published_before),
-            ),
-            run_set=asked.run_set,
-            now=_now,
-            wait=asked.live,
-        )
+        async with contextlib.AsyncExitStack() as cleanup:
+            review_settings = get_review_settings()
+            stations = await asyncio.to_thread(settings_file.development_stations)
+            engine = db.make_engine(DatabaseSettings().database_url)
+            cleanup.push_async_callback(engine.dispose)
+            query_engine = sql.make_query_engine(
+                review_settings.llm_database_url.get_secret_value()
+            )
+            cleanup.push_async_callback(query_engine.dispose)
+            exa = search.make_exa_client(review_settings.exa_api_key)
+            cleanup.push_async_callback(exa.aclose)
+            mistral = model.make_mistral_client(review_settings.mistral_api_key)
+            await run_hour(
+                asked.clock,
+                stations=stations,
+                sessions=sqlalchemy.ext.asyncio.async_sessionmaker(engine, expire_on_commit=False),
+                tools=Tools(
+                    model=model.MistralChatModel(mistral),
+                    queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
+                    search_for=lambda _clock: search.ExaSearch(exa, asked.published_before),
+                ),
+                run_set=asked.run_set,
+                now=_now,
+                wait=asked.live,
+            )
     except Exception as error:  # noqa: BLE001 - logged without its text, which can hold the database's address
         log_failure("agent_hour_failed", error, clock=asked.clock.isoformat())
         return 1
-    finally:
-        await exa.aclose()
-        await query_engine.dispose()
-        await engine.dispose()
     return 0
 
 

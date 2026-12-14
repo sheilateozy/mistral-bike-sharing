@@ -176,9 +176,29 @@ def test_nothing_else_is_checked() -> None:
     assert found == []
 
 
-def test_the_note_for_the_next_run_holds_at_most_80_words() -> None:
-    assert problems(note=" ".join(["mot"] * 80)) == []
+def _words(count: int) -> str:
+    """`count` words, with citation labels that don't count as words."""
+    return "Bikes [context] " + " ".join(["pile"] * (count - 1)) + " [q1, w2]."
+
+
+def test_the_note_for_the_next_run_holds_at_most_120_words() -> None:
+    assert problems(note=_words(120)) == []
     assert problems(note="") == []
-    (found,) = problems(note=" ".join(["mot"] * 81))
+    (found,) = problems(note=_words(121))
     assert "note_for_next_run" in found
-    assert "81 words" in found
+    assert "121 words" in found
+
+
+def test_the_move_s_reason_holds_at_most_60_words_without_its_labels() -> None:
+    assert problems(reason=_words(60)) == []
+    (found,) = problems(reason=_words(61))
+    assert "move.reason has 61 words" in found
+    assert "at most 60" in found
+
+
+def test_a_report_s_reason_holds_at_most_80_words_without_its_labels() -> None:
+    long = report("other") | {"reason": _words(81)}
+    assert problems([report("other") | {"reason": _words(80)}]) == []
+    (found,) = problems([report("other"), long])
+    assert "Report 2's reason has 81 words" in found
+    assert "at most 80" in found

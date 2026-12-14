@@ -7,6 +7,7 @@ import subprocess
 import textwrap
 
 import pytest
+import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts/agent_job_secrets.sh"
@@ -84,7 +85,8 @@ def calls(tmp_path: pathlib.Path) -> str:
 
 def created(tmp_path: pathlib.Path) -> dict[str, str]:
     """What each made Secret was given on stdin, by name."""
-    return {path.name: path.read_text() for path in (tmp_path / "created").iterdir()}
+    # Bytes, so a stray carriage return isn't hidden by text mode's newline handling.
+    return {path.name: path.read_bytes().decode() for path in (tmp_path / "created").iterdir()}
 
 
 def test_both_secrets_are_made_through_stdin_and_nothing_is_printed(
@@ -140,7 +142,7 @@ def test_secrets_that_hold_every_key_are_kept(tmp_path: pathlib.Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert " create " not in calls(tmp_path)
-    assert "gcloud" not in calls(tmp_path)
+    assert "secrets versions access" not in calls(tmp_path)
     assert result.stdout.count("Kept") == 2
 
 
@@ -226,3 +228,40 @@ def test_a_dot_env_file_that_is_not_there_makes_nothing(tmp_path: pathlib.Path) 
     assert result.returncode != 0
     assert "nowhere.env is not a file" in result.stderr
     assert calls(tmp_path) == ""
+
+
+def test_a_key_pasted_with_windows_line_ends_is_stored_without_them(tmp_path: pathlib.Path) -> None:
+    mistral, exa = secrets.token_hex(16), secrets.token_hex(16)
+
+    result = run(
+        tmp_path,
+        keys=f"{mistral}\r\n{exa}\r\n",
+        FAKE_HAS="velib-db-llm-replay",
+        FAKE_STORED_password="YWJj",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert created(tmp_path) == {
+        "agent-job-keys": f"MISTRAL_API_KEY={mistral}\nEXA_API_KEY={exa}\n",
+    }
+
+
+def test_the_cronjob_reads_the_secrets_this_script_and_agent_db_secret_make() -> None:
+    manifest = yaml.safe_load((REPO / "deploy/agent-job/cronjob.yaml").read_text())
+    pod = manifest["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    read = {
+        (env["valueFrom"]["secretKeyRef"]["name"], env["valueFrom"]["secretKeyRef"]["key"])
+        for container in pod["containers"]
+        for env in container.get("env", [])
+        if "secretKeyRef" in env.get("valueFrom", {})
+    }
+    assert read == {
+        ("velib-db-agent", "password"),
+        ("velib-db-llm-replay", "password"),
+        ("agent-job-keys", "MISTRAL_API_KEY"),
+        ("agent-job-keys", "EXA_API_KEY"),
+    }
+    script = SCRIPT.read_text()
+    assert 'already_there velib-db-llm-replay "$password_key"' in script
+    assert "already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY" in script
+    assert "velib-db-agent" in (REPO / "scripts/agent_db_secret.sh").read_text()

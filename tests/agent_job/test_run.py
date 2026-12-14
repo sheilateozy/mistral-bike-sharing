@@ -17,8 +17,9 @@ from tests.agent_job import scene
 from tests.agent_job.models import NOTE, StationModels
 from tests.review.fakes import ListedSearch, pages
 from velib.agent import tables
-from velib.agent.job import run
+from velib.agent.job import needs, run, settings
 from velib.agent.review import sql
+from velib.agent.review.station.prompt import PROMPT_VERSION
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -123,13 +124,23 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
         "max_turns": 100,
     }
     assert fills_settings["web_search"] == {"results": 5, "chars_per_result": 1500}
+    assert fills_settings["prompt_version"] == PROMPT_VERSION
+    # Whole definitions, parameters included, exactly as the model was sent them.
+    assert fills_settings["tools"] == models.tools[scene.NAMES[scene.FILLS]]
     assert [tool["function"]["name"] for tool in fills_settings["tools"]] == [
         "query_data",
         "web_search",
         "submit_decision",
     ]
+    assert fills_settings["tools"][-1]["function"]["parameters"]["required"] == [
+        "move",
+        "reports",
+        "note_for_next_run",
+    ]
+    # The failed run's settings were made before its model call failed: the same tools it was sent.
     both_settings = runs[scene.BOTH].settings
     assert both_settings is not None
+    assert both_settings["tools"] == models.tools[scene.NAMES[scene.BOTH]]
     assert both_settings == {**fills_settings, "tools": both_settings["tools"]}
     for station, saved in runs.items():
         assert (saved.task, saved.clock, saved.label) == ("station", scene.CLOCK, "job-test")
@@ -252,7 +263,9 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     )
     await _earlier_hour(session_factory, "other-set", "agent", "From another set entirely.")
     await _earlier_hour(session_factory, "job-test", "fallback", "Code's own move.", back=2)
-    await _earlier_hour(session_factory, "job-test", "agent", "Six hours back.", back=6)
+    await _earlier_hour(
+        session_factory, "job-test", "agent", "Six hours back.", back=6, note="A stale note."
+    )
     await _earlier_hour(session_factory, "job-test", "agent", "Seven hours back.", back=7)
     models = StationModels()
 
@@ -262,7 +275,9 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     assert "Bikes pile up by noon." in fills_brief
     assert "[q1]" not in fills_brief
     # The note it left comes with it, brackets stripped too.
-    assert "Note for the next run: No transport strike today; market until 13:30." in fills_brief
+    assert "No transport strike today; market until 13:30." in fills_brief
+    # Only the newest answer's note is shown.
+    assert "A stale note." not in fills_brief
     assert "another set" not in fills_brief
     # Only the agent's own answers, from the last 6 hours.
     assert "Six hours back." in fills_brief
@@ -304,3 +319,77 @@ async def test_a_failure_before_the_runs_saves_the_hour_as_missed_and_raises(
         tables.HourStatus.MISSED,
         "The job failed before the station runs (RuntimeError).",
     )
+
+
+async def test_a_station_whose_run_cannot_be_built_gets_the_fallback_and_the_others_go_on(
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await scene.build(session_factory)
+    real = run.StationTask
+
+    def breaks_for_surge(station: Any) -> Any:
+        if station.station_id == scene.SURGE:
+            raise RuntimeError("The brief could not be built.")
+        return real(station)
+
+    monkeypatch.setattr(run, "StationTask", breaks_for_surge)
+
+    summary = await _hour(session_factory, engine, StationModels(fail=()))
+
+    assert summary.status == tables.HourStatus.OK
+    assert summary.runs == {scene.FILLS: "agent", scene.SURGE: "fallback", scene.BOTH: "agent"}
+    runs = {row.station_id: row for row in await _rows(session_factory, tables.AgentRun)}
+    assert (runs[scene.SURGE].status, runs[scene.SURGE].error) == (
+        "failed",
+        "The run crashed (RuntimeError).",
+    )
+    assert runs[scene.SURGE].settings is None
+
+
+def test_a_listed_need_with_no_bikes_to_move_saves_no_deadline() -> None:
+    chosen = settings.job_settings().need_list
+    none_help = needs.Need(
+        station_id=scene.FILLS,
+        bikes_now=20,
+        docks=20,
+        direction="remove_bikes",
+        first_step=1,
+        by_when_step=2,
+        bikes_needed=0,
+        chance=0.4,
+        riders_expected=6.0,
+    )
+    row = run._need_row(uuid.uuid4(), scene.CLOCK, none_help, 1, "x", {}, [], chosen)
+    assert (row.bikes_needed, row.by_when, row.deadline_ts) == (0, None, None)
+    some = none_help.model_copy(update={"bikes_needed": 4})
+    row = run._need_row(uuid.uuid4(), scene.CLOCK, some, 1, "x", {}, [], chosen)
+    assert row.by_when is not None
+    assert row.deadline_ts == scene.CLOCK + scene.HOUR
+
+
+async def test_the_need_list_is_made_in_the_order_the_settings_file_names(
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await scene.build(session_factory)
+    asked: list[str] = []
+    real = needs.need_list
+
+    def records(worked: Any, *, length: int, order: needs.Order) -> list[needs.Need]:
+        asked.append(order)
+        return real(worked, length=length, order=order)
+
+    monkeypatch.setattr(run.needs, "need_list", records)
+    chosen = settings.job_settings()
+    old_order = chosen.model_copy(
+        update={"need_list": chosen.need_list.model_copy(update={"order": "chance"})}
+    )
+
+    await _hour(session_factory, engine, StationModels())
+    monkeypatch.setattr(run.settings, "job_settings", lambda: old_order)
+    await _hour(session_factory, engine, StationModels())
+
+    assert asked == ["chance_times_riders", "chance"]

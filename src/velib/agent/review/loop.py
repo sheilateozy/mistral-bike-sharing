@@ -293,7 +293,7 @@ async def run_task[AnswerT: pydantic.BaseModel](
     """
     started_at = clock()
     run = _Run(task, queries, search)
-    settings = {**run_settings(task, model, search), "tools": list(run.tools)}
+    settings = run_settings(task, model, search)
     status: Literal["ok", "failed", "turn_cap"] = "turn_cap"
     error = None
     turns = input_tokens = output_tokens = 0

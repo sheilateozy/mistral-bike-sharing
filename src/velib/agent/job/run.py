@@ -386,13 +386,15 @@ async def _run_station(
     """One station's agent run; never raises. A crash or the job's stop is a failed run."""
     agent_run_id = uuid.uuid4()
     started_at = now()
-    task = StationTask(station)
-    search = tools.search_for(station.clock)
-    settings = run_settings(task, tools.model, search)
+    # None until the run's task is built: a station whose task can't be built has none.
+    settings: dict[str, Any] | None = None
     seconds_left = None if stop_at is None else max((stop_at - now()).total_seconds(), 0.0)
     stop = asyncio.timeout(seconds_left)
     try:
         async with stop:
+            task = StationTask(station)
+            search = tools.search_for(station.clock)
+            settings = run_settings(task, tools.model, search)
             return await run_task(
                 task,
                 agent_run_id=agent_run_id,
