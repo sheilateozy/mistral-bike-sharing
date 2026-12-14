@@ -1,0 +1,429 @@
+# The 50 stations the hourly (daytime) design is developed and evaluated on, ranked.
+# The first ten are the development set; all 50 are the full set. The code uses only
+# `id` and the order; the other fields are for people.
+#
+# How they were picked, from `station_hourly` on live, read on 14 Dec 2026:
+# - Period: 27 Oct 2026 10:00 UTC (the first hour of data) to 19 Nov 2026, Paris
+#   days, service hours only (Paris clock hours 06:00 to 20:00). Data from 20 Nov on
+#   was not looked at, so the choice is kept apart from every later result.
+# - Rank: the share of the station's minute readings that showed it full (no free
+#   dock) or empty (no bike): (readings_full + readings_empty) / readings_got.
+# - Left out, before ranking (numbers out of 1,524 stations):
+#   - too little data: a row in under 90% of the 332 service hours (6 stations;
+#     an ordinary station has 98%, the gap being the collector's own outages);
+#   - dead: `is_dead` in over 5% of its service hours (22; a station is either
+#     never dead or dead for most of the period, nothing between 1% and 50%);
+#   - shut: out of service (`marks_out_of_service` 2 or more of 4) in over 20% of
+#     its service hours (37). The 31 Oct and 1 Nov network-wide shut put 149
+#     stations at about 9%, so 20% is over twice what that event alone gives;
+#   - unused for days: 2 or more Paris days in a row with no pick-up and no
+#     return at all (35). A station sitting full or empty because it is broken is
+#     not a rebalancing problem;
+#   - little traffic: under 20 pick-ups plus returns a day on average (75), the
+#     network's 5th percentile. It drops stations full or empty because nobody uses
+#     them (one was full 35% of the time with 5 trips a day).
+# - 46 of the 50 are mostly empty (hilltop stations in the east of Paris); 4 are
+#   mostly full. None of the night plan's ten (`night_stations.toml`) is here.
+#
+# `full` and `empty` are those shares over service hours; `trips_a_day` is pick-ups
+# plus returns per Paris day, all hours.
+
+[[station]]
+id = 27415411
+name = "Frères Flavien - Porte des Lilas"
+docks = 23
+full = 0.009
+empty = 0.499
+trips_a_day = 36
+
+[[station]]
+id = 20637435296
+name = "Haxo - Darcy"
+docks = 22
+full = 0.029
+empty = 0.451
+trips_a_day = 36
+
+[[station]]
+id = 26958435
+name = "Square des Saint-Simoniens"
+docks = 25
+full = 0.010
+empty = 0.444
+trips_a_day = 59
+
+[[station]]
+id = 2515686699
+name = "Borrégo - Gambetta"
+docks = 25
+full = 0.004
+empty = 0.427
+trips_a_day = 63
+
+[[station]]
+id = 13372702
+name = "Saint-Fargeau - Mortier"
+docks = 31
+full = 0.005
+empty = 0.424
+trips_a_day = 56
+
+[[station]]
+id = 6512
+name = "Porte de Ménilmontant"
+docks = 15
+full = 0.020
+empty = 0.399
+trips_a_day = 45
+
+[[station]]
+id = 20430917761
+name = "Place des Fêtes - Solitaires"
+docks = 29
+full = 0.000
+empty = 0.417
+trips_a_day = 59
+
+[[station]]
+id = 85123644
+name = "Pyrénées - Ménilmontant"
+docks = 26
+full = 0.014
+empty = 0.402
+trips_a_day = 89
+
+[[station]]
+id = 255207155
+name = "Lassus - Delouvain"
+docks = 20
+full = 0.000
+empty = 0.411
+trips_a_day = 86
+
+[[station]]
+id = 20636823021
+name = "Tourlaque - Damrémont"
+docks = 16
+full = 0.000
+empty = 0.404
+trips_a_day = 42
+
+[[station]]
+id = 221047138
+name = "Pierre et Marie Curie - Julien Grimau"
+docks = 18
+full = 0.000
+empty = 0.382
+trips_a_day = 33
+
+[[station]]
+id = 213692714
+name = "Lepic - Armée d'Orient"
+docks = 24
+full = 0.000
+empty = 0.375
+trips_a_day = 51
+
+[[station]]
+id = 42517412
+name = "Gambetta - Saint Fargeau"
+docks = 24
+full = 0.010
+empty = 0.361
+trips_a_day = 121
+
+[[station]]
+id = 52474
+name = "Belleville -  Pré Saint-Gervais"
+docks = 35
+full = 0.000
+empty = 0.361
+trips_a_day = 82
+
+[[station]]
+id = 213700358
+name = "Villiers de l'Isle Adam - Pyrénées"
+docks = 20
+full = 0.017
+empty = 0.340
+trips_a_day = 113
+
+[[station]]
+id = 875078767
+name = "Lieutenant Chauré - Etienne Marey"
+docks = 20
+full = 0.023
+empty = 0.334
+trips_a_day = 58
+
+[[station]]
+id = 20458486160
+name = "Sérurier - Alphonse Aulard"
+docks = 16
+full = 0.000
+empty = 0.354
+trips_a_day = 34
+
+[[station]]
+id = 129119449
+name = "Ménilmontant - Pelleport"
+docks = 32
+full = 0.008
+empty = 0.342
+trips_a_day = 86
+
+[[station]]
+id = 213702608
+name = "Boyer - Ménilmontant"
+docks = 19
+full = 0.011
+empty = 0.331
+trips_a_day = 107
+
+[[station]]
+id = 82587428
+name = "Dupont de l'Eure - Gambetta"
+docks = 31
+full = 0.009
+empty = 0.331
+trips_a_day = 147
+
+[[station]]
+id = 54000624
+name = "Gambetta - Tourelles"
+docks = 20
+full = 0.004
+empty = 0.333
+trips_a_day = 66
+
+[[station]]
+id = 484387018
+name = "Place du Maquis du Vercors"
+docks = 31
+full = 0.000
+empty = 0.333
+trips_a_day = 63
+
+[[station]]
+id = 285454061
+name = "Square de la rue Pixérécourt"
+docks = 45
+full = 0.000
+empty = 0.329
+trips_a_day = 77
+
+[[station]]
+id = 19161093714
+name = "Evariste Galois"
+docks = 21
+full = 0.011
+empty = 0.306
+trips_a_day = 90
+
+[[station]]
+id = 124402232
+name = "Belleville - Télégraphe"
+docks = 41
+full = 0.000
+empty = 0.312
+trips_a_day = 105
+
+[[station]]
+id = 213693126
+name = "Véron - Lepic"
+docks = 23
+full = 0.000
+empty = 0.311
+trips_a_day = 78
+
+[[station]]
+id = 213694482
+name = "Botzaris - Parc des Buttes Chaumont"
+docks = 20
+full = 0.002
+empty = 0.309
+trips_a_day = 62
+
+[[station]]
+id = 129114993
+name = "Belleville - Porte des Lilas"
+docks = 32
+full = 0.000
+empty = 0.307
+trips_a_day = 68
+
+[[station]]
+id = 129125489
+name = "Piat - Parc de Belleville"
+docks = 21
+full = 0.000
+empty = 0.307
+trips_a_day = 84
+
+[[station]]
+id = 54000623
+name = "Mairie du 20ème"
+docks = 27
+full = 0.023
+empty = 0.284
+trips_a_day = 173
+
+[[station]]
+id = 213945171
+name = "Noisy le Sec - Jean-Baptiste Clément"
+docks = 22
+full = 0.000
+empty = 0.302
+trips_a_day = 83
+
+[[station]]
+id = 216473073
+name = "Tardieu - Chappe"
+docks = 18
+full = 0.000
+empty = 0.301
+trips_a_day = 97
+
+[[station]]
+id = 82568336
+name = "Jeanne Hornet - Girardot"
+docks = 29
+full = 0.000
+empty = 0.301
+trips_a_day = 67
+
+[[station]]
+id = 39169029
+name = "Sorbier - Ménilmontant"
+docks = 24
+full = 0.007
+empty = 0.292
+trips_a_day = 151
+
+[[station]]
+id = 276989966
+name = "Oratoire - Rivoli"
+docks = 17
+full = 0.279
+empty = 0.011
+trips_a_day = 78
+
+[[station]]
+id = 2515701705
+name = "Mûriers - Père Lachaise"
+docks = 20
+full = 0.000
+empty = 0.288
+trips_a_day = 52
+
+[[station]]
+id = 101753100
+name = "Henry Farman"
+docks = 16
+full = 0.281
+empty = 0.000
+trips_a_day = 35
+
+[[station]]
+id = 1057081237
+name = "Cimetière d'Issy-les-Moulineaux"
+docks = 24
+full = 0.000
+empty = 0.281
+trips_a_day = 66
+
+[[station]]
+id = 76121343
+name = "Abbé Groult - Convention"
+docks = 27
+full = 0.008
+empty = 0.273
+trips_a_day = 73
+
+[[station]]
+id = 82583924
+name = "Pyrénées - Charles Renouvier"
+docks = 29
+full = 0.015
+empty = 0.265
+trips_a_day = 80
+
+[[station]]
+id = 125469898
+name = "Square Léon"
+docks = 33
+full = 0.000
+empty = 0.280
+trips_a_day = 84
+
+[[station]]
+id = 338824395
+name = "Bourse du Travail"
+docks = 17
+full = 0.100
+empty = 0.179
+trips_a_day = 150
+
+[[station]]
+id = 210386007
+name = "Alger - Rivoli"
+docks = 21
+full = 0.233
+empty = 0.045
+trips_a_day = 130
+
+[[station]]
+id = 128932790
+name = "Arsène Houssaye - Champs-Elysées"
+docks = 52
+full = 0.070
+empty = 0.205
+trips_a_day = 90
+
+[[station]]
+id = 39776330
+name = "Buzenval - Vignoles"
+docks = 17
+full = 0.010
+empty = 0.264
+trips_a_day = 76
+
+[[station]]
+id = 54000619
+name = "Porte de Bagnolet"
+docks = 33
+full = 0.000
+empty = 0.273
+trips_a_day = 68
+
+[[station]]
+id = 52453
+name = "Le Vau - Maurice Bertaux"
+docks = 25
+full = 0.005
+empty = 0.265
+trips_a_day = 29
+
+[[station]]
+id = 85120104
+name = "Pelleport - Belgrand"
+docks = 15
+full = 0.027
+empty = 0.242
+trips_a_day = 106
+
+[[station]]
+id = 27415469
+name = "Orteaux - Mouraud"
+docks = 24
+full = 0.000
+empty = 0.269
+trips_a_day = 60
+
+[[station]]
+id = 30179848
+name = "Saint-Blaise - Mouraud"
+docks = 27
+full = 0.000
+empty = 0.268
+trips_a_day = 83
