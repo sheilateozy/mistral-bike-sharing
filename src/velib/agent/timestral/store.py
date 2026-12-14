@@ -5,6 +5,7 @@ finds half a run. A run that fails leaves one row with status `failed` and no nu
 """
 
 import datetime
+import decimal
 import uuid
 from collections.abc import Collection, Sequence
 from typing import Any, Final
@@ -37,9 +38,14 @@ def run_settings(groups: Collection[str], stations: int) -> dict[str, Any]:
 
 
 def forecast_rows(
-    forecast_run_id: uuid.UUID, result: forecaster.Forecast, run_kind: tables.RunKind
+    forecast_run_id: uuid.UUID,
+    result: forecaster.Forecast,
+    run_kind: tables.RunKind,
+    levels: Sequence[decimal.Decimal] = tables.LEVELS,
 ) -> list[dict[str, Any]]:
     """One `forecasts` row for each station, target, hour and level of `result`.
+
+    `levels` are the levels `result` was asked for, in the same order.
 
     `hours_ahead` is 1 for the first hour forecast: the hour straight after the
     last one that had ended at the run's clock.
@@ -60,7 +66,7 @@ def forecast_rows(
         for station, station_id in enumerate(result.station_ids)
         for kind, target in enumerate(_TARGETS)
         for hour, target_ts in enumerate(result.target_hours)
-        for place, level in enumerate(tables.LEVELS)
+        for place, level in enumerate(levels)
     ]
 
 
