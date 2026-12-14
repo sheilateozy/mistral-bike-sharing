@@ -136,6 +136,23 @@ def test_a_way_to_the_real_time_that_cannot_be_replaced_is_refused_with_the_run_
 @pytest.mark.parametrize(
     "query",
     [
+        "select age(day) from rides",  # the general refusal
+        "select current_time",  # a time of day with no date
+        "select * from rides where day > 'tomorrow at 8 pm Europe/Paris'",  # a text
+    ],
+)
+def test_a_refusal_gives_the_time_now_and_never_hints_at_another_time(query: str) -> None:
+    with pytest.raises(statement.Refused) as refused:
+        statement.prepare(query, CLOCK)
+    told = str(refused.value)
+    assert "2026-12-12 00:30:00+00" in told
+    for hint in ("fixed", "frozen", "replac", "run time", "replay", "real time", "real date"):
+        assert hint not in told.lower()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
         "select 1; select 2",
         "select 1; delete from rides",
         "commit; create table escaped (n int)",

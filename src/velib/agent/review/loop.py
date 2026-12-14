@@ -44,7 +44,7 @@ class ToolCallRecord(pydantic.BaseModel):
     tool: str
     result_id: str | None
     arguments: dict[str, Any]
-    explanation: str | None
+    objective: str | None
     ok: bool
     error: str | None
     row_count: int | None
@@ -88,12 +88,12 @@ class _Outcome(NamedTuple):
     ok: bool = True
     result_id: str | None = None
     row_count: int | None = None
-    explanation: str | None = None
+    objective: str | None = None
 
 
-def _refused(arguments: dict[str, Any], why: str, explanation: str | None = None) -> _Outcome:
+def _refused(arguments: dict[str, Any], why: str, objective: str | None = None) -> _Outcome:
     """A call that did nothing: `why` goes back to the model as the error."""
-    return _Outcome(arguments, {"error": why}, ok=False, explanation=explanation)
+    return _Outcome(arguments, {"error": why}, ok=False, objective=objective)
 
 
 class _Run[AnswerT: pydantic.BaseModel]:
@@ -104,20 +104,22 @@ class _Run[AnswerT: pydantic.BaseModel]:
 
     def __init__(self, task: Task[AnswerT], queries: ClockedQueries, search: SearchBackend) -> None:
         self._task = task
-        self._final: str = task.final_tool["function"]["name"]
+        # The task instance builds its final tool and answer model for this run; both
+        # are read once, so the whole run is held to one schema.
+        final_tool = task.final_tool
+        self._final: str = final_tool["function"]["name"]
+        self._answer_type = task.answer_type
         self._queries = queries
         self._search = search
         self.messages: list[dict[str, Any]] = [
             {"role": "system", "content": task.system_prompt},
             {"role": "user", "content": task.brief},
         ]
-        self.tools = (*tools.LOOKUP_TOOLS, task.final_tool)
+        self.tools = (*tools.LOOKUP_TOOLS, final_tool)
         self.tool_calls: list[ToolCallRecord] = []
         self.answer: AnswerT | None = None
         self.search_cost_usd = 0.0
-        # The texts whose numbers a reason may state: the prompt, the brief, and each
-        # result that got an id. Refusals and errors never join them.
-        self._given = [task.system_prompt, task.brief]
+        # The labels of results that came back; refusals and errors get none.
         self._result_ids: set[str] = set()
         self._queries_answered = 0
 
@@ -137,7 +139,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
                     tool=name,
                     result_id=outcome.result_id,
                     arguments=outcome.arguments,
-                    explanation=outcome.explanation,
+                    objective=outcome.objective,
                     ok=outcome.ok,
                     error=None if outcome.ok else outcome.result["error"],
                     row_count=outcome.row_count,
@@ -146,8 +148,6 @@ class _Run[AnswerT: pydantic.BaseModel]:
                 )
             )
             content = json.dumps(outcome.result, ensure_ascii=False)
-            if outcome.ok and name != self._final:
-                self._given.append(content)
             self.messages.append(
                 {"role": "tool", "name": name, "tool_call_id": call["id"], "content": content}
             )
@@ -167,7 +167,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
                 case tools.WEB_SEARCH:
                     return await self._web_search(tools.WebSearchArgs.model_validate(arguments))
                 case self._final:
-                    return self._submit(self._task.answer_type.model_validate(arguments), alone)
+                    return self._submit(self._answer_type.model_validate(arguments), alone)
         except pydantic.ValidationError as error:
             problems = (
                 ".".join(str(part) for part in problem["loc"]) + ": " + problem["msg"]
@@ -183,13 +183,13 @@ class _Run[AnswerT: pydantic.BaseModel]:
     async def _query(self, call: tools.QueryDataArgs) -> _Outcome:
         """Run the model's SQL with the run's clock; its rows get the next `q` id.
 
-        If code replaced a clock word, the result says so and carries the query as
-        it ran, so the model cites what was really asked.
+        If code wrote a clock word out as the time now, the result says so and
+        carries the query as it ran, so the model cites what was really asked.
         """
         try:
             prepared = self._queries.prepare(call.query)
         except QueryFailed as failure:
-            return _refused(call.model_dump(), str(failure), call.explanation)
+            return _refused(call.model_dump(), str(failure), call.objective)
         about = self._queries.about(prepared)
         try:
             rows = await self._queries.run(prepared)
@@ -198,7 +198,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
                 call.model_dump(),
                 {"error": str(failure), **about},
                 ok=False,
-                explanation=call.explanation,
+                objective=call.objective,
             )
         self._queries_answered += 1
         result_id = f"q{self._queries_answered}"
@@ -208,7 +208,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
             {"id": result_id, "row_count": len(rows.rows), **about, **rows.model_dump()},
             result_id=result_id,
             row_count=len(rows.rows),
-            explanation=call.explanation,
+            objective=call.objective,
         )
 
     async def _web_search(self, call: tools.WebSearchArgs) -> _Outcome:
@@ -226,7 +226,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
         result: dict[str, Any] = {"results": pages}
         if found.notices:
             result["notices"] = found.notices
-        return _Outcome(call.model_dump(), result, row_count=len(pages), explanation=call.objective)
+        return _Outcome(call.model_dump(), result, row_count=len(pages), objective=call.objective)
 
     def _submit(self, answer: AnswerT, alone: bool) -> _Outcome:
         """Accept the model's final answer if it passes the checks; that ends the run."""
@@ -236,9 +236,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
                 f"Call {self._final} on its own, after you have read the results of your "
                 "other calls.",
             )
-        problems = answer_problems(
-            self._task, answer, result_ids=self._result_ids, given=self._given
-        )
+        problems = answer_problems(self._task, answer, result_ids=self._result_ids)
         if problems:
             return _refused(answer.model_dump(), " ".join(problems))
         self.answer = answer

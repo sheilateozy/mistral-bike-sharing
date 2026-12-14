@@ -60,7 +60,7 @@ async def test_a_run_searches_queries_and_keeps_the_draft(runner: sql.QueryRunne
     web = ListedSearch(pages("Marche du 28 novembre", "Trafic"))
     scripted = ScriptedModel(
         says(call("web_search", "c1", query="manifestation Paris", objective="Find the route.")),
-        says(call("query_data", "c2", query=BALANCE, explanation="Total pick-ups so far?")),
+        says(call("query_data", "c2", query=BALANCE, objective="Total pick-ups so far?")),
         says(
             call(
                 "submit_decision",
@@ -131,6 +131,8 @@ async def test_a_run_searches_queries_and_keeps_the_draft(runner: sql.QueryRunne
     assert scripted.seen[2][2]["content"][0]["signature"] == "c2ln"
     assert scripted.cache_keys == [str(RUN_ID)] * 3
     assert scripted.tools == [(*LOOKUP_TOOLS, SUBMIT_DECISION_TOOL)] * 3
+    # Every tool is strict: the API holds the model's arguments to the schema.
+    assert [spec["function"]["strict"] for spec in scripted.tools[0]] == [True, True, True]
 
     calls = record.tool_calls
     assert [(c.seq, c.tool, c.result_id, c.ok, c.row_count) for c in calls] == [
@@ -138,8 +140,8 @@ async def test_a_run_searches_queries_and_keeps_the_draft(runner: sql.QueryRunne
         (2, "query_data", "q1", True, 1),
         (3, "submit_decision", None, True, None),
     ]
-    assert [c.explanation for c in calls] == ["Find the route.", "Total pick-ups so far?", None]
-    assert calls[1].arguments == {"query": BALANCE, "explanation": "Total pick-ups so far?"}
+    assert [c.objective for c in calls] == ["Find the route.", "Total pick-ups so far?", None]
+    assert calls[1].arguments == {"query": BALANCE, "objective": "Total pick-ups so far?"}
     assert calls[1].result == tool_content(record.messages[5])
     assert calls[0].result == tool_content(record.messages[3])
     assert all(c.error is None and c.duration_ms >= 0 for c in calls)
@@ -170,43 +172,50 @@ async def test_a_refused_decision_comes_back_as_text_and_the_run_carries_on(
     runner: sql.QueryRunner,
 ) -> None:
     scripted = ScriptedModel(
-        # No citation, an overfull station, and a number from nowhere.
-        says(call("submit_decision", "c1", decision="change", move=5, reason="I expect 77.")),
+        # No real citation, a label from nowhere, and an overfull station.
+        says(call("submit_decision", "c1", decision="change", move=5, reason="I expect 77 [q4].")),
         says(call("submit_decision", "c2", decision="keep", move=0, reason="Fine.")),
         says(call("submit_decision", "c3", decision="keep", reason="Nothing announced nearby.")),
     )
     record = await run(scripted, runner)
     assert (record.status, answered(record, "decision"), record.turns) == ("ok", "keep", 3)
     first, second = tool_content(record.messages[3]), tool_content(record.messages[5])
+    assert "[q4] is not a result of this run." in first["error"]
     assert "29 bikes" in first["error"]
-    assert "must cite" in first["error"]
-    assert "77" in first["error"]
-    assert "leave move out" in second["error"]
+    assert "move must be null" in second["error"]
     assert [(c.seq, c.ok) for c in record.tool_calls] == [(1, False), (2, False), (3, True)]
     assert record.tool_calls[0].error == first["error"]
     assert record.tool_calls[0].arguments == {
         "decision": "change",
         "move": 5,
-        "reason": "I expect 77.",
+        "reason": "I expect 77 [q4].",
     }
     # The model saw the refusal before it tried again.
     assert tool_content(scripted.seen[1][-1]) == first
 
 
-async def test_a_number_from_a_refusal_or_a_failed_query_does_not_become_evidence(
-    runner: sql.QueryRunner,
-) -> None:
+async def test_a_failed_query_gets_no_label(runner: sql.QueryRunner) -> None:
     scripted = ScriptedModel(
-        says(call("query_data", query="select 77 from nowhere limit 1", explanation="?")),
-        says(call("submit_decision", decision="keep", reason="I expect 77 riders.")),
-        says(call("submit_decision", decision="keep", reason="I expect 77 riders.")),
+        says(call("query_data", query="select 77 from nowhere limit 1", objective="?")),
+        says(call("submit_decision", decision="keep", reason="I expect 77 riders [q1].")),
         says(call("submit_decision", decision="keep", reason="Nothing announced nearby.")),
     )
     record = await run(scripted, runner)
-    # 77 is in the failed query's own error text and in the first refusal: neither counts.
-    assert [c.ok for c in record.tool_calls] == [False, False, False, True]
+    assert [c.ok for c in record.tool_calls] == [False, False, True]
     assert record.tool_calls[0].result_id is None
     assert 'relation "nowhere" does not exist' in (record.tool_calls[0].error or "")
+    assert record.tool_calls[1].error == "[q1] is not a result of this run."
+
+
+async def test_the_final_tool_may_be_retried_until_the_turns_run_out(
+    runner: sql.QueryRunner,
+) -> None:
+    refused = [says(call("submit_decision", decision="keep", reason="Steady [q9]."))] * 60
+    scripted = ScriptedModel(
+        *refused, says(call("submit_decision", decision="keep", reason="Steady."))
+    )
+    record = await run(scripted, runner)
+    assert (record.status, record.turns) == ("ok", 61)
 
 
 async def test_result_ids_count_up_across_the_run(runner: sql.QueryRunner) -> None:
@@ -217,9 +226,9 @@ async def test_result_ids_count_up_across_the_run(runner: sql.QueryRunner) -> No
         says(call("web_search", query="one", objective="o")),
         says(call("web_search", query="two", objective="o")),
         says(call("web_search", query="three", objective="o")),
-        says(call("query_data", query="select 1 limit 1", explanation="a")),
-        says(call("query_data", query="select nope limit 1", explanation="b")),
-        says(call("query_data", query="select 2 limit 1", explanation="c")),
+        says(call("query_data", query="select 1 limit 1", objective="a")),
+        says(call("query_data", query="select nope limit 1", objective="b")),
+        says(call("query_data", query="select 2 limit 1", objective="c")),
         says(call("submit_decision", decision="keep", reason="Quiet [w3] and steady [q2].")),
     )
     record = await run(scripted, runner, web)
@@ -244,7 +253,7 @@ async def test_exas_notices_reach_the_model_with_the_results(runner: sql.QueryRu
 
 
 async def test_a_run_stops_at_100_turns_with_no_decision(runner: sql.QueryRunner) -> None:
-    scripted = ScriptedModel(says(call("query_data", query="select 1 limit 1", explanation="x")))
+    scripted = ScriptedModel(says(call("query_data", query="select 1 limit 1", objective="x")))
     record = await run(scripted, runner)
     assert (record.status, record.turns, answered(record, "decision")) == ("turn_cap", 100, None)
     assert (answered(record, "move"), answered(record, "reason"), record.error) == (
@@ -259,7 +268,7 @@ async def test_a_run_stops_at_100_turns_with_no_decision(runner: sql.QueryRunner
 
 
 async def test_a_decision_on_the_100th_turn_still_counts(runner: sql.QueryRunner) -> None:
-    looking = [says(call("query_data", query="select 1 limit 1", explanation="x"))] * 99
+    looking = [says(call("query_data", query="select 1 limit 1", objective="x"))] * 99
     scripted = ScriptedModel(
         *looking, says(call("submit_decision", decision="keep", reason="Nothing nearby."))
     )
@@ -269,7 +278,7 @@ async def test_a_decision_on_the_100th_turn_still_counts(runner: sql.QueryRunner
 
 async def test_a_model_call_that_fails_ends_the_run_as_failed(runner: sql.QueryRunner) -> None:
     scripted = ScriptedModel(
-        says(call("query_data", query="select 1 limit 1", explanation="x")),
+        says(call("query_data", query="select 1 limit 1", objective="x")),
         model.ModelCallFailed("Mistral answered 500: boom"),
         says(call("submit_decision", decision="keep", reason="never reached")),
     )
@@ -320,8 +329,8 @@ async def test_the_model_cannot_set_a_search_cutoff_through_the_tools_arguments(
     ("bad_call", "said"),
     [
         (call("look_up_weather", city="Paris"), "no tool named look_up_weather"),
-        (call("query_data", query="select 1"), "explanation: Field required"),
-        (call("query_data", query="select 1", explanation="x", limit=5), "limit: Extra inputs"),
+        (call("query_data", query="select 1"), "objective: Field required"),
+        (call("query_data", query="select 1", objective="x", limit=5), "limit: Extra inputs"),
         (call("web_search", query="marche"), "objective: Field required"),
         (call("submit_decision", decision="maybe", reason="x"), "decision: Input should be"),
         (
@@ -364,7 +373,7 @@ async def test_a_malformed_call_comes_back_as_text_and_runs_nothing(
 async def test_arguments_that_arrive_as_an_object_work_like_a_json_string(
     runner: sql.QueryRunner,
 ) -> None:
-    as_object = call("query_data", query="select 5 as n limit 1", explanation="x")
+    as_object = call("query_data", query="select 5 as n limit 1", objective="x")
     as_object["function"]["arguments"] = json.loads(as_object["function"]["arguments"])
     scripted = ScriptedModel(
         says(as_object),
@@ -379,7 +388,7 @@ async def test_a_decision_sent_with_other_calls_is_refused_and_the_others_run(
 ) -> None:
     scripted = ScriptedModel(
         says(
-            call("query_data", "c1", query="select 19 as n limit 1", explanation="x"),
+            call("query_data", "c1", query="select 19 as n limit 1", objective="x"),
             call("submit_decision", "c2", decision="keep", reason="It ran 19 over [q1]."),
         ),
         says(call("submit_decision", "c3", decision="keep", reason="It ran 19 over [q1].")),
@@ -416,7 +425,7 @@ async def test_a_reply_with_no_tool_call_is_told_to_decide(runner: sql.QueryRunn
 async def test_two_runs_share_nothing(runner: sql.QueryRunner) -> None:
     def scripted() -> ScriptedModel:
         return ScriptedModel(
-            says(call("query_data", query="select 1 limit 1", explanation="x")),
+            says(call("query_data", query="select 1 limit 1", objective="x")),
             says(call("submit_decision", decision="keep", reason="Steady [q1].")),
         )
 
@@ -432,7 +441,7 @@ async def test_a_query_that_asks_the_time_gets_the_runs_clock_and_the_model_is_t
 ) -> None:
     asked = "select count(*) as days from rides where day < current_date limit 1"
     scripted = ScriptedModel(
-        says(call("query_data", "c1", query=asked, explanation="Days before today?")),
+        says(call("query_data", "c1", query=asked, objective="Days before today?")),
         says(call("submit_decision", "c2", decision="keep", reason="The draft stands [q1].")),
     )
     record = await run(scripted, runner)
@@ -441,7 +450,10 @@ async def test_a_query_that_asks_the_time_gets_the_runs_clock_and_the_model_is_t
     told = tool_content(record.messages[3])
     assert told["id"] == "q1"
     assert told["query_as_run"] == as_run
-    assert "current_date was replaced" in told["note"]
+    assert told["note"] == (
+        "now() and current_date give the time now, 2026-11-28 00:30:00+00. "
+        "Your query ran with current_date written as that time, as query_as_run shows."
+    )
     # The saved row holds the query as the model wrote it and as it ran.
     (query, _) = record.tool_calls
     assert (query.arguments["query"], query.result["query_as_run"]) == (asked, as_run)
@@ -451,8 +463,8 @@ async def test_a_query_that_is_not_one_select_is_refused_and_the_run_goes_on(
     runner: sql.QueryRunner,
 ) -> None:
     scripted = ScriptedModel(
-        says(call("query_data", "c1", query="select 1; delete from rides", explanation="Try.")),
-        says(call("query_data", "c2", query="select age(day) from rides", explanation="Age?")),
+        says(call("query_data", "c1", query="select 1; delete from rides", objective="Try.")),
+        says(call("query_data", "c2", query="select age(day) from rides", objective="Age?")),
         says(call("submit_decision", "c3", decision="keep", reason="The draft stands.")),
     )
     record = await run(scripted, runner)
@@ -461,7 +473,7 @@ async def test_a_query_that_is_not_one_select_is_refused_and_the_run_goes_on(
     assert (first.ok, first.result_id) == (False, None)
     assert "one SELECT" in (first.error or "")
     assert (second.ok, second.result_id) == (False, None)
-    assert "this run's clock is fixed at" in (second.error or "")
+    assert "give the time now, 2026-11-28 00:30:00+00" in (second.error or "")
     assert record.status == "ok"
     remaining = await runner.run(
         "select count(*) from rides", as_of=datetime.datetime.now(datetime.UTC)

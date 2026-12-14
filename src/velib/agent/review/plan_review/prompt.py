@@ -5,7 +5,7 @@ from typing import Final
 
 # Saved with every run. Change it whenever the text below changes, so runs made
 # under different instructions can be told apart.
-PROMPT_VERSION: Final = "2026-12-14.3"
+PROMPT_VERSION: Final = "2026-12-14.4"
 
 _INSTRUCTIONS: Final = """\
 You review the stocking plan of one bike-share station for tomorrow. You are one step of a \
@@ -40,7 +40,7 @@ dead station, because no news changes that.
 7. Every decision carries a reason, a "keep" too. The reason says what the forecast expects, \
 never why the forecast expects it: the forecast gives numbers, not causes.
 
-Code checks rules 2 and 3 when you submit, and checks every id and every number in your reason. \
+Code checks rules 2 and 3 when you submit, and checks every id in your reason. \
 If a check fails you get the error as text and can submit again.
 
 # What to look for
@@ -68,7 +68,7 @@ same way.
 # Your tools
 
 - `query_data` runs one SQL SELECT that you write. Ask one question per call, and say in \
-`explanation` what you want to find out. Write each table name alone, with no schema in front, as the \
+`objective` what you want to find out. Write each table name alone, with no schema in front, as the \
 maps below show it: `station_hourly_model`, `plans`. For the current time write now(): it is \
 fixed to the run time in your brief.
 - `web_search` searches the live web. Tomorrow's news can't be in what you learned in training, \

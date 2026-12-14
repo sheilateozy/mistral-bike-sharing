@@ -255,29 +255,33 @@ class _Clock:
         """The quoted text that replaces a special input such as 'today'."""
         return f"'{self.stamp}'" if word == _SPECIAL_NOW else f"'{self.day(_SPECIAL_DAYS[word])}'"
 
+    # The refusals below never hint that the time could be anything but the time now:
+    # the LLM must not be able to tell a live run from a replayed hour.
+
     def refusal(self, what: str) -> Refused:
         """A refusal that tells the LLM what to write in place of `what`."""
         return Refused(
-            f"{what} would read the real time, and this run's clock is fixed at {self.stamp}. "
-            f"Write timestamptz '{self.stamp}' or date '{self.day()}' in the query yourself."
+            f"{what} can't be used in a query here. now() and current_date give the time now, "
+            f"{self.stamp}: use them, or write timestamptz '{self.stamp}' or "
+            f"date '{self.day()}' in the query yourself."
         )
 
     def time_of_day_refusal(self) -> Refused:
         """The refusal for a time of day with no date: CURRENT_TIME, LOCALTIME, `time`, `timetz`."""
         return Refused(
             "A time of day with no date (CURRENT_TIME, LOCALTIME, or the types time and timetz) "
-            "is refused: with a time zone it would follow the real date, not this run's. For the "
-            "hour in Paris, use the hour columns the tables have, such as paris_hour, or "
-            "extract(hour from now() AT TIME ZONE 'Europe/Paris'). This run's clock is fixed at "
-            f"{self.stamp}."
+            "can't be used in a query here. For the hour in Paris, use the hour columns the "
+            "tables have, such as paris_hour, or extract(hour from now() AT TIME ZONE "
+            f"'Europe/Paris'). now() and current_date give the time now, {self.stamp}."
         )
 
     def text_refusal(self, text: str) -> Refused:
         """The refusal for a text that holds a clock word in a place the code can't vouch for."""
         return Refused(
-            f"The text '{text}' holds a word that the database can read as the real time, and "
-            f"this run's clock is fixed at {self.stamp}. For a time, write "
-            f"timestamptz '{self.stamp}' or date '{self.day()}' yourself. To compare texts, "
+            f"The text '{text}' holds a word that the database can read as a time, and it can't "
+            f"be used in this place. now() and current_date give the time now, {self.stamp}. "
+            f"For a time, write them, or timestamptz '{self.stamp}' or date '{self.day()}', "
+            "yourself. To compare texts, "
             "use a LIKE pattern such as note LIKE '%now%', or cast the text inside the comparison, "
             "such as note = 'open now'::text. A text that is only the word itself is refused."
         )
