@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 import pytest
+import sqlalchemy
 
 from tests.agent_evals.test_score import _rows, _save_hours
 from tests.agent_rows import (
@@ -36,6 +37,7 @@ from velib.agent.evals import rungs, score, sizing
 from velib.agent.evals.replay import HourRiders
 from velib.agent.evals.score import score_code_days
 from velib.agent.job import needs
+from velib.models import StationHour
 
 T = utc(12, 2, 8)
 FULL, CALM = 41, 42
@@ -590,20 +592,46 @@ async def test_the_usual_hours_ahead_match_the_kind_of_day_and_need_all_3_hours(
     """The clock is Saturday 28 Nov 08:00 UTC: its 3 hours end at 09, 10 and 11 UTC.
 
     SKEW's history has a Saturday (21 Nov, 20 pick-ups an hour) and a Friday (27 Nov, 6
-    an hour) at those hours: a weekend clock reads the Saturday. GAP has the same Saturday
-    but for its last hour, so it has no usual value at all (code's own sizing), not a list
-    of 2 hours or a filled-in hour.
+    an hour) at those hours: a weekend clock reads the Saturday, and never the 100 an hour
+    of the hours after the clock. GAP has the same Saturday but for its last hour, so it
+    has no usual value at all (code's own sizing), not a list of 2 hours or a filled-in
+    hour. NO_PICKUPS was empty and NO_RETURNS full for a whole hour, so that side has no
+    usual value: either side missing is None too. A clock whose hours run past the
+    calendar has no usual value at all.
     """
-    gap = 59
+    gap, no_pickups, no_returns = 59, 60, 61
+    seen_all_hour = {"readings_got": 60}
     await save_calendar(session_factory, datetime.date(2026, 11, 20), 9)
     await _save_hours(
         session_factory,
         [
             *(station_hour(SKEW, utc(11, 21, hour), pickups=20) for hour in (9, 10, 11)),
             *(station_hour(SKEW, utc(11, 27, hour), pickups=6) for hour in (9, 10, 11)),
+            *(station_hour(SKEW, utc(11, 28, hour), pickups=100) for hour in (9, 10, 11)),
             *(station_hour(gap, utc(11, 21, hour), pickups=20) for hour in (9, 10)),
+            *(
+                station_hour(station, utc(11, 21, hour), pickups=20)
+                for hour in (9, 10, 11)
+                for station in (no_pickups, no_returns)
+            ),
         ],
     )
+    async with session_factory() as session, session.begin():
+        for station, side in ((no_pickups, "readings_empty"), (no_returns, "readings_full")):
+            await session.execute(
+                sqlalchemy.update(StationHour)
+                .where(StationHour.station_id == station, StationHour.ts == utc(11, 21, 10))
+                .values({side: 60, **seen_all_hour})
+            )
     async with session_factory() as session:
-        found = await score._usual_ahead(session, [SKEW, gap], utc(11, 28, 8))
-    assert found == {SKEW: [HourRiders(20.0, 0.0)] * 3, gap: None}
+        found = await score._usual_ahead(
+            session, [SKEW, gap, no_pickups, no_returns], utc(11, 28, 8)
+        )
+        past_the_calendar = await score._usual_ahead(session, [SKEW], utc(11, 28, 23))
+    assert found == {
+        SKEW: [HourRiders(20.0, 0.0)] * 3,
+        gap: None,
+        no_pickups: None,
+        no_returns: None,
+    }
+    assert past_the_calendar == {SKEW: None}
