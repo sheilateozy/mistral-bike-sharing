@@ -1,0 +1,13 @@
+# The forecast back-fill Job, on its own. It runs next to the collector's release
+# and uses two things that release owns: the `collector` service account and the
+# `collector-config` settings. It lists neither as a resource, so applying or
+# deleting it never changes them. scripts/forecast_backfill.sh writes the overlay
+# (deploy/overlays/live-forecast-backfill/, ignored by Git) that sets the image,
+# the run's settings and the settings' real name.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: velib
+
+resources:
+  - job.yaml

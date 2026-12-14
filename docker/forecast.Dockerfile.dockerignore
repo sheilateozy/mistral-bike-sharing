@@ -1,0 +1,6 @@
+# Send only what the image needs to the builder: everything else stays out.
+*
+!pyproject.toml
+!uv.lock
+!src/
+**/__pycache__/
