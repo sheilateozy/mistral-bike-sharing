@@ -88,3 +88,13 @@ def test_the_averages_rung_runs_codes_own_work_out_on_a_flat_forecast(
     assert [set(step.values()) for step in forecast.pickups] == [{1.0}] * 3
     assert (calls[0].bikes, calls[0].free_docks) == (14, 6)
     assert rungs.needs is needs
+
+
+def test_hindsight_can_move_more_bikes_later_than_there_is_room_for_now() -> None:
+    # Full at 10 of 10, then 10 pick-ups and 5 more: adding nothing fits now, but adding 5
+    # at the start of hour 2 serves everyone. The room is the room when the move is made.
+    riders = (HourRiders(10, 0), HourRiders(5, 0), HourRiders(0, 0))
+    assert hindsight(10, 10, riders) == Move("add_bikes", 5, 1)
+    assert hindsight(0, 10, (HourRiders(0, 10), HourRiders(0, 5), HourRiders(0, 0))) == Move(
+        "remove_bikes", 5, 1
+    )

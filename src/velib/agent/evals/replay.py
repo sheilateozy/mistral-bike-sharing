@@ -1,6 +1,8 @@
-"""The hourly replay: play the real riders of the next 3 hours against a count and a move.
+"""The replay: play the real riders of the next 3 hours against a count and a move.
 
-Pure arithmetic, no database. See `play` for the rules.
+Pure arithmetic, no database. Riders come in slices, each an hour or a quarter-hour;
+`play` counts in slices, and the caller turns a move's hour into a slice. See `play`
+for the rules.
 """
 
 import dataclasses
@@ -12,7 +14,11 @@ type Direction = Literal["add_bikes", "remove_bikes"]
 
 @dataclasses.dataclass(frozen=True)
 class Move:
-    """A move: `bikes` bikes in `direction`, made at the start of hour `at_hour` (0, 1 or 2)."""
+    """A move: `bikes` bikes in `direction`, made at the start of slice `at_hour`.
+
+    For code, the agent and hindsight it is an hour (0, 1 or 2); `play` reads it as
+    the index of a slice, so in 15-minute play the caller multiplies it by 4 first.
+    """
 
     direction: Direction | None
     bikes: int
@@ -24,7 +30,7 @@ NO_MOVE = Move(direction=None, bikes=0, at_hour=0)
 
 @dataclasses.dataclass(frozen=True)
 class HourRiders:
-    """The riders of one hour: those who wanted a bike, and those who wanted a dock."""
+    """The riders of one slice (an hour or a quarter-hour): who wanted a bike, and a dock."""
 
     pickups: float
     returns: float
@@ -50,18 +56,18 @@ def play(
     *moves: Move,
     vans: Sequence[float] = (),
 ) -> TurnedAway:
-    """Riders turned away when `riders` play, hour by hour, against a station of `start` bikes.
+    """Riders turned away when `riders` play, slice by slice, against a station of `start` bikes.
 
-    At the start of hour `move.at_hour` (0 is now) the count changes by each move,
-    in the order given, and never goes below 0 or above `docks`. In each hour the returns are added
-    and the pick-ups taken off: whatever goes above `docks` is riders with no
-    dock, below 0 riders with no bike, and the count is brought back inside.
-    Within one hour the two cancel first, whatever order they came in, so riders
-    turned away inside an hour that empties and refills are not seen. A move of
-    0 bikes, or with no direction, changes nothing.
+    At the start of slice `move.at_hour` (0 is now) the count changes by each move,
+    in the order given, and never goes below 0 or above `docks`. In each slice the
+    returns are added and the pick-ups taken off: whatever goes above `docks` is
+    riders with no dock, below 0 riders with no bike, and the count is brought back
+    inside. Within one slice the two cancel first, whatever order they came in, so
+    riders turned away inside a slice that empties and refills are not seen. A move
+    of 0 bikes, or with no direction, changes nothing.
 
-    `vans` are the real van moves, one net number of bikes per hour (in minus out),
-    applied after the moves and before that hour's riders, also kept inside 0 to
+    `vans` are the real van moves, one net number of bikes per slice (in minus out),
+    applied after the moves and before that slice's riders, also kept inside 0 to
     `docks`. Empty means no vans.
     """
     count = float(start)

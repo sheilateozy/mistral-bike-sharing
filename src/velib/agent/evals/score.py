@@ -1,14 +1,17 @@
-"""Score every saved decision of one replay label, and write the results files.
+"""Score every saved decision of one replay label, or code's own list on whole days; write the files.
 
-For each station and clock the agent answered, the real riders of the next 3 hours
-are played against the real count at the clock (see `replay.play`) under four
-moves: none, code's proposal, the agent's answer, and the best with hindsight. The
-averages rung makes its own need list for the same clocks and is played the same
-way. Hidden riders (the minutes a station sat empty or full) are estimated in five
-ways, so each result shows how much it leans on that estimate.
+For each station and clock decided, the real riders of the next 3 hours are played
+against the real count at the clock (see `replay.play`) under six rungs: the day as
+it happened (real vans kept in), no move, the averages rung's move, code's
+proposal, the agent's answer, and the best with hindsight. Every rung is also
+played on all stations at every clock, each picking its own (the averages rung
+from its own need list). Riders play in 15-minute slices (the main step) and in
+hours; hidden riders (the minutes a station sat empty or full) are estimated in
+five ways at each step, ten in all, so each result shows how much it leans on them.
 
-Reads only. Writes four files: `decisions.csv` (one row per decision, estimate and
-rung), `averages.csv`, `whole_day.csv`, `summary.json` and `report.md`.
+Reads only. Writes six files to the folder given: `decisions.csv` (one row per
+decision, estimate and rung), `averages.csv`, `whole_day.csv`, `all_stations.csv`,
+`summary.json` and `report.md`.
 """
 
 import asyncio
@@ -203,6 +206,8 @@ async def score_label(
                 )
             )
         )
+        if not hours:
+            raise ValueError(f"no finished replay hours for label {label}")
         hour_ids = [hour.hour_id for hour in hours]
         decided = await _decided(session, hour_ids)
         needs = await _listed(session, hour_ids)
@@ -279,6 +284,8 @@ async def _score(
     extra: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Score `decided` and every rung around them at `clocks`; write the files; return the summary."""
+    if not clocks:
+        raise ValueError(f"{label}: no clock to score")
     days = sorted({_paris_day(clock) for clock in clocks})
     moments = sorted({*clocks, *(day_hour_ends(day)[0] - HOUR for day in days)})
     async with session_factory() as session:
@@ -476,6 +483,11 @@ def _slices(
     hour can't be trusted instead, or None for a dead station's hour, which has no
     riders (spec: a dead station's riders aren't counted). An hour or quarter-hour
     with a missing row, missing flows, or a closed station can't be trusted.
+
+    Dead is read per step: hourly play uses the hour row's flag; 15-minute play
+    makes the whole hour dead when any of its quarters is, so riders counted in its
+    other quarters are dropped too. A station that dies mid-hour is rare and its
+    counts around that time are not to be trusted.
     """
     if rule.step == "hourly":
         row = world.hours.get((station_id, end))
@@ -541,7 +553,9 @@ def _played(
             riders += [HourRiders(0.0, 0.0)] * rule.per_hour
             vans += [0.0] * rule.per_hour
             continue
-        day = world.calendar[end]
+        day = world.calendar.get(end)
+        if day is None:
+            return "missing_calendar"
         rate = usuals.rate(rule, (station_id, day.paris_hour, day.working_day))
         for pickups, returns, empty, full, van in slices:
             vans.append(float(van))

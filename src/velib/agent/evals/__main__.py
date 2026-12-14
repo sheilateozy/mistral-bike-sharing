@@ -4,7 +4,8 @@ Or, with no agent at all, code's need list against the averages rung on whole Pa
 days from the saved Timestral runs: `--code-days FIRST LAST` (dates, 2026-11-20).
 
 Reads the database named by DATABASE_URL and writes nothing to it. The results go
-to DIR: decisions.csv, averages.csv, whole_day.csv, summary.json and report.md.
+to DIR: decisions.csv, averages.csv, whole_day.csv, all_stations.csv, summary.json
+and report.md.
 """
 
 import argparse

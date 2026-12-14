@@ -17,8 +17,9 @@ from velib.agent.evals import stats
 type Row = dict[str, Any]
 
 PERIODS: Final = ("dev", "held_out", "after")
-# The ladder, on the same decided station-hours: no move is the zero point, hindsight the
-# ceiling; rung 1 is averages, rung 2 code, rung 3 the agent.
+# The ladder, on the same decided station-hours: the day as it happened (real vans kept in)
+# is the starting point, no move a second reference, hindsight the ceiling; rung 1 is
+# averages, rung 2 code, rung 3 the agent.
 RUNGS: Final = ("as_it_happened", "no_move", "averages", "code", "agent", "hindsight")
 # The ladder's paired steps: (name, the higher rung, the one below it).
 STEPS: Final = (
@@ -158,15 +159,11 @@ def _fill_summary(
             "saved_per_decision": round(saved / len(rows), 6) if rows else None,
             "share_of_ceiling": _share(sum(row["saved_vs_real_day"] for row in rows), ceiling),
         }
-    clocks = {clock for clock, _ in decided}
+    # The averages rung's own list: other stations than the decided ones, so no share of
+    # the decided stations' hindsight; the all-stations side table compares it fairly.
     listed = [row for row in averages if row["fill"] == fill]
     scored = [row for row in listed if row["scored"]]
-    clock_ceiling = sum(
-        rungs["hindsight"]["riders_saved"]
-        for (clock, _), rungs in decided.items()
-        if clock in clocks
-    )
-    averages_saved = sum(row["riders_saved"] for row in scored if row["clock"] in clocks)
+    averages_saved = sum(row["riders_saved"] for row in scored)
     differences = {}
     for group, keep in _GROUPS.items():
         by_day: dict[datetime.date, list[float]] = collections.defaultdict(list)
@@ -205,7 +202,6 @@ def _fill_summary(
             "no_move": round(sum(row["no_move"] for row in scored), 6),
             "turned_away": round(sum(row["turned_away"] for row in scored), 6),
             "riders_saved": round(averages_saved, 6),
-            "share_of_ceiling": _share(averages_saved, clock_ceiling),
         },
         "steps": steps,
         "steps_by": steps_by,

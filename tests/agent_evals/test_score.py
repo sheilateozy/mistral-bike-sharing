@@ -310,6 +310,9 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
         "hindsight": 0.0,
     }
     assert turned_away[EMPTY, "none", "no_move"] == 0.0
+    # A dead station's hour has no riders in hourly play too: scored, nobody turned away.
+    assert turned_away[DEAD, "hourly_served_rate", "no_move"] == 0.0
+    assert scored[DEAD, "hourly_served_rate", "code"]["scored"] == "True"
     # Hourly netting gives the same answers here: every rider is in one quarter.
     assert {
         rung: turned_away[FILLS, "hourly_served_rate", rung]
@@ -622,3 +625,87 @@ async def test_the_15_minute_replay_sees_trouble_inside_an_hour_that_hourly_nett
     }
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["main_fill"] == "served_rate"
+
+
+LATER = 51
+
+
+async def test_a_move_for_a_later_hour_is_made_at_that_hour_not_that_quarter(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """A station at 5 of 10. Second quarter of hour 1: 4 pick-ups (to 1). First quarter of
+    hour 2: 8 returns (to 9). First quarter of hour 3: 4 returns (13: 3 with no dock).
+
+    Code says remove 4 at the start of hour 3 (+2h): 9 - 4 = 5, then 9, nobody turned
+    away. Made at the third quarter instead, it would empty the station early and lose 2.
+    The best move with hindsight is remove 3 at +2h (2 bikes still leaves 1 with no dock).
+    """
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    hours = [
+        station_hour(LATER, T, bikes=5, docks=5),
+        station_hour(LATER, T + HOUR, pickups=4, bikes=1, docks=9),
+        station_hour(LATER, T + 2 * HOUR, returns=8, bikes=9, docks=1),
+        station_hour(LATER, T + 3 * HOUR, returns=4, bikes=10, docks=0),
+    ]
+    await save(session_factory, StationHour, hours)
+    quarters = [_quarters(hour) for hour in hours]
+    await save(session_factory, StationStatus, [row for status, _ in quarters for row in status])
+    flows = {row["ts"]: row for _, rows in quarters for row in rows}
+    for ts, key, riders in (
+        (T + HOUR, "pickups", 4),
+        (T + 2 * HOUR, "returns", 8),
+        (T + 3 * HOUR, "returns", 4),
+    ):
+        flows[ts][key] = 0
+        flows[ts - 3 * QUARTER if key == "returns" else ts - 2 * QUARTER][key] = riders
+    await save(session_factory, Flow, list(flows.values()))
+    hour_id = uuid.uuid4()
+    await save(
+        session_factory,
+        tables.AgentHour,
+        [
+            {
+                "hour_id": hour_id,
+                "clock": T,
+                "run_kind": tables.RunKind.REPLAY,
+                "label": "later-test",
+                "status": tables.HourStatus.OK,
+                "why": None,
+                "forecast_run_id": None,
+                "started_at": T,
+                "finished_at": T,
+            }
+        ],
+    )
+    later = {"direction": "remove_bikes", "bikes_needed": 4, "deadline_ts": T + 2 * HOUR}
+    await save(session_factory, tables.Need, [_need(hour_id, LATER, 1, **later)])
+    await save(
+        session_factory,
+        tables.StationDecision,
+        [
+            _decision(
+                hour_id,
+                LATER,
+                source=tables.DecisionSource.AGENT,
+                decision=tables.Decision.KEEP,
+                **later,
+            )
+        ],
+    )
+
+    await score_label(session_factory, label="later-test", out_dir=tmp_path, stations=[LATER])
+
+    scored = {(row["fill"], row["rung"]): row for row in _rows(tmp_path / "decisions.csv")}
+    assert {
+        rung: float(scored["served_rate", rung]["turned_away"])
+        for rung in ("no_move", "code", "hindsight")
+    } == {"no_move": 3.0, "code": 0.0, "hindsight": 0.0}
+    assert scored["served_rate", "code"]["move"] == "remove_bikes 4 at +2h"
+    assert scored["served_rate", "hindsight"]["move"] == "remove_bikes 3 at +2h"
+
+
+async def test_a_label_with_no_finished_hours_is_a_clear_error(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    with pytest.raises(ValueError, match="no finished replay hours for label nope"):
+        await score_label(session_factory, label="nope", out_dir=tmp_path, stations=[LATER])
