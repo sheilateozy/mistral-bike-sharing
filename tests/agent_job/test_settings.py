@@ -12,6 +12,7 @@ def test_the_settings_file_holds_the_chosen_values() -> None:
     assert chosen.need_list.threshold == decimal.Decimal("0.01")
     assert chosen.need_list.length == 5
     assert chosen.need_list.order == "chance_times_riders"
+    assert (chosen.web_search.results, chosen.web_search.chars_per_result) == (5, 1500)
     assert chosen.anomaly.low_level == decimal.Decimal("0.05")
 
 

@@ -22,6 +22,14 @@ order = "chance_times_riders"
 # Pick-ups and returns at level 0.50, played hour by hour for 3 hours.
 sizing_rule = "middle_flows"
 
+[web_search]
+# What the agent is shown of one search: the first `results` pages, each cut to
+# `chars_per_result` characters of the passages Exa picked as matching the query.
+# Every page stays whole in the saved trace. Unlimited, a search sent about
+# 18,000 characters, again on every later turn of the run.
+results = 5
+chars_per_result = 1500
+
 [anomaly]
 # Trips over the last 3 hours against the forecast made 3 hours earlier, summed
 # over its 3 steps. Chosen to fire about once a day across the ten: 26 first

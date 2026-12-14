@@ -35,7 +35,7 @@ from velib.agent.review import store
 from velib.agent.review.loop import RunRecord, run_settings, run_task
 from velib.agent.review.model import ChatModel
 from velib.agent.review.queries import ClockedQueries
-from velib.agent.review.search import SearchBackend
+from velib.agent.review.search import LimitedSearch, SearchBackend
 from velib.agent.review.sql import QueryRunner
 from velib.agent.review.station import answer as station_answer
 from velib.agent.review.station import facts
@@ -382,7 +382,8 @@ async def _run_station(
     agent_run_id = uuid.uuid4()
     started_at = now()
     task = StationTask(station)
-    settings = run_settings(task, tools.model)
+    search = tools.search_for(station.clock)
+    settings = run_settings(task, tools.model, search)
     seconds_left = None if stop_at is None else max((stop_at - now()).total_seconds(), 0.0)
     stop = asyncio.timeout(seconds_left)
     try:
@@ -393,7 +394,7 @@ async def _run_station(
                 model=tools.model,
                 # Every query of this run reads "now" as the clock t, through the cut views.
                 queries=ClockedQueries(tools.queries, station.clock),
-                search=tools.search_for(station.clock),
+                search=search,
                 clock=now,
             )
     except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others; it gets the fallback
@@ -792,6 +793,10 @@ async def run_hour(
         raise
 
     stop_at = clock + STOP_RUNS_AFTER if wait else None
+    backend = tools.search_for
+    tools = dataclasses.replace(
+        tools, search_for=lambda at: LimitedSearch(backend(at), chosen.web_search)
+    )
     async with asyncio.TaskGroup() as group:
         running = {
             station: group.create_task(

@@ -120,6 +120,7 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
         "task": "station",
         "max_turns": 100,
     }
+    assert fills_settings["web_search"] == {"results": 5, "chars_per_result": 1500}
     assert [tool["function"]["name"] for tool in fills_settings["tools"]] == [
         "query_data",
         "web_search",

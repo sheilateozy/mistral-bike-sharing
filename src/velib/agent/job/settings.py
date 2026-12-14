@@ -8,6 +8,7 @@ from typing import Final, Literal
 import pydantic
 
 from velib.agent.job import anomaly, needs
+from velib.agent.review import search
 
 SETTINGS_FILE: Final = "day_settings.toml"
 STATIONS_FILE: Final = "day_stations.toml"
@@ -65,6 +66,7 @@ class JobSettings(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
     need_list: NeedListSettings
+    web_search: search.SearchLimits
     anomaly: AnomalySettings
 
 

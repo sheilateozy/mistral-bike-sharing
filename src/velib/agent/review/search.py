@@ -49,6 +49,9 @@ class SearchResponse(pydantic.BaseModel):
     results: list[WebResult]
     notices: list[dict[str, Any]] = pydantic.Field(default_factory=list)
     cost_usd: float = 0.0
+    # Every page as the search service gave it, when `results` is a cut copy
+    # (see `LimitedSearch`): saved in the trace, never shown to the model.
+    full_results: list[WebResult] | None = None
 
 
 class SearchBackend(Protocol):
@@ -207,3 +210,61 @@ class SavedSearch:
     async def search(self, query: str, objective: str) -> SearchResponse:
         """The saved pages, at no cost, whatever is asked."""
         return self._response
+
+
+# What marks text left out of a passage.
+_CUT_MARK: Final = "…"
+
+
+class SearchLimits(pydantic.BaseModel):
+    """How much of a search the model is shown: the first `results` pages, each cut short."""
+
+    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+    results: int = pydantic.Field(ge=1)
+    chars_per_result: int = pydantic.Field(ge=1)
+
+
+def cut(page: WebResult, limits: SearchLimits) -> WebResult:
+    """`page` with its passages cut to `limits.chars_per_result` characters in all.
+
+    Passages are kept in Exa's order. The first one that doesn't fit is cut at a
+    word and marked with "…"; the ones after it are left out.
+    """
+    room = limits.chars_per_result
+    kept: list[str] = []
+    for passage in page.highlights:
+        if len(passage) <= room:
+            kept.append(passage)
+            room -= len(passage)
+            continue
+        piece = passage[: room - len(_CUT_MARK)]
+        if " " in piece:
+            piece = piece.rsplit(" ", 1)[0]
+        piece = piece.rstrip()
+        if piece:
+            kept.append(piece + _CUT_MARK)
+        break
+    return page.model_copy(update={"highlights": kept})
+
+
+class LimitedSearch:
+    """Another back end's search, with only the first pages shown, each cut short.
+
+    The model reads `results`; the trace keeps every page whole, in `full_results`.
+    """
+
+    def __init__(self, backend: SearchBackend, limits: SearchLimits) -> None:
+        self._backend = backend
+        self._limits = limits
+
+    @property
+    def settings(self) -> dict[str, int]:
+        """The limits, saved with each run's settings."""
+        return self._limits.model_dump()
+
+    async def search(self, query: str, objective: str) -> SearchResponse:
+        """The other back end's answer, its first pages cut short; raises as it does."""
+        found = await self._backend.search(query, objective)
+        shown = [cut(page, self._limits) for page in found.results[: self._limits.results]]
+        return found.model_copy(update={"results": shown, "full_results": found.results})
