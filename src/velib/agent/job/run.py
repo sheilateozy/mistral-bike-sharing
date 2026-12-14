@@ -155,7 +155,16 @@ async def _open_hour(
                 )
                 .values(status=tables.HourStatus.MISSED, why="The job stopped before it finished.")
             )
-            for never_ran in await _hours_never_ran(session, clock, now):
+            never_ran_hours = await _hours_never_ran(session, clock, now)
+            if never_ran_hours:
+                # One line an alert can match: no pod logged anything for these hours.
+                logger.warning(
+                    "agent_hours_never_ran",
+                    count=len(never_ran_hours),
+                    first=min(never_ran_hours).isoformat(),
+                    last=max(never_ran_hours).isoformat(),
+                )
+            for never_ran in never_ran_hours:
                 session.add(
                     hours(
                         hour_id=uuid.uuid4(),

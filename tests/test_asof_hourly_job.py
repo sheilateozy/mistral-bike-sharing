@@ -2,6 +2,7 @@
 
 import datetime
 import decimal
+import re
 import uuid
 from collections.abc import Sequence
 from typing import Any
@@ -9,6 +10,10 @@ from typing import Any
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
+from tests.review.station.factories import anomaly_facts
+from velib.agent.job.__main__ import LLM_SCHEMAS
+from velib.agent.review import sql, statement
+from velib.agent.review.station.prompt import system_prompt
 from velib.agent.tables import (
     AgentHour,
     Anomaly,
@@ -372,3 +377,18 @@ async def test_a_forecast_query_for_one_station_and_clock_reads_by_index(
     # The same `as_of = ...` also narrows the runs the view picks from, not only the forecasts.
     run_scan = plan[plan.index(" on forecast_runs") :]
     assert "as_of = '2026-12-12 14:00:00+00'" in run_scan, plan
+
+
+async def test_every_sql_example_in_the_station_prompt_runs_on_the_asof_views(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    # As the job runs the LLM's queries: prepared at the clock, then run with the asof
+    # views only. An example naming a column a view lacks fails here.
+    examples = re.findall(r"```sql\n(.*?)```", system_prompt(anomaly_facts()), re.DOTALL)
+    # Every fence counts, so an example that slips out of the pattern is noticed.
+    assert len(examples) == system_prompt(anomaly_facts()).count("```sql") == 4
+    runner = sql.QueryRunner(engine, LLM_SCHEMAS)
+    for example in examples:
+        prepared = statement.prepare(example, CLOCK)
+        result = await runner.run(prepared.sql, as_of=CLOCK)
+        assert result.columns, example

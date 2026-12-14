@@ -181,24 +181,28 @@ def _words(count: int) -> str:
     return "Bikes [context] " + " ".join(["pile"] * (count - 1)) + " [q1, w2]."
 
 
-def test_the_note_for_the_next_run_holds_at_most_150_words() -> None:
-    assert problems(note=_words(150)) == []
+# The agent is told 150, 60 and 80 words; code refuses only above 170, 70 and 92,
+# since a model can't count its own words exactly. A refusal names the told limit.
+
+
+def test_the_note_is_refused_only_above_170_words() -> None:
+    assert problems(note=_words(170)) == []
     assert problems(note="") == []
-    (found,) = problems(note=_words(151))
-    assert "note_for_next_run" in found
-    assert "151 words" in found
+    (found,) = problems(note=_words(171))
+    assert "note_for_next_run has 171 words" in found
+    assert "at most 150" in found
 
 
-def test_the_move_s_reason_holds_at_most_60_words_without_its_labels() -> None:
-    assert problems(reason=_words(60)) == []
-    (found,) = problems(reason=_words(61))
-    assert "move.reason has 61 words" in found
+def test_the_move_s_reason_is_refused_only_above_70_words_without_its_labels() -> None:
+    assert problems(reason=_words(70)) == []
+    (found,) = problems(reason=_words(71))
+    assert "move.reason has 71 words" in found
     assert "at most 60" in found
 
 
-def test_a_report_s_reason_holds_at_most_80_words_without_its_labels() -> None:
-    long = report("other") | {"reason": _words(81)}
-    assert problems([report("other") | {"reason": _words(80)}]) == []
+def test_a_report_s_reason_is_refused_only_above_92_words_without_its_labels() -> None:
+    long = report("other") | {"reason": _words(93)}
+    assert problems([report("other") | {"reason": _words(92)}]) == []
     (found,) = problems([report("other"), long])
-    assert "Report 2's reason has 81 words" in found
+    assert "Report 2's reason has 93 words" in found
     assert "at most 80" in found
