@@ -118,7 +118,7 @@ async def station_names(session: Session, station_ids: Sequence[int]) -> dict[in
             Station.station_id.in_(station_ids)
         )
     )
-    return dict(found.tuples())
+    return dict(found.all())
 
 
 async def hours_since_last_trip(
@@ -145,7 +145,7 @@ async def hours_since_last_trip(
     )
     return {
         station_id: round((clock - last).total_seconds() // HOUR.total_seconds())
-        for station_id, last in found.tuples()
+        for station_id, last in found
     }
 
 
@@ -183,15 +183,12 @@ async def weather_ahead(
     15-minute steps: the mean temperature and wind, the total rain, the highest
     weather code. An hour with fewer than four steps is left out.
     """
-    points = dict(
-        (
-            await session.execute(
-                sqlalchemy.select(_WEATHER_POINTS.c.station_id, _WEATHER_POINTS.c.point).where(
-                    _WEATHER_POINTS.c.station_id.in_(station_ids)
-                )
-            )
-        ).tuples()
+    found = await session.execute(
+        sqlalchemy.select(_WEATHER_POINTS.c.station_id, _WEATHER_POINTS.c.point).where(
+            _WEATHER_POINTS.c.station_id.in_(station_ids)
+        )
     )
+    points: dict[int, int] = dict(found.all())
     if not points:
         return {}
     fetched_at = await session.scalar(
