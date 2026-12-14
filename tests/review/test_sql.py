@@ -26,7 +26,7 @@ async def set_up(runner: sql.QueryRunner, setting: str) -> None:
     the clock back after each query.
     """
     if setting in WIPES_THE_CLOCK:
-        with pytest.raises(sql.QueryFailed, match="changed the run's clock"):
+        with pytest.raises(sql.QueryFailed, match="changed a database setting"):
             await runner.run(setting, as_of=AS_OF)
     else:
         await runner.run(setting, as_of=AS_OF)

@@ -112,10 +112,7 @@ _SETTING_OR_SQL_FUNCTIONS: Final = frozenset(
         "ts_stat",
     }
 )
-_SETTING_OR_SQL_REFUSAL: Final = (
-    "{name}() is refused: query_data can't change a setting or run SQL written inside a "
-    "text. Write the SELECT itself."
-)
+_SETTING_OR_SQL_REFUSAL: Final = "{name}() isn't available in query_data. Write the SELECT itself."
 # One of those names as a whole word: no letter, digit, `_` or `$` on either side.
 _SETTING_OR_SQL_WORD: Final = re.compile(
     r"(?<![a-z0-9_$])(?:"

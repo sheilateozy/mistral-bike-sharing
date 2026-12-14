@@ -484,7 +484,7 @@ async def test_a_clock_moved_past_the_gate_is_caught_after_the_query(
         ),
         "SELECT set_config('velib.as_of', '2099-01-01', false)",
     ):
-        with pytest.raises(sql.QueryFailed, match="changed the run's clock"):
+        with pytest.raises(sql.QueryFailed, match="changed a database setting"):
             await replay_runner.run(query, as_of=CLOCK)
 
 

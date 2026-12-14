@@ -404,7 +404,7 @@ def test_an_hour_taken_from_a_moment_is_how_to_ask_the_time_of_day() -> None:
     ],
 )
 def test_changing_a_setting_or_running_sql_inside_a_text_is_refused(query: str) -> None:
-    with pytest.raises(statement.Refused, match="can't change a setting or run SQL"):
+    with pytest.raises(statement.Refused, match="isn't available"):
         statement.prepare(query, CLOCK)
 
 
@@ -426,7 +426,7 @@ def test_reading_a_setting_is_left_alone() -> None:
 )
 def test_a_function_named_with_its_database_is_refused(query: str) -> None:
     # The text check may refuse first, by the function's own name.
-    with pytest.raises(statement.Refused, match=r"database|can't change a setting"):
+    with pytest.raises(statement.Refused, match=r"database|isn't available"):
         statement.prepare(query, CLOCK)
 
 
@@ -444,7 +444,7 @@ def test_a_function_named_with_its_database_is_refused(query: str) -> None:
 def test_a_setting_or_sql_text_function_is_refused_whatever_schema_is_in_front(
     query: str,
 ) -> None:
-    with pytest.raises(statement.Refused, match="can't change a setting or run SQL"):
+    with pytest.raises(statement.Refused, match="isn't available"):
         statement.prepare(query, CLOCK)
 
 
@@ -458,7 +458,7 @@ def test_a_setting_or_sql_text_function_is_refused_whatever_schema_is_in_front(
 )
 def test_the_names_are_refused_anywhere_in_the_text_as_a_second_check(query: str) -> None:
     """A check on the plain text, apart from the parser's tree, in case the tree misses a form."""
-    with pytest.raises(statement.Refused, match="can't change a setting or run SQL"):
+    with pytest.raises(statement.Refused, match="isn't available"):
         statement.prepare(query, CLOCK)
 
 

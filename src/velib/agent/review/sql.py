@@ -155,7 +155,7 @@ class QueryRunner:
             if after != clock:
                 logger.warning("review_query_moved_the_clock")
                 raise QueryFailed(
-                    "The query changed the run's clock, so its rows are not shown. "
+                    "The query changed a database setting, so its rows are not shown. "
                     "query_data can't change a setting."
                 )
             return answer
