@@ -25,6 +25,7 @@ class NeedListSettings(pydantic.BaseModel):
     threshold: decimal.Decimal
     threshold_chosen_on: str
     length: int = pydantic.Field(ge=1, le=LONGEST_LIST)
+    order: needs.Order
     sizing_rule: Literal["middle_flows"]
 
     @pydantic.field_validator("threshold")

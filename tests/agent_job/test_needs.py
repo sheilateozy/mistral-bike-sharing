@@ -193,24 +193,45 @@ def test_no_reading_and_no_forecast() -> None:
     assert needs.work_out(no_forecast, threshold=D("0.01")).skipped == "no_forecast"
 
 
-def test_need_list_sorts_by_chance_then_riders_then_id_and_keeps_five() -> None:
-    def filling(station_id: int, top: float, returns: float) -> needs.StationNow:
-        return station(
-            station_id,
-            bikes=10,
-            free=10,
-            counts=[{"0.01": 12, "0.50": 15, "0.80": 19.0, "0.85": top, "0.99": 22}, 15.0, 15.0],
-            returns=[returns] * 3,
-        )
+def _filling(station_id: int, top: float, returns: float) -> needs.StationNow:
+    """A station that may fill at step 1: chance 0.15 with `top` 19.6, 0.10 with 19.4."""
+    return station(
+        station_id,
+        bikes=10,
+        free=10,
+        counts=[{"0.01": 12, "0.50": 15, "0.80": 19.0, "0.85": top, "0.99": 22}, 15.0, 15.0],
+        returns=[returns] * 3,
+    )
 
+
+def test_need_list_by_chance_alone_sorts_by_chance_then_riders_then_id_and_keeps_five() -> None:
     stations = [
-        filling(7, 19.6, 1.0),  # chance 0.15
-        filling(3, 19.6, 1.0),  # chance 0.15, same riders, lower id
-        filling(5, 19.6, 4.0),  # chance 0.15, more riders
-        filling(9, 19.4, 1.0),  # chance 0.10
-        filling(2, 19.4, 1.0),
-        filling(4, 19.4, 1.0),
+        _filling(7, 19.6, 1.0),  # chance 0.15
+        _filling(3, 19.6, 1.0),  # chance 0.15, same riders, lower id
+        _filling(5, 19.6, 4.0),  # chance 0.15, more riders
+        _filling(9, 19.4, 1.0),  # chance 0.10
+        _filling(2, 19.4, 1.0),
+        _filling(4, 19.4, 1.0),
         station(8),  # not a candidate
     ]
-    listed = needs.need_list([needs.work_out(s, threshold=D("0.01")) for s in stations], length=5)
+    worked = [needs.work_out(s, threshold=D("0.01")) for s in stations]
+    listed = needs.need_list(worked, length=5, order="chance")
     assert [need.station_id for need in listed] == [5, 3, 7, 2, 4]
+
+
+def test_need_list_sorts_by_chance_times_riders_then_chance_then_id_and_keeps_five() -> None:
+    stations = [
+        _filling(7, 19.6, 1.0),  # 0.15 x 3 = 0.45
+        _filling(5, 19.6, 4.0),  # 0.15 x 12 = 1.8
+        _filling(9, 19.4, 4.0),  # 0.10 x 12 = 1.2: beats a higher chance with fewer riders
+        _filling(6, 19.4, 6.0),  # 0.10 x 18 = 1.8: ties with 5, which has the higher chance
+        _filling(2, 19.6, 1.0),  # 0.45, ties with 7 on both: the lower id first
+        _filling(4, 19.4, 1.0),  # 0.10 x 3 = 0.3: sixth, left out
+        station(8),  # not a candidate
+    ]
+    worked = [needs.work_out(s, threshold=D("0.01")) for s in stations]
+    listed = needs.need_list(worked, length=5, order="chance_times_riders")
+    assert [need.station_id for need in listed] == [5, 6, 9, 2, 7]
+    assert [need.chance * need.riders_expected for need in listed] == pytest.approx(
+        [1.8, 1.8, 1.2, 0.45, 0.45]
+    )
