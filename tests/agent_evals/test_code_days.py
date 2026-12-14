@@ -234,7 +234,8 @@ async def test_code_days_use_the_jobs_threshold_list_length_and_deadlines(
         if row["fill"] == "served_rate" and row["rung"] == "code"
     }
     at_t = {station: move for (clock, station), move in code.items() if clock == T.isoformat()}
-    assert at_t == {LATER: "remove_bikes 2 at +1h", EDGE: "remove_bikes 0 at +0h"}
+    # EDGE is listed, but no number of bikes helps: a 0-bike need, which is no move.
+    assert at_t == {LATER: "remove_bikes 2 at +1h", EDGE: "no move"}
     later = {station for clock, station in code if clock == (T + HOUR).isoformat()}
     assert later == set(CROWD[:5])
 

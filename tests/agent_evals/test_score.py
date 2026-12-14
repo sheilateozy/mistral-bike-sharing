@@ -35,6 +35,7 @@ import uuid
 from typing import cast
 
 import pytest
+import sqlalchemy
 
 from tests.agent_rows import (
     HOUR,
@@ -839,3 +840,45 @@ async def test_an_hour_with_no_calendar_row_is_not_scored(
     assert scored["served_rate", "code"]["why_not_scored"] == "missing_calendar"
     assert scored["hourly_served_rate", "code"]["scored"] == "False"
     assert summary["dev"]["not_scored"] == {"missing_calendar": 1}
+
+
+async def test_a_need_of_0_bikes_with_no_deadline_is_no_move_and_no_flag(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """Since the job saves a 0-bike need with no deadline (NULL), WRONG's listed need
+    becomes "remove 0, no deadline": no move in the replay and no flag in the deadlines,
+    never a move "now". The agent kept it as saved: remove 0, no deadline."""
+    await _build(session_factory)
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            sqlalchemy.update(tables.Need)
+            .where(tables.Need.station_id == WRONG)
+            .values(bikes_needed=0, deadline_ts=None, by_when=None)
+        )
+        hour_id = (await session.scalars(sqlalchemy.select(tables.AgentHour.hour_id))).one()
+    await save(
+        session_factory,
+        tables.StationDecision,
+        [
+            _decision(
+                hour_id,
+                WRONG,
+                source=tables.DecisionSource.AGENT,
+                decision=tables.Decision.KEEP,
+                direction="remove_bikes",
+                bikes_needed=0,
+                deadline_ts=None,
+            )
+        ],
+    )
+    await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
+    wrong = {
+        row["rung"]: row
+        for row in _rows(tmp_path / "decisions.csv")
+        if int(row["station_id"]) == WRONG and row["fill"] == "served_rate"
+    }
+    assert wrong["code"]["code_move"] == "no move"
+    deadline = json.loads((tmp_path / "summary.json").read_text())["dev"]["deadline"]
+    # Six flags before, WRONG's false one among them; now five, two of them false.
+    assert (deadline["code"]["flags"], deadline["code"]["flags_false"]) == (5, 2)
+    assert deadline["agent"]["flags"] == 4

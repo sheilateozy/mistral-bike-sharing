@@ -263,9 +263,7 @@ async def score_code_days(
             ]
             listed = job_needs.need_list(worked, length=chosen.length, order=order or chosen.order)
             for need in listed:
-                bikes = need.bikes_needed or 0
-                at_hour = max((need.by_when_step or 1) - 1, 0) if bikes > 0 else 0
-                move = Move(need.direction, bikes, at_hour)
+                move = _need_move(need)
                 needs[clock, need.station_id] = move
                 decided.append(
                     Decided(clock, need.station_id, "code", "keep", True, False, move, move, None)
@@ -377,6 +375,13 @@ async def _listed(
     }
 
 
+def _need_move(need: job_needs.Need) -> Move:
+    """Code's proposal for a listed need: a 0-bike need is no move, as the job saves it."""
+    if not need.bikes_needed or need.direction is None:
+        return NO_MOVE
+    return Move(need.direction, need.bikes_needed, max((need.by_when_step or 1) - 1, 0))
+
+
 def _move(
     clock: datetime.datetime,
     direction: str | None,
@@ -385,9 +390,10 @@ def _move(
 ) -> Move:
     """A saved move as the replay plays it: the hour it is made in counts from the clock.
 
-    A saved move with no direction is the agent keeping a proposal of 0 bikes: no move.
+    A saved move of 0 bikes, or with no direction, is no move. The job saves a 0-bike
+    need with no deadline (NULL), which means "no deadline", never "now".
     """
-    if direction is None:
+    if direction is None or not bikes:
         return NO_MOVE
     at_hour = 0 if deadline is None else int((deadline - clock) / HOUR)
     if direction not in ("add_bikes", "remove_bikes") or not 0 <= at_hour < STEPS:
@@ -954,15 +960,17 @@ def _deadline_rows(
     agent = next(
         (one for one in decided if one.clock == clock and one.station_id == station_id), None
     )
-    flags = {
+    proposed = {
         "code": needs.get((clock, station_id)),
-        # A keep of a 0-bike proposal saves no direction; its flag is still code's.
-        "agent": (agent.agent if agent.agent.direction else needs.get((clock, station_id)))
-        if agent
-        else None,
+        "agent": agent.agent if agent else None,
         "averages": next(
             (need.move for need in averages.get(clock, ()) if need.station_id == station_id), None
         ),
+    }
+    # A move of 0 bikes (no move) is not a flag: no number of bikes helps there.
+    flags = {
+        rung: move if move is not None and move.direction and move.bikes else None
+        for rung, move in proposed.items()
     }
     trucks = _truck(station_id, [clock + step * HOUR for step in range(1, STEPS + 1)], world)
     rows = []
