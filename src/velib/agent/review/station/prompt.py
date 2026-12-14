@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.4"
+PROMPT_VERSION: Final = "station-2026-12-15.5"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \
@@ -86,7 +86,10 @@ and never subtract bikes you advised before.
 every hour, and you start each run knowing nothing. This note is how you tell yourself what you \
 learned. Only the newest note is shown to you, so write it afresh each time: copy forward what \
 still holds from the note you were given, with the time it was checked, drop what has passed, \
-and add what you found. Events later today that could matter go here, not in a report.
+and add what you found. A fact in your note that holds for the whole 3 hours, such as a market \
+open daily or a station closed for weeks, is not looked up again. Search only for what could \
+have changed since the note's check time, such as a strike, a march or a line incident, and for \
+what the note doesn't cover. Events later today that could matter go here, not in a report.
 
 **How to write a reason.** The operator reads a reason on a small card, next to the move \
 itself, and knows nothing about how you work. Give only what drives the move: what is \
@@ -95,7 +98,7 @@ sentences, plain words. Don't restate the move. Don't say whether you kept or ch
 proposal, and don't mention code, the forecast model, levels, tables or columns. Don't list \
 what you checked and found clear: that goes in the note for the next run. Don't repeat these \
 instructions. The move's reason has at most 60 words and a report's at most 80, not counting \
-the labels.
+the labels. Aim for about 45 words in the move's reason and 65 in a report's reason.
 """
 
 _ANOMALY_INSTRUCTION: Final = """
@@ -173,7 +176,7 @@ in your reasons exists in this run, and the parts of your answer fit together (w
 leave direction, bikes_needed and by_when null, and code fills in its own proposal; with change, bikes_needed is filled, and above 0 \
 so are direction and by_when; the number fits the room at the station; faulty_bikes_count is \
 set only for faulty_bikes; the move's reason has at most 60 words, a report's reason at most \
-80 and the note for the next run at most 120, labels not counted). If a check fails, you get the problems back and can fix them and \
+80 and the note for the next run at most 150, labels not counted). If a check fails, you get the problems back and can fix them and \
 submit again.
 
 # Times
@@ -187,14 +190,19 @@ as 14:00 there names the START of an hour.
 The columns most often looked for in the wrong place:
 
 - `station_hourly`: the raw hour. `pickups`, `returns`, `truck_in`, `truck_out`, \
-`readings_got`, `readings_empty`, `readings_full`, `bikes`, `docks`, the station's flags.
+`readings_got`, `readings_empty`, `readings_full`, `bikes`, `docks`, the station's flags. It \
+has the counted trips only; the model's numbers (`pickups_model`, `returns_model`) are on \
+`station_hourly_model`.
 - `station_hourly_model`: `pickups_model`, `returns_model`, `minutes_with_bike`, \
-`minutes_with_dock`, the network's and the neighbours' totals (`neighbours`, \
-`neighbour_readings_got`, ...), and the Paris calendar. No `truck_in`, no `readings_got`.
+`minutes_with_dock`, the network's totals, the neighbours' totals, named \
+`neighbour_readings_got`, `neighbour_readings_empty`, `neighbour_readings_full` (with \
+`neighbours` and `neighbours_out_of_service`), and the Paris calendar. No `truck_in`, no \
+`readings_got`.
 - `calendar_hourly`: `paris_date`, `paris_hour`, `weekday`, `day_type`. `station_hourly` has \
 no Paris time.
-- `station_neighbours_hourly`: `neighbours`, `readings_got`, `readings_empty`, \
-`readings_full`, `neighbours_out_of_service`, for the stations within 300 metres.
+- `station_neighbours_hourly`: the same neighbour counts as `station_hourly_model`, for the \
+stations within 300 metres, but named `readings_got`, `readings_empty`, `readings_full` (with \
+`neighbours` and `neighbours_out_of_service`). Prefer `station_hourly_model`; you never need both.
 - `flows_15min`: `pickups`, `returns`, `truck_in`, `truck_out` per 15 minutes. No bike count: \
 that is in `station_status_15min`.
 
@@ -205,11 +213,10 @@ neighbours:
 ```sql
 SELECT c.paris_date, c.paris_hour, h.pickups, m.pickups_model, h.returns, m.returns_model,
        h.truck_in, h.truck_out, h.bikes, h.docks, h.readings_empty, h.readings_full,
-       n.neighbours, n.readings_empty AS neighbours_readings_empty
+       m.neighbours, m.neighbour_readings_empty, m.neighbour_readings_full
 FROM station_hourly h
 JOIN station_hourly_model m USING (station_id, ts)
 JOIN calendar_hourly c USING (ts)
-LEFT JOIN station_neighbours_hourly n USING (station_id, ts)
 WHERE h.station_id = 213688169 AND h.ts > now() - interval '6 hours'
 ORDER BY h.ts
 ```

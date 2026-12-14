@@ -75,6 +75,8 @@ def test_a_bracket_that_holds_anything_but_labels_is_refused(bracket: str) -> No
     found = label_problems(f"The days match the forecast {bracket}.")
     assert len(found) == 1
     assert found[0].startswith(f"{bracket} is not a citation.")
+    # It shows where a check time goes instead.
+    assert "open until 22:00 (checked 12:00) [w6]" in found[0]
 
 
 def test_numbers_are_not_checked_any_more() -> None:

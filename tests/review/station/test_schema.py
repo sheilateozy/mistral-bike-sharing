@@ -36,7 +36,7 @@ def test_the_schema_has_the_verified_shape_for_a_need_list_station() -> None:
     )
     note = schema["properties"]["note_for_next_run"]
     assert note["type"] == ["string", "null"]
-    assert "At most 120 words" in note["description"]
+    assert "At most 150 words" in note["description"]
     assert "operator" not in note["description"]
     assert (move["type"], move["additionalProperties"]) == ("object", False)
     assert move["required"] == ["decision", "direction", "bikes_needed", "by_when", "reason"]

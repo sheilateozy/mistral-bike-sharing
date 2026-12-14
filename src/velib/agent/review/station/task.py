@@ -26,7 +26,7 @@ TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION
 SUBMIT_DECISION: Final = "submit_decision"
 # The longest texts of an answer, in words, counted without citation labels.
-NOTE_MAX_WORDS: Final = 120
+NOTE_MAX_WORDS: Final = 150
 MOVE_REASON_MAX_WORDS: Final = 60
 REPORT_REASON_MAX_WORDS: Final = 80
 

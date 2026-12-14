@@ -48,7 +48,8 @@ def _citation_problems(text: str, result_ids: Collection[str]) -> list[str]:
             problems.append(
                 f"{match.group()} is not a citation. Square brackets hold citation labels only: "
                 f"[{CONTEXT}], [q1], [w2], or several in one bracket split by commas, such as "
-                "[q1, w2]."
+                "[q1, w2]. Anything else, such as a check time, goes outside the bracket: "
+                "open until 22:00 (checked 12:00) [w6]."
             )
             continue
         problems += [
