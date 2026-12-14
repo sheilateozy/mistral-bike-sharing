@@ -255,9 +255,7 @@ def upgrade() -> None:
         schema="agent",
         if_not_exists=True,
     )
-    op.drop_constraint(
-        op.f(TASK_CHECK), "agent_runs", schema="agent", type_="check", if_exists=True
-    )
+    op.drop_constraint(op.f(TASK_CHECK), "agent_runs", schema="agent", type_="check")
     op.create_check_constraint(op.f(TASK_CHECK), "agent_runs", NEW_TASKS, schema="agent")
     op.execute(_rename_tool_call_column("explanation", "objective"))
 
