@@ -2,8 +2,9 @@
 # uses two things that release owns: the `collector` service account and the
 # `collector-config` settings. It lists neither as a resource, so applying or
 # deleting it never changes them. The live overlay (ignored by Git) sets the image
-# digest and the settings' real name, as deploy/overlays/example shows for the
-# collector.
+# digest, the settings' real name and DATABASE_NAME, as deploy/overlays/example
+# shows for the collector. It reads three Secrets it doesn't make: velib-db-agent
+# (scripts/agent_db_secret.sh), velib-db-llm-replay and agent-job-keys.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
