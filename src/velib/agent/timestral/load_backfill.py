@@ -5,10 +5,10 @@
 
 `--files` is where the back-fill wrote: a bucket prefix, or a local folder
 holding a copy. What goes in, per station and clock, for steps 1 to `--max-step`:
-bikes available at all 21 of Timestral's knots, because the chance of a station
-filling or emptying is read in the tails; pick-ups and returns at the five levels
-a nightly run saves (`tables.LEVELS`), because they are only ever read near the
-middle. The files keep everything else.
+all three targets at all 21 of Timestral's knots (`tables.KNOTS`), because the
+hourly design reads the tails: bikes available for the chance a station fills or
+empties, pick-ups and returns for the anomaly trigger (trips at or below the 0.01
+level, or above the 0.99 level, over 3 hours).
 
 One clock is one replay run and one transaction: its run row and its forecast
 rows go in together, so a reader never sees half a clock. A run's id is made from
@@ -18,7 +18,7 @@ development stations, the other 40) are not both written yet waits for a later
 load.
 
 The database has one CPU and the collector writes to it every minute, so each
-transaction is small (one clock: 4,650 rows), has a statement timeout and a lock
+transaction is small (one clock: 9,450 rows), has a statement timeout and a lock
 timeout, and the loader pauses between clocks.
 """
 
@@ -53,12 +53,10 @@ DEFAULT_PAUSE_S: Final = 2.0
 STATEMENT_TIMEOUT: Final = "20s"
 LOCK_TIMEOUT: Final = "5s"
 MODEL_NAME: Final = "Timestral-209M"
-# The levels kept for each target: bikes at every knot, the flows at the nightly five.
-KEPT_LEVELS: Final[Mapping[forecaster.Target, tuple[decimal.Decimal, ...]]] = {
-    forecaster.Target.BIKES_AVAILABLE: tables.KNOTS,
-    forecaster.Target.PICKUPS: tables.LEVELS,
-    forecaster.Target.RETURNS: tables.LEVELS,
-}
+# The levels kept for each target: every knot, for all three.
+KEPT_LEVELS: Final[Mapping[forecaster.Target, tuple[decimal.Decimal, ...]]] = dict.fromkeys(
+    forecaster.Target, tables.KNOTS
+)
 # The two files of one whole clock.
 GROUPS: Final = frozenset({"dev", "rest"})
 # Fixed, so a run's id depends only on the label and the clock.

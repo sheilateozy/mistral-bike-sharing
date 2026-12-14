@@ -22,8 +22,8 @@ LABEL = "hourly-backfill-test"
 PREFIX = "fb/"
 CLOCKS = HISTORY[-3:]
 STATIONS = (ODEON, BASTILLE)
-# Per station and clock: bikes at 21 knots plus pick-ups and returns at 5 levels, for 3 steps.
-PER_STATION_CLOCK = 3 * (21 + 5 + 5)
+# Per station and clock: all three targets at all 21 knots, for 3 steps.
+PER_STATION_CLOCK = 3 * 3 * 21
 
 
 async def no_pause() -> None:
@@ -70,7 +70,7 @@ async def counts(session_factory: SessionFactory) -> tuple[int, int]:
     return runs or 0, rows or 0
 
 
-async def test_each_clock_becomes_one_replay_run_with_bikes_at_21_knots_and_flows_at_5(
+async def test_each_clock_becomes_one_replay_run_with_every_target_at_21_knots(
     session_factory: SessionFactory,
 ) -> None:
     await seed(session_factory)
@@ -118,8 +118,9 @@ async def test_each_clock_becomes_one_replay_run_with_bikes_at_21_knots_and_flow
     }
     assert all(run.settings["hours_ahead_loaded"] == 3 for run in runs)
     assert sorted(levels["bikes_available"]) == list(tables.KNOTS)
-    assert sorted(levels["pickups"]) == list(tables.LEVELS)
-    assert sorted(levels["returns"]) == list(tables.LEVELS)
+    # The anomaly trigger reads the flows' tails, 0.01 and 0.99, too.
+    assert sorted(levels["pickups"]) == list(tables.KNOTS)
+    assert sorted(levels["returns"]) == list(tables.KNOTS)
     assert tuple(steps.one()) == (1, 3, 1)
     assert returns is not None
     assert returns.target_ts == CLOCKS[0] + datetime.timedelta(hours=3)
@@ -379,9 +380,8 @@ async def test_a_step_beyond_the_files_is_refused() -> None:
         )
 
 
-def test_the_live_load_keeps_31_levels_per_station_clock_and_step() -> None:
-    kept = load_backfill.KEPT_LEVELS
-    assert kept[forecaster.Target.BIKES_AVAILABLE] == tables.KNOTS
-    assert kept[forecaster.Target.PICKUPS] == kept[forecaster.Target.RETURNS] == tables.LEVELS
-    assert load_backfill.per_station_clock() == PER_STATION_CLOCK == 93
-    assert load_backfill.per_station_clock(1) == 31
+def test_the_live_load_keeps_every_knot_of_every_target() -> None:
+    assert set(load_backfill.KEPT_LEVELS) == set(forecaster.Target)
+    assert all(levels == tables.KNOTS for levels in load_backfill.KEPT_LEVELS.values())
+    assert load_backfill.per_station_clock() == PER_STATION_CLOCK == 189
+    assert load_backfill.per_station_clock(1) == 63
