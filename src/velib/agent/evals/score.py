@@ -1,11 +1,11 @@
 """Score every saved decision of one replay label, or code's own list on whole days; write the files.
 
 For each station and clock decided, the real riders of the next 3 hours are played
-against the real count at the clock (see `replay.play`) under six rungs: the day as
-it happened (real vans kept in), no move, the averages rung's move, code's
-proposal, the agent's answer, and the best with hindsight. Every rung is also
-played on all stations at every clock, each picking its own (the averages rung
-from its own need list). Riders play in 15-minute slices (the main step) and in
+against the real count at the clock (see `replay.play`) under five rungs: no move,
+the averages rung's move, code's proposal, the agent's answer, and the best with
+hindsight. Every rung is also played on all stations at every clock, each picking
+its own (the averages rung from its own need list) and hindsight playing its best
+move at every station: the headline ladder. Riders saved count from no move. Riders play in 15-minute slices (the main step) and in
 hours; hidden riders (the minutes a station sat empty or full) are estimated in
 five ways at each step, ten in all, so each result shows how much it leans on them.
 
@@ -43,10 +43,9 @@ type Row = dict[str, Any]
 HOUR: Final = datetime.timedelta(hours=1)
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 HELD_OUT: Final = (datetime.date(2026, 12, 12), datetime.date(2026, 12, 18))
-# `as_it_happened` is the real day: no advice, the real vans kept in. Every other rung
-# puts its own move in place of the real vans.
-AS_IT_HAPPENED: Final = "as_it_happened"
-RUNGS: Final = (AS_IT_HAPPENED, "no_move", "averages", "code", "agent", "hindsight")
+# Every rung puts its own move in place of the real vans; whether a real van moved in
+# the window is recorded as a fact only.
+RUNGS: Final = ("no_move", "averages", "code", "agent", "hindsight")
 # A whole-day change is applied only if none was applied at the station this long before.
 GAP_HOURS: Final = 2
 _CITATION: Final = re.compile(r"\[(?:q|w)\d+\]")
@@ -150,17 +149,13 @@ class Played:
         """Whether a real van moved bikes here in the window."""
         return any(self.vans)
 
-    def lost(self, *moves: Move, real_vans: bool = False) -> TurnedAway:
-        """Riders turned away under `moves`, each made at the start of its hour.
-
-        With `real_vans`, the real van moves play too: the day as it happened.
-        """
+    def lost(self, *moves: Move) -> TurnedAway:
+        """Riders turned away under `moves`, each made at the start of its hour."""
         return play(
             self.start,
             self.docks,
             self.riders,
             *(dataclasses.replace(move, at_hour=move.at_hour * self.per_hour) for move in moves),
-            vans=self.vans if real_vans else (),
         )
 
     def best(self) -> Move:
@@ -659,7 +654,6 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
             ]
             continue
         moves = {
-            AS_IT_HAPPENED: NO_MOVE,
             "no_move": NO_MOVE,
             "averages": averages,
             "code": one.code,
@@ -667,9 +661,8 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
             "hindsight": played.best(),
         }
         before = played.lost(NO_MOVE).total
-        real_day = played.lost(real_vans=True).total
         for rung, move in moves.items():
-            lost = played.lost(move, real_vans=rung == AS_IT_HAPPENED)
+            lost = played.lost(move)
             rows.append(
                 common
                 | {
@@ -683,10 +676,9 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
                     "hidden_pickups": round(played.hidden_pickups, 3),
                     "hidden_returns": round(played.hidden_returns, 3),
                     "real_van": played.real_van,
-                    "move": "real vans" if rung == AS_IT_HAPPENED else _describe(move),
+                    "move": _describe(move),
                     **_lost(lost),
                     "riders_saved": round(before - lost.total, 6),
-                    "saved_vs_real_day": round(real_day - lost.total, 6),
                 }
             )
     return rows
@@ -805,8 +797,8 @@ def _every_rows(
 ) -> list[Row]:
     """One row per estimate for one station of the job at one clock, every rung played.
 
-    The fair comparison across rungs whose lists differ: a station a rung didn't pick
-    (or the agent didn't answer) gets no move from that rung.
+    The headline ladder: a station a rung didn't pick (or the agent didn't answer)
+    gets no move from that rung, and hindsight plays its best move at every station.
     """
     agent = next(
         (one.agent for one in decided if one.clock == clock and one.station_id == station_id),
@@ -826,6 +818,7 @@ def _every_rows(
         "label": label,
         "clock": clock.isoformat(),
         "paris_date": day.isoformat(),
+        "paris_hour": clock.astimezone(PARIS).hour,
         "period": _period(day),
         "station_id": station_id,
         **{f"{rung}_move": _describe(move) for rung, move in moves.items() if rung != "no_move"},
@@ -837,10 +830,12 @@ def _every_rows(
         if isinstance(played, str):
             rows.append(head | {"scored": False, "why_not_scored": played})
             continue
+        best = played.best()
         rows.append(
             head
-            | {"scored": True, "why_not_scored": ""}
+            | {"scored": True, "why_not_scored": "", "real_van": played.real_van}
             | {rung: round(played.lost(move).total, 6) for rung, move in moves.items()}
+            | {"hindsight": round(played.lost(best).total, 6), "hindsight_move": _describe(best)}
         )
     return rows
 

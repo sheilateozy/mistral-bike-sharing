@@ -343,9 +343,9 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
     # hindsight 0.
     assert served["rungs"]["agent"]["turned_away"] == 1.0
     assert served["rungs"]["code"]["riders_saved"] == 4.0
-    # Share of hindsight starts from the day as it happened (3 turned away): the agent
-    # saves 3 - 1 = 2 of hindsight's 3.
-    assert served["rungs"]["agent"]["share_of_ceiling"] == 2.0 / 3.0
+    # Riders saved count from no move (6 turned away): the agent saves 6 - 1 = 5 of
+    # hindsight's 6 on the same stations.
+    assert served["rungs"]["agent"]["share_of_ceiling"] == 5.0 / 6.0
     assert served["agent_minus_code"]["all"]["mean"] == -1 / 3
     assert served["agent_minus_code"]["all"]["better"] == 1
     assert served["agent_minus_code"]["changes"]["decisions"] == 1
@@ -378,48 +378,63 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
         "code": 2.0,
         "agent": 1.0,
         "averages": 6.0,
+        "hindsight": 0.0,
+    }
+    # The headline: the share of hindsight's riders saved, on all stations at every clock.
+    assert {rung: row["share_of_ceiling"] for rung, row in every["rungs"].items()} == {
+        "no_move": 0.0,
+        "code": 4 / 6,
+        "agent": 5 / 6,
+        "averages": 0.0,
+        "hindsight": 1.0,
     }
     assert every["rungs"]["code"]["riders_saved"] == 4.0
-    assert every["versus_code"]["averages"]["mean"] == 0.8
+    # Code against averages, station-hour by station-hour: FILLS -3, EMPTY -1, three 0s.
+    step = every["code_minus_averages"]
+    assert (step["mean"], step["better"], step["same"], step["days_better"]) == (-0.8, 2, 3, 1)
+    assert every["real_vans"] == {"station_hours": 5, "with_a_van": 1}
     assert every["per_day"] == [
-        {"paris_date": "2026-12-02", "no_move": 6.0, "code": 2.0, "agent": 1.0, "averages": 6.0}
+        {
+            "paris_date": "2026-12-02",
+            "no_move": 6.0,
+            "code": 2.0,
+            "agent": 1.0,
+            "averages": 6.0,
+            "hindsight": 0.0,
+        }
     ]
     report = (tmp_path / "report.md").read_text()
     assert report.startswith("# Move-decision eval: eval-test")
     assert "hourly netting" in report
-    assert "Same stations, whose move is better" in report
-    assert "Whole approach, picking included" in report
-    assert "1 of 3 station-hours had a real van move" in report
+    # The whole approach comes first; the same stations only compare the agent with code.
+    assert report.index("## The ladder: each approach") < report.index("## Agent against code")
+    assert "day as it happened" not in report
+    assert "1 of 5 scored station-hours had a real van move" in report
 
 
-async def test_the_ladder_starts_from_the_day_as_it_happened_with_its_real_vans(
+async def test_hindsight_plays_every_station_and_the_same_stations_compare_only_agent_and_code(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
     await _build(session_factory)
     await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
-    turned_away = {
-        (int(row["station_id"]), row["fill"], row["rung"]): float(row["turned_away"])
-        for row in _rows(tmp_path / "decisions.csv")
+    every = {
+        (int(row["station_id"]), row["fill"]): row
+        for row in _rows(tmp_path / "all_stations.csv")
         if row["scored"] == "True"
     }
+    # Hindsight's own move at a station no rung picked: WRONG and LATE have no riders, so
+    # no move is best; FILLS's best is remove 4 now.
+    assert every[FILLS, "served_rate"]["hindsight_move"] == "remove_bikes 4 at +0h"
+    assert every[WRONG, "served_rate"]["hindsight_move"] == "no move"
+    assert float(every[FILLS, "hourly_served_rate"]["hindsight"]) == 0.0
+    assert every[FILLS, "served_rate"]["real_van"] == "True"
+    rungs = {row["rung"] for row in _rows(tmp_path / "decisions.csv")}
+    assert rungs == {"no_move", "averages", "code", "agent", "hindsight"}
     served = json.loads((tmp_path / "summary.json").read_text())["dev"]["fills"]["served_rate"]
-    # The headline ladder: every rung on the same decided station-hours. The averages rung
-    # has no usual flows here, so it makes no move: 6 turned away, like no move.
-    assert served["rungs"]["averages"]["turned_away"] == 6.0
-    # The day as it happened keeps the real van: FILLS lost 5 bikes to a van in hour 2, so
-    # only hour 1's overflow (1) is turned away. 1 + EMPTY 2 + DEAD 0 = 3. Of the 3 scored
-    # station-hours, FILLS alone had a real van in its window.
-    assert turned_away[FILLS, "served_rate", "as_it_happened"] == 1.0
-    assert turned_away[FILLS, "hourly_served_rate", "as_it_happened"] == 1.0
-    assert served["rungs"]["as_it_happened"]["turned_away"] == 3.0
-    assert served["rungs"]["code"]["saved_vs_real_day"] == 1.0
-    assert served["real_vans"] == {"station_hours": 3, "with_a_van": 1}
-    steps = served["steps"]
-    assert (steps["code_minus_averages"]["mean"], steps["code_minus_averages"]["better"]) == (
-        -4 / 3,
-        2,
-    )
-    assert steps["agent_minus_code"]["mean"] == -1 / 3
+    assert set(served["rungs"]) == {"no_move", "code", "agent", "hindsight"}
+    assert "steps" not in served
+    by_hour = served["all_stations"]["code_minus_averages_by"]["paris_hour"]
+    assert by_hour == {"9": {"decisions": 5, "mean": -0.8, "better": 2, "worse": 0, "same": 3}}
 
 
 async def test_the_command_reads_database_url_and_writes_the_files(

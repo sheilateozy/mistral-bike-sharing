@@ -127,15 +127,16 @@ async def test_code_from_saved_forecasts_is_scored_against_averages_on_the_same_
     # Of the day's 24 clocks, the last 2 (21:00 and 22:00 UTC) run past Paris midnight and
     # are left out; 21 of the other 22 have no forecast run.
     assert (summary["clocks_without_forecast"], summary["clocks_past_the_last_day"]) == (21, 2)
-    step = summary["dev"]["fills"]["served_rate"]["steps"]["code_minus_averages"]
-    assert (step["mean"], step["better"], step["days_better"]) == (-4.0, 1, 1)
-    by_hour = summary["dev"]["fills"]["served_rate"]["steps_by"]["code_minus_averages"][
-        "paris_hour"
-    ]
-    assert by_hour == {"9": {"decisions": 1, "mean": -4.0, "better": 1, "worse": 0, "same": 0}}
+    # Code against averages on both stations at T: FULL -4, CALM (unpicked by both) 0.
+    every = summary["dev"]["fills"]["served_rate"]["all_stations"]
+    step = every["code_minus_averages"]
+    assert (step["mean"], step["better"], step["same"], step["days_better"]) == (-2.0, 1, 1, 1)
+    by_hour = every["code_minus_averages_by"]["paris_hour"]
+    assert by_hour == {"9": {"decisions": 2, "mean": -2.0, "better": 1, "worse": 0, "same": 1}}
+    assert every["rungs"]["code"]["share_of_ceiling"] == 1.0
     report = (tmp_path / "report.md").read_text()
     assert "Code minus averages by paris hour" in report
-    assert "| 9 | 1 | -4.00 | 1 / 0 / 0 |" in report
+    assert "| 9 | 2 | -2.00 | 1 / 0 / 1 |" in report
 
 
 async def test_code_days_refuse_the_held_out_week(

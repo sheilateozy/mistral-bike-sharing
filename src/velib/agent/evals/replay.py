@@ -54,7 +54,6 @@ def play(
     docks: int,
     riders: Sequence[HourRiders],
     *moves: Move,
-    vans: Sequence[float] = (),
 ) -> TurnedAway:
     """Riders turned away when `riders` play, slice by slice, against a station of `start` bikes.
 
@@ -65,10 +64,6 @@ def play(
     inside. Within one slice the two cancel first, whatever order they came in, so
     riders turned away inside a slice that empties and refills are not seen. A move
     of 0 bikes, or with no direction, changes nothing.
-
-    `vans` are the real van moves, one net number of bikes per slice (in minus out),
-    applied after the moves and before that slice's riders, also kept inside 0 to
-    `docks`. Empty means no vans.
     """
     count = float(start)
     no_bike = no_dock = 0.0
@@ -77,8 +72,6 @@ def play(
             if hour == move.at_hour and move.direction is not None:
                 change = move.bikes if move.direction == "add_bikes" else -move.bikes
                 count = min(max(count + change, 0.0), float(docks))
-        if vans:
-            count = min(max(count + vans[hour], 0.0), float(docks))
         count += seen.returns - seen.pickups
         if count < 0:
             no_bike -= count

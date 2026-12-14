@@ -17,15 +17,9 @@ from velib.agent.evals import stats
 type Row = dict[str, Any]
 
 PERIODS: Final = ("dev", "held_out", "after")
-# The ladder, on the same decided station-hours: the day as it happened (real vans kept in)
-# is the starting point, no move a second reference, hindsight the ceiling; rung 1 is
-# averages, rung 2 code, rung 3 the agent.
-RUNGS: Final = ("as_it_happened", "no_move", "averages", "code", "agent", "hindsight")
-# The ladder's paired steps: (name, the higher rung, the one below it).
-STEPS: Final = (
-    ("code_minus_averages", "code", "averages"),
-    ("agent_minus_code", "agent", "code"),
-)
+# On the decided station-hours, which share a list, only the agent and code are compared;
+# no move is the zero point and hindsight the ceiling.
+RUNGS: Final = ("no_move", "code", "agent", "hindsight")
 # Mean differences, in riders per decision and per changed decision, to size a sample for.
 EFFECTS: Final = (0.1, 0.25, 0.5)
 # Up to this many decisions, the report lists each one.
@@ -91,35 +85,55 @@ def _by_decision(rows: Iterable[Row], fill: str) -> dict[tuple[str, int], dict[s
     return found
 
 
-EVERY_RUNG: Final = ("no_move", "code", "agent", "averages")
+# The headline ladder, on all stations at every clock.
+EVERY_RUNG: Final = ("no_move", "averages", "code", "agent", "hindsight")
+
+
+def _paired_by_day(pairs: Iterable[tuple[str, float]]) -> dict[str, Any]:
+    """Paired differences, each with its Paris day: their stats, and how many days each side won.
+
+    A day is won on the sign of its summed difference.
+    """
+    by_day: dict[datetime.date, list[float]] = collections.defaultdict(list)
+    for day, difference in pairs:
+        by_day[datetime.date.fromisoformat(day)].append(difference)
+    day_signs = collections.Counter(_sign(sum(values)) for values in by_day.values())
+    return dataclasses.asdict(stats.paired(by_day)) | {
+        "days_better": day_signs[-1],
+        "days_worse": day_signs[1],
+        "days_same": day_signs[0],
+    }
 
 
 def _every_summary(every: Sequence[Row], fill: str) -> dict[str, Any]:
-    """Every rung on every station of the job at every clock: the fair comparison across lists.
+    """The headline ladder: every rung on every station of the job at every clock.
 
-    A station a rung didn't pick gets no move from it, so all rungs are scored on the
-    same station-hours. Paired differences against code are grouped by Paris day.
+    A station a rung didn't pick gets no move from it, and hindsight plays its best move
+    at every station, so all rungs are scored on the same station-hours. Riders saved
+    count from no move; the share of hindsight is a rung's saved over hindsight's. Code
+    is compared with averages station-hour by station-hour, grouped by Paris day.
     """
     rows = [row for row in every if row["fill"] == fill]
     scored = [row for row in rows if row["scored"]]
     days = sorted({row["paris_date"] for row in scored})
-    versus = {}
-    for rung in ("no_move", "agent", "averages"):
-        by_day: dict[datetime.date, list[float]] = collections.defaultdict(list)
-        for row in scored:
-            by_day[datetime.date.fromisoformat(row["paris_date"])].append(row[rung] - row["code"])
-        versus[rung] = dataclasses.asdict(stats.paired(by_day))
     no_move = sum(row["no_move"] for row in scored)
+    ceiling = no_move - sum(row["hindsight"] for row in scored)
+    differences = [(row, row["code"] - row["averages"]) for row in scored]
     return {
         "station_hours": len(rows),
         "scored": len(scored),
         "not_scored": dict(
             collections.Counter(row["why_not_scored"] for row in rows if not row["scored"])
         ),
+        "real_vans": {
+            "station_hours": len(scored),
+            "with_a_van": sum(bool(row["real_van"]) for row in scored),
+        },
         "rungs": {
             rung: {
                 "turned_away": round(sum(row[rung] for row in scored), 6),
                 "riders_saved": round(no_move - sum(row[rung] for row in scored), 6),
+                "share_of_ceiling": _share(no_move - sum(row[rung] for row in scored), ceiling),
             }
             for rung in EVERY_RUNG
         },
@@ -131,7 +145,13 @@ def _every_summary(every: Sequence[Row], fill: str) -> dict[str, Any]:
             }
             for day in days
         ],
-        "versus_code": versus,
+        "code_minus_averages": _paired_by_day(
+            (row["paris_date"], difference) for row, difference in differences
+        ),
+        "code_minus_averages_by": {
+            key: _split((str(row[key]), difference) for row, difference in differences)
+            for key in ("paris_hour", "station_id")
+        },
     }
 
 
@@ -144,23 +164,22 @@ def _fill_summary(
 ) -> dict[str, Any]:
     """Everything one estimate of hidden riders says, for one period."""
     decided = _by_decision(decisions, fill)
-    ceiling = sum(rungs["hindsight"]["saved_vs_real_day"] for rungs in decided.values())
+    ceiling = sum(rungs["hindsight"]["riders_saved"] for rungs in decided.values())
     rung_summary = {}
     for rung in RUNGS:
         rows = [rungs[rung] for rungs in decided.values()]
         saved = sum(row["riders_saved"] for row in rows)
         rung_summary[rung] = {
-            "saved_vs_real_day": round(sum(row["saved_vs_real_day"] for row in rows), 6),
             "decisions": len(rows),
             "turned_away": round(sum(row["turned_away"] for row in rows), 6),
             "no_bike": round(sum(row["no_bike"] for row in rows), 6),
             "no_dock": round(sum(row["no_dock"] for row in rows), 6),
             "riders_saved": round(saved, 6),
             "saved_per_decision": round(saved / len(rows), 6) if rows else None,
-            "share_of_ceiling": _share(sum(row["saved_vs_real_day"] for row in rows), ceiling),
+            "share_of_ceiling": _share(saved, ceiling),
         }
     # The averages rung's own list: other stations than the decided ones, so no share of
-    # the decided stations' hindsight; the all-stations side table compares it fairly.
+    # the decided stations' hindsight; the headline ladder on all stations compares it.
     listed = [row for row in averages if row["fill"] == fill]
     scored = [row for row in listed if row["scored"]]
     averages_saved = sum(row["riders_saved"] for row in scored)
@@ -173,26 +192,6 @@ def _fill_summary(
                     rungs["agent"]["turned_away"] - rungs["code"]["turned_away"]
                 )
         differences[group] = dataclasses.asdict(stats.paired(by_day))
-    steps = {}
-    for name, higher, lower in STEPS:
-        step_by_day: dict[datetime.date, list[float]] = collections.defaultdict(list)
-        for rungs in decided.values():
-            step_by_day[datetime.date.fromisoformat(rungs[higher]["paris_date"])].append(
-                rungs[higher]["turned_away"] - rungs[lower]["turned_away"]
-            )
-        day_signs = collections.Counter(_sign(sum(values)) for values in step_by_day.values())
-        steps[name] = dataclasses.asdict(stats.paired(step_by_day)) | {
-            "days_better": day_signs[-1],
-            "days_worse": day_signs[1],
-            "days_same": day_signs[0],
-        }
-    steps_by = {
-        name: {
-            key: _split(decided.values(), higher, lower, key)
-            for key in ("paris_hour", "station_id")
-        }
-        for name, higher, lower in STEPS
-    }
     whole = [row for row in days if row["fill"] == fill and row["scored"]]
     return {
         "rungs": rung_summary,
@@ -202,12 +201,6 @@ def _fill_summary(
             "no_move": round(sum(row["no_move"] for row in scored), 6),
             "turned_away": round(sum(row["turned_away"] for row in scored), 6),
             "riders_saved": round(averages_saved, 6),
-        },
-        "steps": steps,
-        "steps_by": steps_by,
-        "real_vans": {
-            "station_hours": len(decided),
-            "with_a_van": sum(bool(rungs["code"]["real_van"]) for rungs in decided.values()),
         },
         "agent_minus_code": differences,
         "all_stations": _every_summary(every, fill),
@@ -221,15 +214,11 @@ def _fill_summary(
     }
 
 
-def _split(
-    decided: Iterable[dict[str, Row]], higher: str, lower: str, key: str
-) -> dict[str, dict[str, Any]]:
-    """One step's differences (higher rung minus lower) grouped by `key`, such as the hour."""
+def _split(differences: Iterable[tuple[str, float]]) -> dict[str, dict[str, Any]]:
+    """Differences grouped by their key, such as the Paris hour or the station."""
     groups: dict[str, list[float]] = collections.defaultdict(list)
-    for rungs in decided:
-        groups[str(rungs[higher][key])].append(
-            rungs[higher]["turned_away"] - rungs[lower]["turned_away"]
-        )
+    for key, difference in differences:
+        groups[key].append(difference)
     return {
         group: {
             "decisions": len(values),
@@ -398,7 +387,7 @@ def _percent(value: float | None) -> str:
 
 
 def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
-    """A short plain report of the summary."""
+    """A short plain report of the summary: the ladder first, then the agent against code."""
     main = summary["main_fill"]
     lines = [f"# Move-decision eval: {summary['label']}", ""]
     lines += [
@@ -413,7 +402,7 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
         "",
         "Riders turned away over the 3 hours after each clock, replaying the real riders.",
         f"Hidden riders (minutes a station sat empty or full) are estimated by `{main}` unless said.",
-        "A difference below 0 means fewer riders turned away than code.",
+        "Riders saved count from no move. A difference below 0 means the first rung turned away fewer.",
         "",
     ]
     for period in PERIODS:
@@ -426,61 +415,48 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
             "",
             f"Kinds: {part['kinds']}. Not scored: {part['not_scored'] or 'none'}.",
             "",
-            "### Same stations, whose move is better",
+            *_every_lines(fill["all_stations"]),
+            *_split_lines(fill["all_stations"]["code_minus_averages_by"]),
+            "",
+            "How much the ladder leans on the hidden-rider estimate and the step (all stations):",
             "",
             (
-                f"Real vans: {fill['real_vans']['with_a_van']} of "
-                f"{fill['real_vans']['station_hours']} station-hours had a real van move in "
-                "their 3-hour window. Only there do the day as it happened (real vans kept in) "
-                "and no move (no vans) differ."
-            ),
-            "",
-            (
-                "Every rung on the same station-hours: the stations the agent ran for at each "
-                "clock. Only the move differs. Rung 1 (averages) is code's own steps on the "
-                "usual flows; no trouble expected within 3 hours means no move. The day as it "
-                "happened (real vans kept in) is the starting point, no move (no vans) a second "
-                "reference, and hindsight the ceiling: share of hindsight is riders saved against "
-                "the day as it happened, over hindsight's."
-            ),
-            "",
-            (
-                "| Rung | Turned away | No bike | No dock | Saved vs the day as it happened "
-                "| Saved vs no move | Share of hindsight |"
+                "| Estimate | Averages, share | Code, share | Agent, share | Code minus averages "
+                "| 95% range | Days code better / worse / same |"
             ),
             "|---|---|---|---|---|---|---|",
+        ]
+        for name, other in part["fills"].items():
+            every = other["all_stations"]
+            step = every["code_minus_averages"]
+            spread = "-" if step["low"] is None else f"{step['low']:.2f} to {step['high']:.2f}"
+            lines.append(
+                f"| {name} | {_percent(every['rungs']['averages']['share_of_ceiling'])} "
+                f"| {_percent(every['rungs']['code']['share_of_ceiling'])} "
+                f"| {_percent(every['rungs']['agent']['share_of_ceiling'])} "
+                f"| {step['mean']:.2f} | {spread} "
+                f"| {step['days_better']} / {step['days_worse']} / {step['days_same']} |"
+            )
+        lines += [
+            "",
+            "### Agent against code, on the stations the agent ran for",
+            "",
+            (
+                "The agent and code share a list, so they are compared decision by decision. "
+                "Share of hindsight here is over hindsight on these stations only."
+            ),
+            "",
+            "| Rung | Turned away | No bike | No dock | Saved vs no move | Share of hindsight |",
+            "|---|---|---|---|---|---|",
         ]
         for rung, row in fill["rungs"].items():
             lines.append(
                 f"| {rung} | {_number(row['turned_away'])} | {_number(row['no_bike'])} "
-                f"| {_number(row['no_dock'])} | {_number(row['saved_vs_real_day'])} "
-                f"| {_number(row['riders_saved'])} "
+                f"| {_number(row['no_dock'])} | {_number(row['riders_saved'])} "
                 f"| {_percent(row['share_of_ceiling'])} |"
             )
         lines += [
             "",
-            (
-                "Each step up the ladder, decision by decision (below 0: the higher rung turned "
-                "away fewer):"
-            ),
-            "",
-            (
-                "| Step | Decisions | Days | Mean | Better / worse / same | 95% range "
-                "| Sign-flip p | Days better / worse / same |"
-            ),
-            "|---|---|---|---|---|---|---|---|",
-        ]
-        for name, row in fill["steps"].items():
-            lines.append(
-                _paired_line(name, row)
-                + f" {row['days_better']} / {row['days_worse']} / {row['days_same']} |"
-            )
-        lines += _split_lines(fill["steps_by"]["code_minus_averages"])
-        lines += [
-            "",
-            "### Whole approach, picking included",
-            "",
-            *_every_lines(fill["all_stations"]),
             "Agent minus code, per decision:",
             "",
             "| Group | Decisions | Days | Mean | Better / worse / same | 95% range | Sign-flip p |",
@@ -489,22 +465,6 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
         for group, row in fill["agent_minus_code"].items():
             if row["decisions"]:
                 lines.append(_paired_line(group, row))
-        lines += [
-            "",
-            "How much the totals lean on the hidden-rider estimate and the step:",
-            "",
-            "| Estimate | No move | Averages | Code | Agent | Hindsight | Agent minus code |",
-            "|---|---|---|---|---|---|---|",
-        ]
-        for name, other in part["fills"].items():
-            rows = other["rungs"]
-            lines.append(
-                f"| {name} | {_number(rows['no_move']['turned_away'])} "
-                f"| {_number(rows['averages']['turned_away'])} "
-                f"| {_number(rows['code']['turned_away'])} | {_number(rows['agent']['turned_away'])} "
-                f"| {_number(rows['hindsight']['turned_away'])} "
-                f"| {_number(rows['agent']['turned_away'] - rows['code']['turned_away'])} |"
-            )
         lines += [
             "",
             "Does the order of the rungs hold under each estimate? Per decision: how many keep the",
@@ -559,14 +519,14 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
 
 
 def _split_lines(split: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
-    """Code minus averages by Paris hour and by station, one small table each."""
+    """Code minus averages on all stations by Paris hour and by station, one small table each."""
     lines: list[str] = []
     for key, title in (("paris_hour", "Paris hour"), ("station_id", "Station")):
         lines += [
             "",
             f"Code minus averages by {title.lower()}:",
             "",
-            f"| {title} | Decisions | Mean | Better / worse / same |",
+            f"| {title} | Station-hours | Mean | Better / worse / same |",
             "|---|---|---|---|",
         ]
         for group, row in split[key].items():
@@ -588,31 +548,47 @@ def _paired_line(name: str, row: dict[str, Any]) -> str:
 
 
 def _every_lines(every: dict[str, Any]) -> list[str]:
-    """The headline: every rung on every station at every clock, in total, per day and against code."""
+    """The headline ladder: every rung on all stations at every clock, then code against averages."""
+    vans = every["real_vans"]
+    step = every["code_minus_averages"]
     lines = [
+        "### The ladder: each approach picks its own stations, scored on all stations",
+        "",
         (
             f"Every rung on all stations at every clock ({every['scored']} of "
             f"{every['station_hours']} station-hours scored; not scored: "
             f"{every['not_scored'] or 'none'}). Each rung picks its own stations (averages "
-            "from its own list); a station a rung didn't pick gets no move from it, so all "
-            "rungs are scored on the same station-hours."
+            "from its own list, code and the agent from the need list); a station a rung "
+            "didn't pick gets no move from it. Hindsight plays the best move at every station."
         ),
         "",
-        "| Rung | Turned away | Saved vs no move | Minus code, per station-hour | 95% range | Days |",
-        "|---|---|---|---|---|---|",
+        (
+            f"Real vans: {vans['with_a_van']} of {vans['station_hours']} scored station-hours "
+            "had a real van move in their 3-hour window. No rung plays them."
+        ),
+        "",
+        "| Rung | Turned away | Saved vs no move | Share of hindsight |",
+        "|---|---|---|---|",
     ]
     for rung, row in every["rungs"].items():
-        versus = every["versus_code"].get(rung)
-        spread = (
-            "-"
-            if versus is None or versus["low"] is None
-            else f"{versus['low']:.2f} to {versus['high']:.2f}"
-        )
         lines.append(
             f"| {rung} | {_number(row['turned_away'])} | {_number(row['riders_saved'])} "
-            f"| {'-' if versus is None else f'{versus["mean"]:.2f}'} | {spread} "
-            f"| {'-' if versus is None else versus['days']} |"
+            f"| {_percent(row['share_of_ceiling'])} |"
         )
+    lines += [
+        "",
+        "Code against averages, station-hour by station-hour (below 0: code turned away fewer):",
+        "",
+        (
+            "| Step | Station-hours | Days | Mean | Better / worse / same | 95% range "
+            "| Sign-flip p | Days better / worse / same |"
+        ),
+        "|---|---|---|---|---|---|---|---|",
+        _paired_line("code_minus_averages", step)
+        + f" {step['days_better']} / {step['days_worse']} / {step['days_same']} |",
+        "",
+        "Days are won on the sign of the day's summed difference.",
+    ]
     lines += ["", "Per day:", "", "| Day | " + " | ".join(EVERY_RUNG) + " |"]
     lines.append("|---" * (len(EVERY_RUNG) + 1) + "|")
     for day in every["per_day"]:
@@ -621,7 +597,7 @@ def _every_lines(every: dict[str, Any]) -> list[str]:
             + " | ".join(_number(day[rung]) for rung in EVERY_RUNG)
             + " |"
         )
-    return [*lines, ""]
+    return lines
 
 
 def _decision_table(decisions: Sequence[Row], fill: str) -> list[str]:
@@ -633,18 +609,17 @@ def _decision_table(decisions: Sequence[Row], fill: str) -> list[str]:
         "## Each decision",
         "",
         (
-            "| Clock | Station | Decision | Averages | Code | Agent | No move | Averages | Code "
-            "| Agent | Hindsight (move) |"
+            "| Clock | Station | Decision | Code | Agent | No move | Code | Agent "
+            "| Hindsight (move) |"
         ),
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for (clock, station_id), rungs in sorted(decided.items()):
         agent = rungs["agent"]
         lines.append(
-            f"| {clock[:16]} | {station_id} | {agent['decision']} | {agent['averages_move']} "
+            f"| {clock[:16]} | {station_id} | {agent['decision']} "
             f"| {agent['code_move']} | {agent['agent_move']} "
             f"| {_number(rungs['no_move']['turned_away'])} "
-            f"| {_number(rungs['averages']['turned_away'])} "
             f"| {_number(rungs['code']['turned_away'])} | {_number(agent['turned_away'])} "
             f"| {_number(rungs['hindsight']['turned_away'])} ({rungs['hindsight']['move']}) |"
         )
