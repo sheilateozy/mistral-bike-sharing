@@ -53,8 +53,10 @@ def flow(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
     page.goto(f"{url}/?source=scratch")
     expect(page.get_by_role("heading", level=1)).to_contain_text("in Paris")
     proof.chapter("The hour view", "It opens on the runs made most recently")
+    sets = page.request.get(f"{url}/api/sources/scratch/overview").json()["run_sets"]
+    newest = max(sets, key=lambda s: s["last_run_at"] or "")["label"]
     picker = page.get_by_role("combobox", name="Run set")
-    expect(picker.get_by_role("option").first).to_contain_text("trace-read-a")
+    expect(picker.get_by_role("option").first).to_contain_text(newest)
     proof.hold()
 
     proof.chapter("Pick another set of runs", "dev-job-check, run on 4 December")
@@ -131,7 +133,8 @@ def trace_view(page: playwright.sync_api.Page, proof: Proof) -> None:
     page.keyboard.press("ArrowUp")
     expect(detail.get_by_role("heading", level=3)).to_have_text("Thinking")
     proof.hold(2)
-    steps.get_by_role("button", name=re.compile(r"query_data \[q\d+\]")).first.click()
+    with_rows = re.compile(r"query_data \[q\d+\]\s*[1-9]\d* rows?")
+    steps.get_by_role("button", name=with_rows).first.click()
     expect(detail.get_by_role("table")).to_be_visible()
     proof.hold(3)
 

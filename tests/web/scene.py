@@ -51,9 +51,11 @@ RUN_E: Final = uuid.UUID(int=25)
 RUN_F: Final = uuid.UUID(int=26)
 RUN_G: Final = uuid.UUID(int=27)
 RUN_H: Final = uuid.UUID(int=28)
-# A's next run in the same set, at 11:00; and a live run of A, which only live may show.
+# A's next run in the same set, at 11:00. A live run of A and a run of A in another
+# set, both an hour before A's own run: neither may count as A's previous run.
 RUN_A_LATER: Final = uuid.UUID(int=29)
 RUN_A_LIVE: Final = uuid.UUID(int=30)
+RUN_A_OTHER_SET: Final = uuid.UUID(int=31)
 SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
 CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."
 REASON_A: Final = (
@@ -347,7 +349,15 @@ async def build(session_factory: SessionFactory) -> None:
             _agent_run(RUN_F, F, status="turn_cap"),
             _agent_run(RUN_G, G),
             _agent_run(RUN_A_LATER, A, clock=utc(12, 4, 11)),
-            _agent_run(RUN_A_LIVE, A, run_kind="live", label=None),
+            _agent_run(RUN_A_LIVE, A, run_kind="live", label=None, clock=utc(12, 4, 7)),
+            _agent_run(
+                RUN_A_OTHER_SET,
+                A,
+                label=OLDER_LABEL,
+                clock=utc(12, 4, 7),
+                started_at=utc(12, 3, 8) + datetime.timedelta(minutes=8),
+                finished_at=utc(12, 3, 8) + datetime.timedelta(minutes=9),
+            ),
             _agent_run(RUN_H, H),
         ],
     )

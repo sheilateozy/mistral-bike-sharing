@@ -186,6 +186,11 @@ def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     detail.get_by_role("button", name="Go to this call in the steps").click()
     expect(page).to_have_url(re.compile("step=call-"))
     expect(detail.get_by_role("heading", level=3)).to_contain_text(f"query_data [{label}")
+    # The raw JSON unfolds under the readable view and never replaces it.
+    detail.get_by_role("button", name="Raw JSON").click()
+    expect(detail.get_by_role("heading", name="Input")).to_be_visible()
+    expect(detail.get_by_role("table")).to_be_visible()
+    expect(detail.get_by_text('"input"')).to_be_visible()
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
 

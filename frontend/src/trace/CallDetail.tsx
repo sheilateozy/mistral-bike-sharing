@@ -151,7 +151,7 @@ export function Fields({ value }: { value: Record<string, unknown> }) {
 }
 
 /** The exact payload: what the model sent, and the text it got back. */
-function Raw({ call }: { call: ToolStep }) {
+function RawPayload({ call }: { call: ToolStep }) {
   let seen: unknown = call.seen;
   try {
     seen = call.seen === null ? undefined : JSON.parse(call.seen);
@@ -167,40 +167,39 @@ function Raw({ call }: { call: ToolStep }) {
   );
 }
 
-/**
- * A call's input and output, readable, with a failure's error first. One quiet link
- * shows the exact payload instead.
- */
+/** One quiet link that unfolds the exact payload under the readable view, never instead of it. */
+export function RawJson({ call }: { call: ToolStep }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="raw">
+      <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Raw JSON
+      </button>
+      {open && <RawPayload call={call} />}
+    </div>
+  );
+}
+
+/** A call's input and output, readable, with a failure's error first, then its raw JSON. */
 export function CallBody({ call, cite }: { call: ToolStep; cite: string | null }) {
-  const [raw, setRaw] = useState(false);
   return (
     <div className="call-body">
       {!call.ok && call.error && <div className="error-box">{call.error}</div>}
-      <button type="button" className="link raw-link" onClick={() => setRaw(!raw)}>
-        {raw ? "Readable" : "Raw JSON"}
-      </button>
-      {raw ? (
-        <Raw call={call} />
-      ) : (
+      <h4>Input</h4>
+      {call.tool === "query_data" && <QueryInput call={call} />}
+      {call.tool === "web_search" && <pre className="code">{text(call.arguments.query)}</pre>}
+      {call.tool !== "query_data" && call.tool !== "web_search" && (
+        <Fields value={call.arguments} />
+      )}
+      {call.ok && call.tool !== "submit_decision" && (
         <>
-          <h4>Input</h4>
-          {call.tool === "query_data" && <QueryInput call={call} />}
-          {call.tool === "web_search" && <pre className="code">{text(call.arguments.query)}</pre>}
-          {call.tool !== "query_data" && call.tool !== "web_search" && (
-            <Fields value={call.arguments} />
-          )}
-          {call.ok && call.tool !== "submit_decision" && (
-            <>
-              <h4>Output</h4>
-              {call.tool === "query_data" && <QueryOutput call={call} />}
-              {call.tool === "web_search" && <SearchOutput call={call} cite={cite} />}
-              {call.tool !== "query_data" && call.tool !== "web_search" && (
-                <Json value={call.result} />
-              )}
-            </>
-          )}
+          <h4>Output</h4>
+          {call.tool === "query_data" && <QueryOutput call={call} />}
+          {call.tool === "web_search" && <SearchOutput call={call} cite={cite} />}
+          {call.tool !== "query_data" && call.tool !== "web_search" && <Json value={call.result} />}
         </>
       )}
+      <RawJson call={call} />
     </div>
   );
 }

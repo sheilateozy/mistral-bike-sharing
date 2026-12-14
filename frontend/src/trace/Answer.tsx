@@ -3,7 +3,7 @@ import type { Move, Passage, ToolStep, Trace } from "../api.ts";
 import { moveText } from "../components/moves.ts";
 import { Passages } from "../components/Passages.tsx";
 import { setView } from "../url.ts";
-import { CallBody } from "./CallDetail.tsx";
+import { CallBody, RawJson } from "./CallDetail.tsx";
 import { callsOf } from "./steps.ts";
 import { isRecord } from "./values.ts";
 
@@ -159,6 +159,7 @@ export function FinalAnswer({
           ))}
         </ul>
       )}
+      {call && <RawJson call={call} />}
       {cited.length > 0 && (
         <section className="cited" aria-label="Cited tool calls">
           {cited.map(({ call: source, labels }) => {
