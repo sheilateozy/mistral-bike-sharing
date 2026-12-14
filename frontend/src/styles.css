@@ -1055,13 +1055,13 @@ a.cite:hover {
   font-size: 1.1rem;
   line-height: 1.35;
   margin: 0 0 8px;
-  max-width: 62ch;
+  max-width: 58ch;
 }
 
 /* Prose the reader reads through: under 80 characters a line. In this face 1ch is
-   narrower than an average character, so 62ch holds about 75. */
+   narrower than an average character, so 58ch holds about 75. */
 .prose {
-  max-width: 62ch;
+  max-width: 58ch;
   line-height: 1.55;
   margin: 0 0 10px;
 }
@@ -1120,7 +1120,7 @@ pre.code {
   background: color-mix(in oklab, var(--alert) 10%, transparent);
   white-space: pre-wrap;
   font-size: 0.9rem;
-  max-width: 62ch;
+  max-width: 58ch;
 }
 
 .call-body .error-box {
@@ -1169,7 +1169,7 @@ table.rows td {
   border-radius: 8px;
   padding: 6px 10px;
   margin-left: -10px;
-  max-width: 64ch;
+  max-width: 56ch;
 }
 
 .result[data-cited="true"] {
@@ -1208,7 +1208,7 @@ table.rows td {
 }
 
 .markdown {
-  max-width: 64ch;
+  max-width: 56ch;
   color: var(--ink);
 }
 
@@ -1266,7 +1266,7 @@ dl.fields dt {
 
 dl.fields dd {
   margin: 0;
-  max-width: 62ch;
+  max-width: 58ch;
 }
 
 /* The answer: code's proposal and the agent's move, side by side on a change. */
@@ -1297,7 +1297,7 @@ dl.fields dd {
 
 .answer-reports {
   margin: 4px 0 18px;
-  max-width: 64ch;
+  max-width: 56ch;
 }
 
 .answer-reports .prose {
