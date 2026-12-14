@@ -13,6 +13,7 @@ import { addHours, dayInParis, hoursBetween, timeInParis } from "../time.ts";
 import { setView } from "../url.ts";
 import { HourStepper } from "./HourStepper.tsx";
 import { ParisMap } from "./ParisMap.tsx";
+import { isBuiltExample } from "./runSets.ts";
 import { Failure, Loading } from "./States.tsx";
 import { StationCard } from "./StationCard.tsx";
 import { DevControls } from "./TopBar.tsx";
@@ -144,6 +145,11 @@ export function HourView({
       <div className="hour-bar">
         <HourStepper runSet={runSet} clock={clock} />
         {data && <HourNotice hour={data} />}
+        {isBuiltExample(runSet) && (
+          <p className="notice">
+            One fault was planted in this hour's data, and the forecast was not recomputed.
+          </p>
+        )}
       </div>
       {hour.isError && <Failure error={hour.error} />}
       {hour.isPending && <Loading what="Reading this hour" />}

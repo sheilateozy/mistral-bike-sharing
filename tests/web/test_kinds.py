@@ -38,10 +38,15 @@ def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
         "access_blocked": "Keep trucks away until it reopens.",
         # The reason itself says what to do; a line that only says "read it" is filler.
         "other": None,
-        "unusual_demand": "Nothing to fix. The move covers it.",
-        "ordinary": "Nothing.",
-        "unexplained": "Nothing for now.",
+        # Nothing to do: no "What to do" line at all.
+        "unusual_demand": None,
+        "ordinary": None,
+        "unexplained": None,
     }
+
+
+def test_a_what_to_do_line_only_ever_names_an_action() -> None:
+    assert all(kind.needs_action for kind in KINDS.values() if kind.what_to_do)
 
 
 def test_a_report_of_kind_other_reads_as_needing_a_look() -> None:

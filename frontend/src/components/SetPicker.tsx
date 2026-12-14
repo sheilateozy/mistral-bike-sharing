@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { RunSet } from "../api.ts";
 import { setView } from "../url.ts";
-import { shortName, whatItCovers, whenRun } from "./runSets.ts";
+import { isRunning, shortName, whatItCovers, whenRun } from "./runSets.ts";
 
 /**
  * The run set picker: a button showing the chosen set, opening a list of every set,
@@ -68,7 +68,10 @@ export function SetPicker({ sets, runSet }: { sets: RunSet[]; runSet: RunSet }) 
                   aria-current={set.label === runSet.label}
                   onClick={() => choose(set)}
                 >
-                  <span className="set-when">{whenRun(set)}</span>
+                  <span className="set-when">
+                    {whenRun(set)}
+                    {isRunning(set) && <span className="set-running">running</span>}
+                  </span>
                   <span className="set-covers">{whatItCovers(set)}</span>
                 </button>
               </li>

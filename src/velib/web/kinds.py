@@ -3,8 +3,9 @@
 The wording is the table in the agent's own instructions
 (`velib.agent.review.station.prompt`), so the page tells the reader exactly what
 the agent was told a report sets in motion. A test holds the two together.
-`what_to_do` says the same thing to the operator, as an instruction, or is None when
-the reason itself must say it; `title` names the kind in the operator's words.
+`what_to_do` says the same thing to the operator, as an instruction; it is None when
+there is nothing to do, or when the reason itself must say it. `title` names the kind
+in the operator's words.
 """
 
 from typing import Final
@@ -51,7 +52,7 @@ KINDS: Final = {
             title="Unusual demand",
             meaning="An outside event sent far more or fewer riders than usual.",
             operator_does="Nothing to fix. The move covers it.",
-            what_to_do="Nothing to fix. The move covers it.",
+            what_to_do=None,
             needs_action=False,
         ),
         ReportKind(
@@ -59,7 +60,7 @@ KINDS: Final = {
             title="Ordinary demand",
             meaning="Nothing special caused the anomaly.",
             operator_does="Nothing.",
-            what_to_do="Nothing.",
+            what_to_do=None,
             needs_action=False,
         ),
         ReportKind(
@@ -67,7 +68,7 @@ KINDS: Final = {
             title="Unexplained demand",
             meaning="The agent looked and couldn't find the cause.",
             operator_does="Nothing yet.",
-            what_to_do="Nothing for now.",
+            what_to_do=None,
             needs_action=False,
         ),
     )

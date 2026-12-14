@@ -98,13 +98,22 @@ def test_the_run_list_puts_the_latest_run_first_with_its_hours(
     sets = response.json()["run_sets"]
     newest = max((s for s in sets if s["last_run_at"]), key=lambda s: s["last_run_at"])
     page.goto(f"{base_url}/?source=scratch")
-    # The newest set opens by default, and heads the list, each named from its data.
+    # The newest set heads the list, each named from its data; the page opens on the
+    # newest finished set of real runs, and a set still running says so.
     page.get_by_role("button", name=re.compile("^Run set: ")).click()
     choices = page.get_by_role("list", name="Run sets").get_by_role("button")
     expect(choices).to_have_count(len(sets))
-    expect(choices.first).to_have_attribute("aria-current", "true")
+    running = [any(h["state"] == "running" for h in s["hours"]) for s in sets]
+    opened = next(
+        i
+        for i, s in enumerate(sets)
+        if s["hours"] and not running[i] and s["label"] != "built-examples"
+    )
+    expect(choices.nth(opened)).to_have_attribute("aria-current", "true")
+    for i, is_running in enumerate(running):
+        expect(choices.nth(i).get_by_text("running", exact=True)).to_have_count(int(is_running))
     expect(choices.first).to_contain_text(
-        re.compile(r"^Run (today|yesterday|\w+ \d+ \w+), \d\d:\d\d")
+        re.compile(r"^(Run|Built example, run) (today|yesterday|\w+ \d+ \w+), \d\d:\d\d")
     )
     runs = newest["station_runs"]
     expect(choices.first).to_contain_text(f"{runs} station {'run' if runs == 1 else 'runs'}")
@@ -161,6 +170,8 @@ def test_each_station_with_a_run_has_a_card_in_the_operators_words(
                 expect(card).to_contain_text(report["reason"][0]["text"].strip()[:30])
             if report["kind"]["what_to_do"]:
                 expect(card).to_contain_text(f"What to do: {report['kind']['what_to_do']}")
+        # A "What to do" line only ever names an action, never "Nothing".
+        expect(card.get_by_text(re.compile("^What to do: Nothing"))).to_have_count(0)
         top = (station["proposal"] or {}).get("rank") == 1
         expect(card.get_by_text("Most urgent")).to_have_count(1 if top else 0)
 

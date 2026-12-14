@@ -1,18 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { getOverview, getSources, type RunSet, type Source } from "./api.ts";
 import { HourView } from "./components/HourView.tsx";
+import { defaultSet } from "./components/runSets.ts";
 import { Failure, Loading } from "./components/States.tsx";
 import { DevControls } from "./components/TopBar.tsx";
 import { TracePanel } from "./trace/TracePanel.tsx";
 import { useView, type View } from "./url.ts";
 
 /**
- * The run set the view names, or the one to open first: the set run most recently that
- * has hours. The server lists the sets newest first.
+ * The run set the view names, or the one to open first: the newest finished set of
+ * real runs. The server lists the sets newest first.
  */
 function chooseSet(sets: RunSet[], view: View): RunSet | undefined {
   const named = view.label === null ? undefined : sets.find((s) => s.label === view.label);
-  return named ?? sets.find((s) => s.hours.length > 0) ?? sets[0];
+  return named ?? defaultSet(sets);
 }
 
 /** The page: the chosen source's hour, and a run's trace when one is open. */

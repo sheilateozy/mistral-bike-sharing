@@ -1471,3 +1471,10 @@ dl.fields dd {
   opacity: 0.3;
   cursor: default;
 }
+
+/* A set the job is still working on, quietly marked in the list. */
+.set-running {
+  margin-left: 8px;
+  color: var(--focus);
+  font-size: 0.78rem;
+}

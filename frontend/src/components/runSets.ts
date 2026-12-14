@@ -7,20 +7,61 @@ import { dateInParis, dayMonthInParis, timeInParis, weekdayInParis } from "../ti
 
 const DAY_MS = 86_400_000;
 
+/**
+ * The label of the built examples: real past hours with one fault planted in what the
+ * agent saw. The page never lets them pass as real runs.
+ */
+export const BUILT_EXAMPLES = "built-examples";
+
+/** Whether a set is the built examples. */
+export function isBuiltExample(set: RunSet): boolean {
+  return set.label === BUILT_EXAMPLES;
+}
+
+/** Whether the job is still working on an hour of the set. */
+export function isRunning(set: RunSet): boolean {
+  return set.hours.some((hour) => hour.state === "running");
+}
+
+/**
+ * The set the page opens on: the newest finished set of real runs. A set still running
+ * and the built examples are listed, but never opened by default.
+ */
+export function defaultSet(sets: RunSet[]): RunSet | undefined {
+  const withHours = sets.filter((set) => set.hours.length > 0);
+  return (
+    withHours.find((set) => !isRunning(set) && !isBuiltExample(set)) ??
+    withHours.find((set) => !isBuiltExample(set)) ??
+    withHours[0] ??
+    sets[0]
+  );
+}
+
 /** "Fri 4 Dec". */
 function day(clock: string): string {
   return `${weekdayInParis(clock)} ${dayMonthInParis(clock)}`;
 }
 
-/** "Run today, 18:06", "Run yesterday, 22:10" or "Run Mon 14 Dec, 22:10". */
+/**
+ * "Run today, 18:06", "Run yesterday, 22:10" or "Run Mon 14 Dec, 22:10"; the built
+ * examples say so first: "Built example, run today, 18:06".
+ */
 export function whenRun(set: RunSet, now: number = Date.now()): string {
   const at = set.last_run_at;
+  if (isBuiltExample(set)) {
+    return at === null ? "Built example" : `Built example, run ${runAt(at, now)}`;
+  }
   if (at === null) return "Not run yet";
+  return `Run ${runAt(at, now)}`;
+}
+
+/** "today, 18:06", "yesterday, 22:10" or "Mon 14 Dec, 22:10". */
+function runAt(at: string, now: number): string {
   const date = dateInParis(at);
   const today = dateInParis(new Date(now).toISOString());
   const yesterday = dateInParis(new Date(now - DAY_MS).toISOString());
   const when = date === today ? "today" : date === yesterday ? "yesterday" : day(at);
-  return `Run ${when}, ${timeInParis(at)}`;
+  return `${when}, ${timeInParis(at)}`;
 }
 
 /**
