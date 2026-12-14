@@ -130,6 +130,20 @@ async def _rows_in(
         )
 
 
+async def _insert_run(session: sqlalchemy.ext.asyncio.AsyncSession, values: dict[str, Any]) -> bool:
+    """Insert the run row unless its clock already has one; returns whether it did.
+
+    A row already there, done or missed, is never changed: an hour is written once.
+    """
+    inserted = await session.scalar(
+        sqlalchemy.dialects.postgresql.insert(tables.ForecastRun)
+        .values(values)
+        .on_conflict_do_nothing(index_elements=["forecast_run_id"])
+        .returning(tables.ForecastRun.forecast_run_id)
+    )
+    return inserted is not None
+
+
 def _in_daemon_thread[T](work: Callable[[], T]) -> Awaitable[T]:
     """Run `work` on a daemon thread: one still running at exit doesn't hold the process."""
     loop = asyncio.get_running_loop()
@@ -155,6 +169,40 @@ def _in_daemon_thread[T](work: Callable[[], T]) -> Awaitable[T]:
     return done
 
 
+async def _wait_for_rows(
+    session_factory: SessionFactory,
+    station_ids: Sequence[int],
+    clock: datetime.datetime,
+    now: Callable[[], datetime.datetime],
+    sleep: Callable[[float], Awaitable[None]],
+) -> set[int]:
+    """The stations whose hour ending at `clock` came by the end of the wait."""
+    while len(found := await _rows_in(session_factory, station_ids, clock)) < len(station_ids):
+        if now() >= clock + GIVE_UP_AFTER:
+            break
+        await sleep(POLL_S)
+    return found
+
+
+async def _save_once(
+    session_factory: SessionFactory,
+    run: dict[str, Any],
+    rows: Sequence[dict[str, Any]] = (),
+) -> bool:
+    """Save the run row and its forecast rows in one transaction; returns whether it did.
+
+    If another try saved this clock meanwhile, done or missed, its row is kept and
+    nothing is written: an hour is written once.
+    """
+    async with session_factory.begin() as session:
+        if not await _insert_run(session, run):
+            log.info("hour_saved_meanwhile", clock=run["as_of"].isoformat())
+            return False
+        if rows:
+            await db.upsert(session, tables.Forecast, rows)
+    return True
+
+
 async def run_hour(
     session_factory: SessionFactory,
     model: forecaster.QuantileModel,
@@ -170,7 +218,6 @@ async def run_hour(
     if await _already_saved(session_factory, run):
         log.info("hour_already_saved", clock=clock.isoformat())
         return "already_there"
-    started = now()
     row: dict[str, Any] = {
         "forecast_run_id": run,
         "source": tables.Source.TIMESTRAL,
@@ -179,36 +226,28 @@ async def run_hour(
         "as_of": clock,
         "run_kind": tables.RunKind.LIVE,
         "label": LABEL,
-        "started_at": started,
+        "started_at": now(),
     }
 
     async def missed(reason: str, **details: object) -> str:
-        values = {
+        failed = {
             **row,
             "settings": {**row["settings"], "missed": reason, **details},
             "finished_at": now(),
             "status": tables.ForecastRunStatus.FAILED,
         }
-        async with session_factory.begin() as session:
-            # A run row already there (a try that finished meanwhile) is kept as it is.
-            await session.execute(
-                sqlalchemy.dialects.postgresql.insert(tables.ForecastRun)
-                .values(values)
-                .on_conflict_do_nothing(index_elements=["forecast_run_id"])
-            )
+        if not await _save_once(session_factory, failed):
+            return "already_there"
         log.warning("hour_missed", clock=clock.isoformat(), reason=reason, **details)
         return "missed"
 
     stop_at = clock + STOP_AFTER
-    while len(found := await _rows_in(session_factory, station_ids, clock)) < len(station_ids):
-        if now() >= clock + GIVE_UP_AFTER:
-            # Past the wait: forecast the stations that have their row, list the rest.
-            break
-        await sleep(POLL_S)
+    found = await _wait_for_rows(session_factory, station_ids, clock, now, sleep)
     if not found:
         return await missed("no_hourly_rows", hourly_rows_found=0)
     if now() >= stop_at:
         return await missed("timeout")
+    # Past the wait: forecast the stations that have their row, list the rest.
     ready = [station for station in station_ids if station in found]
     row["settings"] |= {
         "stations": len(ready),
@@ -231,13 +270,9 @@ async def run_hour(
     except TimeoutError:
         return await missed("timeout")
     rows = store.forecast_rows(run, result, tables.RunKind.LIVE, levels=tables.KNOTS)
-    async with session_factory.begin() as session:
-        await db.upsert(
-            session,
-            tables.ForecastRun,
-            [{**row, "finished_at": now(), "status": tables.ForecastRunStatus.OK}],
-        )
-        await db.upsert(session, tables.Forecast, rows)
+    done = {**row, "finished_at": now(), "status": tables.ForecastRunStatus.OK}
+    if not await _save_once(session_factory, done, rows):
+        return "already_there"
     log.info("hour_saved", clock=clock.isoformat(), rows=len(rows))
     return "saved"
 

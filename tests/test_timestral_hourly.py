@@ -130,6 +130,19 @@ async def test_an_hour_whose_rows_are_in_is_forecast_and_saved_as_one_live_run(
     }
     assert {row.target for row in rows} == {target.value for target in tables.Target}
     assert sorted({row.level for row in rows}) == list(tables.KNOTS)
+    # Each value is the model's number for its own station, target, hour and level.
+    async with session_factory() as session:
+        built = await inputs.build_inputs(session, BOTH, LAST_HOUR, horizon_hours=3)
+    expected = forecaster.forecast(FakeModel(levels=backfill.KNOTS), built, levels=backfill.KNOTS)
+    targets = [target.value for target in expected.targets]
+    for row in rows:
+        cell = expected.values[
+            BOTH.index(row.station_id),
+            targets.index(row.target),
+            row.hours_ahead - 1,
+            backfill.KNOTS.index(float(row.level)),
+        ]
+        assert row.value == pytest.approx(cell)
 
 
 async def test_a_rerun_of_a_saved_hour_does_not_forecast_or_write_again(
@@ -249,15 +262,83 @@ async def test_rows_already_in_are_forecast_even_after_20_past(
     assert await run(session_factory, FakeModel(levels=backfill.KNOTS), LAST_HOUR, wall) == "saved"
 
 
+def run_row(clock: datetime.datetime, status: tables.ForecastRunStatus) -> dict[str, object]:
+    """A run row for `clock` as another try would have saved it."""
+    return {
+        "forecast_run_id": hourly.run_id(clock),
+        "source": "timestral",
+        "model": "Timestral-209M",
+        "settings": {"by": "another try"},
+        "as_of": clock,
+        "run_kind": "live",
+        "label": hourly.LABEL,
+        "started_at": clock,
+        "finished_at": clock,
+        "status": status,
+    }
+
+
+async def test_a_missed_hour_never_replaces_a_run_another_try_saved_meanwhile(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory)
+    clock = LAST_HOUR + HOUR  # no hourly row ends here
+
+    async def another_try_saves(waits: int) -> None:
+        if waits == 1:
+            await save(
+                session_factory, tables.ForecastRun, [run_row(clock, tables.ForecastRunStatus.OK)]
+            )
+
+    outcome = await run(
+        session_factory,
+        FakeModel(levels=backfill.KNOTS),
+        clock,
+        Clock(clock + 8 * MINUTE, another_try_saves),
+    )
+
+    assert outcome == "already_there"
+    [kept] = await runs(session_factory)
+    assert (kept.status, kept.settings) == ("ok", {"by": "another try"})
+
+
+async def test_a_forecast_never_fills_in_an_hour_another_try_saved_as_missed_meanwhile(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory, {(BASTILLE, LAST_HOUR): None})
+
+    async def another_try_gives_up(waits: int) -> None:
+        if waits == 1:
+            await save(
+                session_factory,
+                tables.ForecastRun,
+                [run_row(LAST_HOUR, tables.ForecastRunStatus.FAILED)],
+            )
+
+    outcome = await run(
+        session_factory,
+        FakeModel(levels=backfill.KNOTS),
+        LAST_HOUR,
+        Clock(LAST_HOUR + 8 * MINUTE, another_try_gives_up),
+    )
+
+    assert outcome == "already_there"
+    [kept] = await runs(session_factory)
+    assert (kept.status, kept.settings) == ("failed", {"by": "another try"})
+    assert await forecast_rows(session_factory) == []
+
+
 class SlowModel(FakeModel):
     """A model whose calls block until the test lets them go."""
 
     def __init__(self) -> None:
         super().__init__(levels=backfill.KNOTS)
         self.release = threading.Event()
+        self.on_daemon_thread: list[bool] = []
 
     def forecast(self, *args: Any, **kwargs: Any) -> Any:
         """Wait for the test, then answer like FakeModel."""
+        self.on_daemon_thread.append(threading.current_thread().daemon)
         self.release.wait(timeout=30)
         return super().forecast(*args, **kwargs)
 
@@ -279,6 +360,8 @@ async def test_a_forecast_still_running_at_35_past_saves_the_hour_as_missed(
     assert missed.status == tables.ForecastRunStatus.FAILED
     assert missed.settings["missed"] == "timeout"
     assert await forecast_rows(session_factory) == []
+    # A daemon thread: the hung model can't keep the process alive once it exits.
+    assert model.on_daemon_thread[0] is True
 
 
 class BrokenModel(FakeModel):

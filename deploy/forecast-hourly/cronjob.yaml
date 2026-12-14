@@ -20,7 +20,7 @@ metadata:
 spec:
   schedule: "8 * * * *"
   timeZone: Etc/UTC
-  # An hour never overlaps the next: a new start waits out a run still going.
+  # An hour never overlaps the next: a start due while a run is still going is skipped.
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 3
