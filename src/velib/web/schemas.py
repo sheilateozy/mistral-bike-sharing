@@ -104,7 +104,8 @@ class RunSet(pydantic.BaseModel):
 
     `last_clock` is where the arrows stop: for the live set the last whole hour
     now, so hours the job left nothing for still show; for a replay its newest
-    hour. It is None for a live set with no hour yet.
+    hour. It is None for a live set with no hour yet. `last_run_at` is when the job
+    last started an hour of the set, so the newest run can be listed first.
     """
 
     run_kind: RunKind
@@ -112,6 +113,7 @@ class RunSet(pydantic.BaseModel):
     hours: list[HourMark]
     first_clock: datetime.datetime | None
     last_clock: datetime.datetime | None
+    last_run_at: datetime.datetime | None
 
 
 class Overview(pydantic.BaseModel):

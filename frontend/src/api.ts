@@ -1,0 +1,255 @@
+/**
+ * The activity page's API: the only place that calls the backend.
+ * Each type mirrors a model in `src/velib/web/schemas.py`, field for field.
+ */
+
+export type SourceName = "scratch" | "live";
+export type SourceState = "ready" | "not_configured" | "unreachable" | "no_agent_tables";
+export type HourState = "ok" | "missed" | "running" | "no_record";
+export type Display = "card" | "checked" | "none";
+export type RunKind = "live" | "replay";
+export type Direction = "add_bikes" | "remove_bikes";
+
+/** One source the page may read, and whether it can right now. */
+export interface Source {
+  name: SourceName;
+  title: string;
+  state: SourceState;
+  message: string | null;
+}
+
+/** One of the ten stations, placed on the map. */
+export interface Station {
+  station_id: number;
+  name: string;
+  latitude: number;
+  longitude: number;
+  docks: number;
+}
+
+/** One clock hour that has a row in a run set. */
+export interface HourMark {
+  clock: string;
+  state: HourState;
+}
+
+/** The live runs, or one labelled replay set. */
+export interface RunSet {
+  run_kind: RunKind;
+  label: string | null;
+  hours: HourMark[];
+  first_clock: string | null;
+  last_clock: string | null;
+  last_run_at: string | null;
+}
+
+/** The stations and every run set of one source. */
+export interface Overview {
+  source: SourceName;
+  stations: Station[];
+  run_sets: RunSet[];
+}
+
+/** A label a reason cites, and the tool call (`seq`) it points at. */
+export interface Citation {
+  label: string;
+  seq: number | null;
+}
+
+/** A stretch of a reason's text, then the labels cited right after it. */
+export interface Passage {
+  text: string;
+  citations: Citation[];
+}
+
+/** One kind of report, as the agent's instructions define it. */
+export interface ReportKind {
+  kind: string;
+  title: string;
+  meaning: string;
+  operator_does: string;
+  needs_action: boolean;
+}
+
+/** One thing the agent told the operator. */
+export interface Report {
+  kind: ReportKind;
+  faulty_bikes_count: number | null;
+  reason: Passage[];
+}
+
+/** A truck move; zero bikes is no move. */
+export interface Move {
+  direction: Direction | null;
+  bikes_needed: number;
+  by_when: string | null;
+}
+
+/** Code's own proposal for a station on the need list. */
+export interface Proposal {
+  rank: number;
+  move: Move;
+  chance: number;
+}
+
+/** A station whose trips left the forecast's range. */
+export interface Anomaly {
+  kind: "quiet" | "surge";
+  outcome: "sent" | "held_back";
+  explained: "explained" | "not_explained" | null;
+  trips_real: number;
+  trips_bottom: number;
+  trips_middle: number;
+  trips_top: number;
+}
+
+/** What was saved for a station in an hour. */
+export interface Decision {
+  source: "agent" | "fallback";
+  decision: "keep" | "change" | null;
+  move: Move;
+  reason: Passage[];
+  reports: Report[];
+  agent_run_id: string | null;
+  on_need_list: boolean;
+  anomaly_fired: boolean;
+}
+
+/** One station in one hour. */
+export interface StationHour {
+  station_id: number;
+  display: Display;
+  proposal: Proposal | null;
+  anomaly: Anomaly | null;
+  decision: Decision | null;
+}
+
+/** One clock hour of one run set. */
+export interface Hour {
+  clock: string;
+  run_kind: RunKind;
+  label: string | null;
+  state: HourState;
+  why: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  stations: StationHour[];
+}
+
+/** A tool the model could call. */
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+/** Run settings the run row doesn't store, read from the code as it is now. */
+export interface RunSettings {
+  saved_with_run: boolean;
+  reasoning_effort: string;
+  max_turns: number;
+  lookup_tools: ToolDefinition[];
+}
+
+/** One tool call: what the model asked for and what it got back. */
+export interface ToolStep {
+  seq: number;
+  tool: string;
+  arguments: Record<string, unknown>;
+  objective: string | null;
+  ok: boolean;
+  error: string | null;
+  row_count: number | null;
+  duration_ms: number | null;
+  result_ids: string[];
+  result: unknown;
+  seen: string | null;
+}
+
+/** One reply of the model. */
+export interface ModelTurn {
+  kind: "turn";
+  number: number;
+  thinking: string;
+  text: string;
+  tools: ToolStep[];
+}
+
+/** A message code sent the model mid-run. */
+export interface CodeNote {
+  kind: "note";
+  text: string;
+}
+
+/** One agent run, whole. */
+export interface Trace {
+  agent_run_id: string;
+  station_id: number;
+  station_name: string | null;
+  clock: string | null;
+  run_kind: RunKind;
+  label: string | null;
+  task: string;
+  model: string;
+  prompt_version: string;
+  status: "ok" | "failed" | "turn_cap";
+  error: string | null;
+  turns: number;
+  started_at: string;
+  finished_at: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+  settings: RunSettings;
+  system_prompt: string;
+  context: string;
+  steps: (ModelTurn | CodeNote)[];
+  decision: Decision | null;
+  evals: null;
+}
+
+/** An answer from the API that wasn't a success; `message` is safe to show. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function getJson<T>(path: string): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { headers: { Accept: "application/json" } });
+  } catch {
+    throw new ApiError(0, "Can't reach the page's server. Is it running?");
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    const detail = typeof body?.detail === "string" ? body.detail : response.statusText;
+    throw new ApiError(response.status, detail);
+  }
+  return (await response.json()) as T;
+}
+
+/** The sources this server offers. */
+export function getSources(): Promise<{ sources: Source[] }> {
+  return getJson("/api/sources");
+}
+
+/** A source's stations and run sets. */
+export function getOverview(source: SourceName): Promise<Overview> {
+  return getJson(`/api/sources/${source}/overview`);
+}
+
+/** One hour of the live set (`label` null) or of a replay set. */
+export function getHour(source: SourceName, clock: string, label: string | null): Promise<Hour> {
+  const query = label === null ? "" : `?label=${encodeURIComponent(label)}`;
+  return getJson(`/api/sources/${source}/hours/${encodeURIComponent(clock)}${query}`);
+}
+
+/** One run's trace. */
+export function getTrace(source: SourceName, runId: string): Promise<Trace> {
+  return getJson(`/api/sources/${source}/runs/${encodeURIComponent(runId)}`);
+}

@@ -2,7 +2,7 @@
 # machine, plus checks that need the internet. Written by the coding skill.
 # setup_checks.py keeps this file in step with the gate while the checksum below
 # matches. Once you edit the file it's yours, and setup_checks.py leaves it alone.
-# coding-skill-checksum: 0704c3284c5507d1
+# coding-skill-checksum: f1aeea87970b3791
 name: CI
 
 on:
@@ -30,6 +30,13 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install the frontend's packages
+        run: npm ci --prefix frontend
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.17.3
@@ -95,6 +102,17 @@ jobs:
         run: |
           uv export --project . --frozen --format requirements.txt --no-emit-project --quiet --output-file "$RUNNER_TEMP/.-requirements.txt"
           uvx pip-audit@2.10.1 --disable-pip --require-hashes --strict -r "$RUNNER_TEMP/.-requirements.txt"
+      - name: Known vulnerabilities in e2e_tests's locked Python packages
+        run: |
+          uv export --project e2e_tests --frozen --format requirements.txt --no-emit-project --quiet --output-file "$RUNNER_TEMP/e2e_tests-requirements.txt"
+          uvx pip-audit@2.10.1 --disable-pip --require-hashes --strict -r "$RUNNER_TEMP/e2e_tests-requirements.txt"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Known high-risk vulnerabilities in frontend's npm packages
+        run: npm audit --prefix frontend --audit-level=high
 
   migrations:
     name: Migrations apply and match the models

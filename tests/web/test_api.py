@@ -115,7 +115,13 @@ def test_overview_has_the_ten_stations_and_each_run_set(
     assert [s["station_id"] for s in overview["stations"]] == scene.STATIONS
     first = overview["stations"][0]
     assert (first["name"], first["latitude"], first["docks"]) == ("Station 1", 48.85, 20)
-    live, replay = overview["run_sets"]
+    # The set the job ran most recently comes first: the replay's missed hour started
+    # at 10:08, after the live hour's start at 08:08.
+    replay, live = overview["run_sets"]
+    assert (replay["last_run_at"], live["last_run_at"]) == (
+        "2026-12-04T10:08:00Z",
+        "2026-12-04T08:08:00Z",
+    )
     assert (live["run_kind"], live["label"]) == ("live", None)
     assert live["hours"] == [{"clock": "2026-12-04T08:00:00Z", "state": "running"}]
     # The live set reaches the last whole hour now, 12:00, so hours with no row still show.

@@ -47,7 +47,10 @@ def last_whole_hour(now: datetime.datetime) -> datetime.datetime:
 async def overview(
     session: Session, source: schemas.SourceName, now: datetime.datetime
 ) -> schemas.Overview:
-    """The ten stations, and every run set with its hours; the live set is always there."""
+    """The ten stations, and every run set with its hours, the one run most recently first.
+
+    The live set is always there; with no hour yet it comes last.
+    """
     ids = development_stations()
     found = {
         station.station_id: station
@@ -68,14 +71,19 @@ async def overview(
     ]
     rows = await session.execute(
         sqlalchemy.select(
-            AgentHour.run_kind, AgentHour.label, AgentHour.clock, AgentHour.status
+            AgentHour.run_kind,
+            AgentHour.label,
+            AgentHour.clock,
+            AgentHour.status,
+            AgentHour.started_at,
         ).order_by(AgentHour.run_kind, AgentHour.label, AgentHour.clock)
     )
     by_set = {
-        key: [schemas.HourMark(clock=row.clock, state=row.status) for row in group]
+        key: list(group)
         for key, group in itertools.groupby(rows, key=lambda row: (row.run_kind, row.label))
     }
-    live_hours = by_set.pop((RunKind.LIVE, None), [])
+    live_rows = by_set.pop((RunKind.LIVE, None), [])
+    live_hours = [schemas.HourMark(clock=row.clock, state=row.status) for row in live_rows]
     run_sets = [
         schemas.RunSet(
             run_kind=RunKind.LIVE,
@@ -83,18 +91,22 @@ async def overview(
             hours=live_hours,
             first_clock=live_hours[0].clock if live_hours else None,
             last_clock=last_whole_hour(now) if live_hours else None,
+            last_run_at=max((row.started_at for row in live_rows), default=None),
         )
     ]
     run_sets += [
         schemas.RunSet(
             run_kind=RunKind.REPLAY,
             label=label,
-            hours=hours,
-            first_clock=hours[0].clock,
-            last_clock=hours[-1].clock,
+            hours=[schemas.HourMark(clock=row.clock, state=row.status) for row in set_rows],
+            first_clock=set_rows[0].clock,
+            last_clock=set_rows[-1].clock,
+            last_run_at=max(row.started_at for row in set_rows),
         )
-        for (_, label), hours in by_set.items()
+        for (_, label), set_rows in by_set.items()
     ]
+    oldest = datetime.datetime.min.replace(tzinfo=datetime.UTC)
+    run_sets.sort(key=lambda run_set: run_set.last_run_at or oldest, reverse=True)
     return schemas.Overview(source=source, stations=stations, run_sets=run_sets)
 
 

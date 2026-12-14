@@ -28,34 +28,108 @@ repos:
         entry: "bash -c 'uv lock --check --project . || { echo \"uv.lock is out of date. Run: uv lock --project ., then git add uv.lock\"; exit 1; }'"
         language: system
         files: "^(pyproject\\.toml|uv\\.lock)$"
+        exclude: "^(e2e_tests)/"
         pass_filenames: false
       - id: ruff-check
         name: "ruff lint, auto-fixes what it safely can"
         entry: "uv run --project . python -m ruff check --fix --exit-non-zero-on-fix --force-exclude"
         language: system
+        exclude: "^(e2e_tests)/"
         types_or: [python, pyi]
       - id: ruff-format
         name: "ruff format"
         entry: "uv run --project . python -m ruff format --force-exclude"
         language: system
+        exclude: "^(e2e_tests)/"
         types_or: [python, pyi]
       - id: ty
-        name: "ty type check, whole project"
-        entry: "bash -c 'cd . && uv run python -m ty check'"
+        name: "ty type check, whole project (not e2e_tests/)"
+        entry: "bash -c 'cd . && uv run python -m ty check --exclude e2e_tests/'"
         language: system
+        exclude: "^(e2e_tests)/"
         types_or: [python, pyi]
         pass_filenames: false
-      - id: tests
-        name: "tests pass, with no internet"
-        entry: "bash -c 'cd . && uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost'"
+      - id: api
+        name: "FastAPI routes follow the rules"
+        entry: "bash -c 'cd . && uv run python scripts/check_api.py'"
         language: system
+        exclude: "^(e2e_tests)/"
         types_or: [python, toml]
+        pass_filenames: false
+      - id: tests
+        name: "tests pass, with no internet (not e2e_tests/)"
+        entry: "bash -c 'cd . && uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost --ignore=e2e_tests'"
+        language: system
+        exclude: "^(e2e_tests)/"
+        types_or: [python, toml]
+        pass_filenames: false
+      - id: uv-lock-e2e_tests
+        name: "uv.lock matches pyproject.toml (e2e_tests)"
+        entry: "bash -c 'uv lock --check --project e2e_tests || { echo \"e2e_tests/uv.lock is out of date. Run: uv lock --project e2e_tests, then git add e2e_tests/uv.lock\"; exit 1; }'"
+        language: system
+        files: "^e2e_tests/(pyproject\\.toml|uv\\.lock)$"
+        pass_filenames: false
+      - id: ruff-check-e2e_tests
+        name: "ruff lint (e2e_tests), auto-fixes what it safely can"
+        entry: "uv run --project e2e_tests python -m ruff check --fix --exit-non-zero-on-fix --force-exclude"
+        language: system
+        files: "^e2e_tests/"
+        types_or: [python, pyi]
+      - id: ruff-format-e2e_tests
+        name: "ruff format (e2e_tests)"
+        entry: "uv run --project e2e_tests python -m ruff format --force-exclude"
+        language: system
+        files: "^e2e_tests/"
+        types_or: [python, pyi]
+      - id: ty-e2e_tests
+        name: "ty type check (e2e_tests), whole project"
+        entry: "bash -c 'cd e2e_tests && uv run python -m ty check'"
+        language: system
+        files: "^e2e_tests/"
+        types_or: [python, pyi]
         pass_filenames: false
       - id: rules
         name: "Python code follows the coding skill's rules"
         entry: "python3 scripts/check_rules.py"
         language: system
         types_or: [python, pyi]
+      - id: biome
+        name: "biome lint + format (auto-fixes what it safely can)"
+        entry: "bash -c 'cd frontend && test -x node_modules/.bin/biome -a -x node_modules/.bin/tsgolint || { echo \"The lint tools are not installed in frontend. Run: npm --prefix frontend ci (or rerun setup_checks.py)\"; exit 1; } && node_modules/.bin/biome check --write --no-errors-on-unmatched --files-ignore-unknown=true \"${@#frontend/}\"' --"
+        language: system
+        files: "^frontend/"
+        types_or: [javascript, jsx, ts, tsx, json, css]
+      - id: oxlint
+        name: "oxlint, type-aware: unhandled promises, any, React render rules (whole frontend)"
+        entry: "bash -c 'cd frontend && test -x node_modules/.bin/biome -a -x node_modules/.bin/tsgolint || { echo \"The lint tools are not installed in frontend. Run: npm --prefix frontend ci (or rerun setup_checks.py)\"; exit 1; } && node_modules/.bin/oxlint --deny-warnings --report-unused-disable-directives'"
+        language: system
+        files: "^frontend/"
+        types_or: [javascript, jsx, ts, tsx, json]
+        pass_filenames: false
+      - id: tsc
+        name: "TypeScript type check (whole frontend)"
+        entry: "bash -c 'cd frontend && test -x node_modules/.bin/biome -a -x node_modules/.bin/tsgolint || { echo \"The lint tools are not installed in frontend. Run: npm --prefix frontend ci (or rerun setup_checks.py)\"; exit 1; } && node_modules/.bin/tsc -b'"
+        language: system
+        files: "^frontend/"
+        types_or: [ts, tsx]
+        pass_filenames: false
+      - id: frontend-secrets
+        name: "no secrets in VITE_ variables (the browser can read them)"
+        entry: "VITE_(?!\\w*(?:PUBLIC|PUBLISHABLE))\\w*(?:KEY|SECRET|TOKEN|PASSWORD)"
+        language: pygrep
+        files: "^frontend/"
+        types_or: [text]
+      - id: page-title
+        name: "the page has a real title"
+        entry: "<title>\\s*(?:frontend|Vite[^<]*)?\\s*</title>"
+        language: pygrep
+        files: "^frontend/index\\.html$"
+        types_or: [html]
+      - id: vite-demo-files
+        name: "no leftover files from Vite's demo page"
+        entry: "Delete Vite's demo files"
+        language: fail
+        files: "^frontend/(src/App\\.css|src/assets/(hero\\.png|react\\.svg|vite\\.svg)|public/icons\\.svg)$"
       - id: terraform-fmt
         name: "terraform fmt (fixes files)"
         entry: "bash -c 'command -v terraform >/dev/null || { echo \"terraform is missing. Install it with: brew install hashicorp/tap/terraform\"; exit 1; } && terraform fmt -list=true \"$@\"' --"

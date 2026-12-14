@@ -124,6 +124,7 @@ dev = [
     { include-group = "backfill" },
     { include-group = "forecast" },
     { include-group = "web" },
+    "httpx2>=2.18.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-socket>=0.8.1",
