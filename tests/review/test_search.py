@@ -252,3 +252,28 @@ def test_a_page_whose_highlights_fit_is_shown_whole_and_one_over_loses_its_later
         "0123456789",
         "abcdefghij",
     ]
+
+
+def test_passages_that_fill_the_limit_exactly_leave_no_room_for_the_next() -> None:
+    limits = search.SearchLimits(results=5, chars_per_result=20)
+    page = _page(1, "0123456789", "abcdefghij", "hello world foo bar baz qux")
+    assert search.cut(page, limits).highlights == ["0123456789", "abcdefghij"]
+    # Room for the mark alone, or less, keeps nothing more either.
+    for room_left in (1, 2):
+        first = "x" * (20 - room_left)
+        assert search.cut(_page(1, first, "hello world"), limits).highlights == [first]
+
+
+@pytest.mark.parametrize(
+    "highlights",
+    [
+        ["a" * 1500, "word " * 400],
+        ["a" * 1499, "word " * 400],
+        ["word " * 400],
+        ["a" * 700, "b" * 700, "c" * 700],
+    ],
+    ids=["exact-fit", "one-left", "one-long", "three"],
+)
+def test_a_page_never_shows_more_than_its_limit(highlights: list[str]) -> None:
+    shown = search.cut(_page(1, *highlights), search.SearchLimits(results=5, chars_per_result=1500))
+    assert sum(len(passage) for passage in shown.highlights) <= 1500

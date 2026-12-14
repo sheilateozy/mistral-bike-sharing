@@ -173,8 +173,10 @@ def _env_file(tmp_path: pathlib.Path, text: str) -> pathlib.Path:
         "MISTRAL_API_KEY={mistral}",
         'export MISTRAL_API_KEY="{mistral}"',
         "MISTRAL_API_KEY='{mistral}'\r",
+        "MISTRAL_API_KEY={mistral} # the prod key",
+        'MISTRAL_API_KEY="{mistral}" # quoted, then a comment',
     ],
-    ids=["plain", "export-double-quoted", "single-quoted-crlf"],
+    ids=["plain", "export-double-quoted", "single-quoted-crlf", "comment", "quoted-comment"],
 )
 def test_the_keys_can_come_from_a_dot_env_file_with_nothing_typed(
     tmp_path: pathlib.Path, line: str

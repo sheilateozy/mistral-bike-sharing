@@ -214,6 +214,8 @@ class SavedSearch:
 
 # What marks text left out of a passage.
 _CUT_MARK: Final = "…"
+# The shortest piece of a later passage worth showing; a first passage is always cut to fit.
+_SHORTEST_PIECE: Final = 20
 
 
 class SearchLimits(pydantic.BaseModel):
@@ -229,7 +231,9 @@ def cut(page: WebResult, limits: SearchLimits) -> WebResult:
     """`page` with its passages cut to `limits.chars_per_result` characters in all.
 
     Passages are kept in Exa's order. The first one that doesn't fit is cut at a
-    word and marked with "…"; the ones after it are left out.
+    word and marked with "…", unless an earlier passage was kept and less than
+    `_SHORTEST_PIECE` characters are left; the ones after it are left out. The
+    passages shown never add up to more than the limit.
     """
     room = limits.chars_per_result
     kept: list[str] = []
@@ -238,6 +242,8 @@ def cut(page: WebResult, limits: SearchLimits) -> WebResult:
             kept.append(passage)
             room -= len(passage)
             continue
+        if room <= len(_CUT_MARK) or (kept and room < _SHORTEST_PIECE):
+            break
         piece = passage[: room - len(_CUT_MARK)]
         if " " in piece:
             piece = piece.rsplit(" ", 1)[0]

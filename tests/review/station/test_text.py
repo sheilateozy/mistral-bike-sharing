@@ -87,6 +87,11 @@ def test_the_kinds_of_report_carry_what_to_check_and_what_the_operator_does() ->
     # The test that tells the first four from unusual_demand comes only with the anomaly kinds.
     assert "unusual_demand" not in prompt
     assert "A march that closes the street is access_blocked" in ANOMALY_ONLY.system_prompt
+    assert "say ordinary and what you checked" not in ANOMALY_ONLY.system_prompt
+    assert (
+        "If the cause is nothing special, say ordinary and what explains the trips, such as the "
+        "weather or a station that was full."
+    ) in " ".join(ANOMALY_ONLY.system_prompt.split())
     assert "Never a heads-up with nothing to do" in prompt
     # Something weekly is ordinary, not unusual_demand.
     assert "A dated outside event" in ANOMALY_ONLY.system_prompt

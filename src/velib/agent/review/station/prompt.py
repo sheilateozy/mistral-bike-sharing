@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.3"
+PROMPT_VERSION: Final = "station-2026-12-15.4"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \
@@ -101,8 +101,9 @@ the labels.
 _ANOMALY_INSTRUCTION: Final = """
 **Only when an anomaly fired.** An anomaly fired at this station: its trips left the range \
 Timestral expected. Find out why, from the data and the web. Put what you found as the first \
-item of reports. If the cause is nothing special, say ordinary and what you checked. If you \
-can't find the cause, say unexplained. Don't make one up.
+item of reports. If the cause is nothing special, say ordinary and what explains the trips, \
+such as the weather or a station that was full. If you can't find the cause, say unexplained. \
+Don't make one up.
 """
 
 _KINDS: Final = """
