@@ -50,8 +50,8 @@ def bikes(
     if rule == "code" or (rule == "usual_floor" and usual is None):
         return needs.bikes_needed(bikes, docks, direction, at_step, forecast)
     if rule == "usual_floor" and usual is not None:
-        middle = lambda steps: [step[needs.MIDDLE] for step in steps]
-        pickups, returns = middle(forecast.pickups), middle(forecast.returns)
+        pickups = [step[needs.MIDDLE] for step in forecast.pickups]
+        returns = [step[needs.MIDDLE] for step in forecast.returns]
         if direction == "add_bikes":
             pickups = [max(one, hour.pickups) for one, hour in zip(pickups, usual, strict=True)]
         else:

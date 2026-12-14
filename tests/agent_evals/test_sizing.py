@@ -133,3 +133,24 @@ def test_usual_floor_sizes_the_driving_side_on_the_larger_of_the_middle_and_the_
     )
     assert size(usual) == 10
     assert size(None) == _adding("code", 3, 20, forecast) == 0
+
+
+def test_usual_floor_when_removing_floors_the_returns_and_never_the_pick_ups() -> None:
+    # 15 of 20, removing: returns drive the move. The middle is 1 pick-up and 2 returns an
+    # hour. Usual returns of 6, 1 and 6 floor the returns to 6, 2 and 6: the count after
+    # removing x goes 15 - x + 5, + 1, + 5, so 26 - x <= 20 needs x = 6. Flooring with min
+    # (2, 1, 2) gives 17 - x <= 20, so 0; flooring the usual pick-ups (5 an hour) instead
+    # drains the station, so 0 too. On the middle alone: 18 <= 20, so 0.
+    forecast = _forecast({False: 1.0, True: 1.0}, {False: 2.0, True: 2.0}, middle_is_high=False)
+    usual = [HourRiders(5.0, 6.0), HourRiders(5.0, 1.0), HourRiders(5.0, 6.0)]
+    size = lambda rule, found: sizing.bikes(
+        rule,
+        bikes=15,
+        docks=20,
+        direction="remove_bikes",
+        at_step=0,
+        forecast=forecast,
+        usual=found,
+    )
+    assert size("usual_floor", usual) == 6
+    assert size("code", None) == 0

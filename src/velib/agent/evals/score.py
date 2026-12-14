@@ -481,7 +481,12 @@ def _sized(
 async def _usual_ahead(
     session: sqlalchemy.ext.asyncio.AsyncSession, stations: Sequence[int], clock: datetime.datetime
 ) -> dict[int, list[HourRiders] | None]:
-    """Each station's usual riders of the 3 hours after `clock`, as of `clock`, or None if any is missing."""
+    """Each station's usual riders of the 3 hours after `clock`, as of `clock`.
+
+    The hours match by Paris clock hour and kind of day. A station is None if any of
+    the 3 hours lacks its usual pick-ups or returns, even on the side that doesn't
+    drive its move: then it keeps code's own sizing.
+    """
     seen = await readers.usual_hours(session, stations, clock)
     ends = [clock + step * HOUR for step in range(1, STEPS + 1)]
     calendar = await readers.calendar_hours(session, ends)

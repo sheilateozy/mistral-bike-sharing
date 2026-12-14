@@ -32,7 +32,8 @@ from tests.agent_rows import (
 )
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
-from velib.agent.evals import rungs, sizing
+from velib.agent.evals import rungs, score, sizing
+from velib.agent.evals.replay import HourRiders
 from velib.agent.evals.score import score_code_days
 from velib.agent.job import needs
 
@@ -581,3 +582,28 @@ async def test_code_days_can_size_on_the_larger_of_the_middle_and_the_usual(
         if row["fill"] == "served_rate" and row["rung"] == "code"
     }
     assert moves == {SKEW: "add_bikes 15 at +0h"}
+
+
+async def test_the_usual_hours_ahead_match_the_kind_of_day_and_need_all_3_hours(
+    session_factory: SessionFactory,
+) -> None:
+    """The clock is Saturday 28 Nov 08:00 UTC: its 3 hours end at 09, 10 and 11 UTC.
+
+    SKEW's history has a Saturday (21 Nov, 20 pick-ups an hour) and a Friday (27 Nov, 6
+    an hour) at those hours: a weekend clock reads the Saturday. GAP has the same Saturday
+    but for its last hour, so it has no usual value at all (code's own sizing), not a list
+    of 2 hours or a filled-in hour.
+    """
+    gap = 59
+    await save_calendar(session_factory, datetime.date(2026, 11, 20), 9)
+    await _save_hours(
+        session_factory,
+        [
+            *(station_hour(SKEW, utc(11, 21, hour), pickups=20) for hour in (9, 10, 11)),
+            *(station_hour(SKEW, utc(11, 27, hour), pickups=6) for hour in (9, 10, 11)),
+            *(station_hour(gap, utc(11, 21, hour), pickups=20) for hour in (9, 10)),
+        ],
+    )
+    async with session_factory() as session:
+        found = await score._usual_ahead(session, [SKEW, gap], utc(11, 28, 8))
+    assert found == {SKEW: [HourRiders(20.0, 0.0)] * 3, gap: None}
