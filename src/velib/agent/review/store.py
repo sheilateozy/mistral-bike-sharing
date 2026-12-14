@@ -1,5 +1,6 @@
 """Saves a finished run: one `agent_runs` row and one `tool_calls` row per tool call."""
 
+import datetime
 import decimal
 import uuid
 from typing import Any
@@ -34,12 +35,23 @@ def add_run(
     station_id: int,
     run_kind: str,
     label: str | None,
+    clock: datetime.datetime | None = None,
 ) -> None:
     """Add `record` to `session`: the run with its whole conversation, and its tool calls.
 
     The caller commits, so the run is saved together with whatever the run decided.
+    `clock` is the hourly job's time t, for a station run of that job.
     """
     answer = record.answer or {}
+    # A station run nests its move: {"move": {"decision", "bikes_needed", "reason", ...}}.
+    # Its columns here hold that move; its reports are saved with the hour's decision.
+    nested = answer.get("move")
+    if isinstance(nested, dict):
+        answer = {
+            "decision": nested.get("decision"),
+            "move": nested.get("bikes_needed"),
+            "reason": nested.get("reason"),
+        }
     session.add(
         tables.AgentRun(
             agent_run_id=record.agent_run_id,
@@ -48,6 +60,7 @@ def add_run(
             station_id=station_id,
             run_kind=run_kind,
             label=label,
+            clock=clock,
             model=record.model,
             prompt_version=record.prompt_version,
             started_at=record.started_at,
