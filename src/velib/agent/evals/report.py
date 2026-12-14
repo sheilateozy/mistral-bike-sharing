@@ -4,6 +4,7 @@ import collections
 import csv
 import dataclasses
 import datetime
+import itertools
 import json
 import math
 import pathlib
@@ -32,20 +33,31 @@ _GROUPS: Final[dict[str, Callable[[Row], bool]]] = {
 }
 
 
-def write_files(
-    out_dir: pathlib.Path,
-    summary: dict[str, Any],
-    decisions: Sequence[Row],
-    averages: Sequence[Row],
-    days: Sequence[Row],
-) -> None:
-    """Write the four tables and the report into `out_dir`, making it if needed."""
+@dataclasses.dataclass(frozen=True)
+class Scored:
+    """Every scored row of one label, one list per results file.
+
+    `decisions`: per decision, estimate and rung. `averages`: per station on the
+    averages list. `days`: per station's whole Paris day. `deadlines`: per station,
+    clock and rung. `every`: per station of the job (picked or not) and clock.
+    """
+
+    decisions: list[Row]
+    averages: list[Row]
+    days: list[Row]
+    deadlines: list[Row]
+    every: list[Row]
+
+
+def write_files(out_dir: pathlib.Path, summary: dict[str, Any], scored: Scored) -> None:
+    """Write the results tables and the report into `out_dir`, making it if needed."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    write_csv(out_dir / "decisions.csv", decisions)
-    write_csv(out_dir / "averages.csv", averages)
-    write_csv(out_dir / "whole_day.csv", days)
+    write_csv(out_dir / "decisions.csv", scored.decisions)
+    write_csv(out_dir / "averages.csv", scored.averages)
+    write_csv(out_dir / "whole_day.csv", scored.days)
+    write_csv(out_dir / "all_stations.csv", scored.every)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str) + "\n")
-    (out_dir / "report.md").write_text(markdown(summary, decisions))
+    (out_dir / "report.md").write_text(markdown(summary, scored.decisions))
 
 
 def write_csv(path: pathlib.Path, rows: Sequence[Row]) -> None:
@@ -71,8 +83,56 @@ def _by_decision(rows: Iterable[Row], fill: str) -> dict[tuple[str, int], dict[s
     return found
 
 
+EVERY_RUNG: Final = ("no_move", "code", "agent", "averages")
+
+
+def _every_summary(every: Sequence[Row], fill: str) -> dict[str, Any]:
+    """Every rung on every station of the job at every clock: the fair comparison across lists.
+
+    A station a rung didn't pick gets no move from it, so all rungs are scored on the
+    same station-hours. Paired differences against code are grouped by Paris day.
+    """
+    rows = [row for row in every if row["fill"] == fill]
+    scored = [row for row in rows if row["scored"]]
+    days = sorted({row["paris_date"] for row in scored})
+    versus = {}
+    for rung in ("no_move", "agent", "averages"):
+        by_day: dict[datetime.date, list[float]] = collections.defaultdict(list)
+        for row in scored:
+            by_day[datetime.date.fromisoformat(row["paris_date"])].append(row[rung] - row["code"])
+        versus[rung] = dataclasses.asdict(stats.paired(by_day))
+    no_move = sum(row["no_move"] for row in scored)
+    return {
+        "station_hours": len(rows),
+        "scored": len(scored),
+        "not_scored": dict(
+            collections.Counter(row["why_not_scored"] for row in rows if not row["scored"])
+        ),
+        "rungs": {
+            rung: {
+                "turned_away": round(sum(row[rung] for row in scored), 6),
+                "riders_saved": round(no_move - sum(row[rung] for row in scored), 6),
+            }
+            for rung in EVERY_RUNG
+        },
+        "per_day": [
+            {"paris_date": day}
+            | {
+                rung: round(sum(row[rung] for row in scored if row["paris_date"] == day), 6)
+                for rung in EVERY_RUNG
+            }
+            for day in days
+        ],
+        "versus_code": versus,
+    }
+
+
 def _fill_summary(
-    decisions: Sequence[Row], averages: Sequence[Row], days: Sequence[Row], fill: str
+    decisions: Sequence[Row],
+    averages: Sequence[Row],
+    days: Sequence[Row],
+    every: Sequence[Row],
+    fill: str,
 ) -> dict[str, Any]:
     """Everything one estimate of hidden riders says, for one period."""
     decided = _by_decision(decisions, fill)
@@ -120,6 +180,7 @@ def _fill_summary(
             "share_of_ceiling": _share(averages_saved, clock_ceiling),
         },
         "agent_minus_code": differences,
+        "all_stations": _every_summary(every, fill),
         "whole_day": {
             "station_days": len(whole),
             **{
@@ -166,23 +227,74 @@ def _sample_size(decisions: Sequence[Row], fill: str) -> dict[str, Any]:
     }
 
 
-def summarise(
-    label: str,
-    decisions: Sequence[Row],
-    averages: Sequence[Row],
-    days: Sequence[Row],
-    deadlines: Sequence[Row],
-    fills: Sequence[str],
-) -> dict[str, Any]:
+_COMPARED: Final = ("no_move", "code", "agent")
+_PAIRS: Final = {
+    "agent_vs_code": ("agent", "code"),
+    "code_vs_no_move": ("code", "no_move"),
+    "agent_vs_no_move": ("agent", "no_move"),
+}
+
+
+def _sign(value: float) -> int:
+    """-1, 0 or 1; differences this close to 0 are 0."""
+    return 0 if abs(value) < 1e-9 else (1 if value > 0 else -1)
+
+
+def _total_order(totals: dict[str, float]) -> str:
+    """The rungs from fewest riders turned away to most, ties joined by `=`."""
+    ranked = sorted(totals, key=lambda rung: (round(totals[rung], 6), _COMPARED.index(rung)))
+    text = ranked[0]
+    for before, rung in itertools.pairwise(ranked):
+        text += (" = " if _sign(totals[rung] - totals[before]) == 0 else " < ") + rung
+    return text
+
+
+def _order(decisions: Sequence[Row], fills: Sequence[str]) -> dict[str, Any]:
+    """Whether no move, code and the agent keep their order under every hidden-rider estimate.
+
+    In total: the rungs ranked by riders turned away. Per decision: for each pair of
+    rungs, how many decisions have the same sign of the difference as under the main
+    estimate (`fills[0]`), and how many another.
+    """
+    main = _by_decision(decisions, fills[0])
+    main_order = _total_order(
+        {rung: sum(rungs[rung]["turned_away"] for rungs in main.values()) for rung in _COMPARED}
+    )
+    found = {}
+    for fill in fills:
+        decided = _by_decision(decisions, fill)
+        order = _total_order(
+            {
+                rung: sum(rungs[rung]["turned_away"] for rungs in decided.values())
+                for rung in _COMPARED
+            }
+        )
+        pairs = {}
+        for name, (first, second) in _PAIRS.items():
+            same = sum(
+                _sign(rungs[first]["turned_away"] - rungs[second]["turned_away"])
+                == _sign(main[key][first]["turned_away"] - main[key][second]["turned_away"])
+                for key, rungs in decided.items()
+            )
+            pairs[name] = {"same_sign": same, "other_sign": len(decided) - same}
+        found[fill] = {
+            "total_order": order,
+            "same_total_order": order == main_order,
+            "pairs": pairs,
+        }
+    return found
+
+
+def summarise(label: str, scored: Scored, fills: Sequence[str]) -> dict[str, Any]:
     """The summary of one label, per period (development days, held-out week, later)."""
     summary: dict[str, Any] = {"label": label, "main_fill": fills[0]}
     for period in PERIODS:
-        in_period = [row for row in decisions if row["period"] == period]
+        in_period = [row for row in scored.decisions if row["period"] == period]
         if not in_period:
             continue
         one = {(row["clock"], row["station_id"]): row for row in in_period}
         deadline: dict[str, dict[str, int]] = {}
-        for row in deadlines:
+        for row in scored.deadlines:
             if row["period"] == period:
                 totals = deadline.setdefault(row["rung"], collections.Counter())
                 totals.update({key: value for key, value in row.items() if isinstance(value, int)})
@@ -205,12 +317,14 @@ def summarise(
             "fills": {
                 fill: _fill_summary(
                     in_period,
-                    [row for row in averages if row["period"] == period],
-                    [row for row in days if row["period"] == period],
+                    [row for row in scored.averages if row["period"] == period],
+                    [row for row in scored.days if row["period"] == period],
+                    [row for row in scored.every if row["period"] == period],
                     fill,
                 )
                 for fill in fills
             },
+            "order": _order(in_period, fills),
             "sample_size": _sample_size(in_period, fills[0]),
         }
     return summary
@@ -231,9 +345,17 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
     main = summary["main_fill"]
     lines = [f"# Move-decision eval: {summary['label']}", ""]
     lines += [
-        "Riders turned away over the 3 hours after each decision, replaying the real riders.",
+        (
+            "These scores use hourly netting: in each hour, returns and pick-ups cancel before "
+            "anyone is turned away. The spec's main version, 15-minute slices, can't run until "
+            "the 15-minute rows are loaded. Hourly netting can't see a station that empties and "
+            "refills inside one hour: it looks fine. So every rung's riders turned away are "
+            "likely a floor."
+        ),
+        "",
+        "Riders turned away over the 3 hours after each clock, replaying the real riders.",
         f"Hidden riders (minutes a station sat empty or full) are estimated by `{main}` unless said.",
-        "Agent minus code below 0 means the agent turned away fewer riders.",
+        "A difference below 0 means fewer riders turned away than code.",
         "",
     ]
     for period in PERIODS:
@@ -246,6 +368,9 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
             "",
             f"Kinds: {part['kinds']}. Not scored: {part['not_scored'] or 'none'}.",
             "",
+            *_every_lines(fill["all_stations"]),
+            "The same decisions on the agent's own stations only, with the ceiling:",
+            "",
             "| Rung | Turned away | No bike | No dock | Saved vs no move | Share of hindsight |",
             "|---|---|---|---|---|---|",
         ]
@@ -257,10 +382,14 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
             )
         averages = fill["averages"]
         lines += [
+            "",
             (
-                f"| averages (own list, {averages['scored']} scored) "
-                f"| {_number(averages['turned_away'])} | | "
-                f"| {_number(averages['riders_saved'])} | {_percent(averages['share_of_ceiling'])} |"
+                f"Footnote: on its own list ({averages['listed']} picks, {averages['scored']} "
+                f"scored), the averages rung turns away {_number(averages['turned_away'])} and saves "
+                f"{_number(averages['riders_saved'])}. Those are other station-hours than code's, "
+                "so they aren't compared with the rows above; the all-stations table is the "
+                "comparison. Fewer than 5 picks a clock means fewer than 5 stations were "
+                "candidates under the usual flows."
             ),
             "",
             "Agent minus code, per decision:",
@@ -292,6 +421,27 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
                 f"| {_number(rows['hindsight']['turned_away'])} "
                 f"| {_number(rows['agent']['turned_away'] - rows['code']['turned_away'])} |"
             )
+        lines += [
+            "",
+            "Does the order of the rungs hold under each estimate? Per decision: how many keep the",
+            "sign of each difference they have under the main estimate.",
+            "",
+            (
+                "| Estimate | Order in total | Same order | Agent vs code | Code vs no move "
+                "| Agent vs no move |"
+            ),
+            "|---|---|---|---|---|---|",
+        ]
+        for name, row in part["order"].items():
+            pairs = row["pairs"]
+            lines.append(
+                f"| {name} | {row['total_order']} | {'yes' if row['same_total_order'] else 'no'} "
+                + "".join(
+                    f"| {pairs[pair]['same_sign']} same, {pairs[pair]['other_sign']} other "
+                    for pair in _PAIRS
+                )
+                + "|"
+            )
         lines += ["", "Deadlines (real trouble caught in time; flags and what came after):", ""]
         lines += [
             "| Rung | Trouble | Caught in time | Flags | Saw trouble | A van helped | False |",
@@ -307,7 +457,9 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
         lines += [
             "",
             (
-                f"Whole day ({day['station_days']} station-days, only the clocks this label holds): "
+                f"Whole day ({day['station_days']} station-days; moves only at the clocks this "
+                "label holds, so the day's other hours have no advice from any rung and count "
+                "the same for all): "
                 f"no move {_number(day['no_move'])}, code {_number(day['code'])}, "
                 f"agent {_number(day['agent'])}, averages {_number(day['averages'])}."
             ),
@@ -320,6 +472,42 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
         ]
     lines += _decision_table(decisions, main)
     return "\n".join(lines) + "\n"
+
+
+def _every_lines(every: dict[str, Any]) -> list[str]:
+    """The headline: every rung on every station at every clock, in total, per day and against code."""
+    lines = [
+        (
+            f"Every rung on all stations at every clock ({every['scored']} of "
+            f"{every['station_hours']} station-hours scored; not scored: "
+            f"{every['not_scored'] or 'none'}). A station a rung didn't pick gets no move from it, "
+            "so all rungs are scored on the same station-hours."
+        ),
+        "",
+        "| Rung | Turned away | Saved vs no move | Minus code, per station-hour | 95% range | Days |",
+        "|---|---|---|---|---|---|",
+    ]
+    for rung, row in every["rungs"].items():
+        versus = every["versus_code"].get(rung)
+        spread = (
+            "-"
+            if versus is None or versus["low"] is None
+            else f"{versus['low']:.2f} to {versus['high']:.2f}"
+        )
+        lines.append(
+            f"| {rung} | {_number(row['turned_away'])} | {_number(row['riders_saved'])} "
+            f"| {'-' if versus is None else f'{versus["mean"]:.2f}'} | {spread} "
+            f"| {'-' if versus is None else versus['days']} |"
+        )
+    lines += ["", "Per day:", "", "| Day | " + " | ".join(EVERY_RUNG) + " |"]
+    lines.append("|---" * (len(EVERY_RUNG) + 1) + "|")
+    for day in every["per_day"]:
+        lines.append(
+            f"| {day['paris_date']} | "
+            + " | ".join(_number(day[rung]) for rung in EVERY_RUNG)
+            + " |"
+        )
+    return [*lines, ""]
 
 
 def _decision_table(decisions: Sequence[Row], fill: str) -> list[str]:

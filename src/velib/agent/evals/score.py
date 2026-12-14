@@ -141,7 +141,7 @@ async def score_label(
         needs = await _listed(session, hour_ids)
         clocks = sorted({hour.clock for hour in hours})
         days = sorted({_paris_day(clock) for clock in clocks})
-        moments = sorted({*clocks, *(_day_hour_ends(day)[0] - HOUR for day in days)})
+        moments = sorted({*clocks, *(day_hour_ends(day)[0] - HOUR for day in days)})
         world = await _read_world(session, stations, clocks, days, moments)
 
     decision_rows = [row for one in decided for row in _decision_rows(label, one, world)]
@@ -164,12 +164,15 @@ async def score_label(
         for station_id in stations
         for row in _deadline_rows(clock, station_id, decided, needs, averages_by_clock, world)
     ]
-    summary = report.summarise(
-        label, decision_rows, averages_rows, day_rows, deadline_rows, [fill.name for fill in FILLS]
-    )
-    await asyncio.to_thread(
-        report.write_files, out_dir, summary, decision_rows, averages_rows, day_rows
-    )
+    every_rows = [
+        row
+        for clock in clocks
+        for station_id in stations
+        for row in _every_rows(label, clock, station_id, decided, needs, averages_by_clock, world)
+    ]
+    scored = report.Scored(decision_rows, averages_rows, day_rows, deadline_rows, every_rows)
+    summary = report.summarise(label, scored, [fill.name for fill in FILLS])
+    await asyncio.to_thread(report.write_files, out_dir, summary, scored)
     return summary
 
 
@@ -257,7 +260,7 @@ async def _read_world(
     """
     ends = {clock + step * HOUR for clock in clocks for step in range(STEPS + 1)}
     for day in days:
-        day_ends = _day_hour_ends(day)
+        day_ends = day_hour_ends(day)
         ends |= {*day_ends, day_ends[0] - HOUR}
     rows = await readers.real_hours(session, stations, sorted(ends))
     calendar = await readers.calendar_hours(session, sorted(ends))
@@ -276,7 +279,7 @@ def _paris_day(clock: datetime.datetime) -> datetime.date:
     return clock.astimezone(PARIS).date()
 
 
-def _day_hour_ends(day: datetime.date) -> list[datetime.datetime]:
+def day_hour_ends(day: datetime.date) -> list[datetime.datetime]:
     """The ends (UTC) of the hours of one Paris day, 00:00 to 24:00 Paris time."""
     start = datetime.datetime.combine(day, datetime.time(), PARIS).astimezone(datetime.UTC)
     end = datetime.datetime.combine(
@@ -532,6 +535,63 @@ def _averages_rows(
     return rows
 
 
+def _every_rows(
+    label: str,
+    clock: datetime.datetime,
+    station_id: int,
+    decided: Sequence[Decided],
+    needs: Mapping[tuple[datetime.datetime, int], Move],
+    averages: Mapping[datetime.datetime, Sequence[rungs.AveragesNeed]],
+    world: World,
+) -> list[Row]:
+    """One row per estimate for one station of the job at one clock, every rung played.
+
+    The fair comparison across rungs whose lists differ: a station a rung didn't pick
+    (or the agent didn't answer) gets no move from that rung.
+    """
+    agent = next(
+        (one.agent for one in decided if one.clock == clock and one.station_id == station_id),
+        NO_MOVE,
+    )
+    moves = {
+        "no_move": NO_MOVE,
+        "code": needs.get((clock, station_id), NO_MOVE),
+        "agent": agent,
+        "averages": next(
+            (need.move for need in averages.get(clock, ()) if need.station_id == station_id),
+            NO_MOVE,
+        ),
+    }
+    day = _paris_day(clock)
+    why = _not_scored(station_id, clock, world)
+    common: Row = {
+        "label": label,
+        "clock": clock.isoformat(),
+        "paris_date": day.isoformat(),
+        "period": _period(day),
+        "station_id": station_id,
+        **{f"{rung}_move": _describe(move) for rung, move in moves.items() if rung != "no_move"},
+        "scored": why is None,
+        "why_not_scored": why or "",
+    }
+    if why is not None:
+        return [common | {"fill": rule.name} for rule in FILLS]
+    start, docks = _start(station_id, clock, world) or (0, 0)
+    ends = [clock + step * HOUR for step in range(1, STEPS + 1)]
+    rows = []
+    for rule in FILLS:
+        riders = _riders(station_id, ends, world.usuals[clock], rule, world)
+        rows.append(
+            common
+            | {"fill": rule.name}
+            | {
+                rung: round(play(start, docks, riders, move).total, 6)
+                for rung, move in moves.items()
+            }
+        )
+    return rows
+
+
 def _whole_day_rows(
     label: str,
     day: datetime.date,
@@ -547,7 +607,7 @@ def _whole_day_rows(
     hour, but a move is applied only if none was applied at the station in the
     `GAP_HOURS` clocks before its own. A move of 0 bikes is never applied.
     """
-    ends = _day_hour_ends(day)
+    ends = day_hour_ends(day)
     day_start = ends[0] - HOUR
     start = _start(station_id, day_start, world)
     problems = [_problem(world.hours.get((station_id, end))) for end in ends]

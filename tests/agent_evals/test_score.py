@@ -14,6 +14,13 @@ The world, at clock T = 2 Dec 2026 08:00 UTC (a Wednesday, 09:00 in Paris):
   is turned away under any move.
 - BROKEN (5 of 10): code add 2 at hour 1, the agent failed (fallback). Hour 2 has only
   3 of its 4 flow rows, so it is not scored.
+- DEAD (0 of 10): dead all 3 hours and "empty" all 60 minutes of each, with the same
+  usual rate as EMPTY. A dead station's riders aren't counted, so every rung turns
+  away 0 (not 18 hidden pick-ups). Code: add 2 now; the agent kept it.
+- WRONG (5 of 10): on code's list as "remove 1 now", but it empties at the end of
+  hour 2: real trouble, flagged the wrong way, so not caught. No decision was saved.
+- LATE (5 of 10): full at the end of hour 1, flagged "remove 2" for the start of hour 2:
+  the right way but too late. No decision was saved.
 """
 
 import asyncio
@@ -32,7 +39,8 @@ from velib.agent.evals.score import score_label
 from velib.models import Base, Station, StationHour
 
 T = utc(12, 2, 8)
-FILLS, EMPTY, BROKEN = 11, 12, 13
+FILLS, EMPTY, BROKEN, DEAD, WRONG, LATE = 11, 12, 13, 14, 15, 16
+STATIONS = (FILLS, EMPTY, BROKEN, DEAD, WRONG, LATE)
 LABEL = "eval-test"
 
 
@@ -89,7 +97,7 @@ async def _build(session_factory: SessionFactory) -> None:
                 "capacity": 12,
                 "listed_at": T,
             }
-            for station_id in (FILLS, EMPTY, BROKEN)
+            for station_id in STATIONS
         ],
     )
     hours = [
@@ -107,12 +115,26 @@ async def _build(session_factory: SessionFactory) -> None:
         station_hour(BROKEN, T + HOUR, bikes=5, docks=5),
         station_hour(BROKEN, T + 2 * HOUR, flow_marks=3, bikes=5, docks=5),
         station_hour(BROKEN, T + 3 * HOUR, bikes=5, docks=5),
+        station_hour(DEAD, T, bikes=0, docks=10, is_dead=True),
+        *(
+            station_hour(DEAD, T + step * HOUR, bikes=0, docks=10, readings_empty=60, is_dead=True)
+            for step in (1, 2, 3)
+        ),
+        station_hour(WRONG, T, bikes=5, docks=5),
+        station_hour(WRONG, T + HOUR, bikes=3, docks=7),
+        station_hour(WRONG, T + 2 * HOUR, bikes=0, docks=10),
+        station_hour(WRONG, T + 3 * HOUR, bikes=2, docks=8),
+        station_hour(LATE, T, bikes=5, docks=5),
+        station_hour(LATE, T + HOUR, bikes=10, docks=0),
+        station_hour(LATE, T + 2 * HOUR, bikes=8, docks=2),
+        station_hour(LATE, T + 3 * HOUR, bikes=8, docks=2),
     ]
     # EMPTY's usual rate for the hour 09:00 to 10:00 Paris: 6 pick-ups in each of two
     # earlier working days, all 60 minutes served.
     hours += [
-        station_hour(EMPTY, ts, pickups=6, bikes=6, docks=6)
+        station_hour(station_id, ts, pickups=6, bikes=6, docks=6)
         for ts in (utc(11, 30, 9), utc(12, 1, 9))
+        for station_id in (EMPTY, DEAD)
     ]
     await save(session_factory, StationHour, hours)
     hour_id = uuid.uuid4()
@@ -140,6 +162,9 @@ async def _build(session_factory: SessionFactory) -> None:
             _need(hour_id, FILLS, 1, direction="remove_bikes", bikes_needed=3, deadline_ts=T),
             _need(hour_id, EMPTY, 2, direction="add_bikes", bikes_needed=1, deadline_ts=T),
             _need(hour_id, BROKEN, 3, direction="add_bikes", bikes_needed=2, deadline_ts=T + HOUR),
+            _need(hour_id, DEAD, 4, direction="add_bikes", bikes_needed=2, deadline_ts=T),
+            _need(hour_id, WRONG, 5, direction="remove_bikes", bikes_needed=1, deadline_ts=T),
+            _need(hour_id, LATE, 5, direction="remove_bikes", bikes_needed=2, deadline_ts=T + HOUR),
         ],
     )
     await save(
@@ -174,6 +199,15 @@ async def _build(session_factory: SessionFactory) -> None:
                 bikes_needed=2,
                 deadline_ts=T + HOUR,
             ),
+            _decision(
+                hour_id,
+                DEAD,
+                source=tables.DecisionSource.AGENT,
+                decision=tables.Decision.KEEP,
+                direction="add_bikes",
+                bikes_needed=2,
+                deadline_ts=T,
+            ),
         ],
     )
 
@@ -188,9 +222,7 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
     await _build(session_factory)
-    await score_label(
-        session_factory, label=LABEL, out_dir=tmp_path, stations=[FILLS, EMPTY, BROKEN]
-    )
+    await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
 
     scored = {
         (int(row["station_id"]), row["fill"], row["rung"]): row
@@ -218,6 +250,9 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
         "hindsight": 0.0,
     }
     assert turned_away[EMPTY, "none", "no_move"] == 0.0
+    assert {
+        turned_away[DEAD, "served_rate", rung] for rung in ("no_move", "code", "hindsight")
+    } == {0.0}
     assert scored[FILLS, "served_rate", "hindsight"]["move"] == "remove_bikes 4 at +0h"
     assert scored[BROKEN, "served_rate", "agent"]["scored"] == "False"
     assert scored[BROKEN, "served_rate", "agent"]["why_not_scored"] == "missing_flows"
@@ -236,19 +271,52 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
 
     summary = json.loads((tmp_path / "summary.json").read_text())
     served = summary["dev"]["fills"]["served_rate"]
-    # Over the two scored decisions: no move 6, code 2, agent 1, hindsight 0.
+    # Over the three scored decisions (DEAD adds 0 everywhere): no move 6, code 2, agent 1,
+    # hindsight 0.
     assert served["rungs"]["agent"]["turned_away"] == 1.0
     assert served["rungs"]["code"]["riders_saved"] == 4.0
     assert served["rungs"]["agent"]["share_of_ceiling"] == 5.0 / 6.0
-    assert served["agent_minus_code"]["all"]["mean"] == -0.5
+    assert served["agent_minus_code"]["all"]["mean"] == -1 / 3
     assert served["agent_minus_code"]["all"]["better"] == 1
     assert served["agent_minus_code"]["changes"]["decisions"] == 1
     assert summary["dev"]["not_scored"] == {"missing_flows": 1}
     # Deadlines: FILLS filled at the end of hour 1 and was flagged "remove" for T: in time.
-    # EMPTY was empty already at T, so it is not counted as new trouble.
+    # EMPTY was empty already at T, so it is not counted as new trouble. WRONG emptied but
+    # was flagged "remove": trouble, not caught, and its flag is false. LATE was flagged
+    # for after it filled: trouble, not caught in time, but its flag saw trouble.
     deadline = summary["dev"]["deadline"]["code"]
-    assert (deadline["trouble"], deadline["caught_in_time"]) == (1, 1)
-    assert (tmp_path / "report.md").read_text().startswith("# Move-decision eval: eval-test")
+    assert (deadline["trouble"], deadline["caught_in_time"]) == (3, 1)
+    assert (deadline["flags"], deadline["flags_saw_trouble"], deadline["flags_false"]) == (6, 3, 3)
+    # The order of the rungs holds under every estimate; a pair's sign can still flip:
+    # EMPTY's code-versus-no-move is -1 with hidden riders and 0 without.
+    order = summary["dev"]["order"]
+    assert order["served_rate"]["total_order"] == "agent < code < no_move"
+    assert order["none"]["same_total_order"] is True
+    assert order["none"]["pairs"]["agent_vs_code"] == {"same_sign": 3, "other_sign": 0}
+    assert order["none"]["pairs"]["code_vs_no_move"] == {"same_sign": 2, "other_sign": 1}
+    # Every rung on all six stations at the clock; a station a rung didn't pick gets no move.
+    # BROKEN is not scored. WRONG and LATE had no riders. The averages rung has no usual
+    # flows for 3 hours anywhere, so it lists nobody: the same as no move.
+    every = served["all_stations"]
+    assert (every["station_hours"], every["scored"], every["not_scored"]) == (
+        6,
+        5,
+        {"missing_flows": 1},
+    )
+    assert {rung: row["turned_away"] for rung, row in every["rungs"].items()} == {
+        "no_move": 6.0,
+        "code": 2.0,
+        "agent": 1.0,
+        "averages": 6.0,
+    }
+    assert every["rungs"]["code"]["riders_saved"] == 4.0
+    assert every["versus_code"]["averages"]["mean"] == 0.8
+    assert every["per_day"] == [
+        {"paris_date": "2026-12-02", "no_move": 6.0, "code": 2.0, "agent": 1.0, "averages": 6.0}
+    ]
+    report = (tmp_path / "report.md").read_text()
+    assert report.startswith("# Move-decision eval: eval-test")
+    assert "hourly netting" in report
 
 
 async def test_the_command_reads_database_url_and_writes_the_files(
@@ -261,12 +329,13 @@ async def test_the_command_reads_database_url_and_writes_the_files(
     monkeypatch.setenv("DATABASE_URL", database_url)
     await asyncio.to_thread(evals_command.main, ["--label", LABEL, "--out", str(tmp_path)])
     summary = json.loads((tmp_path / "summary.json").read_text())
-    assert summary["dev"]["decisions"] == 3
+    assert summary["dev"]["decisions"] == 4
     written = await asyncio.to_thread(lambda: {path.name for path in tmp_path.iterdir()})
     assert written == {
         "decisions.csv",
         "averages.csv",
         "whole_day.csv",
+        "all_stations.csv",
         "summary.json",
         "report.md",
     }
