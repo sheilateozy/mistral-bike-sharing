@@ -728,7 +728,7 @@ a.cite:hover {
   fill: var(--remove);
 }
 
-/* An anomaly-only station: a ring, like its card's marker. */
+/* A card with neither a rank nor an anomaly (never expected): a ring, like its marker. */
 .dot[data-active="true"]:not(:has(.rank)) .rim {
   fill: var(--ground-deep);
   stroke: var(--ink-faint);

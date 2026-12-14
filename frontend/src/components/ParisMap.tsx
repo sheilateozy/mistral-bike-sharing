@@ -1,6 +1,6 @@
 import type { Station, StationHour } from "../api.ts";
 import paris from "../map/paris.json";
-import { moveOf, moveTone } from "./moves.ts";
+import { markOf, moveOf, moveTone } from "./moves.ts";
 
 /** Where a latitude and longitude fall on the map drawing (same projection as the shapes). */
 function project(station: Station): { x: number; y: number } {
@@ -36,7 +36,7 @@ function frame(stations: Station[]): { x: number; y: number; width: number; heig
 /**
  * Paris, its river and canals, and a dot for each of the ten stations. A station with
  * something to do wears its card's marker: the move's colour, and its rank on code's
- * list as a number (a ring when an anomaly alone brought it). Hovering a dot or its
+ * list as a number ("!" when an anomaly alone brought it). Hovering a dot or its
  * card lights both and names the station.
  */
 export function ParisMap({
@@ -74,7 +74,7 @@ export function ParisMap({
             const { x, y } = project(station);
             const state = hour.get(station.station_id);
             const active = state?.display === "card";
-            const rank = state?.proposal?.rank;
+            const mark = markOf(state);
             const lit = hot === station.station_id;
             return (
               // biome-ignore lint/a11y/noStaticElementInteractions: hover only lights the card too; the card itself is the control
@@ -91,9 +91,9 @@ export function ParisMap({
               >
                 <title>{station.name}</title>
                 <circle className="rim" r={active ? (lit ? 12 : 10) : lit ? 5 : 3.5} />
-                {active && rank !== undefined && (
-                  <text className="rank" y="4">
-                    {rank}
+                {active && mark && (
+                  <text className="rank" y="4" data-anomaly={mark === "!"}>
+                    {mark}
                   </text>
                 )}
                 {lit && (
@@ -110,7 +110,7 @@ export function ParisMap({
           <span className="key" data-tone="add" /> Add bikes
           <span className="key" data-tone="remove" /> Remove bikes
           <span className="key" data-tone="still" /> No move needed
-          <span className="key-note">1 = most urgent</span>
+          <span className="key-note">1 = most urgent, ! = unusual trips</span>
         </span>
         <span className="credit">{paris.credit}</span>
       </figcaption>

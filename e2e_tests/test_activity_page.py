@@ -366,6 +366,34 @@ def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
         expect(detail.get_by_text("Note to itself for the next run")).to_be_visible()
 
 
+def test_a_station_only_an_anomaly_brought_wears_a_mark_on_card_and_map(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """Not on code's list, so no rank: "!" on its card and its dot, never an empty ring."""
+    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    label, clock, station = next(
+        (run_set["label"], mark["clock"], station)
+        for run_set in overview["run_sets"]
+        for mark in run_set["hours"]
+        for station in page.request.get(
+            f"{base_url}/api/sources/scratch/hours/{mark['clock']}?label={run_set['label']}"
+        ).json()["stations"]
+        if station["display"] == "card" and station["proposal"] is None and station["anomaly"]
+    )
+    name = overview_name(overview, station["station_id"])
+    page.goto(f"{base_url}/?source=scratch&label={label}&hour={clock}")
+    card = page.get_by_role("article", name=name, exact=True)
+    expect(card.get_by_text("!", exact=True)).to_be_visible()
+    dot = page.get_by_role("figure").get_by_text("!", exact=True)
+    expect(dot).to_have_count(1)
+    expect(page.get_by_text("! = unusual trips")).to_be_visible()
+
+
+def overview_name(overview: dict[str, Any], station_id: int) -> str:
+    """A station's name, from the overview."""
+    return next(s["name"] for s in overview["stations"] if s["station_id"] == station_id)
+
+
 def test_a_shared_link_reopens_the_same_step_and_arrows_walk_the_stations_runs(
     page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any]
 ) -> None:

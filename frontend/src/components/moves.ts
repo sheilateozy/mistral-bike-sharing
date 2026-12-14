@@ -56,3 +56,13 @@ export function whyRun(station: StationHour): string {
   if (top) return top;
   return off ? off.charAt(0).toUpperCase() + off.slice(1) : "";
 }
+
+/**
+ * A station's mark, shared by its card and its map dot: its rank on code's list, or "!"
+ * when an anomaly alone brought it (unusual trips, not on code's list).
+ */
+export function markOf(station: StationHour | undefined): string {
+  const rank = station?.proposal?.rank;
+  if (rank !== undefined) return String(rank);
+  return station?.anomaly ? "!" : "";
+}

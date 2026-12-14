@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { HourState, Station, StationHour } from "../api.ts";
 import { setView } from "../url.ts";
-import { moveOf, moveText, moveTone, whyRun } from "./moves.ts";
+import { markOf, moveOf, moveText, moveTone, whyRun } from "./moves.ts";
 import { Passages } from "./Passages.tsx";
 
 /**
@@ -22,14 +22,19 @@ function words(passages: { text: string }[]): number {
 
 /**
  * The mark a station wears on its card and on the map, so the eye links the two:
- * its rank on code's list as a number, or a ring when an anomaly alone brought it
+ * its rank on code's list as a number, or "!" when an anomaly alone brought it
  * here. Its colour is the move's.
  */
 export function Marker({ station }: { station: StationHour }) {
-  const rank = station.proposal?.rank;
+  const mark = markOf(station);
   return (
-    <span className="marker" data-tone={moveTone(moveOf(station))} aria-hidden="true">
-      {rank ?? ""}
+    <span
+      className="marker"
+      data-tone={moveTone(moveOf(station))}
+      data-anomaly={mark === "!"}
+      aria-hidden="true"
+    >
+      {mark}
     </span>
   );
 }
