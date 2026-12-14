@@ -38,7 +38,10 @@ type Row = dict[str, Any]
 HOUR: Final = datetime.timedelta(hours=1)
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 HELD_OUT: Final = (datetime.date(2026, 12, 12), datetime.date(2026, 12, 18))
-RUNGS: Final = ("no_move", "averages", "code", "agent", "hindsight")
+# `as_it_happened` is the real day: no advice, the real vans kept in. Every other rung
+# puts its own move in place of the real vans.
+AS_IT_HAPPENED: Final = "as_it_happened"
+RUNGS: Final = (AS_IT_HAPPENED, "no_move", "averages", "code", "agent", "hindsight")
 # A whole-day change is applied only if none was applied at the station this long before.
 GAP_HOURS: Final = 2
 _CITATION: Final = re.compile(r"\[(?:q|w)\d+\]")
@@ -125,7 +128,8 @@ class World:
 class Played:
     """One station's real riders over some hours, in a rule's slices, ready to replay.
 
-    `hidden_pickups` and `hidden_returns` are the riders the estimate added to those counted.
+    `hidden_pickups` and `hidden_returns` are the riders the estimate added to those
+    counted. `vans` are the real van moves per slice, bikes in minus bikes out.
     """
 
     start: int
@@ -134,14 +138,24 @@ class Played:
     per_hour: int
     hidden_pickups: float
     hidden_returns: float
+    vans: list[float]
 
-    def lost(self, *moves: Move) -> TurnedAway:
-        """Riders turned away under `moves`, each made at the start of its hour."""
+    @property
+    def real_van(self) -> bool:
+        """Whether a real van moved bikes here in the window."""
+        return any(self.vans)
+
+    def lost(self, *moves: Move, real_vans: bool = False) -> TurnedAway:
+        """Riders turned away under `moves`, each made at the start of its hour.
+
+        With `real_vans`, the real van moves play too: the day as it happened.
+        """
         return play(
             self.start,
             self.docks,
             self.riders,
             *(dataclasses.replace(move, at_hour=move.at_hour * self.per_hour) for move in moves),
+            vans=self.vans if real_vans else (),
         )
 
     def best(self) -> Move:
@@ -379,10 +393,11 @@ def _problem(row: StationHour | None) -> str | None:
 
 def _slices(
     station_id: int, end: datetime.datetime, rule: FillRule, world: World
-) -> list[tuple[int, int, int, int]] | str | None:
-    """The counted riders and minutes empty and full of each slice of the hour ending at `end`.
+) -> list[tuple[int, int, int, int, int]] | str | None:
+    """The counted riders, minutes empty and full, and van moves of each slice of the hour.
 
-    Each slice is (pick-ups, returns, minutes empty, minutes full). Returns why the
+    Each slice of the hour ending at `end` is (pick-ups, returns, minutes empty,
+    minutes full, van bikes in minus out). Returns why the
     hour can't be trusted instead, or None for a dead station's hour, which has no
     riders (spec: a dead station's riders aren't counted). An hour or quarter-hour
     with a missing row, missing flows, or a closed station can't be trusted.
@@ -392,7 +407,15 @@ def _slices(
         problem = _problem(row)
         if problem or row is None or row.is_dead:
             return problem
-        return [(row.pickups or 0, row.returns or 0, row.readings_empty, row.readings_full)]
+        return [
+            (
+                row.pickups or 0,
+                row.returns or 0,
+                row.readings_empty,
+                row.readings_full,
+                (row.truck_in or 0) - (row.truck_out or 0),
+            )
+        ]
     found = []
     for quarter in range(QUARTERS_IN_AN_HOUR - 1, -1, -1):
         mark = end - quarter * QUARTER
@@ -405,7 +428,15 @@ def _slices(
             return "out_of_service"
         if flow is None:
             return "missing_flows"
-        found.append((flow.pickups, flow.returns, status.readings_empty, status.readings_full))
+        found.append(
+            (
+                flow.pickups,
+                flow.returns,
+                status.readings_empty,
+                status.readings_full,
+                flow.truck_in - flow.truck_out,
+            )
+        )
     return found
 
 
@@ -426,23 +457,25 @@ def _played(
     start = _start(station_id, at, world)
     if start is None:
         return "no_reading"
-    riders, hidden_pickups, hidden_returns = [], 0.0, 0.0
+    riders, vans, hidden_pickups, hidden_returns = [], [], 0.0, 0.0
     for end in (at + step * HOUR for step in range(1, hours + 1)):
         slices = _slices(station_id, end, rule, world)
         if isinstance(slices, str):
             return slices
         if slices is None:
             riders += [HourRiders(0.0, 0.0)] * rule.per_hour
+            vans += [0.0] * rule.per_hour
             continue
         day = world.calendar[end]
         rate = usuals.rate(rule, (station_id, day.paris_hour, day.working_day))
-        for pickups, returns, empty, full in slices:
+        for pickups, returns, empty, full, van in slices:
+            vans.append(float(van))
             seen = HourRiders(float(pickups), float(returns))
             found = hour_riders(pickups, returns, empty, full, *rate)
             hidden_pickups += found.pickups - seen.pickups
             hidden_returns += found.returns - seen.returns
             riders.append(found)
-    return Played(start[0], start[1], riders, rule.per_hour, hidden_pickups, hidden_returns)
+    return Played(start[0], start[1], riders, rule.per_hour, hidden_pickups, hidden_returns, vans)
 
 
 def _window(
@@ -529,6 +562,7 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
             ]
             continue
         moves = {
+            AS_IT_HAPPENED: NO_MOVE,
             "no_move": NO_MOVE,
             "averages": averages,
             "code": one.code,
@@ -536,8 +570,9 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
             "hindsight": played.best(),
         }
         before = played.lost(NO_MOVE).total
+        real_day = played.lost(real_vans=True).total
         for rung, move in moves.items():
-            lost = played.lost(move)
+            lost = played.lost(move, real_vans=rung == AS_IT_HAPPENED)
             rows.append(
                 common
                 | {
@@ -550,9 +585,11 @@ def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
                     "docks": played.docks,
                     "hidden_pickups": round(played.hidden_pickups, 3),
                     "hidden_returns": round(played.hidden_returns, 3),
-                    "move": _describe(move),
+                    "real_van": played.real_van,
+                    "move": "real vans" if rung == AS_IT_HAPPENED else _describe(move),
                     **_lost(lost),
                     "riders_saved": round(before - lost.total, 6),
+                    "saved_vs_real_day": round(real_day - lost.total, 6),
                 }
             )
     return rows

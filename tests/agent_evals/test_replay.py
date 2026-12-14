@@ -60,3 +60,12 @@ def test_several_moves_apply_each_at_its_own_hour() -> None:
     # 8 of 10: remove 2 now (6 -> 9), remove 2 at hour 1 (7 -> 10), nothing lost; then 5.
     moves = (Move("remove_bikes", 2, 0), Move("remove_bikes", 2, 1))
     assert play(8, 10, FILLING, *moves) == TurnedAway(0, 0)
+
+
+def test_real_van_moves_apply_at_the_start_of_their_slice_before_its_riders() -> None:
+    # 8 of 10, a van takes 3 bikes out at the start of hour 2, before its 3 returns:
+    # 8 + 3 = 11 (1 no dock), then 10 - 3 + 3 = 10, then 10 - 5 = 5. One turned away;
+    # without the van, 4. A van never takes the count past 0 or the docks.
+    assert play(8, 10, FILLING, vans=(0, -3, 0)).total == 1.0
+    assert play(8, 10, FILLING).total == 4.0
+    assert play(1, 10, (HourRiders(0, 0),), vans=(-5,)) == TurnedAway(0.0, 0.0)

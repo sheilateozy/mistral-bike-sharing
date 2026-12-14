@@ -340,19 +340,12 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
     # hindsight 0.
     assert served["rungs"]["agent"]["turned_away"] == 1.0
     assert served["rungs"]["code"]["riders_saved"] == 4.0
-    assert served["rungs"]["agent"]["share_of_ceiling"] == 5.0 / 6.0
+    # Share of hindsight starts from the day as it happened (3 turned away): the agent
+    # saves 3 - 1 = 2 of hindsight's 3.
+    assert served["rungs"]["agent"]["share_of_ceiling"] == 2.0 / 3.0
     assert served["agent_minus_code"]["all"]["mean"] == -1 / 3
     assert served["agent_minus_code"]["all"]["better"] == 1
     assert served["agent_minus_code"]["changes"]["decisions"] == 1
-    # The headline ladder: every rung on the same decided station-hours. The averages rung
-    # has no usual flows here, so it makes no move: 6 turned away, like no move.
-    assert served["rungs"]["averages"]["turned_away"] == 6.0
-    steps = served["steps"]
-    assert (steps["code_minus_averages"]["mean"], steps["code_minus_averages"]["better"]) == (
-        -4 / 3,
-        2,
-    )
-    assert steps["agent_minus_code"]["mean"] == -1 / 3
     assert summary["dev"]["not_scored"] == {"missing_flows": 1}
     # Deadlines: FILLS filled at the end of hour 1 and was flagged "remove" for T: in time.
     # EMPTY was empty already at T, so it is not counted as new trouble. WRONG emptied but
@@ -393,6 +386,37 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
     assert "hourly netting" in report
     assert "Same stations, whose move is better" in report
     assert "Whole approach, picking included" in report
+    assert "1 of 3 station-hours had a real van move" in report
+
+
+async def test_the_ladder_starts_from_the_day_as_it_happened_with_its_real_vans(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    await _build(session_factory)
+    await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
+    turned_away = {
+        (int(row["station_id"]), row["fill"], row["rung"]): float(row["turned_away"])
+        for row in _rows(tmp_path / "decisions.csv")
+        if row["scored"] == "True"
+    }
+    served = json.loads((tmp_path / "summary.json").read_text())["dev"]["fills"]["served_rate"]
+    # The headline ladder: every rung on the same decided station-hours. The averages rung
+    # has no usual flows here, so it makes no move: 6 turned away, like no move.
+    assert served["rungs"]["averages"]["turned_away"] == 6.0
+    # The day as it happened keeps the real van: FILLS lost 5 bikes to a van in hour 2, so
+    # only hour 1's overflow (1) is turned away. 1 + EMPTY 2 + DEAD 0 = 3. Of the 3 scored
+    # station-hours, FILLS alone had a real van in its window.
+    assert turned_away[FILLS, "served_rate", "as_it_happened"] == 1.0
+    assert turned_away[FILLS, "hourly_served_rate", "as_it_happened"] == 1.0
+    assert served["rungs"]["as_it_happened"]["turned_away"] == 3.0
+    assert served["rungs"]["code"]["saved_vs_real_day"] == 1.0
+    assert served["real_vans"] == {"station_hours": 3, "with_a_van": 1}
+    steps = served["steps"]
+    assert (steps["code_minus_averages"]["mean"], steps["code_minus_averages"]["better"]) == (
+        -4 / 3,
+        2,
+    )
+    assert steps["agent_minus_code"]["mean"] == -1 / 3
 
 
 async def test_the_command_reads_database_url_and_writes_the_files(

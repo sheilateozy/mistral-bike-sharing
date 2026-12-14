@@ -19,7 +19,7 @@ type Row = dict[str, Any]
 PERIODS: Final = ("dev", "held_out", "after")
 # The ladder, on the same decided station-hours: no move is the zero point, hindsight the
 # ceiling; rung 1 is averages, rung 2 code, rung 3 the agent.
-RUNGS: Final = ("no_move", "averages", "code", "agent", "hindsight")
+RUNGS: Final = ("as_it_happened", "no_move", "averages", "code", "agent", "hindsight")
 # The ladder's paired steps: (name, the higher rung, the one below it).
 STEPS: Final = (
     ("code_minus_averages", "code", "averages"),
@@ -143,19 +143,20 @@ def _fill_summary(
 ) -> dict[str, Any]:
     """Everything one estimate of hidden riders says, for one period."""
     decided = _by_decision(decisions, fill)
-    ceiling = sum(rungs["hindsight"]["riders_saved"] for rungs in decided.values())
+    ceiling = sum(rungs["hindsight"]["saved_vs_real_day"] for rungs in decided.values())
     rung_summary = {}
     for rung in RUNGS:
         rows = [rungs[rung] for rungs in decided.values()]
         saved = sum(row["riders_saved"] for row in rows)
         rung_summary[rung] = {
+            "saved_vs_real_day": round(sum(row["saved_vs_real_day"] for row in rows), 6),
             "decisions": len(rows),
             "turned_away": round(sum(row["turned_away"] for row in rows), 6),
             "no_bike": round(sum(row["no_bike"] for row in rows), 6),
             "no_dock": round(sum(row["no_dock"] for row in rows), 6),
             "riders_saved": round(saved, 6),
             "saved_per_decision": round(saved / len(rows), 6) if rows else None,
-            "share_of_ceiling": _share(saved, ceiling),
+            "share_of_ceiling": _share(sum(row["saved_vs_real_day"] for row in rows), ceiling),
         }
     clocks = {clock for clock, _ in decided}
     listed = [row for row in averages if row["fill"] == fill]
@@ -195,6 +196,10 @@ def _fill_summary(
             "share_of_ceiling": _share(averages_saved, clock_ceiling),
         },
         "steps": steps,
+        "real_vans": {
+            "station_hours": len(decided),
+            "with_a_van": sum(bool(rungs["code"]["real_van"]) for rungs in decided.values()),
+        },
         "agent_minus_code": differences,
         "all_stations": _every_summary(every, fill),
         "whole_day": {
@@ -391,19 +396,32 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
             "### Same stations, whose move is better",
             "",
             (
-                "Every rung on the same station-hours: the stations the agent ran for at each "
-                "clock. Only the move differs. Rung 1 (averages) is code's own steps on the "
-                "usual flows; no trouble expected within 3 hours means no move. No move is the "
-                "zero point and hindsight the ceiling."
+                f"Real vans: {fill['real_vans']['with_a_van']} of "
+                f"{fill['real_vans']['station_hours']} station-hours had a real van move in "
+                "their 3-hour window. Only there do the day as it happened (real vans kept in) "
+                "and no move (no vans) differ."
             ),
             "",
-            "| Rung | Turned away | No bike | No dock | Saved vs no move | Share of hindsight |",
-            "|---|---|---|---|---|---|",
+            (
+                "Every rung on the same station-hours: the stations the agent ran for at each "
+                "clock. Only the move differs. Rung 1 (averages) is code's own steps on the "
+                "usual flows; no trouble expected within 3 hours means no move. The day as it "
+                "happened (real vans kept in) is the starting point, no move (no vans) a second "
+                "reference, and hindsight the ceiling: share of hindsight is riders saved against "
+                "the day as it happened, over hindsight's."
+            ),
+            "",
+            (
+                "| Rung | Turned away | No bike | No dock | Saved vs the day as it happened "
+                "| Saved vs no move | Share of hindsight |"
+            ),
+            "|---|---|---|---|---|---|---|",
         ]
         for rung, row in fill["rungs"].items():
             lines.append(
                 f"| {rung} | {_number(row['turned_away'])} | {_number(row['no_bike'])} "
-                f"| {_number(row['no_dock'])} | {_number(row['riders_saved'])} "
+                f"| {_number(row['no_dock'])} | {_number(row['saved_vs_real_day'])} "
+                f"| {_number(row['riders_saved'])} "
                 f"| {_percent(row['share_of_ceiling'])} |"
             )
         lines += [
