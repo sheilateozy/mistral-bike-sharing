@@ -8,7 +8,7 @@ import datetime
 import itertools
 import uuid
 from collections.abc import Sequence
-from typing import Final
+from typing import Any, Final
 
 import sqlalchemy
 import sqlalchemy.ext.asyncio
@@ -261,6 +261,29 @@ def _tool_definition(definition: dict) -> schemas.ToolDefinition:
     )
 
 
+def _settings(saved: dict[str, Any] | None) -> schemas.RunSettings:
+    """The run's own settings when it saved them; else the code's, marked as not saved."""
+    if saved is None:
+        return schemas.RunSettings(
+            saved_with_run=False,
+            reasoning_effort=model.REASONING_EFFORT,
+            max_turns=loop.MAX_TURNS,
+            lookup_tools=[_tool_definition(t) for t in tools.LOOKUP_TOOLS],
+            saved=None,
+        )
+    return schemas.RunSettings(
+        saved_with_run=True,
+        reasoning_effort=str(saved.get("reasoning_effort", "")),
+        max_turns=int(saved.get("max_turns", 0)),
+        lookup_tools=[
+            _tool_definition(t)
+            for t in saved.get("tools", [])
+            if isinstance(t, dict) and "function" in t
+        ],
+        saved=saved,
+    )
+
+
 async def _proposal(session: Session, found: AgentRun) -> schemas.Proposal | None:
     """Code's own proposal for the run's station in the run's hour, if code listed it."""
     need = await session.scalar(
@@ -355,16 +378,12 @@ async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schem
         input_tokens=found.input_tokens,
         output_tokens=found.output_tokens,
         cost_usd=float(found.cost_usd) if found.cost_usd is not None else None,
-        settings=schemas.RunSettings(
-            saved_with_run=False,
-            reasoning_effort=model.REASONING_EFFORT,
-            max_turns=loop.MAX_TURNS,
-            lookup_tools=[_tool_definition(t) for t in tools.LOOKUP_TOOLS],
-        ),
+        settings=_settings(found.settings),
         system_prompt=opening(0),
         context=opening(1),
         steps=trace.steps(messages, calls),
         decision=_decision(saved, trace.label_index(calls)) if saved else None,
+        note_for_next_run=saved.note_for_next_run if saved else None,
         proposal=await _proposal(session, found),
         previous_run=await _neighbour(session, found, later=False),
         next_run=await _neighbour(session, found, later=True),

@@ -239,15 +239,17 @@ class ToolDefinition(pydantic.BaseModel):
 
 
 class RunSettings(pydantic.BaseModel):
-    """The run's settings that are not saved with it, read from the code as it is now.
+    """The settings a run used: its own when it saved them, else the code's as it is now.
 
-    `saved_with_run` is False until the run row stores them; the page says so.
+    `saved_with_run` is False for runs saved before `agent_runs.settings` existed; the
+    page says so. `saved` is the run's own settings exactly as stored, or None.
     """
 
     saved_with_run: bool
     reasoning_effort: str
     max_turns: int
     lookup_tools: list[ToolDefinition]
+    saved: dict[str, Any] | None
 
 
 class ToolStep(pydantic.BaseModel):
@@ -315,6 +317,8 @@ class Trace(pydantic.BaseModel):
     context: str
     steps: list[Step]
     decision: Decision | None
+    # What the agent left for the station's next run: for the engineer only, never on a card.
+    note_for_next_run: str | None
     # Eval results (grounding, the trace judge) will go here; not built yet.
     # Code's own proposal for this station and hour, when code listed it: what a
     # "keep" kept, and what a "change" changed.

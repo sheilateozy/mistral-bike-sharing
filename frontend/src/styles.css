@@ -1362,3 +1362,20 @@ dl.fields dd {
 .cited-body {
   padding: 4px 14px 14px;
 }
+
+/* What the agent left for this station's next run: for the engineer, under the answer. */
+.next-note {
+  margin: 4px 0 8px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
+.next-note .who {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+}
+
+.next-note .prose {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+}

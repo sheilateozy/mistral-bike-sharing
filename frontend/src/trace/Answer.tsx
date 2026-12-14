@@ -159,6 +159,12 @@ export function FinalAnswer({
           ))}
         </ul>
       )}
+      {trace.note_for_next_run && (
+        <div className="next-note">
+          <span className="who">The agent's note for its next run</span>
+          <p className="prose">{trace.note_for_next_run}</p>
+        </div>
+      )}
       {call && <RawJson call={call} />}
       {cited.length > 0 && (
         <section className="cited" aria-label="Cited tool calls">

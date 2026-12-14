@@ -56,6 +56,27 @@ RUN_H: Final = uuid.UUID(int=28)
 RUN_A_LATER: Final = uuid.UUID(int=29)
 RUN_A_LIVE: Final = uuid.UUID(int=30)
 RUN_A_OTHER_SET: Final = uuid.UUID(int=31)
+# Run A saved its settings, and its effort differs from the code's, so the page must
+# read the run's own; the other runs saved none.
+SETTINGS_A: Final = {
+    "model": "mistral-large-4-0",
+    "reasoning_effort": "medium",
+    "tool_choice": "any",
+    "task": "station",
+    "prompt_version": "station-test.1",
+    "max_turns": 12,
+    "tools": [
+        {
+            "type": "function",
+            "function": {
+                "name": "query_data",
+                "description": "Run one read-only SQL query.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ],
+}
+NOTE_A: Final = "Check the march again at 11:00."
 SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
 CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."
 REASON_A: Final = (
@@ -154,6 +175,7 @@ def _decision(station_id: int, run_id: uuid.UUID | None, **changed: object) -> d
         "deadline_ts": CLOCK,
         "reason": "Kept the move [context].",
         "reports": [],
+        "note_for_next_run": None,
         "saved_at": CLOCK + datetime.timedelta(minutes=10),
     } | changed
 
@@ -284,6 +306,7 @@ def _agent_run(run_id: uuid.UUID, station_id: int, **changed: object) -> dict[st
         ],
         "task": "station",
         "clock": CLOCK,
+        "settings": None,
     } | changed
 
 
@@ -342,7 +365,7 @@ async def build(session_factory: SessionFactory) -> None:
         session_factory,
         AgentRun,
         [
-            _agent_run(RUN_A, A, messages=_run_a_messages()),
+            _agent_run(RUN_A, A, messages=_run_a_messages(), settings=SETTINGS_A),
             _agent_run(RUN_B, B),
             _agent_run(RUN_C, C, status="failed", error="The model call failed after retries."),
             _agent_run(RUN_E, E),
@@ -395,6 +418,7 @@ async def build(session_factory: SessionFactory) -> None:
                 RUN_A,
                 reason=REASON_A,
                 reports=ANSWER["reports"],
+                note_for_next_run=NOTE_A,
             ),
             _decision(
                 B,

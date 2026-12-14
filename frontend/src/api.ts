@@ -145,12 +145,14 @@ export interface ToolDefinition {
   parameters: Record<string, unknown>;
 }
 
-/** Run settings the run row doesn't store, read from the code as it is now. */
+/** The settings a run used: its own when saved, else the code's as it is now. */
 export interface RunSettings {
   saved_with_run: boolean;
   reasoning_effort: string;
   max_turns: number;
   lookup_tools: ToolDefinition[];
+  /** The run's own settings exactly as stored; null for runs saved before they were. */
+  saved: Record<string, unknown> | null;
 }
 
 /** One tool call: what the model asked for and what it got back. */
@@ -207,6 +209,8 @@ export interface Trace {
   context: string;
   steps: (ModelTurn | CodeNote)[];
   decision: Decision | null;
+  /** What the agent left for the station's next run; never shown on a card. */
+  note_for_next_run: string | null;
   /** Code's own proposal for this station and hour, when code listed it. */
   proposal: Proposal | null;
   /** The station's nearest runs before and after this one, in the same run set. */

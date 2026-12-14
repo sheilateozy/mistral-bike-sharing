@@ -311,11 +311,14 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
     assert trace["system_prompt"] == scene.SYSTEM_PROMPT
     assert trace["context"] == scene.CONTEXT
     assert trace["evals"] is None
+    # Run A saved its own settings: the trace reads them, not the code's.
     settings = trace["settings"]
-    assert settings["saved_with_run"] is False
-    assert settings["reasoning_effort"] == "high"
-    assert settings["max_turns"] == 100
-    assert [t["name"] for t in settings["lookup_tools"]] == ["query_data", "web_search"]
+    assert settings["saved_with_run"] is True
+    assert settings["reasoning_effort"] == "medium"
+    assert settings["max_turns"] == 12
+    assert [t["name"] for t in settings["lookup_tools"]] == ["query_data"]
+    assert settings["saved"] == scene.SETTINGS_A
+    assert trace["note_for_next_run"] == scene.NOTE_A
 
     kinds = [(s["kind"], s.get("number")) for s in trace["steps"]]
     assert kinds == [
@@ -363,6 +366,27 @@ def test_a_failed_runs_trace_shows_its_error_and_the_fallback(
     assert (trace["status"], trace["error"]) == ("failed", "The model call failed after retries.")
     assert trace["steps"] == []
     assert trace["decision"]["source"] == "fallback"
+
+
+def test_a_run_saved_without_settings_shows_the_codes_and_says_so(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    trace = _get(client, f"/api/sources/scratch/runs/{scene.RUN_B}")
+    settings = trace["settings"]
+    assert settings["saved_with_run"] is False
+    assert settings["saved"] is None
+    assert settings["reasoning_effort"] == "high"
+    assert settings["max_turns"] == 100
+    assert [t["name"] for t in settings["lookup_tools"]] == ["query_data", "web_search"]
+    assert trace["note_for_next_run"] is None
+
+
+def test_the_agents_note_never_reaches_the_hour_view(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    hour = client.get(f"/api/sources/scratch/hours/{scene.CLOCK.isoformat()}?label=trial").text
+    assert scene.NOTE_A not in hour
+    assert "note_for_next_run" not in hour
 
 
 def test_an_unknown_run_is_404(client: fastapi.testclient.TestClient) -> None:
