@@ -169,6 +169,34 @@ async def test_the_development_set_alone_loads_without_waiting_for_the_rest(
     assert {tuple(run.settings["groups"]) for run in runs} == {("dev",)}
 
 
+async def test_a_development_load_ignores_a_rest_file_whose_timing_is_not_written_yet(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory)
+    store = MemoryObjectStore()
+    await make_files(session_factory, store, jobs_for([CLOCKS[0]]))
+    rest = PREFIX + backfill.Job("rest", (BASTILLE,), CLOCKS[0]).name
+    del store.objects[load_backfill.timing_name(rest)]
+
+    result = await load(session_factory, store, groups=frozenset({"dev"}))
+
+    assert (result["loaded"], result["not_whole_yet"], result["refused"]) == (1, 0, 0)
+
+
+@pytest.mark.parametrize("groups", [frozenset(), frozenset({"rset"})])
+async def test_groups_outside_dev_and_rest_are_refused(groups: frozenset[str]) -> None:
+    with pytest.raises(ValueError, match="groups"):
+        await load_backfill.load(
+            sqlalchemy.ext.asyncio.async_sessionmaker(), MemoryObjectStore(), LABEL, groups=groups
+        )
+
+
+def test_the_command_refuses_an_unknown_group() -> None:
+    with pytest.raises(SystemExit) as stopped:
+        load_backfill.main(["--files", "x", "--label", LABEL, "--groups", "rset"])
+    assert stopped.value.code == 2
+
+
 async def test_loading_again_writes_nothing_and_a_new_clock_is_added_alone(
     session_factory: SessionFactory,
 ) -> None:
