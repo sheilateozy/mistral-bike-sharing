@@ -24,6 +24,7 @@ CLOCKS = HISTORY[-3:]
 STATIONS = (ODEON, BASTILLE)
 # Per station and clock: all three targets at all 21 knots, for 3 steps.
 PER_STATION_CLOCK = 3 * 3 * 21
+BOTH_GROUPS = frozenset({"dev", "rest"})
 
 
 async def no_pause() -> None:
@@ -46,16 +47,26 @@ async def make_files(
     await backfill.save_manifest(
         store,
         PREFIX,
-        {**backfill.settings(list(STATIONS)), "created_at": "then", "repo_commit": "abc"},
+        {
+            **backfill.settings(list(STATIONS)),
+            "development_set": 1,
+            "created_at": "then",
+            "repo_commit": "abc",
+        },
     )
     await backfill.run_jobs(session_factory, FakeModel(), jobs, store, PREFIX)
 
 
 async def load(
-    session_factory: SessionFactory, store: MemoryObjectStore, label: str = LABEL
+    session_factory: SessionFactory,
+    store: MemoryObjectStore,
+    label: str = LABEL,
+    groups: frozenset[str] = BOTH_GROUPS,
 ) -> dict[str, int]:
-    """Run the loader over the test files."""
-    return await load_backfill.load(session_factory, store, label, prefix=PREFIX, pause=no_pause)
+    """Run the loader over the test files, for both groups unless told otherwise."""
+    return await load_backfill.load(
+        session_factory, store, label, prefix=PREFIX, groups=groups, pause=no_pause
+    )
 
 
 async def counts(session_factory: SessionFactory) -> tuple[int, int]:
@@ -127,6 +138,63 @@ async def test_each_clock_becomes_one_replay_run_with_every_target_at_21_knots(
     # FakeModel's value for series 0 (Bastille alone in its call), variate 1 (returns),
     # step index 2, level 0.5.
     assert returns.value == 100 + 2 + 0.5
+
+
+async def test_the_development_set_alone_loads_without_waiting_for_the_rest(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory)
+    store = MemoryObjectStore()
+    # Clock 0 has only Odéon's file (the development set); clock 1 has both.
+    await make_files(
+        session_factory,
+        store,
+        [backfill.Job("dev", (ODEON,), CLOCKS[0]), *jobs_for([CLOCKS[1]])],
+    )
+
+    result = await load(session_factory, store, groups=frozenset({"dev"}))
+
+    assert result == {
+        "loaded": 2,
+        "already_there": 0,
+        "not_whole_yet": 0,
+        "refused": 0,
+        "rows": 2 * PER_STATION_CLOCK,
+    }
+    async with session_factory() as session:
+        stations = await session.scalars(sqlalchemy.select(tables.Forecast.station_id).distinct())
+        runs = (await session.scalars(sqlalchemy.select(tables.ForecastRun))).all()
+    assert list(stations) == [ODEON]
+    assert {run.settings["stations"] for run in runs} == {1}
+    assert {tuple(run.settings["groups"]) for run in runs} == {("dev",)}
+
+
+async def test_a_development_load_ignores_a_rest_file_whose_timing_is_not_written_yet(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory)
+    store = MemoryObjectStore()
+    await make_files(session_factory, store, jobs_for([CLOCKS[0]]))
+    rest = PREFIX + backfill.Job("rest", (BASTILLE,), CLOCKS[0]).name
+    del store.objects[load_backfill.timing_name(rest)]
+
+    result = await load(session_factory, store, groups=frozenset({"dev"}))
+
+    assert (result["loaded"], result["not_whole_yet"], result["refused"]) == (1, 0, 0)
+
+
+@pytest.mark.parametrize("groups", [frozenset(), frozenset({"rset"})])
+async def test_groups_outside_dev_and_rest_are_refused(groups: frozenset[str]) -> None:
+    with pytest.raises(ValueError, match="groups"):
+        await load_backfill.load(
+            sqlalchemy.ext.asyncio.async_sessionmaker(), MemoryObjectStore(), LABEL, groups=groups
+        )
+
+
+def test_the_command_refuses_an_unknown_group() -> None:
+    with pytest.raises(SystemExit) as stopped:
+        load_backfill.main(["--files", "x", "--label", LABEL, "--groups", "rset"])
+    assert stopped.value.code == 2
 
 
 async def test_loading_again_writes_nothing_and_a_new_clock_is_added_alone(
@@ -290,6 +358,13 @@ async def test_the_command_exits_1_when_a_clock_was_refused(
     code = await asyncio.to_thread(load_backfill.main, [*command, "--label", LABEL, "--pause", "0"])
 
     assert code == (1 if bad else 0)
+    if not bad:
+        # With no --groups, the command loads the development set (Odéon) only.
+        async with session_factory() as session:
+            stations = await session.scalars(
+                sqlalchemy.select(tables.Forecast.station_id).distinct()
+            )
+            assert list(stations) == [ODEON]
 
 
 async def test_a_file_holding_another_clock_is_refused(session_factory: SessionFactory) -> None:
