@@ -1,0 +1,18 @@
+# What `gcloud builds submit` uploads for docker/light.cloudbuild.yaml: only what
+# docker/light.Dockerfile reads, as in its .dockerignore. Everything else stays here.
+# To see the list, copy this file to .gcloudignore in a copy of the repo and run
+# `gcloud meta list-files-for-upload .` there (that command has no --ignore-file).
+# `docker/*` after `!docker/` is needed: re-including a folder brings back all of it.
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!src/
+!src/**
+!migrations/
+!migrations/**
+!docker/
+docker/*
+!docker/light.Dockerfile
+!docker/light.Dockerfile.dockerignore
+__pycache__/
