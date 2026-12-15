@@ -62,7 +62,7 @@ class Card:
     `score` is what both moves saved, or why the 3 hours were left out: the agent's move
     and code's proposal are played on the same 3 hours, so both are scored or neither.
     Code's proposal is no move when the station wasn't on the need list. `outcome` is
-    the first real trouble in the 3 hours and `outcome_at` the end of the hour it came in.
+    the first real trouble in the 3 hours and `outcome_at` when it came (`score.trouble`).
     """
 
     agent_run_id: uuid.UUID
@@ -92,6 +92,24 @@ def unscored_reason(why: str) -> Unscored:
     if why not in _UNSCORED:
         raise ValueError(f"no reason in the spec for a window left out as {why}")
     return _UNSCORED[why]
+
+
+def card(run: score.RunScore) -> Card:
+    """A saved run's card from its score (`score.score_run_set`)."""
+    one = run.decided
+    if one.agent_run_id is None:
+        raise ValueError(f"no saved run for the decision at {one.clock}, station {one.station_id}")
+    outcome, outcome_at = run.trouble or (None, None)
+    return Card(
+        agent_run_id=one.agent_run_id,
+        clock=one.clock,
+        station_id=one.station_id,
+        on_need_list=one.on_need_list,
+        changed=one.kind == "change",
+        score=Saved(*run.saved) if isinstance(run.saved, tuple) else unscored_reason(run.saved),
+        outcome=outcome,
+        outcome_at=outcome_at,
+    )
 
 
 def move_saves(cards: Sequence[Card], run_set: RunSet) -> list[EvalRow]:

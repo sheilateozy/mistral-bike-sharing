@@ -194,6 +194,7 @@ class Decided:
     code: Move
     agent: Move
     reason: str | None
+    agent_run_id: uuid.UUID | None = None
 
     @property
     def kind(self) -> str:
@@ -338,6 +339,108 @@ async def score_code_days(
     return await _score(
         session_factory, label, decided, needs, clocks, stations, out_dir, extra, code_lists
     )
+
+
+@dataclasses.dataclass(frozen=True)
+class RunScore:
+    """One saved run's 3-hour score at the main estimate, and the real trouble in those hours.
+
+    `saved` is the riders the agent's move and code's proposal saved against no move
+    (agent first), or why the 3 hours were left out. Both moves play the same 3 hours,
+    so both are scored or neither. `trouble` is `trouble()` at the run's clock.
+    """
+
+    decided: Decided
+    saved: tuple[float, float] | str
+    trouble: tuple[Literal["empty", "full"], datetime.datetime] | None
+
+
+@dataclasses.dataclass(frozen=True)
+class RunSetScores:
+    """A run set's saved runs, each with its score, and its days' hours at the main estimate.
+
+    `hours` are the whole-day replay's hour rows (as `day_hours.csv`), for every
+    station of every Paris day the set has a clock on.
+    """
+
+    runs: list[RunScore]
+    hours: list[Row]
+
+
+async def score_run_set(
+    session_factory: SessionFactory,
+    *,
+    run_kind: str,
+    label: str | None,
+    stations: Sequence[int],
+) -> RunSetScores:
+    """Score every saved run of one run set (live has no label) and replay its days.
+
+    Every finished hour of the set is read, whatever its label: a set the files command
+    refuses (`NEVER_SCORED`) is still scored here against the database it ran on. Only
+    decisions with a saved run (`agent_run_id`) get a score; the hours cover `stations`.
+    """
+    async with session_factory() as session:
+        hours = list(
+            await session.scalars(
+                sqlalchemy.select(tables.AgentHour).where(
+                    tables.AgentHour.run_kind == run_kind,
+                    tables.AgentHour.label.is_not_distinct_from(label),
+                    tables.AgentHour.status == tables.HourStatus.OK,
+                )
+            )
+        )
+        if not hours:
+            return RunSetScores([], [])
+        hour_ids = [hour.hour_id for hour in hours]
+        decided = await _decided(session, hour_ids)
+        needs = await _listed(session, hour_ids)
+    # The set's own stations are always replayed, even if the list given leaves one out.
+    stations = sorted({*stations, *(one.station_id for one in decided)})
+    clocks = sorted({hour.clock for hour in hours})
+    days = sorted({_paris_day(clock) for clock in clocks})
+    moments = sorted({*clocks, *(day_hour_ends(day)[0] - HOUR for day in days)})
+    async with session_factory() as session:
+        world = await _read_world(session, stations, clocks, days, moments)
+    return await asyncio.to_thread(
+        _run_set_scores, label or run_kind, decided, needs, clocks, days, stations, world
+    )
+
+
+def _run_set_scores(
+    label: str,
+    decided: Sequence[Decided],
+    needs: Mapping[tuple[datetime.datetime, int], Move],
+    clocks: Sequence[datetime.datetime],
+    days: Sequence[datetime.date],
+    stations: Sequence[int],
+    world: World,
+) -> RunSetScores:
+    """Each saved run's card score and trouble, and every station's day hours."""
+    runs = [
+        RunScore(one, _card_score(one, world), trouble(one.station_id, one.clock, world))
+        for one in decided
+        if one.agent_run_id is not None
+    ]
+    averages_by_clock = {clock: _averages_list(clock, stations, world) for clock in clocks}
+    hours = [
+        row
+        for day in days
+        for station_id in stations
+        for row in _whole_day_rows(
+            label, day, station_id, decided, needs, averages_by_clock, world
+        )[1]
+    ]
+    return RunSetScores(runs, hours)
+
+
+def _card_score(one: Decided, world: World) -> tuple[float, float] | str:
+    """Riders the agent's move and code's proposal save from t to t+3 against no move, at the main estimate."""
+    played = _window(one.station_id, one.clock, STEPS, FILLS[0], world)
+    if isinstance(played, str):
+        return played
+    before = played.lost(NO_MOVE).total
+    return before - played.lost(one.agent).total, before - played.lost(one.code).total
 
 
 async def _score(
@@ -505,6 +608,7 @@ async def _decided(
             else NO_MOVE,
             agent=_move(made.clock, made.direction, made.bikes_needed, made.deadline_ts),
             reason=made.reason,
+            agent_run_id=made.agent_run_id,
         )
         for made, need in found
     ]

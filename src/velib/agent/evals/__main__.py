@@ -6,9 +6,12 @@ days from the saved Timestral runs: `--code-days FIRST LAST` (dates, 2026-11-20)
 Or the forecast metrics (accuracy against averages, honest chances) of the saved
 Timestral runs on those days: `--forecast-days FIRST LAST`, which writes summary.json.
 
-Reads the database named by DATABASE_URL and writes nothing to it. The results go
-to DIR: decisions.csv, averages.csv, whole_day.csv, all_stations.csv, summary.json
-and report.md.
+Or score every run set's saved runs and days and write the score rows the activity
+page reads to `agent.evals`: `--write-scores` (move_saves and day_saves_so_far).
+
+Reads the database named by DATABASE_URL. Only `--write-scores` writes to it, and
+only to `agent.evals`. The other results go to DIR: decisions.csv, averages.csv,
+whole_day.csv, day_hours.csv, all_stations.csv, summary.json and report.md.
 """
 
 import argparse
@@ -21,7 +24,7 @@ from collections.abc import Sequence
 import structlog
 
 from velib import db
-from velib.agent.evals import forecast_scores, sizing
+from velib.agent.evals import forecast_scores, sizing, write
 from velib.agent.evals.score import score_code_days, score_label
 from velib.agent.evals.sizing import Rule as Sizing
 from velib.agent.job import needs
@@ -75,6 +78,23 @@ async def _main(
     )
 
 
+async def _write_main() -> None:
+    """Score every run set and write its rows, on the database the settings name."""
+    engine = db.make_engine(DatabaseSettings().database_url)
+    try:
+        sessions = db.make_session_factory(engine)
+        for run_set in await write.run_sets(sessions):
+            rows = await write.write_scores(sessions, run_set, development_stations())
+            log.info(
+                "eval_scores_written",
+                run_kind=run_set.run_kind,
+                label=run_set.label,
+                rows=len(rows),
+            )
+    finally:
+        await engine.dispose()
+
+
 async def _forecast_main(days: Sequence[datetime.date], out_dir: pathlib.Path) -> None:
     """Score the saved Timestral runs of the days, on the database the settings name."""
     engine = db.make_engine(DatabaseSettings().database_url)
@@ -110,6 +130,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         metavar=("FIRST", "LAST"),
         help="Paris days whose saved Timestral runs get the two forecast metrics",
     )
+    which.add_argument(
+        "--write-scores",
+        action="store_true",
+        help="score every run set and write the score rows to agent.evals",
+    )
     parser.add_argument(
         "--order",
         choices=typing.get_args(needs.Order.__value__),
@@ -134,8 +159,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="with --earlier-cap: drop needs of 0 bikes before the first N are taken",
     )
-    parser.add_argument("--out", required=True, type=pathlib.Path, help="folder for the results")
+    parser.add_argument("--out", type=pathlib.Path, help="folder for the results")
     arguments = parser.parse_args(argv)
+    if (arguments.out is None) != arguments.write_scores:
+        parser.error("--out is needed, except with --write-scores, which writes no file")
     if not arguments.code_days and (
         arguments.order
         or arguments.sizing != "code"
@@ -146,6 +173,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     if arguments.drop_zero and arguments.earlier_cap is None:
         parser.error("--drop-zero goes with --earlier-cap: the job's list already drops needs of 0")
     configure_logging("INFO")
+    if arguments.write_scores:
+        asyncio.run(_write_main())
+        return
     if arguments.forecast_days:
         asyncio.run(_forecast_main(arguments.forecast_days, arguments.out))
         return
