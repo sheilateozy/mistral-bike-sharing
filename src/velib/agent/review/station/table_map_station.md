@@ -19,10 +19,7 @@ Key: `forecast_run_id`.
 |---|---|
 | `forecast_run_id` | The run's id. `forecasts`, `forecast_scores` and `anomalies` point at it. |
 | `source` | Who forecast: `timestral` (the model) or `baseline` (the averages approach: the same hour on the same kind of day, averaged over the past). |
-| `model` | The model or rule's name. |
-| `settings` | The run's settings, as JSON. |
 | `as_of` | The hour the run forecast from: the end of the last whole hour it used. |
-| `started_at`, `finished_at` | When the run started and ended. |
 | `status` | `ok`, `failed` or `running`. Use only `ok` runs. |
 
 ## forecasts: what a run expects, per station and hour

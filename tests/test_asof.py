@@ -405,9 +405,8 @@ async def test_the_rows_at_and_before_the_clock_are_all_there(
     assert await rows("SELECT DISTINCT fetched_at FROM weather_forecasts_hourly") == [
         ["2026-12-10T00:50:00+00:00"]
     ]
-    assert await rows(
-        "SELECT model, started_at IS NULL, finished_at IS NULL FROM forecast_runs ORDER BY 1"
-    ) == [["now", True, True], ["old", False, False]]
+    # Both runs show; when they started and ended is never shown (test_asof_hourly_job).
+    assert await rows("SELECT count(*) FROM forecast_runs") == [[2]]
     assert await rows("SELECT count(*) FROM forecasts") == [[2]]
     assert await rows("SELECT count(*) FROM forecast_scores") == [[1]]
     assert await rows(

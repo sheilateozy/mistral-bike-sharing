@@ -7,7 +7,7 @@ This map is written to go into an LLM prompt as it is. It covers what the nightl
 - Write each table's name alone, with no schema in front: `plans`, not `agent.plans`.
 - All times are UTC. An hour is named by its END, like `ts` in the hourly tables: `target_ts = 2026-12-12 14:00+00` is the hour from 13:00 to 14:00 UTC. To get the Paris day and clock hour, join `calendar_hourly` on `calendar_hourly.ts = target_ts`.
 - `as_of` is the clock a run worked from. It used only data stamped at or before `as_of`. On a live night that is 01:30 in Paris.
-- `run_kind` is `live` for the real nightly run and `replay` for a past night worked out again later. `label` names a set of replays and is NULL on live rows. Never mix the two: filter on `run_kind`.
+- `run_kind` is `live` for the real nightly run and `replay` for a past night worked out again later. `label` names a set of replays; on live rows it is NULL for the nightly run and `hourly` for the hourly forecast runs. Never mix the two: filter on `run_kind`.
 - Riders are counted in riders, bikes in bikes. Numbers of riders are estimates, so they are not whole numbers.
 - A NULL means "not known" or "does not apply", never zero.
 - `station_id` is the same id as in the hourly tables.

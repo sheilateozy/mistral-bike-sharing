@@ -33,6 +33,9 @@ HOUR = datetime.timedelta(hours=1)
 CLOCK = datetime.datetime(2026, 12, 12, 14, tzinfo=UTC)
 # What no view may show: which run set a row came from, its ids, and wall-clock times.
 HIDDEN = {"hour_id", "run_kind", "label", "agent_run_id", "saved_at"}
+# A forecast run's details that differ between a live run and a back-filled one.
+RUN_DETAILS = {"forecast_runs": {"model", "settings", "started_at", "finished_at"}}
+TELLS = HIDDEN | RUN_DETAILS["forecast_runs"]
 NEW_VIEWS = {"needs": Need, "anomalies": Anomaly, "decisions": StationDecision}
 FORECAST_VIEWS = {
     "forecast_runs": ForecastRun,
@@ -286,9 +289,28 @@ async def test_the_views_show_every_column_but_the_run_set_its_ids_and_wall_cloc
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
 ) -> None:
     for view, model in (NEW_VIEWS | FORECAST_VIEWS).items():
-        shown = [column.name for column in model.__table__.columns if column.name not in HIDDEN]
+        shown = [
+            column.name
+            for column in model.__table__.columns
+            if column.name not in HIDDEN | RUN_DETAILS.get(view, set())
+        ]
 
         assert await view_columns(engine, f"asof.{view}") == shown, view
+
+
+async def test_no_view_the_job_reads_shows_what_tells_a_live_run_from_a_replay(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    # A replayed run's settings have another shape, it starts hours or days after its
+    # clock, and its model string may differ: none of that may reach the agent.
+    assert await view_columns(engine, "asof.forecast_runs") == [
+        "forecast_run_id",
+        "source",
+        "as_of",
+        "status",
+    ]
+    for view in NEW_VIEWS | FORECAST_VIEWS:
+        assert not set(await view_columns(engine, f"asof.{view}")) & TELLS, view
 
 
 async def test_a_live_forecast_run_hides_the_replays_at_the_same_clock_and_source(
@@ -308,11 +330,33 @@ async def test_a_live_forecast_run_hides_the_replays_at_the_same_clock_and_sourc
     await insert(engine, Forecast, [forecast(run, run["forecast_run_id"].int) for run in runs])
     later = CLOCK + 10 * HOUR
 
-    shown = await at_clock(engine, "SELECT model FROM asof.forecast_runs ORDER BY 1", later)
+    shown = await at_clock(engine, "SELECT forecast_run_id FROM asof.forecast_runs", later)
     values = await at_clock(engine, "SELECT value FROM asof.forecasts ORDER BY 1", later)
 
-    assert shown == [("model 2",), ("model 5",)]
+    assert sorted(run.int for (run,) in shown) == [2, 5]
     assert values == [(2.0,), (5.0,)]
+
+
+async def test_a_run_that_finished_ok_shows_before_a_failed_live_run_at_the_same_clock(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    # The job plans on the ok run, so the agent must see that one, not the failed live row.
+    runs = [
+        forecast_run(1, status="failed"),
+        forecast_run(2, run_kind="replay", label="set1", started_at=CLOCK + 9 * HOUR),
+        forecast_run(3, run_kind="replay", label="set2", started_at=CLOCK + 8 * HOUR),
+        # With no ok run at all, the live one still shows, as failed.
+        forecast_run(4, source="timestral", status="failed"),
+    ]
+    await insert(engine, ForecastRun, runs)
+    await insert(engine, Forecast, [forecast(run, run["forecast_run_id"].int) for run in runs])
+    later = CLOCK + 10 * HOUR
+
+    shown = await at_clock(engine, "SELECT forecast_run_id, status FROM asof.forecast_runs", later)
+    values = await at_clock(engine, "SELECT value FROM asof.forecasts ORDER BY 1", later)
+
+    assert sorted((run.int, status) for run, status in shown) == [(2, "ok"), (4, "failed")]
+    assert values == [(2.0,), (4.0,)]
 
 
 async def test_scores_show_only_for_the_runs_the_forecast_views_show(
