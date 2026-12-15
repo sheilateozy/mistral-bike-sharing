@@ -26,17 +26,13 @@ TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION
 SUBMIT_DECISION: Final = "submit_decision"
 # The longest texts of an answer, in words, counted without citation labels: what
-# the agent is told, and what code refuses above. A model can't count its own words
-# exactly, so a few words over the told limit pass.
+# the agent is told. Code refuses only a note well over its limit (a model can't
+# count its own words exactly). A reason's length is an instruction only, never
+# refused or cut (owner, 16 Dec 2026).
 NOTE_MAX_WORDS: Final = 150
 MOVE_REASON_MAX_WORDS: Final = 60
 REPORT_REASON_MAX_WORDS: Final = 80
 NOTE_REFUSED_ABOVE: Final = 170
-MOVE_REASON_REFUSED_ABOVE: Final = 70
-# With a report, the move's reason is one short sentence: told 25 words, refused above 32.
-MOVE_REASON_WITH_A_REPORT_MAX_WORDS: Final = 25
-MOVE_REASON_WITH_A_REPORT_REFUSED_ABOVE: Final = 32
-REPORT_REASON_REFUSED_ABOVE: Final = 92
 
 # The kinds of report every run may give, and those only a run where an anomaly fired may.
 REPORT_KINDS: Final = ("station_fault", "faulty_bikes", "access_blocked", "other")
@@ -173,31 +169,11 @@ class StationTask:
         return problems
 
     def _length_problems(self, answer: DecisionAnswer) -> list[str]:
-        """The texts well over their word limits, each counted without its labels.
+        """The note, if well over its word limit, counted without its labels.
 
-        Refused above the `*_REFUSED_ABOVE` counts; the message names the told limit.
+        Refused above `NOTE_REFUSED_ABOVE`; the message names the told limit.
         """
         problems = []
-        said = words(answer.move.reason)
-        if answer.reports and said > MOVE_REASON_WITH_A_REPORT_REFUSED_ABOVE:
-            problems.append(
-                f"move.reason has {said} words without its labels; with a report it may have at "
-                f"most {MOVE_REASON_WITH_A_REPORT_MAX_WORDS}. Shorten it to one sentence on what "
-                "the problem means for bikes here; the evidence belongs in the report."
-            )
-        elif said > MOVE_REASON_REFUSED_ABOVE:
-            problems.append(
-                f"move.reason has {said} words without its labels; it may have at most "
-                f"{MOVE_REASON_MAX_WORDS}. Shorten it to what is happening at the station and "
-                "what drives the move."
-            )
-        for number, report in enumerate(answer.reports, start=1):
-            said = words(report.reason)
-            if said > REPORT_REASON_REFUSED_ABOVE:
-                problems.append(
-                    f"Report {number}'s reason has {said} words without its labels; it may have "
-                    f"at most {REPORT_REASON_MAX_WORDS}. Shorten it."
-                )
         said = words(answer.note_for_next_run)
         if said > NOTE_REFUSED_ABOVE:
             problems.append(

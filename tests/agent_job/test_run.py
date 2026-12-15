@@ -299,6 +299,28 @@ async def test_an_anomaly_answered_unexplained_is_saved_as_not_explained(
     assert fired == {scene.SURGE: "not_explained", scene.BOTH: "not_explained"}
 
 
+async def test_a_long_reason_is_saved_whole_for_the_move_and_the_report(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    # The agent is told how long a reason may be; code refuses no length (owner, 16 Dec).
+    await scene.build(session_factory)
+    move_reason = "The station fills [context] " + " ".join(f"m{n}" for n in range(300)) + "."
+    report_reason = "Riders pile in [context] " + " ".join(f"r{n}" for n in range(300)) + "."
+
+    summary = await _hour(
+        session_factory,
+        engine,
+        StationModels(fail=(), move_reason=move_reason, report_reason=report_reason),
+    )
+
+    # SURGE has a report, where the move's reason was once refused above 32 words.
+    assert summary.runs[scene.SURGE] == "agent"
+    decided = {row.station_id: row for row in await _rows(session_factory, tables.StationDecision)}
+    assert decided[scene.SURGE].reason == move_reason
+    assert [report["reason"] for report in decided[scene.SURGE].reports] == [report_reason]
+    assert decided[scene.FILLS].reason == move_reason
+
+
 async def test_a_failure_before_the_runs_saves_the_hour_as_missed_and_raises(
     session_factory: Sessions,
     engine: sqlalchemy.ext.asyncio.AsyncEngine,

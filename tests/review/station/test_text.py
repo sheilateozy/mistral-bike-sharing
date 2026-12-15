@@ -10,11 +10,8 @@ import pytest
 from tests.review.station.factories import EARLIER, QUIET, anomaly_facts, station_facts
 from velib.agent.review import statement
 from velib.agent.review.station.task import (
-    MOVE_REASON_REFUSED_ABOVE,
-    MOVE_REASON_WITH_A_REPORT_REFUSED_ABOVE,
     NOTE_REFUSED_ABOVE,
     PROMPT_VERSION,
-    REPORT_REASON_REFUSED_ABOVE,
     StationTask,
 )
 
@@ -375,16 +372,10 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
 
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
-def test_the_agent_never_reads_the_counts_code_refuses_above(task: StationTask) -> None:
-    # Told 60, 25, 80 and 150; refused only above 70, 32, 92 and 170. The second set stays in code.
+def test_the_agent_never_reads_the_count_code_refuses_the_note_above(task: StationTask) -> None:
+    # Told 150; refused only above 170, which stays in code.
     read = " ".join((task.system_prompt, task.brief, json.dumps(task.final_tool)))
-    for hidden in (
-        MOVE_REASON_REFUSED_ABOVE,
-        MOVE_REASON_WITH_A_REPORT_REFUSED_ABOVE,
-        REPORT_REASON_REFUSED_ABOVE,
-        NOTE_REFUSED_ABOVE,
-    ):
-        assert not re.search(rf"\b{hidden}\b", read)
+    assert not re.search(rf"\b{NOTE_REFUSED_ABOVE}\b", read)
 
 
 def _flat(text: str) -> str:
