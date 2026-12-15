@@ -35,6 +35,7 @@ async def _main(
     order: needs.Order | None,
     rule: Sizing,
     drop_zero: bool,
+    no_cap: bool,
     out_dir: pathlib.Path,
 ) -> None:
     """Score the label, or code on the days, on the database the settings name."""
@@ -51,6 +52,7 @@ async def _main(
                 order=order,
                 sizing=rule,
                 drop_zero=drop_zero,
+                no_cap=no_cap,
             )
         else:
             summary = await score_label(
@@ -98,10 +100,17 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="with --code-days: drop needs of 0 bikes before the list is taken",
     )
+    parser.add_argument(
+        "--no-cap",
+        action="store_true",
+        help="with --code-days: list every candidate, not only the job's first few",
+    )
     parser.add_argument("--out", required=True, type=pathlib.Path, help="folder for the results")
     arguments = parser.parse_args(argv)
-    if arguments.label and (arguments.order or arguments.sizing != "code" or arguments.drop_zero):
-        parser.error("--order, --sizing and --drop-zero go with --code-days, not --label")
+    if arguments.label and (
+        arguments.order or arguments.sizing != "code" or arguments.drop_zero or arguments.no_cap
+    ):
+        parser.error("--order, --sizing, --drop-zero and --no-cap go with --code-days, not --label")
     configure_logging("INFO")
     asyncio.run(
         _main(
@@ -110,6 +119,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             arguments.order,
             arguments.sizing,
             arguments.drop_zero,
+            arguments.no_cap,
             arguments.out,
         )
     )

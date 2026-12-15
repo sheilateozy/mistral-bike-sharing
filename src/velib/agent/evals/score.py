@@ -232,6 +232,7 @@ async def score_code_days(
     order: job_needs.Order | None = None,
     sizing: Sizing = "code",
     drop_zero: bool = False,
+    no_cap: bool = False,
 ) -> dict[str, Any]:
     """Score code's own need list at every clock of whole Paris days, from saved Timestral runs.
 
@@ -247,7 +248,8 @@ async def score_code_days(
     is no move, as the job saves it. `sizing` sizes each candidate's move by one of
     `sizing.RULES` (code's direction and deadline kept; the order doesn't read the
     number of bikes). With `drop_zero`, candidates of 0 bikes are dropped before the
-    list is taken, so the next one moves up. Refuses a run that lists nobody.
+    list is taken, so the next one moves up. With `no_cap`, every candidate is listed,
+    not only the job's first few. Refuses a run that lists nobody.
     """
     if first_day > last_day:
         raise ValueError(f"the first day {first_day} comes after the last {last_day}")
@@ -291,6 +293,7 @@ async def score_code_days(
                 sizing,
                 usual,
                 drop_zero=drop_zero,
+                no_cap=no_cap,
             )
             for clock, levels, rows, usual in read
         }
@@ -306,8 +309,10 @@ async def score_code_days(
         for (clock, station_id), move in needs.items()
     ]
     extra = {"clocks_without_forecast": missing, "clocks_past_the_last_day": past_the_end}
-    label = f"code {first_day} to {last_day}, {order or chosen.order} order, {sizing} sizing" + (
-        ", needs of 0 bikes dropped" if drop_zero else ""
+    label = (
+        f"code {first_day} to {last_day}, {order or chosen.order} order, {sizing} sizing"
+        + (", needs of 0 bikes dropped" if drop_zero else "")
+        + (", no cap" if no_cap else "")
     )
     if not decided:
         raise ValueError(f"{label}: no decision to score")
@@ -442,8 +447,11 @@ def _code_list(
     usual: Mapping[int, Sequence[HourRiders] | None],
     *,
     drop_zero: bool,
+    no_cap: bool = False,
 ) -> list[job_needs.Need]:
     """Code's need list at one clock, each move sized by `rule`, needs of 0 bikes dropped first if asked.
+
+    With `no_cap`, the list holds every candidate in order instead of the job's length.
 
     `usual` holds each station's usual riders of the 3 hours, for the `usual_floor` rule.
     """
@@ -453,7 +461,8 @@ def _code_list(
     ]
     if drop_zero:
         worked = [need for need in worked if not need.candidate or need.bikes_needed]
-    return job_needs.need_list(worked, length=chosen.length, order=order)
+    length = len(worked) if no_cap else chosen.length
+    return job_needs.need_list(worked, length=length, order=order)
 
 
 def _sized(

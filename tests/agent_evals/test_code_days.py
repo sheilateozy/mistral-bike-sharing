@@ -513,16 +513,17 @@ async def test_the_command_passes_the_order_the_sizing_and_dropping_on(
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setattr(evals_command, "development_stations", lambda: [SKEW, *ZERO])
     day = DAY.isoformat()
-    flags = ["--order", "chance", "--sizing", "mean_flows", "--drop-zero"]
+    flags = ["--order", "chance", "--sizing", "mean_flows", "--drop-zero", "--no-cap"]
     await asyncio.to_thread(
         evals_command.main, ["--code-days", day, day, *flags, "--out", str(tmp_path)]
     )
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["label"] == (
-        f"code {day} to {day}, chance order, mean_flows sizing, needs of 0 bikes dropped"
+        f"code {day} to {day}, chance order, mean_flows sizing, needs of 0 bikes dropped, no cap"
     )
-    with pytest.raises(SystemExit):
-        evals_command.main(["--label", "x", "--sizing", "mean_flows", "--out", str(tmp_path)])
+    for wrong in (["--sizing", "mean_flows"], ["--no-cap"]):
+        with pytest.raises(SystemExit):
+            evals_command.main(["--label", "x", *wrong, "--out", str(tmp_path)])
 
 
 async def test_every_replay_and_sizing_runs_off_the_event_loop(
@@ -635,3 +636,33 @@ async def test_the_usual_hours_ahead_match_the_kind_of_day_and_need_all_3_hours(
         no_returns: None,
     }
     assert past_the_calendar == {SKEW: None}
+
+
+async def test_code_days_with_no_cap_list_every_candidate(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """Six candidates and 5 places: with no cap, SKEW (sixth) is listed beside the five
+    ZERO stations; dropping needs of 0 bikes as well leaves SKEW alone."""
+    await _build_skew(session_factory)
+    listed = {}
+    for drop_zero in (False, True):
+        out = tmp_path / str(drop_zero)
+        summary = await score_code_days(
+            session_factory,
+            first_day=DAY,
+            last_day=DAY,
+            out_dir=out,
+            stations=[SKEW, *ZERO],
+            order="chance",
+            sizing="mean_flows",
+            drop_zero=drop_zero,
+            no_cap=True,
+        )
+        assert "no cap" in summary["label"]
+        listed[drop_zero] = {
+            int(row["station_id"]): row["code_move"]
+            for row in _rows(out / "decisions.csv")
+            if row["fill"] == "served_rate" and row["rung"] == "code"
+        }
+    assert listed[False] == {**dict.fromkeys(ZERO, "no move"), SKEW: "add_bikes 13 at +0h"}
+    assert listed[True] == {SKEW: "add_bikes 13 at +0h"}
