@@ -6,6 +6,7 @@ score covers one decision over t to t+3; card scores are only ever averaged, nev
 summed (spec, "The scoring window").
 """
 
+import collections
 import dataclasses
 import datetime
 import statistics
@@ -13,7 +14,8 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from velib.agent.evals import report
+from velib.agent.evals import report, score, stats
+from velib.agent.evals.report import Row
 from velib.agent.job.run import RunSet
 
 type Metric = Literal[
@@ -196,3 +198,138 @@ def forecast_chances(honesty: Mapping[str, Any], run_set: RunSet) -> EvalRow:
         for side in ("full", "empty")
     }
     return EvalRow("forecast_chances", run_set.run_kind, run_set.label, None, details)
+
+
+# The whole-day replay at the main estimate, and at half and one and a half times it.
+_MAIN, _HALF, _ONE_AND_HALF = score.MAIN_FILL, "served_rate_x0.5", "served_rate_x1.5"
+
+
+def day_saves_so_far(hours: Sequence[Row], run_set: RunSet) -> list[EvalRow]:
+    """For each day and hour: the riders the agent's advice saved from the day's first hour to its end.
+
+    `hours` are the whole-day replay's hour rows (`score`'s `day_hours`, main estimate),
+    summed over the stations; an hour left out at a station adds nothing to the total.
+    """
+    saved: dict[tuple[str, str], float] = collections.defaultdict(float)
+    for hour in hours:
+        key = (hour["paris_date"], hour["clock"])
+        saved[key] += float(hour["no_move"]) - float(hour["agent"]) if hour["scored"] else 0.0
+    rows, total, day = [], 0.0, None
+    for (paris_date, clock), value in sorted(saved.items(), key=lambda item: item[0][1]):
+        total = (total if paris_date == day else 0.0) + value
+        day = paris_date
+        rows.append(
+            EvalRow(
+                "day_saves_so_far",
+                run_set.run_kind,
+                run_set.label,
+                total,
+                None,
+                paris_day=datetime.date.fromisoformat(paris_date),
+                clock=datetime.datetime.fromisoformat(clock),
+            )
+        )
+    return rows
+
+
+def _by_day(days: Sequence[Row], fill: str) -> dict[str, tuple[float, float]]:
+    """Riders the agent and code saved against no move per day, at one estimate, over the stations scored."""
+    found: dict[str, tuple[float, float]] = {}
+    for row in days:
+        if row["fill"] != fill or not row["scored"]:
+            continue
+        agent, code = found.get(row["paris_date"], (0.0, 0.0))
+        no_move = float(row["no_move"])
+        found[row["paris_date"]] = (
+            agent + no_move - float(row["agent"]),
+            code + no_move - float(row["code"]),
+        )
+    return found
+
+
+def day_saves(
+    days: Sequence[Row], hindsight: Mapping[datetime.date, float | None], run_set: RunSet
+) -> list[EvalRow]:
+    """For each day: the riders the agent's advice saved over the whole day, with code's beside it.
+
+    `days` are the whole-day replay's rows (`whole_day.csv`); only the main estimate is
+    read. `hindsight` is the day's ceiling, None (or missing) where it isn't worked out.
+    `unscored_hours` counts the station-hours the replay left out that day.
+    """
+    left_out: dict[str, int] = collections.Counter()
+    for row in days:
+        if row["fill"] == _MAIN:
+            left_out[row["paris_date"]] += int(row["unscored_hours"])
+    return [
+        EvalRow(
+            "day_saves",
+            run_set.run_kind,
+            run_set.label,
+            agent,
+            {
+                "code": code,
+                "hindsight": hindsight.get(datetime.date.fromisoformat(paris_date)),
+                "unscored_hours": left_out[paris_date],
+            },
+            paris_day=datetime.date.fromisoformat(paris_date),
+        )
+        for paris_date, (agent, code) in sorted(_by_day(days, _MAIN).items())
+    ]
+
+
+def period_saves(
+    days: Sequence[Row], hindsight: Mapping[datetime.date, float | None], run_set: RunSet
+) -> EvalRow:
+    """The agent's total over the run set's days, with code's, the range and the days won.
+
+    Days are those the main estimate scored. `low` and `high` are the 95% range of the
+    agent's total from resampling whole days (None under 5 days). `hindsight` is the
+    total ceiling, None unless every day has one. `at_half` and `at_one_and_half` are the
+    agent's total with the hidden-rider estimate halved and raised by half. Days won,
+    lost and tied compare the agent with code, day by day.
+    """
+    main = _by_day(days, _MAIN)
+    ceilings = [
+        ceiling
+        for day in main
+        if (ceiling := hindsight.get(datetime.date.fromisoformat(day))) is not None
+    ]
+    span = stats.resampled_range(
+        [agent for agent, _ in main.values()], lambda picked: float(sum(picked))
+    )
+    signs = collections.Counter(report.sign(agent - code) for agent, code in main.values())
+    # The other estimates play the same slices, so they score the same days as the main one.
+    at = lambda fill: sum(agent for agent, _ in _by_day(days, fill).values())
+    return EvalRow(
+        "period_saves",
+        run_set.run_kind,
+        run_set.label,
+        sum(agent for agent, _ in main.values()),
+        {
+            "code": sum(code for _, code in main.values()),
+            "hindsight": sum(ceilings) if len(ceilings) == len(main) else None,
+            "low": span[0] if span else None,
+            "high": span[1] if span else None,
+            "at_half": at(_HALF),
+            "at_one_and_half": at(_ONE_AND_HALF),
+            "days": len(main),
+            "days_won": signs[1],
+            "days_lost": signs[-1],
+            "days_tied": signs[0],
+        },
+    )
+
+
+def flags_in_time(deadline: Mapping[str, Any], run_set: RunSet) -> EvalRow:
+    """The agent's troubles flagged before they came, from the summary's deadline for the agent.
+
+    `deadline` is `report`'s deadline for the agent rung: each real trouble counted once.
+    """
+    keys = ("troubles", "flagged_before", "median_warning_hours", "flags", "flags_without_trouble")
+    return EvalRow(
+        "flags_in_time",
+        run_set.run_kind,
+        run_set.label,
+        None,
+        {key: deadline[key] for key in keys},
+    )
