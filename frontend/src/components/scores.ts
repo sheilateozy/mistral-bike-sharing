@@ -8,7 +8,15 @@ export function outcomeText(score: CardScore): string | null {
   return `Ran ${score.outcome} at ${timeInParis(score.outcome_at)}`;
 }
 
-/** True when a score has something to say: trouble came, or the move would change things. */
+/**
+ * Riders as the page shows them: whole, rounded half away from zero, so -2.5 and 2.5
+ * show as the same 3. The scores themselves may hold fractions.
+ */
+export function wholeRiders(saves: number): number {
+  return Math.sign(saves) * Math.round(Math.abs(saves)) || 0;
+}
+
+/** True when a score has something to say: trouble came, or the move changes things. */
 export function hasScore(score: CardScore | null | undefined): score is CardScore {
-  return Boolean(score && (score.saves !== 0 || score.outcome !== null));
+  return Boolean(score && (wholeRiders(score.saves) !== 0 || score.outcome !== null));
 }

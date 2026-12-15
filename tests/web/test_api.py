@@ -1,6 +1,7 @@
 """The activity page's API, end to end: real routes on a real Postgres holding a small scene."""
 
 import datetime
+import decimal
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -8,6 +9,7 @@ import fastapi.testclient
 import psycopg
 import pytest
 import sqlalchemy
+import sqlalchemy.dialects.postgresql
 import sqlalchemy.exc
 import sqlalchemy.ext.asyncio
 
@@ -481,3 +483,140 @@ def test_a_given_note_that_ends_the_context_is_read_whole() -> None:
     assert trace.given_note(context) == schemas.GivenNote(
         written="Fri 4 Dec 08:00", text="First line.\nSecond line [w2]."
     )
+
+
+# The eval build owns agent.evals and its migration, which aren't on this branch yet.
+# These tests make the table from the spec's own column list, so the page's reader is
+# checked against the spec, not against itself, then drop it: every other test runs
+# with no table, as today's databases are.
+EVALS = sqlalchemy.Table(
+    "evals",
+    sqlalchemy.MetaData(schema="agent"),
+    sqlalchemy.Column("metric", sqlalchemy.Text, nullable=False),
+    sqlalchemy.Column("agent_run_id", sqlalchemy.Uuid, nullable=True),
+    sqlalchemy.Column("run_kind", sqlalchemy.Text, nullable=False),
+    sqlalchemy.Column("label", sqlalchemy.Text, nullable=True),
+    sqlalchemy.Column("paris_day", sqlalchemy.Date, nullable=True),
+    sqlalchemy.Column("clock", sqlalchemy.DateTime(timezone=True), nullable=True),
+    sqlalchemy.Column("value", sqlalchemy.Numeric, nullable=True),
+    sqlalchemy.Column("details", sqlalchemy.dialects.postgresql.JSONB, nullable=False),
+    sqlalchemy.Column("judged_by", sqlalchemy.Text, nullable=True),
+    sqlalchemy.Column("created_at", sqlalchemy.DateTime(timezone=True), nullable=False),
+)
+
+
+@pytest.fixture
+async def evals(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> AsyncIterator[sqlalchemy.ext.asyncio.AsyncEngine]:
+    """A stand-in agent.evals, dropped again afterwards."""
+    async with engine.begin() as connection:
+        await connection.run_sync(EVALS.create)
+    try:
+        yield engine
+    finally:
+        async with engine.begin() as connection:
+            await connection.run_sync(EVALS.drop)
+
+
+def _eval(metric: str, value: str | None, **changed: object) -> dict[str, Any]:
+    """One agent.evals row of the trial replay set."""
+    return {
+        "metric": metric,
+        "agent_run_id": None,
+        "run_kind": "replay",
+        "label": scene.LABEL,
+        "paris_day": None,
+        "clock": None,
+        "value": None if value is None else decimal.Decimal(value),
+        "details": {},
+        "judged_by": None,
+        "created_at": utc(12, 4, 12),
+    } | changed
+
+
+async def _save_evals(engine: sqlalchemy.ext.asyncio.AsyncEngine, rows: list[dict]) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(sqlalchemy.insert(EVALS), rows)
+
+
+def _move_saves(run_id: object, value: str | None, **fields: object) -> dict[str, Any]:
+    """A move_saves row of run `run_id`: outcome, outcome_at and unscored go in details."""
+    details = {k: fields.pop(k) for k in ("outcome", "outcome_at", "unscored") if k in fields}
+    return _eval("move_saves", value, agent_run_id=run_id, details=details, **fields)
+
+
+async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save_evals(
+        evals,
+        [
+            _move_saves(scene.RUN_A, "6", outcome="empty", outcome_at="2026-12-04T10:15:00+00:00"),
+            # E's move cost riders and no trouble came. An older row for the same run
+            # was written over: the newest counts.
+            _move_saves(scene.RUN_E, "-2", outcome=None, created_at=utc(12, 4, 13)),
+            _move_saves(scene.RUN_E, "9", outcome="full", created_at=utc(12, 4, 11)),
+            # B's hour couldn't be scored: no score at all, not a zero.
+            _move_saves(scene.RUN_B, None, outcome=None, unscored="few_flow_marks"),
+            # C's run failed and code's fallback was saved: scored like any other.
+            _move_saves(scene.RUN_C, "2.6", outcome="full", outcome_at="2026-12-04T09:30:00+00:00"),
+            _eval(
+                "day_saves_so_far", "38", clock=scene.CLOCK, paris_day=datetime.date(2026, 12, 4)
+            ),
+            # Another set's total, and this set's total for another hour: not this hour's.
+            _eval("day_saves_so_far", "99", clock=scene.CLOCK, label=scene.OLDER_LABEL),
+            _eval("day_saves_so_far", "41", clock=utc(12, 4, 10)),
+            # A row of another metric for run A is not its score.
+            _eval("code_saves", "50", agent_run_id=scene.RUN_A),
+        ],
+    )
+    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    assert hour["day_saves_so_far"] == 38
+    assert _station(hour, scene.A)["score"] == {
+        "saves": 6,
+        "outcome": "empty",
+        "outcome_at": "2026-12-04T10:15:00Z",
+    }
+    assert _station(hour, scene.E)["score"] == {"saves": -2, "outcome": None, "outcome_at": None}
+    assert _station(hour, scene.C)["score"] == {
+        "saves": 2.6,
+        "outcome": "full",
+        "outcome_at": "2026-12-04T09:30:00Z",
+    }
+    assert _station(hour, scene.B)["score"] is None
+    # A station whose run has no row has no score.
+    assert _station(hour, scene.F)["score"] is None
+    # The trace shows the same score as the card.
+    trace_a = _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")
+    assert trace_a["score"] == _station(hour, scene.A)["score"]
+    assert _get(client, f"/api/sources/scratch/runs/{scene.RUN_B}")["score"] is None
+
+
+def test_with_no_evals_table_the_page_shows_no_scores_and_still_works(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    assert hour["day_saves_so_far"] is None
+    assert all(station["score"] is None for station in hour["stations"])
+    assert _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")["score"] is None
+
+
+async def test_live_reads_only_live_score_rows(
+    both: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save_evals(
+        evals,
+        [
+            _eval("day_saves_so_far", "5", clock=scene.CLOCK, run_kind="live", label=None),
+            _eval("day_saves_so_far", "38", clock=scene.CLOCK),
+            _move_saves(scene.RUN_A_LIVE, "3", run_kind="live", label=None),
+            # A replay row naming the live run is not the live run's score.
+            _move_saves(scene.RUN_A_LIVE, "8", created_at=utc(12, 4, 14)),
+        ],
+    )
+    live = _get(both, "/api/sources/live/hours/2026-12-04T08:00:00Z")
+    assert live["day_saves_so_far"] == 5
+    trial = _get(both, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    assert trial["day_saves_so_far"] == 38
+    assert _get(both, f"/api/sources/live/runs/{scene.RUN_A_LIVE}")["score"]["saves"] == 3

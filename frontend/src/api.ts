@@ -146,7 +146,7 @@ export interface StationHour {
   anomaly: Anomaly | null;
   decision: Decision | null;
   /** The score of this hour's decision, once agent.evals has it. */
-  score?: CardScore | null;
+  score: CardScore | null;
 }
 
 /** One clock hour of one run set. */
@@ -160,7 +160,7 @@ export interface Hour {
   finished_at: string | null;
   stations: StationHour[];
   /** Riders the day's advice saves from the day's first hour to the end of this one. */
-  day_saves_so_far?: number | null;
+  day_saves_so_far: number | null;
 }
 
 /** A tool the model could call. */
@@ -265,7 +265,7 @@ export interface Trace {
   previous_run_clock: string | null;
   next_run_clock: string | null;
   /** The decision's score, as on its card, once agent.evals has it. */
-  score?: CardScore | null;
+  score: CardScore | null;
   evals: null;
 }
 

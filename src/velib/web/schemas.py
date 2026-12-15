@@ -215,6 +215,18 @@ class Decision(pydantic.BaseModel):
     anomaly_fired: bool
 
 
+class MoveScore(pydantic.BaseModel):
+    """What one run's saved move saves over the 3 hours after its clock: its
+    `move_saves` row in agent.evals, which the eval build writes once those hours are
+    over. A run with no row, or whose hour couldn't be scored, has no score."""
+
+    # Riders saved against no move; below 0 when the move makes things worse.
+    saves: float
+    # The first real trouble at the station in those 3 hours, and when; None when none came.
+    outcome: Literal["empty", "full"] | None
+    outcome_at: datetime.datetime | None
+
+
 class StationHour(pydantic.BaseModel):
     """One station in one hour: what code listed, what fired, and what was decided."""
 
@@ -223,6 +235,7 @@ class StationHour(pydantic.BaseModel):
     proposal: Proposal | None
     anomaly: Anomaly | None
     decision: Decision | None
+    score: MoveScore | None
 
 
 class Hour(pydantic.BaseModel):
@@ -237,6 +250,9 @@ class Hour(pydantic.BaseModel):
     started_at: datetime.datetime | None
     finished_at: datetime.datetime | None
     stations: list[StationHour]
+    # Riders the set's advice saves from the day's first hour to the end of this one:
+    # the `day_saves_so_far` row in agent.evals, None until it's written.
+    day_saves_so_far: float | None
 
 
 class ToolDefinition(pydantic.BaseModel):
@@ -368,4 +384,6 @@ class Trace(pydantic.BaseModel):
     # The clock hours of those runs, so the arrows can name where they go.
     previous_run_clock: datetime.datetime | None
     next_run_clock: datetime.datetime | None
+    # The saved move's score, the same as on its card.
+    score: MoveScore | None
     evals: None = None
