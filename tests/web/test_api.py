@@ -587,6 +587,8 @@ async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
             _eval("day_saves_so_far", None, clock=utc(12, 4, 10), created_at=utc(12, 4, 14)),
             # A newer row of another metric for run A is not its score.
             _eval("code_saves", "50", agent_run_id=scene.RUN_A, created_at=utc(12, 4, 13)),
+            # A newer total from an earlier hour is not this hour's.
+            _eval("day_saves_so_far", "12", clock=utc(12, 4, 7), created_at=utc(12, 4, 13)),
             # A newer row of another metric for this set and clock is not the total.
             _eval("move_saves", "77", clock=scene.CLOCK, created_at=utc(12, 4, 13)),
         ],
@@ -665,11 +667,13 @@ async def test_a_score_row_with_broken_details_keeps_its_number_and_never_breaks
             _move_saves(scene.RUN_A, "6", outcome="empty", outcome_at="soon"),
             _move_saves(scene.RUN_E, "4", outcome="full", outcome_at="2026-12-04T10:15:00"),
             _move_saves(scene.RUN_C, "2", outcome="flooded", outcome_at="2026-12-04T09:30:00Z"),
-            # A value that isn't a number is no score.
+            # A value that isn't a number is no score, and no day total.
             _move_saves(scene.RUN_B, "NaN", outcome=None),
+            _eval("day_saves_so_far", "NaN", clock=scene.CLOCK),
         ],
     )
     hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    assert hour["day_saves_so_far"] is None
     no_trouble = {"outcome": None, "outcome_at": None}
     assert _station(hour, scene.A)["score"] == {"saves": 6} | no_trouble
     assert _station(hour, scene.E)["score"] == {"saves": 4} | no_trouble
