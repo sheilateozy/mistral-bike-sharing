@@ -112,9 +112,12 @@ def test_each_station_keeps_its_side_and_order_from_hour_to_hour(
 def test_the_run_list_puts_the_latest_run_first_with_its_hours(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    response = page.request.get(f"{base_url}/api/sources/scratch/overview")
-    sets = response.json()["run_sets"]
+    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    sets = overview["run_sets"]
     newest = max((s for s in sets if s["last_run_at"]), key=lambda s: s["last_run_at"])
+    # Other sessions write runs to the scratch database while this runs: the page gets
+    # the same run sets this test read, so the two can't fall out of step.
+    page.route("**/api/sources/scratch/overview", lambda route: route.fulfill(json=overview))
     page.goto(f"{base_url}/?source=scratch")
     # The newest set heads the list, each named from its data; the page opens on the
     # newest finished set of real runs, and a set still running says so.
@@ -135,10 +138,15 @@ def test_the_run_list_puts_the_latest_run_first_with_its_hours(
     )
     runs = newest["station_runs"]
     expect(choices.first).to_contain_text(f"{runs} station {'run' if runs == 1 else 'runs'}")
-    # No raw label anywhere; every entry names the agent rules it ran under.
+    # No raw label anywhere; every entry with station runs names the rules they ran
+    # under, and one with none says so.
     texts = choices.all_inner_texts()
     assert not [label for label in (s["label"] for s in sets) if any(label in t for t in texts)]
-    assert all(re.search(r"rules of \d+ \w+, v\d+", text) for text in texts)
+    for text, run_set in zip(texts, sets, strict=True):
+        if run_set["station_runs"]:
+            assert re.search(r"rules of \d+ \w+, v\d+", text), text
+        else:
+            assert "0 station runs" in text, text
 
 
 def test_a_set_switch_never_shows_the_old_sets_hour_under_the_new_one(
