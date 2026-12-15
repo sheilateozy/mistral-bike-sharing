@@ -30,6 +30,15 @@ there at once. Revoking needs the login that granted: the one that runs every
 migration. The two logins that were members (`llm`, `llm_replay`) stay, with no
 role, until they are deleted (see the go-live order below).
 
+Known gaps, left on purpose:
+- The role guard skips rows of pg_shdepend with dbid 0: rights on objects of
+  the whole server, such as `GRANT CONNECT ON DATABASE other TO llm_ro`. With
+  such a grant, DROP ROLE fails and the whole revision rolls back. Nothing in
+  this repo makes one, and live has none.
+- The job's start-up check (velib/agent/job/login.py) doesn't look at
+  sequences. Live has one, `public.backfill_log_id_seq`, and nothing grants it
+  to the query role.
+
 Every statement can run again over itself. Going back makes every table, view,
 column, check, role and grant again as revision c71e4d9a2b58 left them, but
 empty: the deleted rows are gone, and the two roles have no member.
@@ -57,7 +66,30 @@ with the owner's typed go:
    on them). If the plan touches anything outside those two logins, stop.
 2. This revision on live, with the hourly job's tables, as one reviewed step.
    Then scripts/check_logins.sh, whose catalog check proves that `llm` and
-   `llm_replay` hold no role and no right on a table or view.
+   `llm_replay` hold no role and no right in schemas agent, asof and public.
+   Run it from 40 past the hour to 5 past the next. Both the hourly forecast
+   (deploy/forecast-hourly) and the agent job (deploy/agent-job) start at 8
+   past (UTC) and are stopped at 36 past. The forecast writes `forecast_runs`
+   and `forecasts` at about 10 to 12 past (27 live runs, up to 16 Dec), and a
+   retry can write until 36 past. Run it with a lock timeout of 5 seconds set
+   from outside as well (`PGOPTIONS='-c lock_timeout=5s'`, or on the runner's
+   connection). The revision's first statement sets the same timeout for its
+   own transaction. Then a lock it can't get within 5 seconds fails the whole
+   revision, which can simply run again, instead of queueing behind the
+   forecast's write and holding up the writes behind it.
+   The whole revision is one transaction, so every lock below is held until it
+   commits. On the scratch `backfill` database (593 runs, 1,120,770 forecasts;
+   live had 91 and 173,880) the whole upgrade took 1.7 seconds, start-up
+   included. Its statements that touch `forecast_runs` or `forecasts`, with the
+   lock each takes (measured with pg_locks on PostgreSQL 17):
+   - dropping `agent.plans` and `agent.forecast_scores`: ACCESS EXCLUSIVE on
+     `forecast_runs`, because each holds a foreign key to it. This blocks the
+     forecast's reads and writes until the commit;
+   - `DELETE FROM agent.forecasts` and `DELETE FROM agent.forecast_runs` (the
+     nightly and baseline rows; 0 rows on live): ROW EXCLUSIVE, which blocks
+     neither reads nor inserts. Each still reads its whole table;
+   - replacing the source check on `forecast_runs` and on `forecasts`: ACCESS
+     EXCLUSIVE on each table, held while the new check reads every row.
 3. In the same session, right after step 2: delete the two abandoned logins
    from the instance (`gcloud sql users delete`) and remove any secret of theirs
    that is left. A login with a working password that nothing manages is not

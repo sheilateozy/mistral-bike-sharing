@@ -359,6 +359,12 @@ RETIRED_CASES = {
     "column": ("GRANT SELECT (station_id) ON agent.decisions TO {login}", False),
     "write": ("GRANT INSERT ON public.stations TO {login}", False),
     "view": ("GRANT SELECT ON asof.needs TO {login}", False),
+    # Rights only a whole table carries: no column grant stands in for them.
+    "delete": ("GRANT DELETE ON agent.decisions TO {login}", False),
+    "truncate": ("GRANT TRUNCATE ON public.stations TO {login}", False),
+    # Write paths outside tables and views.
+    "sequence": ("GRANT UPDATE ON SEQUENCE public.backfill_log_id_seq TO {login}", False),
+    "create": ("GRANT CREATE ON SCHEMA agent TO {login}", False),
 }
 
 
@@ -389,6 +395,7 @@ def test_check_logins_passes_a_retired_login_only_with_no_role_and_no_privilege(
             results = check_logins.retired_login_checks(checker, (retired,))
     finally:
         with migrator.begin() as connection:
+            connection.execute(sqlalchemy.text("DROP ROLE IF EXISTS test_retired_checker"))
             if setup is not None and setup.startswith("GRANT"):
                 revoke = setup.replace("GRANT", "REVOKE", 1).replace(" TO ", " FROM ")
                 connection.execute(sqlalchemy.text(revoke.format(login=retired)))
