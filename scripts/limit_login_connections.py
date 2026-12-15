@@ -1,10 +1,19 @@
 """Cap how many connections the agent, llm and llm_replay logins may hold at once.
 
 A runaway caller then cannot take every connection from the collector. Run it
-as the collector's login, inside a collector pod, after Terraform has created
-the three logins (safe to run again):
+as the collector's login, from your own machine and never inside a pod, after
+Terraform has created the three logins (safe to run again). Open a tunnel to
+the database proxy in a collector pod, which logs the collector in without a
+password:
 
-    kubectl -n velib exec -i POD -c collector -- python - < scripts/limit_login_connections.py
+    kubectl -n velib port-forward pod/POD 15432:5432
+
+Then, in another terminal, with USER being the output of
+`terraform -chdir=infra output -raw collector_database_user` with its `@`
+written as `%40`:
+
+    DATABASE_URL=postgresql+psycopg://USER@127.0.0.1:15432/velib \
+      uv run python scripts/limit_login_connections.py
 
 Cloud SQL may refuse: the logins are created by Google's API, and a login may
 only alter roles it administers. On a refusal nothing is changed, and the cap
