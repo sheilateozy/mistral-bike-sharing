@@ -195,36 +195,29 @@ def test_each_station_with_a_run_has_a_card_in_the_operators_words(
         expect(card).not_to_contain_text("Most urgent")
 
 
-def test_reports_and_checked_anomalies_can_be_found_without_opening_anything(
+def test_only_stations_with_something_to_do_get_a_card_each_report_its_own_block(
     page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
 ) -> None:
     _open_hour(page, base_url)
     with_card = [s for s in hour["stations"] if s["display"] == "card"]
-    checked = [s for s in hour["stations"] if s["display"] == "checked"]
     expect(page.get_by_role("article")).to_have_count(len(with_card))
-    # One checked anomaly is named; several fold behind their count.
-    if len(checked) == 1:
-        name = names[checked[0]["station_id"]]
-        expect(
-            page.get_by_role("button", name=f"Anomaly checked at {name}, nothing to act on")
-        ).to_be_visible()
-    elif checked:
-        expect(page.get_by_role("button", name=f"{len(checked)} anomalies checked")).to_be_visible()
-    # A station with nothing to do shows nothing in the lists.
-    expect(page.get_by_text("Nothing needed this hour")).to_have_count(0)
-    # A card holding a report wears its kind by the station's name.
-    for station in with_card:
-        if station["decision"] and station["decision"]["reports"]:
-            card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
-            reports = station["decision"]["reports"]
-            title = reports[0]["kind"]["title"]
-            # The first report's kind by the name, with a count of any others.
-            if len(reports) > 1:
-                expect(card.get_by_text(f"{title} +{len(reports) - 1}", exact=True)).to_be_visible()
-            else:
-                # Once by the name, and once on the report unless a bike count follows it.
-                alone = reports[0]["faulty_bikes_count"] is None
-                expect(card.get_by_text(title, exact=True)).to_have_count(1 + alone)
+    # Stations left alone are only dots on the map: nothing lists them.
+    expect(page.get_by_text(re.compile(r"stations? checked|: no move advised"))).to_have_count(0)
+    # Each report is its own block under the reason: its kind once, as a badge, with
+    # what to do beside it. Nothing by the station's name.
+    reported = [s for s in with_card if s["decision"] and s["decision"]["reports"]]
+    assert reported, "the test hour must hold a card with a report"
+    for station in reported:
+        card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
+        # The heading is the name alone: no badge beside it.
+        expect(card.get_by_role("heading", level=3)).to_have_text(names[station["station_id"]])
+        blocks = card.get_by_role("listitem")
+        reports = station["decision"]["reports"]
+        expect(blocks).to_have_count(len(reports))
+        for block, report in zip(blocks.all(), reports, strict=True):
+            expect(block.get_by_text(report["kind"]["title"], exact=True)).to_have_count(1)
+            if report["to_do"]:
+                expect(block).to_contain_text(report["to_do"])
 
 
 def test_arrows_step_one_hour_and_keys_do_too(
@@ -245,7 +238,28 @@ def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     _open_hour(page, base_url)
-    citation = page.get_by_role("article").get_by_role("link", name=re.compile(r"^q\d+$")).first
+    # A chip in text the card has clamped is out of sight; the reader clicks one they see.
+    expect(page.get_by_role("article").first).to_be_visible()
+    card, nth = page.evaluate(
+        """() => {
+            for (const card of document.querySelectorAll("article")) {
+                const chips = [...card.querySelectorAll("a")]
+                    .filter(chip => /^q\\d+$/.test(chip.textContent));
+                const i = chips.findIndex(chip => {
+                    const r = chip.getBoundingClientRect();
+                    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === chip;
+                });
+                if (i >= 0) return [card.getAttribute("aria-label"), i];
+            }
+            return [null, -1];
+        }"""
+    )
+    assert card is not None, "the test hour must show a query chip in sight"
+    citation = (
+        page.get_by_role("article", name=card, exact=True)
+        .get_by_role("link", name=re.compile(r"^q\d+$"))
+        .nth(nth)
+    )
     label = citation.inner_text()
     citation.click()
     panel = page.get_by_role("dialog")
@@ -308,29 +322,24 @@ def test_the_trace_header_holds_the_run_and_nothing_more(
     expect(panel.get_by_text("Raw JSON")).to_have_count(0)
 
 
-def test_the_trace_flags_a_changed_move_and_only_that(
+def test_nothing_says_the_agent_changed_codes_proposal(
     page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
 ) -> None:
     runs = [s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"]]
     changed = next(s for s in runs if s["decision"]["decision"] == "change")
-    kept = next(s for s in runs if s["decision"]["decision"] == "keep")
     _open_hour(page, base_url)
-    for station, flagged in ((changed, 1), (kept, 0)):
-        card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
-        expect(card).not_to_contain_text("Changed")
-        card.get_by_role("button", name=re.compile("^View the trace")).click()
-        panel = page.get_by_role("dialog")
-        expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
-        steps = panel.get_by_role("navigation", name="Steps of the run")
-        expect(steps.get_by_text("Changed", exact=True)).to_have_count(flagged)
-        steps.get_by_role("button", name=re.compile("^Decision")).click()
-        detail = panel.get_by_role("region", name="Step detail")
-        heading = detail.get_by_role("heading", level=3).first
-        expect(heading.get_by_text("Changed", exact=True)).to_have_count(flagged)
-        # Straight into the decision; a change alone says what it changed from.
-        expect(detail.get_by_text(re.compile("^Code proposed: "))).to_have_count(flagged)
-        page.keyboard.press("Escape")
-        expect(panel).to_be_hidden()
+    card = page.get_by_role("article", name=names[changed["station_id"]], exact=True)
+    expect(card).not_to_contain_text("Changed")
+    card.get_by_role("button", name=re.compile("^View the trace")).click()
+    panel = page.get_by_role("dialog")
+    expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
+    steps = panel.get_by_role("navigation", name="Steps of the run")
+    steps.get_by_role("button", name=re.compile("^Decision")).click()
+    detail = panel.get_by_role("region", name="Step detail")
+    expect(detail.get_by_role("heading", level=3).first).to_have_text("Decision")
+    # Only the Scores view says which decisions changed code's proposal.
+    for gone in ("Changed", "Code proposed", "Code's proposal, kept"):
+        expect(panel.get_by_text(gone)).to_have_count(0)
 
 
 def _runs(page: playwright.sync_api.Page, base_url: str, label: str = SET) -> Any:
@@ -438,7 +447,7 @@ def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
     _open_hour(page, base_url)
     key = page.get_by_role("list", name="Map key")
     expect(key.get_by_role("listitem")).to_have_text(
-        ["Add bikes", "Remove bikes", "No move needed", "1Most urgent", "!Unusual trips"]
+        ["Add bikes", "Remove bikes", "No move needed", "1Most urgent, then 23", "!Unusual trips"]
     )
     # Where the map data comes from is only the small credit on the map, never in the key.
     expect(key).not_to_contain_text("Map data")
@@ -736,27 +745,30 @@ def test_a_chip_sits_tight_against_the_punctuation_after_it(
     page.goto(f"{url}&step=answer")
     expect(page.get_by_role("region", name="Step detail")).to_be_visible()
     gaps = page.get_by_role("region", name="Step detail").evaluate(
-        """detail => [...detail.querySelectorAll("a")].flatMap(chip => {
-            // A passage's only chip: text before it, punctuation in the next passage.
-            const next = chip.parentElement.nextElementSibling?.firstChild;
-            const prev = chip.previousSibling;
-            if (chip.nextElementSibling || !next || !prev || prev.nodeType !== 3
-                || !";.,".includes(next.textContent[0]))
+        """detail => [...detail.querySelectorAll(".nb")].flatMap(tie => {
+            // A tie holds the word before its chips, the chips, then the punctuation.
+            const chips = tie.querySelectorAll("a");
+            const first = tie.firstChild, last = tie.lastChild;
+            if (!chips.length || first.nodeType !== 3 || last.nodeType !== 3
+                || !";.,".includes(last.textContent[0]))
                 return [];
-            const r = chip.getBoundingClientRect();
-            const after = document.createRange();
-            after.setStart(next, 0); after.setEnd(next, 1);
-            const before = document.createRange();
-            before.setStart(prev, prev.length - 1); before.setEnd(prev, prev.length);
-            return [[r.left - before.getBoundingClientRect().right,
-                     after.getBoundingClientRect().left - r.right]];
+            const box = (node, start) => {
+                const range = document.createRange();
+                range.setStart(node, start); range.setEnd(node, start + 1);
+                return range.getBoundingClientRect();
+            };
+            const word = box(first, first.length - 1), stop = box(last, 0);
+            const a = chips[0].getBoundingClientRect(), z = chips[chips.length - 1].getBoundingClientRect();
+            return [[a.left - word.right, stop.left - z.right, stop.top - word.top]];
         })"""
     )
     assert gaps
-    for before, after in gaps:
+    for before, after, drop in gaps:
         # A word space before the chip; the punctuation after it sits tight.
         assert before >= 3
-        assert after <= 1
+        assert after <= 2
+        # Word, chips and punctuation share one line.
+        assert abs(drop) < 4
 
 
 def test_the_trace_header_names_the_hours_the_arrows_go_to(
@@ -901,3 +913,31 @@ def test_a_tool_the_page_does_not_know_shows_no_empty_input_or_output(
     expect(detail.get_by_text("No such tool.")).to_be_visible()
     for gone in ("Input", "Output"):
         expect(detail.get_by_role("heading", name=gone)).to_have_count(0)
+
+
+def test_a_scored_card_says_what_its_move_saves_and_the_day_total_sits_above_the_map(
+    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
+) -> None:
+    # No agent.evals rows exist yet, so this test alone gives the hour made-up scores.
+    cards = [s for s in hour["stations"] if s["display"] == "card"]
+    assert len(cards) >= 3, "the test hour must have three cards"
+    saved, cost, unscored = cards[0], cards[1], cards[2]
+    saved["score"] = {"saves": 6, "outcome": "empty", "outcome_at": "2026-12-04T10:15:00Z"}
+    cost["score"] = {"saves": -2, "outcome": None, "outcome_at": None}
+    hour["day_saves_so_far"] = 38
+    page.route(
+        re.compile(r"/api/sources/scratch/hours/2026-12-04T08(:|%3A)00(:|%3A)00Z"),
+        lambda route: route.fulfill(json=hour),
+    )
+    _open_hour(page, base_url)
+    card = page.get_by_role("article", name=names[saved["station_id"]], exact=True)
+    expect(card).to_contain_text("Saves6ridersRan empty at 11:15")
+    # A cost reads as a cost, with no minus sign and no line under it.
+    card = page.get_by_role("article", name=names[cost["station_id"]], exact=True)
+    expect(card).to_contain_text("Costs2riders")
+    expect(card).not_to_contain_text("-2")
+    expect(card).not_to_contain_text("trouble")
+    card = page.get_by_role("article", name=names[unscored["station_id"]], exact=True)
+    expect(card).not_to_contain_text("Saves")
+    expect(page.get_by_text("riders so far")).to_be_visible()
+    expect(page.get_by_text("38", exact=True)).to_be_visible()

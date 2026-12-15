@@ -251,13 +251,15 @@ def test_an_hour_shows_each_station_with_its_move_reports_and_citations(
     assert report["kind"]["needs_action"] is True
     assert report["faulty_bikes_count"] == 3
     assert report["heading"] == "Faulty bikes \u2014 Send a repair crew for about 3 bikes"
+    # The card sets what to do beside the kind's badge, so it comes on its own too.
+    assert report["to_do"] == "Send a repair crew for about 3 bikes"
     assert report["reason"] == [
         {"text": "3 bikes never left", "citations": [{"label": "q1", "seq": 1}]},
         {"text": ".", "citations": []},
     ]
 
 
-def test_an_anomaly_with_nothing_to_act_on_sits_behind_the_count(
+def test_only_a_station_with_something_to_do_gets_a_card_the_rest_fold_under_the_map(
     client: fastapi.testclient.TestClient,
 ) -> None:
     hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
@@ -265,16 +267,27 @@ def test_an_anomaly_with_nothing_to_act_on_sits_behind_the_count(
     assert b["display"] == "checked"
     assert b["anomaly"]["kind"] == "surge"
     assert b["decision"]["reports"][0]["kind"]["operator_does"] == "Nothing."
-    # An anomaly whose answer moves bikes, or whose run failed, is worth a card.
+    # A move of bikes is worth a card, whatever brought the station here.
     assert _station(hour, scene.E)["display"] == "card"
-    assert _station(hour, scene.F)["display"] == "card"
+    # A failed run whose fallback moves nothing has nothing to do: it folds.
+    f = _station(hour, scene.F)
+    assert (f["display"], f["decision"]["source"], f["decision"]["move"]["bikes_needed"]) == (
+        "checked",
+        "fallback",
+        0,
+    )
     d = _station(hour, scene.D)
     assert (d["display"], d["anomaly"]["outcome"], d["decision"]) == ("none", "held_back", None)
-    # Nothing to move still needs a card when a person must act, or code listed it.
+    # Nothing to move still needs a card when a person must act.
     g = _station(hour, scene.G)
     assert (g["display"], g["decision"]["reports"][0]["kind"]["kind"]) == ("card", "station_fault")
+    # Code listed H, but the agent moved no bikes and reported nothing: it folds.
     h = _station(hour, scene.H)
-    assert (h["display"], h["decision"]["move"]["bikes_needed"]) == ("card", 0)
+    assert (h["display"], h["proposal"]["rank"], h["decision"]["move"]["bikes_needed"]) == (
+        "checked",
+        3,
+        0,
+    )
     quiet = _station(hour, scene.STATIONS[9])
     assert (quiet["display"], quiet["proposal"], quiet["anomaly"]) == ("none", None, None)
 

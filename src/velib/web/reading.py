@@ -199,21 +199,19 @@ def _decision(row: StationDecision, labels: dict[str, int]) -> schemas.Decision:
 def _display(
     proposal: schemas.Proposal | None, decision: schemas.Decision | None
 ) -> schemas.Display:
-    """How a station shows: a card, behind the count of checked anomalies, or not at all.
+    """How a station shows: a card, folded under the map, or not at all.
 
-    Behind the count goes a station run only because an anomaly fired, where the
-    agent's answer moves no bikes and every report is a kind the operator does
-    nothing about. A fallback always gets a card: a failed run is worth seeing.
+    A card only when the operator has something to do: the saved move (the agent's,
+    or code's fallback) moves bikes, or a report asks a person to act. A station code
+    listed whose run hasn't answered yet also gets one, with code's move, pending.
+    Every other station that ran folds under the map, its run one click away.
     """
     if decision is None:
         return schemas.Display.CARD if proposal else schemas.Display.NONE
-    nothing_to_do = (
-        decision.source == "agent"
-        and not decision.on_need_list
-        and decision.move.bikes_needed == 0
-        and not any(report.kind.needs_action for report in decision.reports)
+    something_to_do = decision.move.bikes_needed > 0 or any(
+        report.kind.needs_action for report in decision.reports
     )
-    return schemas.Display.CHECKED if nothing_to_do else schemas.Display.CARD
+    return schemas.Display.CARD if something_to_do else schemas.Display.CHECKED
 
 
 async def hour(session: Session, clock: datetime.datetime, label: str | None) -> schemas.Hour:

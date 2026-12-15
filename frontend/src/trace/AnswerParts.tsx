@@ -1,14 +1,14 @@
 import type { Move, Passage, Report } from "../api.ts";
-import { moveText } from "../components/moves.ts";
+import { moveText, moveTone } from "../components/moves.ts";
 import { Passages } from "../components/Passages.tsx";
 
 /**
  * An answer of the agent laid out to read: the move, the reason and the reports. The
  * decision and every refused attempt use it, so two attempts can be compared by eye.
  *
- * It goes straight into the decision: the move itself. A change alone adds one quiet
- * line with code's proposal, so "Changed" says what it changed from. A keep is sent
- * with no move of its own: it kept code's proposal, which is shown.
+ * It goes straight into the decision: the move itself, in its colour. A keep is sent
+ * with no move of its own: it kept code's proposal, which is shown. Whether the agent
+ * changed code's proposal shows only in the Scores view.
  */
 export function AnswerParts({
   decision,
@@ -34,9 +34,10 @@ export function AnswerParts({
   const shown = decision === "keep" ? (proposal ?? move) : move;
   return (
     <>
-      {shown && <p className="decision-move">{moveText(shown, clock)}</p>}
-      {decision === "change" && proposal && (
-        <p className="quiet code-proposed">Code proposed: {moveText(proposal, clock)}</p>
+      {shown && (
+        <p className="decision-move" data-tone={moveTone(shown)}>
+          {moveText(shown, clock)}
+        </p>
       )}
       {savedInstead && <p className="quiet">Saved instead: {moveText(savedInstead, clock)}</p>}
       {reason.length > 0 && (
@@ -53,8 +54,11 @@ export function AnswerParts({
               className="report"
               data-action={String(report.kind.needs_action)}
             >
-              <span className="kind">{report.heading}</span>
-              <p className="prose">
+              <p className="report-head">
+                <span className="report-mark">{report.kind.title}</span>
+                {report.to_do && <span className="report-act">{report.to_do}</span>}
+              </p>
+              <p className="report-reason">
                 <Passages passages={report.reason} runId={runId} onCite={onCite} />
               </p>
             </li>

@@ -88,16 +88,24 @@ def kind_of(name: str) -> ReportKind:
     )
 
 
+def to_do(kind: ReportKind, faulty_bikes_count: int | None) -> str | None:
+    """What the operator does about one report, or None when the reason says it all.
+
+    A faulty-bikes report names how many bikes the crew is for, when the agent counted
+    them: "Send a repair crew for about 3 bikes".
+    """
+    if kind.what_to_do is None:
+        return None
+    if kind.kind == "faulty_bikes" and faulty_bikes_count is not None:
+        bikes = "bike" if faulty_bikes_count == 1 else "bikes"
+        return f"{kind.what_to_do} for about {faulty_bikes_count} {bikes}"
+    return kind.what_to_do
+
+
 def heading(kind: ReportKind, faulty_bikes_count: int | None) -> str:
     """A report's heading: the kind, then what the operator does, or the kind alone.
 
-    Such as "Station fault — Send a technician". A faulty-bikes report names how many
-    bikes the crew is for, when the agent counted them.
+    Such as "Station fault — Send a technician".
     """
-    if kind.what_to_do is None:
-        return kind.title
-    todo = kind.what_to_do
-    if kind.kind == "faulty_bikes" and faulty_bikes_count is not None:
-        bikes = "bike" if faulty_bikes_count == 1 else "bikes"
-        todo = f"{todo} for about {faulty_bikes_count} {bikes}"
-    return f"{kind.title} — {todo}"
+    todo = to_do(kind, faulty_bikes_count)
+    return kind.title if todo is None else f"{kind.title} — {todo}"

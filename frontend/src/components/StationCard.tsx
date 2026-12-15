@@ -1,24 +1,10 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { HourState, Station, StationHour } from "../api.ts";
 import { setView } from "../url.ts";
 import { markOf, moveOf, moveText, moveTone } from "./moves.ts";
 import { Passages } from "./Passages.tsx";
-
-/**
- * The agent's limits: a move's reason is at most 60 words, a report's at most 80. Text
- * within them is shown whole; only longer text (from runs before the limits) folds
- * behind "Show more".
- */
-const MOVE_WORDS = 60;
-const REPORT_WORDS = 80;
-
-function words(passages: { text: string }[]): number {
-  return passages
-    .map((passage) => passage.text)
-    .join("")
-    .split(/\s+/)
-    .filter(Boolean).length;
-}
+import { ScoreBlock } from "./Score.tsx";
+import { hasScore } from "./scores.ts";
 
 /**
  * The mark a station wears on its card and on the map, so the eye links the two:
@@ -39,11 +25,48 @@ export function Marker({ station }: { station: StationHour }) {
   );
 }
 
+/** Undo every cut `fit` made, so the card can be measured whole. */
+function unclamp(texts: HTMLElement[]) {
+  for (const text of texts) {
+    text.style.display = "";
+    text.style.webkitLineClamp = "";
+    text.style.webkitBoxOrient = "";
+    text.style.overflow = "";
+  }
+}
+
+/**
+ * Fit a card's text column under its height cap: the agent's reason first, then each
+ * report's reason, one line at a time and never below one line. If that is still too
+ * tall, the reason goes whole and the reports stay, because they carry the action.
+ * Returns whether anything was cut, so the card offers "Show more".
+ */
+function fit(main: HTMLElement): boolean {
+  const texts = [...main.querySelectorAll<HTMLElement>(".reason, .report-reason")];
+  unclamp(texts);
+  const room = () => main.scrollHeight <= main.clientHeight + 1;
+  if (room()) return false;
+  for (const text of texts) {
+    const lines = Math.round(
+      text.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(text).lineHeight),
+    );
+    text.style.display = "-webkit-box";
+    text.style.webkitBoxOrient = "vertical";
+    text.style.overflow = "hidden";
+    for (let keep = lines; keep >= 1; keep--) {
+      text.style.webkitLineClamp = String(keep);
+      if (room()) return true;
+    }
+  }
+  const reason = main.querySelector<HTMLElement>(".reason");
+  if (reason && main.querySelector(".reports")) reason.style.display = "none";
+  return true;
+}
+
 /**
  * A station with something to do this hour, for the operator: the move, the agent's
- * reason, and each report under a heading of its kind and what to do. Only the agent's
- * own words describe the problem. Whether the agent kept or changed code's move is for the
- * engineer, so it shows only in the trace.
+ * reason, each report in its own block, and, once scored, what the move would save.
+ * Only the agent's own words describe the problem.
  */
 export function StationCard({
   station,
@@ -60,37 +83,98 @@ export function StationCard({
   hot: boolean;
   onHot: (id: number | null) => void;
 }) {
-  const [more, setMore] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const main = useRef<HTMLDivElement>(null);
   const decision = station.decision;
   const runId = decision?.agent_run_id ?? null;
   const move = moveOf(station);
-  const longReason = words(decision?.reason ?? []) > MOVE_WORDS;
-  const longReport = (decision?.reports ?? []).map((report) => words(report.reason) > REPORT_WORDS);
-  const long = longReason || longReport.some(Boolean);
-  // A card holding a report is marked by its name, so it can be found without opening it.
-  const firstReport = decision?.reports[0];
-  const reportCount = decision?.reports.length ?? 0;
+  const score = hasScore(station.score) ? station.score : null;
+
+  // Measure after every render and on resize: what fits depends on the window's width.
+  // The "Show more" line itself counts against the cap, so it's on screen while measuring.
+  useLayoutEffect(() => {
+    const element = main.current;
+    if (!element) return;
+    const measure = () => {
+      if (open) {
+        unclamp([...element.querySelectorAll<HTMLElement>(".reason, .report-reason")]);
+        return;
+      }
+      setCut(fit(element));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  });
+
   return (
     <article
       className="card"
       aria-label={place.name}
-      data-folded={long && !more}
       data-station={station.station_id}
       data-hot={hot}
+      data-open={open}
       onMouseEnter={() => onHot(station.station_id)}
       onMouseLeave={() => onHot(null)}
       onFocus={() => onHot(station.station_id)}
       onBlur={() => onHot(null)}
     >
-      <header className="card-head">
-        <Marker station={station} />
-        <h3>{place.name}</h3>
-        {firstReport && (
-          <span className="report-mark" data-action={String(firstReport.kind.needs_action)}>
-            {firstReport.kind.title}
-            {reportCount > 1 && ` +${reportCount - 1}`}
-          </span>
+      <div className="card-main" ref={main}>
+        <header className="card-head">
+          <Marker station={station} />
+          <h3>{place.name}</h3>
+        </header>
+        {move && (
+          <p className="move" data-tone={moveTone(move)} data-pending={!decision}>
+            {moveText(move, clock)}
+            {!decision && (
+              <span className="pending">
+                {hourState === "running" ? "pending" : "no answer saved"}
+              </span>
+            )}
+          </p>
         )}
+        {decision?.source === "fallback" && (
+          <p className="not-final">
+            Code's move: the agent's run stopped, so code's proposal stands.
+          </p>
+        )}
+        {decision && decision.reason.length > 0 && (
+          <p className="reason">
+            <Passages passages={decision.reason} runId={runId} />
+          </p>
+        )}
+        {decision && decision.reports.length > 0 && (
+          <ul className="reports">
+            {decision.reports.map((report, index) => (
+              <li
+                // biome-ignore lint/suspicious/noArrayIndexKey: reports keep the agent's order
+                key={index}
+                className="report"
+                data-action={String(report.kind.needs_action)}
+              >
+                <p className="report-head">
+                  <span className="report-mark">{report.kind.title}</span>
+                  {report.to_do && <span className="report-act">{report.to_do}</span>}
+                </p>
+                {report.reason.length > 0 && (
+                  <p className="report-reason">
+                    <Passages passages={report.reason} runId={runId} />
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {(cut || open) && (
+          <button type="button" className="more" onClick={() => setOpen(!open)}>
+            {open ? "Show less" : "Show more"}
+          </button>
+        )}
+      </div>
+      <div className="score-col" data-empty={!score}>
+        {score && <ScoreBlock score={score} />}
         {runId && (
           <button
             type="button"
@@ -100,46 +184,7 @@ export function StationCard({
             View<span className="visually-hidden"> the trace of {place.name}</span>
           </button>
         )}
-      </header>
-      {move && (
-        <p className="move" data-tone={moveTone(move)} data-pending={!decision}>
-          {moveText(move, clock)}
-          {!decision && (
-            <span className="pending">
-              {hourState === "running" ? "pending" : "no answer saved"}
-            </span>
-          )}
-        </p>
-      )}
-      {decision && decision.reason.length > 0 && (
-        <p className="reason" data-long={longReason}>
-          <Passages passages={decision.reason} runId={runId} />
-        </p>
-      )}
-      {decision && decision.reports.length > 0 && (
-        <ul className="reports">
-          {decision.reports.map((report, index) => (
-            <li
-              // biome-ignore lint/suspicious/noArrayIndexKey: reports keep the agent's order
-              key={index}
-              className="report"
-              data-action={String(report.kind.needs_action)}
-            >
-              <span className="kind">{report.heading}</span>
-              {report.reason.length > 0 && (
-                <p className="report-reason" data-long={longReport[index]}>
-                  <Passages passages={report.reason} runId={runId} />
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {long && (
-        <button type="button" className="more" onClick={() => setMore(!more)}>
-          {more ? "Show less" : "Show more"}
-        </button>
-      )}
+      </div>
     </article>
   );
 }

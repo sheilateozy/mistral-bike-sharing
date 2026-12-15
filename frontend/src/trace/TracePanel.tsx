@@ -153,7 +153,6 @@ export function TracePanel({
 
   const name =
     data?.station_name ?? stations.find((s) => s.station_id === data?.station_id)?.name ?? "";
-  const changed = data?.decision?.decision === "change";
   // The run's answer, shown under "Decision" in the list: the move that was saved.
   const decided = data?.decision?.move ?? null;
   // The hours of the station's runs either side, named on the arrows.
@@ -250,9 +249,6 @@ export function TracePanel({
                         </span>
                         {item.kind === "call" && (
                           <span className="step-meta">{callMeta(item.call)}</span>
-                        )}
-                        {item.kind === "answer" && changed && (
-                          <span className="tag-change">Changed</span>
                         )}
                       </span>
                       {item.kind === "answer" && decided && (

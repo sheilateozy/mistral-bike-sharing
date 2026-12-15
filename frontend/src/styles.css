@@ -220,14 +220,15 @@ a {
   font-size: 0.8rem;
 }
 
-/* ---------- The hour bar: stepper, notices, checked anomalies ---------- */
+/* ---------- The hour bar: stepper and the hour's notice ---------- */
 
 .hour-bar {
   display: flex;
   align-items: center;
   gap: 10px 28px;
   flex-wrap: wrap;
-  margin: 6px 0 14px;
+  margin: 10px 0 6px;
+  min-height: 44px;
 }
 
 .stepper {
@@ -273,6 +274,10 @@ a {
   cursor: pointer;
 }
 
+.stop:disabled {
+  cursor: default;
+}
+
 .stop::before {
   content: "";
   position: absolute;
@@ -309,21 +314,8 @@ a {
   width: 16px;
   height: 16px;
   background: var(--focus);
+  border: 0;
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--focus) 30%, transparent);
-}
-
-.route-end {
-  color: var(--ink-soft);
-  font-size: 0.82rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.notice-running {
-  color: var(--focus);
-}
-
-.stop:disabled {
-  cursor: default;
 }
 
 /* The hour on hover, above its stop. */
@@ -344,77 +336,65 @@ a {
   z-index: 3;
 }
 
-.notice {
-  margin: 0;
+.route-end {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The hour's notice gets its own line under the stepper, left-aligned with the cards. */
+.hour-notice {
+  margin: 0 0 12px;
+  min-height: 1.5em;
   color: var(--ink-soft);
 }
 
-.notice-alert {
+.hour-notice[data-tone="alert"] {
   color: var(--alert);
 }
 
-.checked {
-  position: relative;
-}
+/* ---------- The day's running total, above the map ---------- */
 
-.checked-toggle {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--ink-soft);
-  cursor: pointer;
-  text-decoration: underline dotted;
-  text-underline-offset: 4px;
-}
-
-.checked-list {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  z-index: 4;
-  width: min(560px, 90vw);
-  margin: 0;
-  padding: 6px;
-  list-style: none;
-  background: var(--raise-2);
-  border-radius: var(--radius);
-  box-shadow: 0 18px 40px rgb(5 10 25 / 50%);
-}
-
-.checked-row {
+/* Its block keeps its height when there's no score, so the map never jumps. */
+.day-total {
+  height: 112px;
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  gap: 10px;
-  align-items: baseline;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
+  place-items: center;
 }
 
-.checked-row:hover {
-  background: var(--line);
-}
-
-.checked-name {
-  font-weight: 600;
-}
-
-.checked-kind {
+.day-total p {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
   color: var(--ink-soft);
 }
 
-.checked-reason {
-  color: var(--ink-faint);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.day-total .n {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 60px;
+  line-height: 0.95;
+  color: var(--ink);
+  font-variation-settings:
+    "SOFT" 60,
+    "opsz" 96;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -0.02em;
 }
 
-/* ---------- Map and station slots ---------- */
+.day-total .w {
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.day-total p[data-sign="neg"] .n,
+.day-total p[data-sign="neg"] .w {
+  color: var(--alert);
+}
+
+/* ---------- Stations and their cards ---------- */
 
 .stage {
   display: grid;
@@ -429,46 +409,54 @@ a {
   transition: opacity 200ms;
 }
 
+/* Only stations with advice get a card. Cards keep one order all day, north first, and
+   take their natural height up to a cap. */
 .slots {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   list-style: none;
   margin: 0;
   padding: 0;
-}
-
-/* A card holding a report wears its kind by the name: rose when the operator must act. */
-.report-mark {
-  font-size: 0.78rem;
-  line-height: 1;
-  padding: 3px 8px;
-  border-radius: 999px;
-  color: var(--alert);
-  border: 1px solid color-mix(in oklab, var(--alert) 55%, transparent);
-  white-space: nowrap;
-}
-
-.report-mark[data-action="false"] {
-  color: var(--ink-soft);
-  border-color: var(--land-edge);
+  align-content: start;
 }
 
 .card {
   position: relative;
   display: grid;
-  gap: 4px;
-  padding: 10px 16px 10px;
+  grid-template-columns: minmax(0, 1fr) 128px;
   background: var(--raise);
   border-radius: var(--radius);
   outline: 1px solid transparent;
   transition:
     background 150ms,
     outline-color 150ms;
+  overflow: hidden;
 }
 
 .card[data-hot="true"] {
   background: var(--raise-2);
   outline-color: var(--land-edge);
+}
+
+.card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px 12px 16px;
+  min-height: 0;
+  min-width: 0;
+  max-height: 264px;
+  overflow: hidden;
+}
+
+.card-main > * {
+  flex-shrink: 0;
+}
+
+/* A long card opened with "Show more" grows in place and pushes the cards below it down. */
+.card[data-open="true"] .card-main {
+  max-height: none;
+  overflow: visible;
 }
 
 /* The whole card opens the trace; citations and "Show more" sit above it. */
@@ -491,9 +479,12 @@ a {
 
 .card-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  flex-wrap: wrap;
+}
+
+.card-head .marker {
+  margin-top: 1px;
 }
 
 .card h3 {
@@ -578,17 +569,13 @@ a {
   color: var(--ink-soft);
 }
 
-/* Only text over the agent's limits folds: older runs wrote longer reasons. */
-.card[data-folded="true"] .reason[data-long="true"],
-.card[data-folded="true"] .report-reason[data-long="true"] {
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+/* A label chip stays on the line of the word before it, with its full stop or comma. */
+.nb {
+  white-space: nowrap;
 }
 
 .more {
-  justify-self: start;
+  align-self: flex-start;
   background: none;
   border: 0;
   padding: 0;
@@ -599,37 +586,139 @@ a {
   text-underline-offset: 3px;
 }
 
+/* A report is a problem at the station, so it sits apart from the move: its own tinted
+   block below the reason, with the kind as a badge and what to do beside it. */
 .reports {
   display: grid;
-  gap: 6px;
-  margin: 2px 0 0;
+  gap: 8px;
+  margin: 12px 0 2px;
   padding: 0;
   list-style: none;
 }
 
-/* A report the operator must act on carries the third accent, rose. */
 .report {
+  padding: 10px 12px 11px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--alert) 13%, transparent);
   font-size: 0.95rem;
-  line-height: 1.5;
-  border-left: 2px solid var(--alert);
-  padding-left: 10px;
+  line-height: 1.45;
 }
 
 .report[data-action="false"] {
-  border-left-color: var(--ink-faint);
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
 }
 
-.report .kind {
-  font-weight: 650;
+.report-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.report-mark {
+  flex: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: var(--ground-deep);
+  background: var(--alert);
+  white-space: nowrap;
+}
+
+.report[data-action="false"] .report-mark {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 16%, transparent);
+  font-weight: 600;
+}
+
+.report-act {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .report .report-reason {
   color: var(--ink-soft);
-  margin: 1px 0 2px;
+  margin-top: 5px;
+}
+
+/* The score column: a strip at the card's right edge behind a hairline, so the numbers
+   line up down each column of the page. */
+.score-col {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid color-mix(in oklab, var(--line) 80%, transparent);
+  padding: 12px 14px 10px;
+}
+
+.score-col[data-empty="true"] {
+  border-left-color: transparent;
+}
+
+/* An hour with no score on any card yet (a live hour, say) gives the column back to the text. */
+[data-scored="false"] .card {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+[data-scored="false"] .card-main {
+  padding-right: 4px;
+}
+
+.score {
+  display: flex;
+  flex-direction: column;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.score .pre,
+.score .lbl {
+  font-size: 13px;
+  line-height: 1.2;
+  color: var(--ink-soft);
+}
+
+.score .n {
+  margin-top: 3px;
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 44px;
+  line-height: 0.95;
+  color: var(--ink);
+  font-variation-settings:
+    "SOFT" 60,
+    "opsz" 72;
+  letter-spacing: -0.02em;
+}
+
+.score .lbl {
+  margin-top: 3px;
+}
+
+.score .what {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--ink-soft);
+}
+
+.score .what span {
+  white-space: nowrap;
+}
+
+.score[data-sign="neg"] .pre,
+.score[data-sign="neg"] .n,
+.score[data-sign="neg"] .lbl {
+  color: var(--alert);
+}
+
+.score[data-sign="zero"] .n {
+  color: var(--ink-faint);
 }
 
 .open-trace {
-  margin-left: auto;
+  margin-top: auto;
+  align-self: flex-end;
   background: none;
   border: 0;
   padding: 0;
@@ -644,11 +733,21 @@ a {
   text-underline-offset: 3px;
 }
 
+/* Narrower laptops: a smaller move line and score column, so a card keeps one line per part. */
+@media (max-width: 1360px) {
+  .card {
+    grid-template-columns: minmax(0, 1fr) 116px;
+  }
+
+  .card .move {
+    font-size: 1.38rem;
+  }
+}
+
 /* Citations stay quiet on the operator's screen: the sentence reads first. */
-/* A word space before a chip, none after, so "cuts [w1];" sets as "cuts w1;". */
 .cite {
   display: inline-block;
-  margin: 0 0 0 0.3em;
+  margin: 0 1px;
   padding: 0 4px;
   border-radius: 4px;
   color: var(--ink-soft);
@@ -848,6 +947,17 @@ a.cite:hover {
   background: var(--unusual);
 }
 
+/* "Most urgent, then 2 3": the ranks after the first, in a row. */
+.legend .then {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legend .then .key-mark:first-of-type {
+  margin-left: 2px;
+}
+
 /* ---------- States ---------- */
 
 .state-box {
@@ -1006,7 +1116,6 @@ a.cite:hover {
   text-underline-offset: 4px;
 }
 
-.tag-change,
 .tag-alert {
   display: inline-block;
   padding: 1px 9px;
@@ -1015,11 +1124,6 @@ a.cite:hover {
   font-size: 0.76rem;
   font-weight: 600;
   line-height: 1.6;
-}
-
-.tag-change {
-  background: var(--focus);
-  color: var(--ground-deep);
 }
 
 .tag-alert {
@@ -1421,14 +1525,33 @@ table.rows td[data-empty="true"] {
 }
 
 /* The decision opens with its move, in the card's serif. */
+/* The move in its colour, as on the card and in the step list; no move stays quiet. */
 .decision-move {
   font-family: var(--serif);
   font-size: 1.25rem;
   margin: 4px 0 12px;
+  color: var(--ink-soft);
 }
 
-.code-proposed {
-  margin: -8px 0 12px;
+.decision-move[data-tone="add"] {
+  color: var(--add);
+}
+
+.decision-move[data-tone="remove"] {
+  color: var(--remove);
+}
+
+/* Once scored, the decision's score sits beside its move and reason, as on the card. */
+.decision-row[data-scored="true"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px;
+  gap: 28px;
+  align-items: start;
+  max-width: 760px;
+}
+
+.decision-row .score-col {
+  padding: 4px 0 4px 16px;
 }
 
 .answer-reports {

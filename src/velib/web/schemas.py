@@ -55,10 +55,10 @@ class HourState(enum.StrEnum):
 class Display(enum.StrEnum):
     """How a station shows in one hour.
 
-    `card` is a station whose run left something to act on or read. `checked`
-    is a station run only because an anomaly fired, where the agent found
-    nothing for the operator to do: it sits behind the hour's count. `none` is
-    a station with no run and nothing listed.
+    `card` is a station with something for the operator to do: a move of bikes, a
+    report a person acts on, or code's move while its run is pending. `checked` is a
+    station that ran and left nothing to do: it folds under the map. `none` is a
+    station with no run and nothing listed.
     """
 
     CARD = "card"
@@ -167,6 +167,9 @@ class Report(pydantic.BaseModel):
     faulty_bikes_count: int | None
     # The kind and what the operator does, such as "Station fault — Send a technician".
     heading: str
+    # What the operator does, on its own, such as "Send a technician"; None for a kind
+    # whose reason says it all. The card sets it beside the kind's badge.
+    to_do: str | None
     reason: list[Passage]
 
 

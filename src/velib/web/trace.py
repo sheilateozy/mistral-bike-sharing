@@ -159,6 +159,7 @@ def report(sent: Mapping[str, Any], labels: Mapping[str, int]) -> Report:
         kind=kind,
         faulty_bikes_count=count,
         heading=kinds.heading(kind, count),
+        to_do=kinds.to_do(kind, count),
         reason=passages(_text(sent.get("reason")), labels),
     )
 

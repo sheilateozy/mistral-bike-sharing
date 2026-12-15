@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   getHour,
   type Hour,
@@ -7,15 +7,16 @@ import {
   type Source,
   type SourceName,
   type Station,
-  type StationHour,
 } from "../api.ts";
 import { addHours, dayInParis, hoursBetween, timeInParis } from "../time.ts";
 import { setView } from "../url.ts";
 import { HourStepper } from "./HourStepper.tsx";
 import { ParisMap } from "./ParisMap.tsx";
 import { isBuiltExample } from "./runSets.ts";
+import { DayTotal } from "./Score.tsx";
 import { Failure, Loading } from "./States.tsx";
 import { StationCard } from "./StationCard.tsx";
+import { hasScore } from "./scores.ts";
 import { DevControls } from "./TopBar.tsx";
 
 /**
@@ -52,6 +53,43 @@ function useHourKeys(runSet: RunSet, clock: string | null, traceOpen: boolean) {
   }, [clock, runSet, traceOpen]);
 }
 
+/**
+ * When the hour changes, each card that stays slides from its old place to its new one
+ * and a new card fades in, so the eye can follow a station between hours. Places are
+ * measured against the stage, so scrolling between hours doesn't count as movement.
+ * Off when the reader asks for reduced motion.
+ */
+function useGlide(stage: React.RefObject<HTMLDivElement | null>, clock: string | undefined) {
+  const places = useRef(new Map<string, number>());
+  const lastClock = useRef(clock);
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const top = element.getBoundingClientRect().top;
+    const now = new Map<string, number>();
+    for (const card of element.querySelectorAll<HTMLElement>(".card")) {
+      now.set(card.dataset.station ?? "", card.getBoundingClientRect().top - top);
+    }
+    const moved = lastClock.current !== clock;
+    if (moved && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      for (const card of element.querySelectorAll<HTMLElement>(".card")) {
+        const was = places.current.get(card.dataset.station ?? "");
+        const is = now.get(card.dataset.station ?? "") ?? 0;
+        if (was === undefined) {
+          card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: "ease-out" });
+        } else if (was !== is) {
+          card.animate([{ transform: `translateY(${was - is}px)` }, { transform: "none" }], {
+            duration: 280,
+            easing: "cubic-bezier(.2,.7,.2,1)",
+          });
+        }
+      }
+    }
+    places.current = now;
+    lastClock.current = clock;
+  });
+}
+
 /** One hour of one run set: the headline, the map with its station slots, and the arrows. */
 export function HourView({
   sources,
@@ -86,7 +124,9 @@ export function HourView({
     refetchInterval: (query) => (query.state.data?.state === "running" ? 10_000 : false),
   });
   const [hot, setHot] = useState<number | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
   useHourKeys(runSet, clock, traceOpen);
+  useGlide(stage, hour.data?.clock);
 
   const controls = <DevControls sources={sources} current={current} sets={sets} runSet={runSet} />;
   if (clock === null) {
@@ -138,27 +178,28 @@ export function HourView({
     <main>
       <section className="headline" aria-label="This hour">
         <h1>
-          {dayInParis(shown)}, {timeInParis(shown)} in Paris
+          {dayInParis(shown)}, {timeInParis(shown)}
         </h1>
         {controls}
       </section>
       <div className="hour-bar">
         <HourStepper runSet={runSet} clock={clock} />
-        {data && <HourNotice hour={data} />}
-        {isBuiltExample(runSet) && (
-          <p className="notice">
-            One fault was planted in this hour's data, and the forecast was not recomputed.
-          </p>
-        )}
       </div>
+      <HourNotice hour={data} builtExample={isBuiltExample(runSet)} />
       {hour.isError && <Failure error={hour.error} />}
       {hour.isPending && <Loading what="Reading this hour" />}
       {data && (
-        <div className="stage" aria-busy={hour.isPlaceholderData}>
+        <div
+          className="stage"
+          ref={stage}
+          aria-busy={hour.isPlaceholderData}
+          // An hour with no score on any card yet gives the score column back to the text.
+          data-scored={data.stations.some((s) => s.display === "card" && hasScore(s.score))}
+        >
           {column(left, "west of the centre")}
           <div className="middle">
+            <DayTotal saves={data.day_saves_so_far} />
             <ParisMap stations={stations} hour={byId} hot={hot} onHot={setHot} />
-            <CheckedAnomalies hour={data} stations={stations} />
           </div>
           {column(right, "east of the centre")}
         </div>
@@ -167,98 +208,28 @@ export function HourView({
   );
 }
 
-/**
- * Anomalies the agent checked and found nothing to act on, behind a count. Opened, each
- * row gives the kind and the first line of the reason, and opens its run's trace, so
- * no run is out of reach.
- */
-function CheckedAnomalies({ hour, stations }: { hour: Hour; stations: Station[] }) {
-  const [open, setOpen] = useState(false);
-  const checked = hour.stations.filter((s) => s.display === "checked");
-  const names = new Map(stations.map((s) => [s.station_id, s.name]));
-  const [only] = checked;
-  if (!only) return null;
-  // One checked anomaly is named, and opens its trace; several fold behind a count.
-  if (checked.length === 1) {
-    const runId = only.decision?.agent_run_id ?? null;
-    return (
-      <div className="checked">
-        <button
-          type="button"
-          className="checked-toggle"
-          disabled={runId === null}
-          onClick={() => runId && setView({ run: runId, step: null, cite: null })}
-        >
-          Anomaly checked at {names.get(only.station_id) ?? "a station"}, nothing to act on
-        </button>
-      </div>
-    );
+/** The hour's notice on its own line: missed, running, empty or a built example, said plainly. */
+function HourNotice({ hour, builtExample }: { hour: Hour | undefined; builtExample: boolean }) {
+  let text = "";
+  let tone = "";
+  if (builtExample) {
+    text = "One fault was planted in this hour's data, and the forecast was not recomputed.";
+  } else if (hour?.state === "missed") {
+    text = `Missed: ${hour.why ?? "the job couldn't do this hour."} Nothing was filled in later.`;
+    tone = "alert";
+  } else if (hour?.state === "running") {
+    text = "The agent is still working on this hour";
+  } else if (hour?.state === "no_record") {
+    text =
+      hour.run_kind === "live"
+        ? "The job saved nothing for this hour."
+        : "These runs didn't cover this hour.";
+  } else if (hour && !hour.stations.some((s) => s.display === "card")) {
+    text = "Nothing to do this hour.";
   }
   return (
-    <div className="checked">
-      <button
-        type="button"
-        className="checked-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        {checked.length} anomalies checked, nothing to act on
-      </button>
-      {open && (
-        <ul className="checked-list">
-          {checked.map((station) => (
-            <CheckedRow
-              key={station.station_id}
-              station={station}
-              name={names.get(station.station_id) ?? ""}
-            />
-          ))}
-        </ul>
-      )}
-    </div>
+    <p className="hour-notice" data-tone={tone}>
+      {text}
+    </p>
   );
-}
-
-function CheckedRow({ station, name }: { station: StationHour; name: string }) {
-  const runId = station.decision?.agent_run_id ?? null;
-  const report = station.decision?.reports[0];
-  const reason = report?.reason.length ? report.reason : (station.decision?.reason ?? []);
-  return (
-    <li>
-      <button
-        type="button"
-        className="checked-row"
-        disabled={runId === null}
-        onClick={() => runId && setView({ run: runId, step: null, cite: null })}
-      >
-        <span className="checked-name">{name}</span>
-        <span className="checked-kind">{report?.kind.title ?? "No report"}</span>
-        <span className="checked-reason">{reason.map((passage) => passage.text).join("")}</span>
-      </button>
-    </li>
-  );
-}
-
-/** A missed, running or empty hour, said plainly; nothing is filled in. */
-function HourNotice({ hour }: { hour: Hour }) {
-  if (hour.state === "missed") {
-    return (
-      <p className="notice notice-alert">
-        Missed: {hour.why ?? "the job couldn't do this hour."} Nothing was filled in later.
-      </p>
-    );
-  }
-  if (hour.state === "running") {
-    return <p className="notice notice-running">The agent is still working on this hour</p>;
-  }
-  if (hour.state === "no_record") {
-    return (
-      <p className="notice">
-        {hour.run_kind === "live"
-          ? "The job saved nothing for this hour."
-          : "These runs didn't cover this hour."}
-      </p>
-    );
-  }
-  return null;
 }
