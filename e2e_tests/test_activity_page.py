@@ -447,7 +447,7 @@ def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
     _open_hour(page, base_url)
     key = page.get_by_role("list", name="Map key")
     expect(key.get_by_role("listitem")).to_have_text(
-        ["Add bikes", "Remove bikes", "No move needed", "1Most urgent, then 23", "!Unusual trips"]
+        ["Add bikes", "Remove bikes", "No move needed", "1Most urgent first", "!Unusual trips"]
     )
     # Where the map data comes from is only the small credit on the map, never in the key.
     expect(key).not_to_contain_text("Map data")

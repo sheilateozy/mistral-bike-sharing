@@ -155,10 +155,7 @@ export function ParisMap({
             <span className="sample">
               <span className="key-mark">1</span>
             </span>
-            <span className="then">
-              Most urgent, then <span className="key-mark">2</span>
-              <span className="key-mark">3</span>
-            </span>
+            Most urgent first
           </li>
           <li>
             <span className="sample">

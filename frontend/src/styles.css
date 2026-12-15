@@ -965,17 +965,6 @@ a.cite:hover {
   background: var(--unusual);
 }
 
-/* "Most urgent, then 2 3": the ranks after the first, in a row. */
-.legend .then {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.legend .then .key-mark:first-of-type {
-  margin-left: 2px;
-}
-
 /* ---------- States ---------- */
 
 .state-box {
