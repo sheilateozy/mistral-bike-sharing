@@ -223,9 +223,9 @@ class StationTask:
                     "reason": {
                         "type": "string",
                         "description": "At most 4 sentences and "
-                        f"{REPORT_REASON_MAX_WORDS} words: what is wrong, the evidence for it, and "
-                        "what it means for the operator. For faulty_bikes, how the count was "
-                        f"estimated. {_CITE}",
+                        f"{REPORT_REASON_MAX_WORDS} words: what is wrong and the evidence for it. It "
+                        "never says what the operator should do; the page adds that from the "
+                        f"kind. For faulty_bikes, how the count was estimated. {_CITE}",
                     },
                 }
             ),

@@ -119,7 +119,7 @@ def test_the_instructions_carry_the_rules_learned_from_the_first_traces() -> Non
     assert "it is still going on" in prompt
     assert "a surge in the last hour, is not enough" in prompt
     # Reasons for the operator, short, without the old quotable line.
-    assert "Give only what drives the move" in prompt
+    assert "For the move, give only what drives it" in prompt
     assert "don't mention code, the forecast model, levels, tables or columns" in prompt
     assert "is not a reason to change the number" not in prompt
     assert "leads, not facts" not in prompt
@@ -365,3 +365,52 @@ def test_the_agent_never_reads_the_counts_code_refuses_above(task: StationTask) 
     read = " ".join((task.system_prompt, task.brief, json.dumps(task.final_tool)))
     for hidden in (MOVE_REASON_REFUSED_ABOVE, REPORT_REASON_REFUSED_ABOVE, NOTE_REFUSED_ABOVE):
         assert not re.search(rf"\b{hidden}\b", read)
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_the_reason_and_report_rows_follow_the_owner_s_changes() -> None:
+    flat = _flat(NEED.system_prompt)
+    # Everything about a problem goes in the report, once; the move's reason only names it.
+    assert (
+        "**A report and the move.** A station that isn't working or can't be reached gets 0 "
+        "bikes. Faulty bikes don't serve riders: count them out of the bikes now when you judge "
+        "the number, and give your estimate of how many there are and how you got it. "
+        "Everything about the problem goes in the report's reason, once. In the move's reason, "
+        "name the problem in a few words only as the cause of the number. Don't describe it "
+        "again, don't repeat its evidence, and don't say that a report was filed."
+    ) in flat
+    # No reason tells the operator what to do; the page shows the kind's action.
+    assert "The page shows that action next to the kind, so never write it yourself." in flat
+    assert (
+        "**How to write a reason.** The operator reads a reason on a small card, next to the "
+        "move itself, and knows nothing about how you work. A reason explains; it never tells "
+        "the operator what to do. For the move, give only what drives it: what is happening at "
+        "the station, and the one or two facts behind the number and the time."
+    ) in flat
+
+
+def test_bikes_that_never_leave_comes_right_after_what_to_look_up() -> None:
+    flat = _flat(NEED.system_prompt)
+    row = (
+        "**Bikes that never leave.** In every run, look at the lowest bike count in the readings "
+        "of the last 24 hours. Broken bikes show as a floor: the count falls to the same number "
+        "N, of 1 or more, and stays there for an hour or more at hours when riders usually take "
+        "bikes, while pick-ups stop. Riders are treating the station as empty. Then file "
+        "faulty_bikes with N. A count that touched N once, or sat at N only at night or at "
+        "another quiet hour, isn't evidence."
+    )
+    assert row in flat
+    look_up = flat.index("**What to look up.**")
+    assert flat.index("**When the forecast is wide.**") > flat.index(row) > look_up
+
+
+def test_an_sql_example_shows_the_floor_of_the_last_24_hours() -> None:
+    prompt = NEED.system_prompt
+    floor = prompt[prompt.index("The lowest bike count in the last 24 hours") :]
+    example = floor[floor.index("```sql") :].split("```")[1]
+    assert "station_status_15min" in example
+    assert "interval '24 hours'" in example
+    assert "min(" in example

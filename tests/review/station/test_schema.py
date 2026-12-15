@@ -176,6 +176,12 @@ def test_the_reasons_carry_their_length_limits_and_reports_are_only_for_action()
     assert "At most 3 sentences and 60 words" in move["reason"]["description"]
     report_reason = reports["items"]["properties"]["reason"]["description"]
     assert "At most 4 sentences and 80 words" in report_reason
+    # What is wrong and the evidence; the page adds the operator's action from the kind.
+    assert "what is wrong and the evidence for it." in report_reason
+    assert "It never says what the operator should do; the page adds that from the kind." in (
+        report_reason
+    )
+    assert "what it means for the operator" not in report_reason
     assert "how the count was estimated" in report_reason
     assert "act on" in reports["description"]
     assert "usual case" in reports["description"]
