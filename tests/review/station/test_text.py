@@ -433,3 +433,17 @@ def test_an_sql_example_shows_the_floor_of_the_last_24_hours() -> None:
     assert "interval '24 hours'" in example
     assert "min(" in example
     assert "lag(" in example
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_the_agent_is_told_code_checks_no_reason_s_length(task: StationTask) -> None:
+    # Code checks a reason's labels and that it is filled, never its length (owner, 16 Dec).
+    flat = _flat(task.system_prompt)
+    checks = flat[flat.index("Code then checks") : flat.index("If a check fails")]
+    assert "reason has at most" not in checks
+    assert "reason at most" not in checks
+    assert "every reason is filled" in checks
+    assert "the note for the next run has at most 150 words, labels not counted" in checks
+    # The lengths are still told, as instructions.
+    assert "at most 25 words" in flat
+    assert "The move's reason may have at most 60 words and a report's reason at most 80" in flat
