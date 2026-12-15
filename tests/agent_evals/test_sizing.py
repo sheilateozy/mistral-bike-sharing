@@ -178,3 +178,22 @@ def test_weighted_mean_gives_each_level_its_share_where_mean_flows_gives_equal_w
     assert _adding("code", 3, 20, forecast) == 0
     assert _adding("mean_flows", 3, 20, forecast) == 12
     assert _adding("weighted_mean", 3, 20, forecast) == 6
+
+
+def test_weighted_mean_weights_the_returns_too() -> None:
+    # 17 of 20 (3 free docks), removing. Returns are 100 an hour at the 0.99 level and 0
+    # below. Plain mean: 14.29 in 3 hours, so 12 bikes must go (11 leave 14 free, 0.29
+    # short). Weighted: 9 in 3 hours, so 6. The middle is 0: code removes 0.
+    top = {level: (100.0 if level == max(tables.KNOTS) else 0.0) for level in tables.KNOTS}
+    zero = dict.fromkeys(tables.KNOTS, 0.0)
+    forecast = needs.Forecast(
+        bikes=[dict.fromkeys(tables.KNOTS, 17.0)] * 3, pickups=[zero] * 3, returns=[top] * 3
+    )
+    removing = lambda rule: sizing.bikes(
+        rule, bikes=17, docks=20, direction="remove_bikes", at_step=0, forecast=forecast
+    )
+    assert {rule: removing(rule) for rule in ("code", "mean_flows", "weighted_mean")} == {
+        "code": 0,
+        "mean_flows": 12,
+        "weighted_mean": 6,
+    }
