@@ -248,7 +248,7 @@ def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     citation.click()
     panel = page.get_by_role("dialog")
     detail = panel.get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3)).to_have_text(re.compile("^Decision"))
+    expect(detail.get_by_role("heading", level=3).first).to_have_text(re.compile("^Decision"))
     box = detail.get_by_role("region", name="Cited tool calls").get_by_role(
         "button", name=re.compile(rf"\b{label}\b")
     )
@@ -258,12 +258,16 @@ def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     box.click()
     expect(box).to_have_attribute("aria-expanded", "false")
     box.click()
-    # The expanded citation reads exactly as the call's own step: one view for both.
+    # The expanded citation reads as the call's own step: one view for both. Its label
+    # is the box's title alone, so inside it the tool's name stands without one.
     cited = _call_view(detail.get_by_role("region", name="Cited tool calls"))
+    assert cited.pop("name") == "query_data"
     detail.get_by_role("button", name="Go to this call in the steps").click()
     expect(page).to_have_url(re.compile("step=call-"))
-    expect(detail.get_by_role("heading", level=3)).to_contain_text(f"query_data [{label}")
-    assert _call_view(detail) == cited
+    expect(detail.get_by_role("heading", level=3).first).to_contain_text(f"query_data [{label}")
+    step = _call_view(detail)
+    assert step.pop("name") == f"query_data [{label}]"
+    assert step == cited
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
 
@@ -293,8 +297,8 @@ def test_the_trace_header_holds_the_run_and_nothing_more(
     expect(panel.get_by_role("navigation")).not_to_contain_text("submit_decision")
     steps.last.click()
     detail = panel.get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3)).to_contain_text("Decision")
-    expect(detail.get_by_role("heading", level=3)).not_to_contain_text("submit_decision")
+    expect(detail.get_by_role("heading", level=3).first).to_contain_text("Decision")
+    expect(detail.get_by_role("heading", level=3).first).not_to_contain_text("submit_decision")
     expect(detail).not_to_contain_text("null")
     expect(panel.get_by_text("Raw JSON")).to_have_count(0)
 
@@ -316,7 +320,7 @@ def test_the_trace_flags_a_changed_move_and_only_that(
         expect(steps.get_by_text("Changed", exact=True)).to_have_count(flagged)
         steps.get_by_role("button", name=re.compile("^Decision")).click()
         detail = panel.get_by_role("region", name="Step detail")
-        heading = detail.get_by_role("heading", level=3)
+        heading = detail.get_by_role("heading", level=3).first
         expect(heading.get_by_text("Changed", exact=True)).to_have_count(flagged)
         # Straight into the decision; a change alone says what it changed from.
         expect(detail.get_by_text(re.compile("^Code proposed: "))).to_have_count(flagged)
@@ -353,7 +357,7 @@ def test_a_keep_shows_codes_proposal_as_the_move_never_its_empty_answer(
     )
     page.goto(f"{base_url}/{PAGE}&hour={clock}&run={trace['agent_run_id']}&step=answer")
     detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3)).to_have_text("Decision")
+    expect(detail.get_by_role("heading", level=3).first).to_have_text("Decision")
     # Straight into the decision: the move, with no line naming whose it is.
     expect(detail.get_by_text(re.compile(r"^(Add|Remove) \d+ bikes? "))).to_be_visible()
     expect(detail).not_to_contain_text("Code's proposal")
@@ -384,7 +388,7 @@ def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
         f"&run={trace['agent_run_id']}&step=call-{call['seq']}"
     )
     detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3)).to_contain_text("submit_decision, refused")
+    expect(detail.get_by_role("heading", level=3).first).to_contain_text("submit_decision, refused")
     expect(detail.get_by_text(f"Refused: {call['error']}")).to_be_visible()
     reason = "".join(p["text"] for p in call["answer"]["reason"])
     expect(detail).to_contain_text(reason[:40])
@@ -467,13 +471,13 @@ def test_a_shared_link_reopens_the_same_step_and_arrows_walk_the_stations_runs(
     page.goto(f"{base_url}/{PAGE}&hour={HOUR}&run={run_id}&step=answer")
     panel = page.get_by_role("dialog")
     detail = panel.get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3)).to_have_text(re.compile("^Decision"))
+    expect(detail.get_by_role("heading", level=3).first).to_have_text(re.compile("^Decision"))
     later = trace["next_run"] or trace["previous_run"]
     assert later, "the test station needs a run in another hour"
     page.keyboard.press("ArrowRight" if trace["next_run"] else "ArrowLeft")
     expect(page).to_have_url(re.compile(f"run={later}"))
     expect(page).to_have_url(re.compile("step=answer"))
-    expect(detail.get_by_role("heading", level=3)).to_have_text(re.compile("^Decision"))
+    expect(detail.get_by_role("heading", level=3).first).to_have_text(re.compile("^Decision"))
 
 
 def test_the_live_source_says_plainly_when_it_cannot_be_read(
@@ -541,6 +545,8 @@ def test_the_note_for_the_next_run_comes_after_the_cited_calls(
     cited = detail.get_by_role("region", name="Cited tool calls")
     note = detail.get_by_role("region", name="Note to itself for the next run")
     expect(note).to_be_visible()
+    # A section of its own, headed like the decision.
+    expect(note.get_by_role("heading", level=3)).to_have_text("Note to itself for the next run")
     below = note.bounding_box()
     above = cited.bounding_box()
     assert below

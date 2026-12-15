@@ -18,12 +18,16 @@ export function labelsOf(call: ToolStep): string {
   return `${ids[0]} to ${ids[ids.length - 1]}`;
 }
 
-/** A tool call's name: "query_data [q3]", "web_search [w1 to w10]", "query_data, failed". */
-export function callTitle(call: ToolStep): string {
+/** A tool call's name without its labels: "query_data", "query_data, failed". */
+export function callName(call: ToolStep): string {
   if (call.tool === "submit_decision") return call.ok ? call.tool : `${call.tool}, refused`;
-  if (!call.ok) return `${call.tool}, failed`;
-  const labels = labelsOf(call);
-  return labels ? `${call.tool} [${labels}]` : call.tool;
+  return call.ok ? call.tool : `${call.tool}, failed`;
+}
+
+/** A tool call's name with its labels: "query_data [q3]", "web_search [w1 to w10]". */
+export function callTitle(call: ToolStep): string {
+  const labels = call.ok ? labelsOf(call) : "";
+  return labels ? `${call.tool} [${labels}]` : callName(call);
 }
 
 /** The small numbers at the right of a call: rows or pages, then time. */

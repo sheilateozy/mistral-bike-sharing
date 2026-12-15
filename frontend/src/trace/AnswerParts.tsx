@@ -78,7 +78,7 @@ export function NextNote({
   if (note.length === 0) return null;
   return (
     <section className="next-note" aria-label="Note to itself for the next run">
-      <h4>Note to itself for the next run</h4>
+      <h3>Note to itself for the next run</h3>
       <p className="prose">
         <Passages passages={note} runId={runId} onCite={onCite} />
       </p>

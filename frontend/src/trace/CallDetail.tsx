@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ToolStep, Trace } from "../api.ts";
 import { AnswerParts, NextNote } from "./AnswerParts.tsx";
 import { FoldText } from "./bits.tsx";
-import { callMeta, callTitle } from "./steps.ts";
+import { callMeta, callName, callTitle } from "./steps.ts";
 import { isRecord, text } from "./values.ts";
 
 type Row = unknown[];
@@ -157,14 +157,14 @@ export function CallBody({
   return (
     <div className="call-body">
       {!call.ok && call.error && <div className="error-box">{call.error}</div>}
-      <h4>Input</h4>
+      {(call.tool === "query_data" || call.tool === "web_search") && <h4>Input</h4>}
       {call.tool === "query_data" && <QueryInput call={call} />}
       {call.tool === "web_search" && (
         <pre className="code">
           <code>{text(call.arguments.query)}</code>
         </pre>
       )}
-      {call.ok && (
+      {call.ok && (call.tool === "query_data" || call.tool === "web_search") && (
         <>
           <h4>Output</h4>
           {call.tool === "query_data" && <QueryOutput call={call} />}
@@ -189,7 +189,10 @@ export function CallDetail({
   call: ToolStep;
   trace: Trace;
   cite: string | null;
-  /** Inside the decision's cited boxes, where the title sits one level lower. */
+  /**
+   * Inside the decision's cited boxes: the title sits one level lower, and drops the
+   * labels, which the box's own title already shows.
+   */
   nested?: boolean;
 }) {
   const meta = callMeta(call);
@@ -197,7 +200,7 @@ export function CallDetail({
   return (
     <>
       <Title className="call-title" data-bad={!call.ok}>
-        <span className="call-name">{callTitle(call)}</span>
+        <span className="call-name">{nested ? callName(call) : callTitle(call)}</span>
         {meta && <span className="call-figures">{meta}</span>}
       </Title>
       {call.objective && <p className="objective">{call.objective}</p>}

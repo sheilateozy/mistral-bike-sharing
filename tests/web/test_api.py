@@ -14,6 +14,7 @@ import sqlalchemy.ext.asyncio
 from tests.agent_rows import SessionFactory, utc
 from tests.web import scene
 from velib.agent.tables import AgentHour, RunKind
+from velib.web import schemas, trace
 from velib.web.config import WebSettings, get_settings
 from velib.web.main import create_app, get_now
 from velib.web.sources import Sources
@@ -453,3 +454,14 @@ async def test_a_slow_query_is_stopped_by_the_server(database_url: str) -> None:
     finally:
         await sources.close()
     assert timeout == "10s"
+
+
+def test_a_given_note_that_ends_the_context_is_read_whole() -> None:
+    """The brief writes its earlier answers last when no anomaly fired: the note ends it."""
+    context = (
+        "## Earlier answers for this station\n\n"
+        "Your note from Fri 4 Dec 08:00: First line.\nSecond line [w2].\n"
+    )
+    assert trace.given_note(context) == schemas.GivenNote(
+        written="Fri 4 Dec 08:00", text="First line.\nSecond line [w2]."
+    )
