@@ -35,7 +35,7 @@ def test_the_prompt_ends_with_both_table_maps_as_they_are() -> None:
         encoding="utf-8"
     )
     assert NEED.system_prompt.endswith(hourly + "\n" + station)
-    for view in ("forecast_runs", "forecasts", "forecast_scores", "needs", "anomalies"):
+    for view in ("forecast_runs", "forecasts", "needs", "anomalies"):
         assert f"## {view}" in station
     assert "## decisions" in station
 

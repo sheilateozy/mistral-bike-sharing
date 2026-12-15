@@ -1,10 +1,10 @@
 """The station agent's role: exactly the asof views its two table maps describe, nothing more.
 
-The hourly job's LLM must never be able to tell a live run from a replay. Schema
-`asof` also serves nightly replays, whose `plans` views show the run set, so the
-station agent reads through its own role, `llm_asof_station_ro`, granted view by
-view. Every test here runs as a password login that is a member of that role
-only, on a database set up like live (no superuser).
+The hourly job's LLM must never be able to tell a live run from a replay, nor read
+past its clock. So it reads through its own role, `llm_asof_station_ro`, granted
+view by view, and the job refuses to start on any login that reads other than
+those views. Every test here runs as a password login that is a member of that
+role only, on a database set up like live (no superuser).
 """
 
 import datetime
@@ -13,7 +13,6 @@ import importlib.util
 import pathlib
 import re
 import types
-import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
@@ -23,7 +22,7 @@ import sqlalchemy
 import sqlalchemy.exc
 
 import velib
-from tests.test_agent_tables import agent_run, plan, plan_curve, plan_score
+from tests.test_agent_tables import agent_run
 from tests.test_asof import live_like_database, make_login
 from tests.test_asof_hourly_job import (
     anomaly,
@@ -32,7 +31,6 @@ from tests.test_asof_hourly_job import (
     forecast_run,
     hour,
     need,
-    score,
 )
 from velib.agent.job import login
 from velib.agent.review import queries, sql, statement
@@ -42,11 +40,7 @@ from velib.agent.tables import (
     Anomaly,
     Forecast,
     ForecastRun,
-    ForecastScore,
     Need,
-    Plan,
-    PlanCurve,
-    PlanScore,
     StationDecision,
 )
 
@@ -54,7 +48,6 @@ from velib.agent.tables import (
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 STATION_ROLE = "llm_asof_station_ro"
-NIGHTLY_ONLY = ("plans", "plan_curves", "plan_scores")
 CLOCK = datetime.datetime(2026, 12, 12, 14, tzinfo=datetime.UTC)
 HOUR = datetime.timedelta(hours=1)
 REPLAY_LABEL = "backfill-nov"
@@ -90,31 +83,9 @@ def _replay_rows() -> list[tuple[type, list[Row]]]:
     replay = {"run_kind": "replay", "label": REPLAY_LABEL}
     run = forecast_run(1, as_of=CLOCK - 24 * HOUR, **replay)
     earlier = hour(1, CLOCK - 2 * HOUR, **replay)
-    reviewed = {
-        "review": "changed",
-        "final_move": -22,
-        "reason": f"Replayed in {REPLAY_LABEL} [w1].",
-        "agent_run_id": uuid.UUID(int=3),
-        "published_at": run["as_of"] + datetime.timedelta(days=4),
-    }
     return [
         (ForecastRun, [run]),
         (Forecast, [forecast(run, 3.0)]),
-        (ForecastScore, [score(run)]),
-        (
-            Plan,
-            [
-                plan(
-                    forecast_run_id=run["forecast_run_id"],
-                    as_of=run["as_of"],
-                    plan_date=run["as_of"].date(),
-                    **replay,
-                    **reviewed,
-                )
-            ],
-        ),
-        (PlanCurve, [plan_curve()]),
-        (PlanScore, [plan_score(plan_date=run["as_of"].date())]),
         (AgentRun, [agent_run(**replay)]),
         (AgentHour, [earlier]),
         (Need, [need(earlier, 1)]),
@@ -190,13 +161,14 @@ def test_the_role_reads_exactly_the_views_the_maps_describe(
     described = map_views(views)
 
     assert set(readable_views(station)) == described
-    assert described == views - set(NIGHTLY_ONLY)
+    assert described == views
+    assert {f"asof.{view}" for view in described} == login.ALLOWED
     for view in described:
         at_clock(station, f"SELECT * FROM {view} LIMIT 1")
 
 
-@pytest.mark.parametrize("name", [*NIGHTLY_ONLY, *(f"asof.{view}" for view in NIGHTLY_ONLY)])
-def test_the_nightly_plan_views_are_refused(station: sqlalchemy.Engine, name: str) -> None:
+@pytest.mark.parametrize("name", ["agent.decisions", "agent.agent_runs", "public.station_hourly"])
+def test_the_tables_under_the_views_are_refused(station: sqlalchemy.Engine, name: str) -> None:
     with pytest.raises(sqlalchemy.exc.ProgrammingError) as refused:
         at_clock(station, f"SELECT * FROM {name} LIMIT 1")
     assert isinstance(refused.value.orig, psycopg.errors.InsufficientPrivilege)
@@ -259,7 +231,6 @@ def test_the_station_map_lists_exactly_each_view_s_columns(station: sqlalchemy.E
     assert set(described) == {
         "forecast_runs",
         "forecasts",
-        "forecast_scores",
         "needs",
         "anomalies",
         "decisions",
@@ -278,20 +249,32 @@ def test_the_station_map_lists_exactly_each_view_s_columns(station: sqlalchemy.E
 
 # Groups that each break one rule of the start-up check, and nothing else.
 ONE_WRONG_RIGHT = {
-    # Everything the station role has, plus one plan view.
-    "test_plus_plans": "GRANT SELECT ON asof.plans TO test_plus_plans",
-    "test_plus_plan_scores": "GRANT SELECT ON asof.plan_scores TO test_plus_plan_scores",
-    # Everything the station role has, plus USAGE on the raw tables' schema.
+    # Everything the station role has, plus one uncut table or view of another schema.
+    "test_plus_hourly": "GRANT SELECT ON public.station_hourly TO test_plus_hourly",
+    "test_plus_weather": "GRANT SELECT ON public.weather_actuals_hourly TO test_plus_weather",
+    # Plus one column of a raw table: a column grant is a way in too.
+    "test_plus_a_column": "GRANT SELECT (station_id) ON agent.decisions TO test_plus_a_column",
+    # Plus USAGE on the raw tables' schema, with no table in it.
     "test_plus_agent": "GRANT USAGE ON SCHEMA agent TO test_plus_agent",
     # Everything the station role has but the need list.
     "test_minus_needs": "REVOKE SELECT ON asof.needs FROM test_minus_needs",
+    # Every view, but no USAGE on their schema, so none can be read.
+    "test_minus_asof": "REVOKE USAGE ON SCHEMA asof FROM test_minus_asof",
 }
 
 
 def _group_like_the_station_role_but(migrator: sqlalchemy.Engine, name: str) -> str:
-    """A group with the station role's rights, then the one change ONE_WRONG_RIGHT names."""
+    """A group with the station role's rights, then the one change ONE_WRONG_RIGHT names.
+
+    Made once per database: a second test that asks for it gets the same group.
+    """
     with migrator.begin() as connection:
-        connection.execute(sqlalchemy.text(f"DROP ROLE IF EXISTS {name}"))
+        made = connection.scalar(
+            sqlalchemy.text("SELECT count(*) FROM pg_roles WHERE rolname = :name"),
+            {"name": name},
+        )
+        if made:
+            return name
         connection.execute(sqlalchemy.text(f"CREATE ROLE {name} NOLOGIN"))
         connection.execute(sqlalchemy.text(f"GRANT USAGE ON SCHEMA asof TO {name}"))
         for (view,) in connection.execute(
@@ -309,12 +292,11 @@ def _group_like_the_station_role_but(migrator: sqlalchemy.Engine, name: str) -> 
     ("group", "too_wide"),
     [
         (STATION_ROLE, False),
-        ("llm_asof_ro", True),
-        ("llm_ro", True),
+        ("agent_rw", True),
         *((name, True) for name in ONE_WRONG_RIGHT),
     ],
 )
-async def test_the_job_refuses_to_start_on_a_query_login_that_can_read_the_plan_views(
+async def test_the_job_starts_only_on_a_query_login_that_reads_exactly_the_allowed_views(
     migrator: sqlalchemy.Engine, group: str, *, too_wide: bool
 ) -> None:
     if group in ONE_WRONG_RIGHT:
@@ -340,11 +322,15 @@ def _check_logins() -> types.ModuleType:
     return module
 
 
-@pytest.mark.parametrize(("group", "station_like"), [(STATION_ROLE, True), ("llm_asof_ro", False)])
-def test_check_logins_passes_the_station_login_and_fails_a_login_that_reads_the_plan_views(
+@pytest.mark.parametrize(
+    ("group", "station_like"), [(STATION_ROLE, True), ("test_plus_a_column", False)]
+)
+def test_check_logins_passes_the_station_login_and_fails_one_that_reads_more(
     migrator: sqlalchemy.Engine, group: str, *, station_like: bool
 ) -> None:
     check_logins = _check_logins()
+    if group in ONE_WRONG_RIGHT:
+        group = _group_like_the_station_role_but(migrator, group)
     url = sqlalchemy.make_url(make_login(migrator, "llm_station", group))
     with psycopg.connect(
         url.set(drivername="postgresql").render_as_string(hide_password=False)
@@ -353,33 +339,19 @@ def test_check_logins_passes_the_station_login_and_fails_a_login_that_reads_the_
     with psycopg.connect(
         url.set(drivername="postgresql").render_as_string(hide_password=False)
     ) as login:
-        results = dict(
-            check_logins.asof_checks(login, "llm_station", STATION_ROLE, check_logins.PLAN_VIEWS)
-        )
+        results = dict(check_logins.asof_checks(login, "llm_station", STATION_ROLE))
 
     # This database has no reading in the last day, so that one check can't pass here.
     del results["llm_station reads asof.station_status_15min up to the clock and not past it"]
-    plan_checks = {f"llm_station is refused {view}" for view in check_logins.PLAN_VIEWS}
-    assert plan_checks <= set(results)
-    assert all(results[name] == station_like for name in plan_checks)
-    assert results["llm_station is a member of llm_asof_station_ro only, with no admin flag"] == (
-        station_like
-    )
-    others = (
-        set(results)
-        - plan_checks
-        - {"llm_station is a member of llm_asof_station_ro only, with no admin flag"}
-    )
-    assert all(results[name] for name in others), results
+    member = "llm_station is a member of llm_asof_station_ro only, with no admin flag"
+    assert results.pop(member) == station_like
+    assert all(results.values()), results
+    assert check_logins.passes_the_start_up_check(url) == station_like
 
 
 def _all_map_examples() -> dict[str, list[str]]:
-    """Every SQL example in the three maps, by map."""
-    maps = {
-        "hourly": HOURLY_MAP,
-        "station": STATION_MAP,
-        "nightly": _map("agent", "table_map_agent.md"),
-    }
+    """Every SQL example in the two maps, by map."""
+    maps = {"hourly": HOURLY_MAP, "station": STATION_MAP}
     return {name: re.findall(r"```sql\n(.*?)```", text, re.DOTALL) for name, text in maps.items()}
 
 
@@ -408,14 +380,12 @@ async def test_every_station_and_hourly_map_example_passes_the_gate_as_the_stati
 @pytest.mark.parametrize(
     "query",
     [
-        "select * from plans",
-        "select * from asof.plans",
-        "select * from plan_curves",
-        "select n.* from needs n join asof.plan_scores s on true",
-        "select * from needs where exists (select 1 from plans)",
-        "with p as (select * from plans) select * from p",
-        # A CTE named after a view it may not read: its own body would read that view.
-        "with plans as (select * from plans) select * from plans",
+        "select * from agent_runs",
+        "select n.* from needs n join agent.tool_calls t on true",
+        "select * from needs where exists (select 1 from agent.agent_runs)",
+        "with p as (select * from public.station_hourly) select * from p",
+        # A CTE named after a view it may read: its own body reads a table it may not.
+        "with decisions as (select * from agent.decisions) select * from decisions",
         # A schema the runner isn't fenced to, even one whose table the login can't read.
         "select * from agent.decisions",
         "select * from public.station_hourly",
@@ -446,7 +416,7 @@ async def test_a_cte_reads_under_its_own_name_and_the_runner_still_sets_the_cloc
     "query",
     [
         "select table_to_xml('pg_views', true, false, '')::text",
-        "select table_to_xml('asof.plans', true, false, '')::text",
+        "select table_to_xml('agent.decisions', true, false, '')::text",
         "select database_to_xml(true, false, '')::text",
     ],
 )

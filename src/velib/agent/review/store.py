@@ -2,7 +2,6 @@
 
 import datetime
 import decimal
-import uuid
 from typing import Any
 
 import sqlalchemy.ext.asyncio
@@ -31,7 +30,6 @@ def add_run(
     session: sqlalchemy.ext.asyncio.AsyncSession,
     record: RunRecord,
     *,
-    plan_run_id: uuid.UUID | None,
     station_id: int,
     run_kind: str,
     label: str | None,
@@ -40,23 +38,13 @@ def add_run(
     """Add `record` to `session`: the run with its whole conversation, and its tool calls.
 
     The caller commits, so the run is saved together with whatever the run decided.
-    `clock` is the hourly job's time t, for a station run of that job.
+    What it decided is saved by the caller, in `agent.decisions`; the run's own
+    answer stays in its messages. `clock` is the hourly job's time t.
     """
-    answer = record.answer or {}
-    # A station run nests its move: {"move": {"decision", "bikes_needed", "reason", ...}}.
-    # Its columns here hold that move; its reports are saved with the hour's decision.
-    nested = answer.get("move")
-    if isinstance(nested, dict):
-        answer = {
-            "decision": nested.get("decision"),
-            "move": nested.get("bikes_needed"),
-            "reason": nested.get("reason"),
-        }
     session.add(
         tables.AgentRun(
             agent_run_id=record.agent_run_id,
             task=record.task,
-            plan_run_id=plan_run_id,
             station_id=station_id,
             run_kind=run_kind,
             label=label,
@@ -68,9 +56,6 @@ def add_run(
             finished_at=record.finished_at,
             turns=record.turns,
             status=record.status,
-            decision=answer.get("decision"),
-            move=answer.get("move"),
-            reason=storable(answer.get("reason")),
             error=storable(record.error),
             input_tokens=record.input_tokens,
             output_tokens=record.output_tokens,

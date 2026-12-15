@@ -23,9 +23,10 @@
 #      scripts/limit_login_connections.py (caps llm_station at 5 connections);
 #   3. scripts/agent_job_secrets.sh, which makes the Kubernetes Secrets;
 #   4. this CronJob.
-# If this CronJob runs with a wider query login by mistake (an older copy of this
-# file used llm_replay), the job stops at start with QueryLoginTooWide and runs no
-# agent (velib/agent/job/login.py): it never falls back to a wider login.
+# If this CronJob runs with any other query login by mistake (an older copy of this
+# file used llm_replay, which reads nothing since revision 4e7b65011bee), the job
+# stops at start with QueryLoginTooWide and runs no agent (velib/agent/job/login.py):
+# it never falls back to another login.
 #
 # It runs on the hourly forecast's machine (compute class forecast-hourly), which
 # is up from 8 past while the forecast runs. The project's SSD quota has no room

@@ -1,9 +1,7 @@
 """The agent's tables, in their own Postgres schema `agent`.
 
-Four writers share them. The forecasters write `forecast_runs` and `forecasts`.
-The plan code writes `plans`, `plan_curves` and, once the day has happened,
-`plan_scores` and `forecast_scores`. The LLM review writes `agent_runs` and
-`tool_calls`, and fills in the review columns of `plans`. The hourly job writes
+Three writers share them. The forecasters write `forecast_runs` and `forecasts`.
+The LLM harness writes `agent_runs` and `tool_calls`. The hourly job writes
 `agent_hours` and, per hour, `needs`, `anomalies` and `decisions`.
 
 Rules every table follows:
@@ -12,10 +10,10 @@ Rules every table follows:
   `ts` in the hourly tables.
 - `as_of` is a run's clock: the run used only data stamped at or before it.
 - `run_kind` says whether a row comes from a live run or from a replay of a past
-  night. `label` names a replay set.
+  hour. `label` names a replay set.
 - A fixed set of values (a source, a state, a status) is stored as plain text
   with a CHECK constraint. The `StrEnum` classes here list the values.
-- A row id (`forecast_run_id`, `plan_run_id`, `agent_run_id`) is a UUID that the
+- A row id (`forecast_run_id`, `hour_id`, `agent_run_id`) is a UUID that the
   writer makes itself, so it can write the child rows in the same transaction.
 
 The models sit on `velib.models.Base`, so Alembic compares them with the
@@ -43,11 +41,10 @@ class Source(enum.StrEnum):
     """Who made a forecast."""
 
     TIMESTRAL = "timestral"
-    BASELINE = "baseline"
 
 
 class RunKind(enum.StrEnum):
-    """Whether a row comes from a live run or from a replay of a past night."""
+    """Whether a row comes from a live run or from a replay of a past hour."""
 
     LIVE = "live"
     REPLAY = "replay"
@@ -69,47 +66,6 @@ class Target(enum.StrEnum):
     BIKES_AVAILABLE = "bikes_available"
 
 
-class StationState(enum.StrEnum):
-    """What a station was at the plan's clock: serving riders, flagged shut, or not reporting."""
-
-    OPEN = "open"
-    SHUT = "shut"
-    SILENT = "silent"
-
-
-class DraftRule(enum.StrEnum):
-    """The rule that set a station's draft move."""
-
-    MOVE = "move"
-    IN_GOOD_RANGE = "in_good_range"
-    SHUT = "shut"
-    SILENT = "silent"
-
-
-class Review(enum.StrEnum):
-    """What the LLM review did with a station's draft.
-
-    `not_reviewed` is a review that failed or ran out of turns, so the draft was
-    published as it was. `not_needed` is a shut or silent station: code set no
-    truck and no review ran.
-    """
-
-    PENDING = "pending"
-    KEPT = "kept"
-    CHANGED = "changed"
-    NOT_REVIEWED = "not_reviewed"
-    NOT_NEEDED = "not_needed"
-
-
-class Which(enum.StrEnum):
-    """Which starting count a `plan_scores` row replays the real day from."""
-
-    AS_IT_WAS = "as_it_was"
-    DRAFT = "draft"
-    FINAL = "final"
-    PERFECT = "perfect"
-
-
 class AgentRunStatus(enum.StrEnum):
     """How one LLM review run ended."""
 
@@ -121,14 +77,12 @@ class AgentRunStatus(enum.StrEnum):
 class Task(enum.StrEnum):
     """What one LLM run was asked to do."""
 
-    PLAN_REVIEW = "plan_review"
-    ANOMALY_TRIAGE = "anomaly_triage"
     # One station of the hourly job: on the need list, or with trips outside the range.
     STATION = "station"
 
 
 class Decision(enum.StrEnum):
-    """What the LLM submitted for a station's draft."""
+    """Whether the agent kept code's proposed move or changed it."""
 
     KEEP = "keep"
     CHANGE = "change"
@@ -193,12 +147,10 @@ class DecisionSource(enum.StrEnum):
     FALLBACK = "fallback"
 
 
-# The forecast levels a nightly run saves. 0.50 is the middle forecast.
-LEVELS = tuple(decimal.Decimal(level) for level in ("0.10", "0.25", "0.50", "0.75", "0.90"))
-# Every level a forecast row may hold: Timestral's 21 quantile knots, of which
-# `LEVELS` are five. The hourly runs keep all 21 for every target, because their
-# readers use the tails (0.01, 0.05, ...): the chance of a station filling or
-# emptying, and the anomaly trigger on pick-ups and returns.
+# Every level a forecast row may hold: Timestral's 21 quantile knots. The hourly
+# runs keep all 21 for every target, because their readers use the tails (0.01,
+# 0.05, ...): the chance of a station filling or emptying, and the anomaly
+# trigger on pick-ups and returns. 0.50 is the middle forecast.
 KNOTS = tuple(
     decimal.Decimal(level)
     for level in (
@@ -236,14 +188,6 @@ def _forecast_run() -> sqlalchemy.ForeignKey:
     return sqlalchemy.ForeignKey(f"{SCHEMA}.forecast_runs.forecast_run_id")
 
 
-def _plan() -> sqlalchemy.ForeignKeyConstraint:
-    """A foreign key to one station's plan, which takes both of its key columns."""
-    return sqlalchemy.ForeignKeyConstraint(
-        ["plan_run_id", "station_id"],
-        [f"{SCHEMA}.plans.plan_run_id", f"{SCHEMA}.plans.station_id"],
-    )
-
-
 class ForecastRun(Base):
     """One run of a forecaster: when it ran, on which clock, with which settings."""
 
@@ -259,7 +203,7 @@ class ForecastRun(Base):
         primary_key=True
     )
     source: sqlalchemy.orm.Mapped[str]
-    # The model's name and size, or the name of the baseline's rule.
+    # The model's name and size.
     model: sqlalchemy.orm.Mapped[str]
     # Everything needed to run it again the same way.
     settings: sqlalchemy.orm.Mapped[dict[str, Any]] = sqlalchemy.orm.mapped_column(_json())
@@ -279,8 +223,7 @@ class Forecast(Base):
 
     `source`, `as_of` and `run_kind` are copied from the run, so a reader needs
     no join. `hours_ahead` counts whole hours from the last hour that had ended
-    at `as_of`: with `as_of` 00:30, the hour that ends at 01:00 is 1 and the hour
-    that ends at 00:00 the next day is 24. `value` is in the target's own unit
+    at `as_of`: with `as_of` 14:00, the hour that ends at 15:00 is 1. `value` is in the target's own unit
     for the whole hour: riders for pickups and returns, bikes at `target_ts` for
     bikes available. It is not a whole number.
     """
@@ -321,189 +264,24 @@ class Forecast(Base):
     value: sqlalchemy.orm.Mapped[float]
 
 
-class ForecastScore(Base):
-    """One forecast hour against what really happened, written once the hour is over.
-
-    `middle` is the run's 0.50 level. `actual` is the model-ready count from
-    `station_hourly_model` for pickups and returns, and the bike count at
-    `target_ts` for bikes available. It is NULL when the hour is hidden or has no
-    reading, and `error` is then NULL too. `error` is `middle - actual`: above
-    zero means the forecast was too high.
-    """
-
-    __tablename__ = "forecast_scores"
-    __table_args__ = (
-        _one_of("source", Source, "source_known"),
-        _one_of("run_kind", RunKind, "run_kind_known"),
-        _one_of("target", Target, "target_known"),
-        _hours_ahead_range(),
-        {"schema": SCHEMA},
-    )
-
-    forecast_run_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(
-        _forecast_run(), primary_key=True
-    )
-    source: sqlalchemy.orm.Mapped[str]
-    as_of: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
-    run_kind: sqlalchemy.orm.Mapped[str]
-    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
-    )
-    target: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(primary_key=True)
-    target_ts: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(
-        TIMESTAMPTZ, primary_key=True
-    )
-    hours_ahead: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.SmallInteger)
-    actual: sqlalchemy.orm.Mapped[float | None]
-    middle: sqlalchemy.orm.Mapped[float]
-    error: sqlalchemy.orm.Mapped[float | None]
-
-
-class Plan(Base):
-    """One station's stocking plan for one day: the draft from code, then the review's result.
-
-    The draft columns are written once by the plan code. `docks` is how many
-    bikes the station can hold and `count_at_0130` how many it held at the plan's
-    clock; both are NULL when the station gave no fresh count. `target` is the
-    06:00 count that turns away the fewest riders on the forecast day,
-    `good_low` to `good_high` are the counts within one rider of it, and the two
-    `turned_away_*` columns are the forecast riders turned away from the count it
-    has and from the target. The two anchors are the targets of a day that drains
-    more and of a day that fills more than the middle forecast. A move is bikes
-    the truck brings in (above zero) or takes away (below zero); 0 is no truck.
-    A shut or silent station has no target, range or anchors.
-
-    The review columns start as `review = 'pending'` (`'not_needed'` for a shut or
-    silent station, with `final_move` 0 and a reason from code). The review code
-    fills them in. `agent_run_id` names the review run whose result was taken.
-    """
-
-    __tablename__ = "plans"
-    __table_args__ = (
-        _one_of("run_kind", RunKind, "run_kind_known"),
-        _one_of("station_state", StationState, "station_state_known"),
-        _one_of("draft_rule", DraftRule, "draft_rule_known"),
-        _one_of("review", Review, "review_known"),
-        {"schema": SCHEMA},
-    )
-
-    plan_run_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(primary_key=True)
-    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
-    )
-    run_kind: sqlalchemy.orm.Mapped[str]
-    label: sqlalchemy.orm.Mapped[str | None]
-    as_of: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)
-    # The Paris day being planned: its riders are the ones the 06:00 count serves.
-    plan_date: sqlalchemy.orm.Mapped[datetime.date]
-    forecast_run_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(
-        _forecast_run()
-    )
-    docks: sqlalchemy.orm.Mapped[int | None]
-    count_at_0130: sqlalchemy.orm.Mapped[int | None]
-    station_state: sqlalchemy.orm.Mapped[str]
-    target: sqlalchemy.orm.Mapped[int | None]
-    good_low: sqlalchemy.orm.Mapped[int | None]
-    good_high: sqlalchemy.orm.Mapped[int | None]
-    turned_away_at_count: sqlalchemy.orm.Mapped[float | None]
-    turned_away_at_target: sqlalchemy.orm.Mapped[float | None]
-    anchor_drain_more: sqlalchemy.orm.Mapped[int | None]
-    anchor_fill_more: sqlalchemy.orm.Mapped[int | None]
-    draft_move: sqlalchemy.orm.Mapped[int]
-    draft_rule: sqlalchemy.orm.Mapped[str]
-    review: sqlalchemy.orm.Mapped[str]
-    final_move: sqlalchemy.orm.Mapped[int | None]
-    reason: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
-    # No foreign key: `agent_runs` already points at this table.
-    agent_run_id: sqlalchemy.orm.Mapped[uuid.UUID | None]
-    published_at: sqlalchemy.orm.Mapped[datetime.datetime | None] = sqlalchemy.orm.mapped_column(
-        TIMESTAMPTZ
-    )
-
-
-class PlanCurve(Base):
-    """One point of a plan's turned-away curve: the forecast day played from one starting count.
-
-    `turned_away` is `no_bike + no_dock`: the riders who would find no bike to
-    take and those who would find no free dock. There is one row for every
-    `start_count` from 0 to the station's docks. The curve is built from the
-    forecast, so it is wrong the same way when the forecast is wrong.
-    """
-
-    __tablename__ = "plan_curves"
-    __table_args__ = (
-        _plan(),
-        sqlalchemy.CheckConstraint("start_count >= 0", name="start_count_not_negative"),
-        {"schema": SCHEMA},
-    )
-
-    plan_run_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(primary_key=True)
-    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
-    )
-    start_count: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
-        primary_key=True, autoincrement=False
-    )
-    turned_away: sqlalchemy.orm.Mapped[float]
-    no_bike: sqlalchemy.orm.Mapped[float]
-    no_dock: sqlalchemy.orm.Mapped[float]
-
-
-class PlanScore(Base):
-    """The real day replayed from one starting count, written once the day has happened.
-
-    `which` names the starting count: the one the station really had at 06:00,
-    the draft's, the reviewed plan's, or the best one there was.
-    """
-
-    __tablename__ = "plan_scores"
-    __table_args__ = (
-        _plan(),
-        _one_of("which", Which, "which_known"),
-        sqlalchemy.CheckConstraint("start_count >= 0", name="start_count_not_negative"),
-        {"schema": SCHEMA},
-    )
-
-    plan_run_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(primary_key=True)
-    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
-    )
-    plan_date: sqlalchemy.orm.Mapped[datetime.date]
-    which: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(primary_key=True)
-    start_count: sqlalchemy.orm.Mapped[int]
-    turned_away: sqlalchemy.orm.Mapped[float]
-    no_bike: sqlalchemy.orm.Mapped[float]
-    no_dock: sqlalchemy.orm.Mapped[float]
-
-
 class AgentRun(Base):
     """One LLM run for one station, written when the run ends.
 
-    `task` says what the run was for. A plan review belongs to one station's
-    plan. An anomaly triage and a station run of the hourly job have no plan, so
-    their `plan_run_id` is NULL and the foreign key to `plans` does not apply.
-
-    `decision`, `move` and `reason` are what a plan review submitted, and are
-    NULL when the run failed or ran out of turns. `messages` is everything the
-    LLM saw and said, in order. The token counts are the ones the API reported.
+    `task` says what the run was for; the hourly job's station run is the only
+    task. What the run decided is saved in `decisions`, not here. `messages` is
+    everything the LLM saw and said, in order. The token counts are the ones the
+    API reported.
     """
 
     __tablename__ = "agent_runs"
     __table_args__ = (
-        _plan(),
         _one_of("run_kind", RunKind, "run_kind_known"),
         _one_of("status", AgentRunStatus, "status_known"),
-        _one_of("decision", Decision, "decision_known"),
         _one_of("task", Task, "task_known"),
-        sqlalchemy.CheckConstraint(
-            f"task <> '{Task.PLAN_REVIEW}' OR plan_run_id IS NOT NULL",
-            name="plan_review_has_a_plan",
-        ),
         {"schema": SCHEMA},
     )
 
     agent_run_id: sqlalchemy.orm.Mapped[uuid.UUID] = sqlalchemy.orm.mapped_column(primary_key=True)
-    plan_run_id: sqlalchemy.orm.Mapped[uuid.UUID | None]
     station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(sqlalchemy.BigInteger)
     run_kind: sqlalchemy.orm.Mapped[str]
     label: sqlalchemy.orm.Mapped[str | None]
@@ -515,9 +293,6 @@ class AgentRun(Base):
     )
     turns: sqlalchemy.orm.Mapped[int]
     status: sqlalchemy.orm.Mapped[str]
-    decision: sqlalchemy.orm.Mapped[str | None]
-    move: sqlalchemy.orm.Mapped[int | None]
-    reason: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
     error: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
     input_tokens: sqlalchemy.orm.Mapped[int | None]
     output_tokens: sqlalchemy.orm.Mapped[int | None]
@@ -526,9 +301,8 @@ class AgentRun(Base):
         sqlalchemy.Numeric(12, 6)
     )
     messages: sqlalchemy.orm.Mapped[list[dict[str, Any]]] = sqlalchemy.orm.mapped_column(_json())
-    # A row saved without a task is a plan review, the only task there was at first.
-    task: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(server_default=Task.PLAN_REVIEW)
-    # The hourly job's clock for a station run; NULL for the other tasks.
+    task: sqlalchemy.orm.Mapped[str]
+    # The hourly job's clock t; NULL when the caller gave none.
     clock: sqlalchemy.orm.Mapped[datetime.datetime | None] = sqlalchemy.orm.mapped_column(
         TIMESTAMPTZ
     )
