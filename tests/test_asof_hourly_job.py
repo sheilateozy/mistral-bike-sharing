@@ -10,6 +10,7 @@ from typing import Any
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
+from tests.agent_rows import calendar_day, station_status
 from tests.review.station.factories import anomaly_facts
 from velib.agent.job.__main__ import LLM_SCHEMAS
 from velib.agent.review import sql, statement
@@ -23,7 +24,7 @@ from velib.agent.tables import (
     Need,
     StationDecision,
 )
-from velib.models import Base
+from velib.models import Base, CalendarDay, Flow, StationStatus
 
 # ruff: noqa: S608 - every statement here is built from view names and times in this file
 
@@ -392,3 +393,47 @@ async def test_every_sql_example_in_the_station_prompt_runs_on_the_asof_views(
         prepared = statement.prepare(example, CLOCK)
         result = await runner.run(prepared.sql, as_of=CLOCK)
         assert result.columns, example
+
+
+async def test_the_floor_example_returns_the_rows_at_the_minimum_with_their_paris_hour(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    # A floor of 2 bikes across one hour boundary; 7 bikes at every other mark of the day.
+    station = 213688169
+    floor = {CLOCK - 4 * HOUR - datetime.timedelta(minutes=15 * k) for k in range(-1, 2)}
+    marks = [CLOCK - datetime.timedelta(minutes=15 * k) for k in range(96)]
+    await insert(engine, CalendarDay, [calendar_day(CLOCK.date() - k * HOUR * 24) for k in (0, 1)])
+    await insert(
+        engine,
+        StationStatus,
+        [station_status(station, ts, bikes=2 if ts in floor else 7) for ts in marks],
+    )
+    flows = [
+        {
+            "station_id": station,
+            "ts": ts,
+            "pickups": 0,
+            "returns": 0,
+            "truck_in": 0,
+            "truck_out": 0,
+            "steps": 1,
+        }
+        for ts in marks
+    ]
+    await insert(engine, Flow, flows)
+    prompt = system_prompt(anomaly_facts())
+    (example,) = [
+        block
+        for block in re.findall(r"```sql\n(.*?)```", prompt, re.DOTALL)
+        if "station_status_15min" in block
+    ]
+
+    result = await sql.QueryRunner(engine, LLM_SCHEMAS).run(
+        statement.prepare(example, CLOCK).sql, as_of=CLOCK
+    )
+
+    got = [(row[0], row[1], row[3]) for row in result.rows]
+    # 09:45 and 10:00 UTC end slots of the hour ending 10:00 UTC (11:00 Paris start 10);
+    # 10:15 UTC belongs to the next hour (Paris hour 11).
+    assert [(bikes, hour) for _, bikes, hour in got] == [(2, 10), (2, 10), (2, 11)]
+    assert [datetime.datetime.fromisoformat(ts) for ts, _, _ in got] == sorted(floor)
