@@ -318,8 +318,8 @@ def test_the_trace_flags_a_changed_move_and_only_that(
         detail = panel.get_by_role("region", name="Step detail")
         heading = detail.get_by_role("heading", level=3)
         expect(heading.get_by_text("Changed", exact=True)).to_have_count(flagged)
-        # Straight into the decision, a change included: no line naming code's proposal.
-        expect(detail).not_to_contain_text("Code's proposal")
+        # Straight into the decision; a change alone says what it changed from.
+        expect(detail.get_by_text(re.compile("^Code proposed: "))).to_have_count(flagged)
         page.keyboard.press("Escape")
         expect(panel).to_be_hidden()
 
@@ -357,6 +357,7 @@ def test_a_keep_shows_codes_proposal_as_the_move_never_its_empty_answer(
     # Straight into the decision: the move, with no line naming whose it is.
     expect(detail.get_by_text(re.compile(r"^(Add|Remove) \d+ bikes? "))).to_be_visible()
     expect(detail).not_to_contain_text("Code's proposal")
+    expect(detail).not_to_contain_text("Code proposed")
     expect(detail).not_to_contain_text("No move needed")
     expect(detail).not_to_contain_text("Saved instead")
     # The hour's card shows the same saved move.
@@ -515,7 +516,8 @@ def test_each_step_sits_at_one_level_with_its_full_objective(
     steps.get_by_role("button").filter(has_text=first["objective"]).first.click()
     view = _call_view(page.get_by_role("region", name="Step detail"))
     assert (view["raw"], view["explained"]) == (0, 0)
-    assert view["query"].strip() == (first["result"].get("query_as_run") or "").strip()
+    # One version only: the query as the model wrote it.
+    assert view["query"].strip() == first["arguments"]["query"].strip()
 
 
 def test_the_note_for_the_next_run_comes_after_the_cited_calls(

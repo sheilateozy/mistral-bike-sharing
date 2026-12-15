@@ -51,12 +51,11 @@ function RowsTable({ columns, rows }: { columns: string[]; rows: Row[] }) {
   );
 }
 
-/** A query_data call's input: the query as it ran (the model's own text if it never ran). */
+/** A query_data call's input: the query as the model wrote it, the one version shown. */
 function QueryInput({ call }: { call: ToolStep }) {
-  const result = isRecord(call.result) ? call.result : {};
   return (
     <pre className="code">
-      <code>{text(result.query_as_run) || text(call.arguments.query)}</code>
+      <code>{text(call.arguments.query)}</code>
     </pre>
   );
 }

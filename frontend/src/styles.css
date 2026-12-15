@@ -1398,6 +1398,10 @@ dl.fields dd {
   margin: 4px 0 12px;
 }
 
+.code-proposed {
+  margin: -8px 0 12px;
+}
+
 .answer-reports {
   margin: 4px 0 18px;
   max-width: 56ch;

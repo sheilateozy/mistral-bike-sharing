@@ -6,8 +6,9 @@ import { Passages } from "../components/Passages.tsx";
  * An answer of the agent laid out to read: the move, the reason and the reports. The
  * decision and every refused attempt use it, so two attempts can be compared by eye.
  *
- * It goes straight into the decision: the move itself, with no line naming whose it is.
- * A keep is sent with no move of its own: it kept code's proposal, which is shown.
+ * It goes straight into the decision: the move itself. A change alone adds one quiet
+ * line with code's proposal, so "Changed" says what it changed from. A keep is sent
+ * with no move of its own: it kept code's proposal, which is shown.
  */
 export function AnswerParts({
   decision,
@@ -34,6 +35,9 @@ export function AnswerParts({
   return (
     <>
       {shown && <p className="decision-move">{moveText(shown, clock)}</p>}
+      {decision === "change" && proposal && (
+        <p className="quiet code-proposed">Code proposed: {moveText(proposal, clock)}</p>
+      )}
       {savedInstead && <p className="quiet">Saved instead: {moveText(savedInstead, clock)}</p>}
       {reason.length > 0 && (
         <p className="prose">
