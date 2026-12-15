@@ -59,6 +59,7 @@ def test_the_level_pairings_differ_when_pick_ups_and_returns_move_apart() -> Non
     assert {rule: _adding(rule, 1, 10, forecast) for rule in sizing.RULES} == {
         "code": 2,
         "mean_flows": 1,
+        "weighted_mean": 1,  # the levels from 0.50 up weigh 0.525: -0.525 an hour
         "independent": 5,
         "same_level": 2,
         "usual_floor": 2,  # no usual value given: code's own sizing
@@ -154,3 +155,26 @@ def test_usual_floor_when_removing_floors_the_returns_and_never_the_pick_ups() -
     )
     assert size("usual_floor", usual) == 6
     assert size("code", None) == 0
+
+
+def test_the_level_weights_are_the_share_of_outcomes_each_level_stands_for() -> None:
+    weights = {float(level): weight for level, weight in sizing.LEVEL_WEIGHTS.items()}
+    ends = {0.01: 0.03, 0.99: 0.03, 0.05: 0.045, 0.95: 0.045}
+    assert weights == pytest.approx(
+        {float(level): ends.get(float(level), 0.05) for level in tables.KNOTS}
+    )
+    assert sum(weights.values()) == pytest.approx(1.0)
+
+
+def test_weighted_mean_gives_each_level_its_share_where_mean_flows_gives_equal_weight() -> None:
+    # 3 of 20, adding. Pick-ups are 100 an hour at the 0.99 level and 0 below. The plain
+    # mean is 100 / 21 = 4.76 an hour, 14.29 in 3 hours: 12 bikes cover it. The weighted
+    # mean is 0.03 x 100 = 3 an hour, 9 in 3 hours: 6 bikes cover it. The middle is 0.
+    top = {level: (100.0 if level == max(tables.KNOTS) else 0.0) for level in tables.KNOTS}
+    zero = dict.fromkeys(tables.KNOTS, 0.0)
+    forecast = needs.Forecast(
+        bikes=[dict.fromkeys(tables.KNOTS, 5.0)] * 3, pickups=[top] * 3, returns=[zero] * 3
+    )
+    assert _adding("code", 3, 20, forecast) == 0
+    assert _adding("mean_flows", 3, 20, forecast) == 12
+    assert _adding("weighted_mean", 3, 20, forecast) == 6
