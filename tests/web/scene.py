@@ -79,10 +79,12 @@ SETTINGS_A: Final = {
 }
 NOTE_A: Final = "Check the march again at 11:00 [q1]."
 # The note run A was given, as the agent's brief writes it into the context.
-GIVEN_NOTE_A: Final = "Station looked healthy; a march was planned for 14:00 [w2]."
+# It runs over two lines, and the brief's next section follows it.
+GIVEN_NOTE_A: Final = "Station looked healthy.\nA march was planned for 14:00 [w2]."
 CONTEXT_A: Final = (
     "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026.\n\n"
     f"## Earlier answers for this station\n\nYour note from Fri 4 Dec 08:00: {GIVEN_NOTE_A}"
+    "\n\n## The station\n\n35 docks."
 )
 SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
 CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."

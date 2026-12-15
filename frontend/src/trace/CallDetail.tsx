@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ToolStep, Trace } from "../api.ts";
-import { AnswerParts } from "./AnswerParts.tsx";
-import { FoldText, Json } from "./bits.tsx";
+import { AnswerParts, NextNote } from "./AnswerParts.tsx";
+import { FoldText } from "./bits.tsx";
 import { callMeta, callTitle } from "./steps.ts";
 import { isRecord, text } from "./values.ts";
 
@@ -51,22 +51,13 @@ function RowsTable({ columns, rows }: { columns: string[]; rows: Row[] }) {
   );
 }
 
-/** A query_data call's input: the query once, as it ran, and the model's own text on request. */
+/** A query_data call's input: the query as it ran (the model's own text if it never ran). */
 function QueryInput({ call }: { call: ToolStep }) {
-  const [written, setWritten] = useState(false);
   const result = isRecord(call.result) ? call.result : {};
-  const sql = text(call.arguments.query);
-  const ran = text(result.query_as_run) || sql;
   return (
-    <>
-      <pre className="code">{written ? sql : ran}</pre>
-      {ran !== sql && (
-        <button type="button" className="link" onClick={() => setWritten(!written)}>
-          {written ? "As it ran" : "As the model wrote it"}
-        </button>
-      )}
-      {typeof result.note === "string" && <p className="quiet">{result.note}</p>}
-    </>
+    <pre className="code">
+      <code>{text(result.query_as_run) || text(call.arguments.query)}</code>
+    </pre>
   );
 }
 
@@ -136,52 +127,7 @@ function SearchOutput({ call, cite }: { call: ToolStep; cite: string | null }) {
   );
 }
 
-/** Named fields, skipping empty ones, so nothing reads "null". */
-export function Fields({ value }: { value: Record<string, unknown> }) {
-  const shown = Object.entries(value).filter(([, v]) => v !== null && v !== undefined && v !== "");
-  return (
-    <dl className="fields">
-      {shown.map(([name, v]) => (
-        <div key={name}>
-          <dt>{name}</dt>
-          <dd>{isRecord(v) || Array.isArray(v) ? <Json value={v} /> : text(v)}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-/** The exact payload: what the model sent, and the text it got back. */
-function RawPayload({ call }: { call: ToolStep }) {
-  let seen: unknown = call.seen;
-  try {
-    seen = call.seen === null ? undefined : JSON.parse(call.seen);
-  } catch {
-    // Not JSON: the text as the model got it.
-  }
-  return (
-    <Json
-      value={
-        seen === undefined ? { input: call.arguments } : { input: call.arguments, model_got: seen }
-      }
-    />
-  );
-}
-
-/** One quiet link that unfolds the exact payload under the readable view, never instead of it. */
-export function RawJson({ call }: { call: ToolStep }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="raw">
-      <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
-        Raw JSON
-      </button>
-      {open && <RawPayload call={call} />}
-    </div>
-  );
-}
-
-/** A call's input and output, readable, with a failure's error first, then its raw JSON. */
+/** A call's input and output, readable, with a failure's error first. */
 export function CallBody({
   call,
   trace,
@@ -191,7 +137,7 @@ export function CallBody({
   trace: Trace;
   cite: string | null;
 }) {
-  // An answer the agent sent reads like the final answer, its refusal on top.
+  // An answer the agent sent reads like the decision, its refusal on top.
   if (call.answer) {
     return (
       <div className="call-body">
@@ -203,10 +149,9 @@ export function CallBody({
           clock={trace.clock ?? ""}
           reason={call.answer.reason}
           reports={call.answer.reports}
-          note={call.answer.note_for_next_run}
           runId={trace.agent_run_id}
         />
-        <RawJson call={call} />
+        <NextNote note={call.answer.note_for_next_run} runId={trace.agent_run_id} />
       </div>
     );
   }
@@ -215,24 +160,27 @@ export function CallBody({
       {!call.ok && call.error && <div className="error-box">{call.error}</div>}
       <h4>Input</h4>
       {call.tool === "query_data" && <QueryInput call={call} />}
-      {call.tool === "web_search" && <pre className="code">{text(call.arguments.query)}</pre>}
-      {call.tool !== "query_data" && call.tool !== "web_search" && (
-        <Fields value={call.arguments} />
+      {call.tool === "web_search" && (
+        <pre className="code">
+          <code>{text(call.arguments.query)}</code>
+        </pre>
       )}
-      {call.ok && call.tool !== "submit_decision" && (
+      {call.ok && (
         <>
           <h4>Output</h4>
           {call.tool === "query_data" && <QueryOutput call={call} />}
           {call.tool === "web_search" && <SearchOutput call={call} cite={cite} />}
-          {call.tool !== "query_data" && call.tool !== "web_search" && <Json value={call.result} />}
         </>
       )}
-      <RawJson call={call} />
     </div>
   );
 }
 
-/** One tool call as a step: its name, what it was for, then its input and output. */
+/**
+ * One tool call: its name and labels, its figures set apart, what it was for, then its
+ * input and output. The call's own step and an expanded citation both use it, so the
+ * two always read the same.
+ */
 export function CallDetail({
   call,
   trace,
@@ -242,7 +190,7 @@ export function CallDetail({
   call: ToolStep;
   trace: Trace;
   cite: string | null;
-  /** Inside the final answer's cited boxes, where the title sits one level lower. */
+  /** Inside the decision's cited boxes, where the title sits one level lower. */
   nested?: boolean;
 }) {
   const meta = callMeta(call);
@@ -250,8 +198,8 @@ export function CallDetail({
   return (
     <>
       <Title className="call-title" data-bad={!call.ok}>
-        {callTitle(call)}
-        {meta && <span className="meta">{meta}</span>}
+        <span className="call-name">{callTitle(call)}</span>
+        {meta && <span className="call-figures">{meta}</span>}
       </Title>
       {call.objective && <p className="objective">{call.objective}</p>}
       <CallBody call={call} trace={trace} cite={cite} />

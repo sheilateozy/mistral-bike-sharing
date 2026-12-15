@@ -55,7 +55,7 @@ export function finalCall(trace: Trace): ToolStep | null {
   return callsOf(trace).find((call) => call.tool === "submit_decision" && call.ok) ?? null;
 }
 
-/** Every step of `trace`, in the order the run went, ending with the final answer. */
+/** Every step of `trace`, in the order the run went, ending with the decision. */
 export function stepsOf(trace: Trace): StepItem[] {
   const items: StepItem[] = [
     { id: "instructions", kind: "instructions", title: "Instructions", preview: "" },
@@ -75,11 +75,12 @@ export function stepsOf(trace: Trace): StepItem[] {
       });
       continue;
     }
+    // A turn is the word alone: what it thought is one click away.
     items.push({
       id: `turn-${step.number}`,
       kind: "turn",
       title: "Thinking",
-      preview: firstLine(step.thinking || step.text),
+      preview: "",
       turn: step,
     });
     for (const call of step.tools) {
@@ -97,8 +98,8 @@ export function stepsOf(trace: Trace): StepItem[] {
   items.push({
     id: "answer",
     kind: "answer",
-    title: final ? "Final answer" : "Saved decision",
-    preview: final ? "submit_decision" : "",
+    title: "Decision",
+    preview: "",
     call: final,
   });
   return items;

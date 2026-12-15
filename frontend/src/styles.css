@@ -1065,11 +1065,6 @@ a.cite:hover {
   gap: 1px;
 }
 
-.step[data-kind="call"],
-.step[data-kind="note"] {
-  padding-left: 24px;
-}
-
 .step[data-kind="turn"] .step-name {
   color: var(--ink-soft);
 }
@@ -1111,12 +1106,20 @@ a.cite:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* A call's objective, whole, over as many lines as it needs. */
 .step-preview {
   color: var(--ink-faint);
   font-size: 0.8rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* Instructions and Context are what the run was given; the run's own steps follow. */
+.steps-divider hr {
+  height: 1px;
+  margin: 10px 10px 4px;
+  border: 0;
+  background: var(--line);
 }
 
 .detail {
@@ -1150,10 +1153,27 @@ a.cite:hover {
   font-weight: 400;
 }
 
+/* A call's title, the same in its step and in an expanded citation: its name and
+   labels, then its figures set apart, as in the step list. */
 .detail .call-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 6px;
   font-family: var(--mono);
   font-size: 1.05rem;
   font-weight: 500;
+  color: var(--ink);
+}
+
+.call-figures {
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .call-title[data-bad="true"] {
@@ -1200,14 +1220,6 @@ a.cite:hover {
 
 .link:hover {
   color: var(--ink);
-}
-
-.raw {
-  margin-top: 14px;
-}
-
-.raw pre.code {
-  margin-top: 6px;
 }
 
 pre.code {
@@ -1379,30 +1391,11 @@ dl.fields dd {
   max-width: 58ch;
 }
 
-/* The answer: code's proposal and the agent's move, side by side on a change. */
-.moves {
-  display: flex;
-  gap: 12px 40px;
-  flex-wrap: wrap;
-  margin: 4px 0 14px;
-}
-
-.moves div {
-  display: grid;
-}
-
-.moves .who {
-  color: var(--ink-faint);
-  font-size: 0.8rem;
-}
-
-.move-line {
+/* The decision opens with its move, in the card's serif. */
+.decision-move {
   font-family: var(--serif);
   font-size: 1.25rem;
-}
-
-.moves[data-change="true"] div:last-child .move-line {
-  color: var(--focus);
+  margin: 4px 0 12px;
 }
 
 .answer-reports {
@@ -1418,6 +1411,8 @@ dl.fields dd {
 /* One folded box per cited tool call, under the answer. */
 .cited {
   display: grid;
+  /* A wide table scrolls inside its box, never widening the box past the panel. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin-top: 22px;
   padding-top: 16px;
@@ -1480,9 +1475,17 @@ dl.fields dd {
   border-left: 2px solid var(--line);
 }
 
-.next-note .who {
+.next-note .who,
+.detail .next-note h4 {
+  margin: 0;
   color: var(--ink-faint);
   font-size: 0.8rem;
+  font-weight: 400;
+}
+
+/* Under the decision, the note is its own section, after the cited calls. */
+section.next-note {
+  margin-top: 24px;
 }
 
 .next-note .prose {
@@ -1493,12 +1496,6 @@ dl.fields dd {
 /* The note a run was given sits above its context, set apart like the one it leaves. */
 .given-note {
   margin: 0 0 18px;
-}
-
-/* In the step list, thinking previews read quieter than the tool calls, the actions. */
-.step[data-kind="turn"] .step-preview {
-  font-style: italic;
-  color: var(--ink-faint);
 }
 
 .run-arrows-label {

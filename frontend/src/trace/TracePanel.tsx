@@ -4,7 +4,7 @@ import { getTrace, type SourceName, type Station, type Trace } from "../api.ts";
 import { Failure, Loading } from "../components/States.tsx";
 import { dayInParis, duration, timeInParis } from "../time.ts";
 import { setView } from "../url.ts";
-import { FinalAnswer } from "./Answer.tsx";
+import { Decision } from "./Answer.tsx";
 import { FoldText, Markdown } from "./bits.tsx";
 import { CallDetail } from "./CallDetail.tsx";
 import { callMeta, type StepItem, stepsOf } from "./steps.ts";
@@ -18,8 +18,8 @@ function goRun(runId: string | null) {
   if (runId) setView({ run: runId, cite: null }, false);
 }
 
-/** The run's numbers, one quiet row; prompt version, tokens and tools are in the raw JSON. */
-function Facts({ trace, source }: { trace: Trace; source: SourceName }) {
+/** The run's numbers, one quiet row. */
+function Facts({ trace }: { trace: Trace }) {
   const took =
     trace.finished_at === null
       ? "not finished"
@@ -44,19 +44,6 @@ function Facts({ trace, source }: { trace: Trace; source: SourceName }) {
           <dd>{value}</dd>
         </div>
       ))}
-      <div>
-        <dt>&nbsp;</dt>
-        <dd>
-          <a
-            className="link"
-            href={`/api/sources/${source}/runs/${trace.agent_run_id}`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Raw JSON
-          </a>
-        </dd>
-      </div>
     </dl>
   );
 }
@@ -106,7 +93,7 @@ function StepDetail({ item, trace, cite }: { item: StepItem; trace: Trace; cite:
         </>
       );
     case "answer":
-      return <FinalAnswer key={trace.agent_run_id} trace={trace} call={item.call} cite={cite} />;
+      return <Decision key={trace.agent_run_id} trace={trace} call={item.call} cite={cite} />;
   }
 }
 
@@ -227,7 +214,7 @@ export function TracePanel({
               </svg>
             </button>
           </div>
-          {data && <Facts trace={data} source={source} />}
+          {data && <Facts trace={data} />}
         </header>
         {trace.isPending && <Loading what="Reading the run" />}
         {trace.isError && <Failure error={trace.error} />}
@@ -235,7 +222,7 @@ export function TracePanel({
           <div className="panel-body">
             <nav className="steps" aria-label="Steps of the run">
               <ol>
-                {items.map((item) => (
+                {items.flatMap((item) => [
                   <li key={item.id} data-kind={item.kind}>
                     <button
                       type="button"
@@ -257,8 +244,14 @@ export function TracePanel({
                       </span>
                       {item.preview && <span className="step-preview">{item.preview}</span>}
                     </button>
-                  </li>
-                ))}
+                  </li>,
+                  // Instructions and Context are what the run was given; the run follows.
+                  item.kind === "context" && (
+                    <li key="divider" className="steps-divider">
+                      <hr />
+                    </li>
+                  ),
+                ])}
               </ol>
             </nav>
             <section className="detail" aria-label="Step detail">

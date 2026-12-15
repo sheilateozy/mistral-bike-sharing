@@ -248,7 +248,7 @@ def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     citation.click()
     panel = page.get_by_role("dialog")
     detail = panel.get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
+    expect(detail.get_by_role("heading", level=3)).to_have_text(re.compile("^Decision"))
     box = detail.get_by_role("region", name="Cited tool calls").get_by_role(
         "button", name=re.compile(rf"\b{label}\b")
     )
@@ -258,14 +258,12 @@ def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     box.click()
     expect(box).to_have_attribute("aria-expanded", "false")
     box.click()
+    # The expanded citation reads exactly as the call's own step: one view for both.
+    cited = _call_view(detail.get_by_role("region", name="Cited tool calls"))
     detail.get_by_role("button", name="Go to this call in the steps").click()
     expect(page).to_have_url(re.compile("step=call-"))
     expect(detail.get_by_role("heading", level=3)).to_contain_text(f"query_data [{label}")
-    # The raw JSON unfolds under the readable view and never replaces it.
-    detail.get_by_role("button", name="Raw JSON").click()
-    expect(detail.get_by_role("heading", name="Input")).to_be_visible()
-    expect(detail.get_by_role("table")).to_be_visible()
-    expect(detail.get_by_text('"input"')).to_be_visible()
+    assert _call_view(detail) == cited
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
 
@@ -279,20 +277,26 @@ def test_the_trace_header_holds_the_run_and_nothing_more(
     expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
     for gone in ("Prompt", "Tokens", "Replay", "Settings and tools", "Evals", "Turn 1"):
         expect(panel.get_by_text(gone, exact=True)).to_have_count(0)
-    expect(panel.get_by_role("link", name="Raw JSON")).to_have_attribute(
-        "href", re.compile("/api/sources/scratch/runs/")
-    )
+    # No raw JSON anywhere in the trace.
+    expect(panel.get_by_text("Raw JSON")).to_have_count(0)
     steps = panel.get_by_role("navigation", name="Steps of the run").get_by_role("button")
     expect(steps.nth(0)).to_have_text("Instructions")
     expect(steps.nth(1)).to_have_text("Context")
-    expect(steps.nth(2)).to_contain_text("Thinking")
+    # A thinking row is the word alone, no preview.
+    expect(steps.nth(2)).to_have_text("Thinking")
+    # A divider sets Instructions and Context apart from the run's steps.
+    expect(panel.get_by_role("navigation").get_by_role("separator")).to_have_count(1)
     # What the page writes itself never says "null"; the agent's own words are shown as they are.
     expect(panel.get_by_role("banner")).to_have_count(1)
     expect(panel.get_by_role("banner")).not_to_contain_text("null")
+    expect(steps.last).to_have_text(re.compile("^Decision"))
+    expect(panel.get_by_role("navigation")).not_to_contain_text("submit_decision")
     steps.last.click()
     detail = panel.get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
+    expect(detail.get_by_role("heading", level=3)).to_contain_text("Decision")
+    expect(detail.get_by_role("heading", level=3)).not_to_contain_text("submit_decision")
     expect(detail).not_to_contain_text("null")
+    expect(panel.get_by_text("Raw JSON")).to_have_count(0)
 
 
 def test_the_trace_flags_a_changed_move_and_only_that(
@@ -310,9 +314,12 @@ def test_the_trace_flags_a_changed_move_and_only_that(
         expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
         steps = panel.get_by_role("navigation", name="Steps of the run")
         expect(steps.get_by_text("Changed", exact=True)).to_have_count(flagged)
-        steps.get_by_role("button", name=re.compile("^Final answer")).click()
+        steps.get_by_role("button", name=re.compile("^Decision")).click()
         detail = panel.get_by_role("region", name="Step detail")
-        expect(detail.get_by_text("Code's proposal", exact=True)).to_have_count(flagged)
+        heading = detail.get_by_role("heading", level=3)
+        expect(heading.get_by_text("Changed", exact=True)).to_have_count(flagged)
+        # Straight into the decision, a change included: no line naming code's proposal.
+        expect(detail).not_to_contain_text("Code's proposal")
         page.keyboard.press("Escape")
         expect(panel).to_be_hidden()
 
@@ -346,8 +353,10 @@ def test_a_keep_shows_codes_proposal_as_the_move_never_its_empty_answer(
     )
     page.goto(f"{base_url}/{PAGE}&hour={clock}&run={trace['agent_run_id']}&step=answer")
     detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
-    expect(detail.get_by_text("Code's proposal, kept", exact=True)).to_be_visible()
+    expect(detail.get_by_role("heading", level=3)).to_have_text("Decision")
+    # Straight into the decision: the move, with no line naming whose it is.
+    expect(detail.get_by_text(re.compile(r"^(Add|Remove) \d+ bikes? "))).to_be_visible()
+    expect(detail).not_to_contain_text("Code's proposal")
     expect(detail).not_to_contain_text("No move needed")
     expect(detail).not_to_contain_text("Saved instead")
     # The hour's card shows the same saved move.
@@ -376,11 +385,14 @@ def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
     detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
     expect(detail.get_by_role("heading", level=3)).to_contain_text("submit_decision, refused")
     expect(detail.get_by_text(f"Refused: {call['error']}")).to_be_visible()
-    expect(
-        detail.get_by_text(re.compile("^(Agent's answer|Code's proposal, kept|Move)$"))
-    ).to_be_visible()
+    reason = "".join(p["text"] for p in call["answer"]["reason"])
+    expect(detail).to_contain_text(reason[:40])
+    expect(detail).not_to_contain_text("Code's proposal")
+    for report in call["answer"]["reports"]:
+        expect(detail.get_by_text(report["heading"], exact=True)).to_be_visible()
     if call["answer"]["note_for_next_run"]:
         expect(detail.get_by_text("Note to itself for the next run")).to_be_visible()
+    expect(detail.get_by_text("Raw JSON")).to_have_count(0)
 
 
 def test_a_station_only_an_anomaly_brought_wears_a_mark_on_card_and_map(
@@ -423,6 +435,23 @@ def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
     expect(page.get_by_role("figure").get_by_text("Ville de Paris, ODbL")).to_be_visible()
 
 
+def _call_view(where: playwright.sync_api.Locator) -> dict[str, Any]:
+    """What a query step shows: its name, figures, objective, query and table, as text."""
+    title = where.get_by_role("heading", name=re.compile("^query_data"))
+    expect(title).to_have_count(1)
+    return {
+        "name": title.get_by_text(re.compile("^query_data")).inner_text(),
+        "figures": title.get_by_text(re.compile(r"\d+ rows?")).inner_text(),
+        "objective": where.get_by_role("paragraph").first.inner_text(),
+        "query": where.get_by_role("code").inner_text(),
+        "table": where.get_by_role("table").inner_text(),
+        "raw": where.get_by_text("Raw JSON").count(),
+        "explained": where.get_by_text(
+            re.compile("as the model wrote it|query_as_run", re.IGNORECASE)
+        ).count(),
+    }
+
+
 def overview_name(overview: dict[str, Any], station_id: int) -> str:
     """A station's name, from the overview."""
     return next(s["name"] for s in overview["stations"] if s["station_id"] == station_id)
@@ -437,13 +466,13 @@ def test_a_shared_link_reopens_the_same_step_and_arrows_walk_the_stations_runs(
     page.goto(f"{base_url}/{PAGE}&hour={HOUR}&run={run_id}&step=answer")
     panel = page.get_by_role("dialog")
     detail = panel.get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
+    expect(detail.get_by_role("heading", level=3)).to_have_text(re.compile("^Decision"))
     later = trace["next_run"] or trace["previous_run"]
     assert later, "the test station needs a run in another hour"
     page.keyboard.press("ArrowRight" if trace["next_run"] else "ArrowLeft")
     expect(page).to_have_url(re.compile(f"run={later}"))
     expect(page).to_have_url(re.compile("step=answer"))
-    expect(detail.get_by_role("heading", level=3)).to_contain_text("Final answer")
+    expect(detail.get_by_role("heading", level=3)).to_have_text(re.compile("^Decision"))
 
 
 def test_the_live_source_says_plainly_when_it_cannot_be_read(
@@ -455,3 +484,107 @@ def test_the_live_source_says_plainly_when_it_cannot_be_read(
             "live database (isn't set up here|has no agent tables yet|right now)", re.IGNORECASE
         )
     )
+
+
+def test_each_step_sits_at_one_level_with_its_full_objective(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    clock, _, trace = next(
+        (clock, station, trace)
+        for clock, station, trace in _runs(page, base_url)
+        if sum(c["tool"] == "query_data" for s in trace["steps"] for c in s.get("tools", [])) > 1
+    )
+    page.goto(f"{base_url}/{PAGE}&hour={clock}&run={trace['agent_run_id']}")
+    steps = page.get_by_role("navigation", name="Steps of the run")
+    expect(steps.get_by_role("button", name="Thinking", exact=True).first).to_be_visible()
+    # A tool call's name starts where "Thinking" does: one level, no indent. Measured in
+    # one frame, since the panel slides in.
+    starts = steps.evaluate(
+        """nav => ["turn", "call"].map(kind => nav
+            .querySelector(`button[data-kind="${kind}"] .step-name`)
+            .getBoundingClientRect().left)"""
+    )
+    assert starts[0] == starts[1]
+    calls = [c for s in trace["steps"] for c in s.get("tools", []) if c["objective"]]
+    for c in calls:
+        objective = steps.get_by_text(c["objective"], exact=True)
+        expect(objective).to_be_visible()
+        # Wrapped over as many lines as it needs, never cut short.
+        assert objective.evaluate("e => e.scrollWidth <= e.clientWidth")
+    first = next(c for c in calls if c["tool"] == "query_data" and c["row_count"])
+    steps.get_by_role("button").filter(has_text=first["objective"]).first.click()
+    view = _call_view(page.get_by_role("region", name="Step detail"))
+    assert (view["raw"], view["explained"]) == (0, 0)
+    assert view["query"].strip() == (first["result"].get("query_as_run") or "").strip()
+
+
+def test_the_note_for_the_next_run_comes_after_the_cited_calls(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    # The test set's prompt left no notes; the newest set holding one is used instead.
+    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    clock, trace, label = next(
+        (clock, trace, run_set["label"])
+        for run_set in overview["run_sets"]
+        for clock, _, trace in _runs(page, base_url, run_set["label"])
+        if trace["note_for_next_run"]
+        and trace["decision"]
+        and any(p["citations"] for p in trace["decision"]["reason"])
+    )
+    page.goto(
+        f"{base_url}/?source=scratch&label={label}&hour={clock}"
+        f"&run={trace['agent_run_id']}&step=answer"
+    )
+    detail = page.get_by_role("region", name="Step detail")
+    cited = detail.get_by_role("region", name="Cited tool calls")
+    note = detail.get_by_role("region", name="Note to itself for the next run")
+    expect(note).to_be_visible()
+    below = note.bounding_box()
+    above = cited.bounding_box()
+    assert below
+    assert above
+    assert below["y"] >= above["y"] + above["height"]
+
+
+def test_the_context_shows_the_note_the_run_was_given(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    clock, trace, label = next(
+        (clock, trace, run_set["label"])
+        for run_set in overview["run_sets"]
+        for clock, _, trace in _runs(page, base_url, run_set["label"])
+        if trace["given_note"]
+    )
+    page.goto(
+        f"{base_url}/?source=scratch&label={label}&hour={clock}"
+        f"&run={trace['agent_run_id']}&step=context"
+    )
+    detail = page.get_by_role("region", name="Step detail")
+    note = trace["given_note"]
+    expect(detail.get_by_text(f"Note to itself from its run at {note['written']}")).to_be_visible()
+    expect(detail).to_contain_text(note["text"].split("\n")[0][:60])
+
+
+def test_a_running_set_is_marked_and_never_opened_first(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """The scratch data has no running set, so the test makes the newest one look running."""
+    real = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    newest = next(s for s in real["run_sets"] if s["hours"] and s["label"] != "built-examples")
+
+    def running(route: playwright.sync_api.Route) -> None:
+        body = route.fetch().json()
+        for run_set in body["run_sets"]:
+            if run_set["label"] == newest["label"]:
+                run_set["hours"][-1]["state"] = "running"
+        route.fulfill(json=body)
+
+    page.route("**/api/sources/scratch/overview", running)
+    page.goto(f"{base_url}/?source=scratch")
+    page.get_by_role("button", name=re.compile("^Run set: ")).click()
+    choices = page.get_by_role("list", name="Run sets").get_by_role("button")
+    marked = choices.filter(has=page.get_by_text("running", exact=True))
+    expect(marked).to_have_count(1)
+    expect(marked).not_to_have_attribute("aria-current", "true")
+    expect(choices.filter(has_text="Built example")).not_to_have_attribute("aria-current", "true")

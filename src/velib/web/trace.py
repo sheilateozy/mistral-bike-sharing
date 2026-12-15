@@ -92,9 +92,11 @@ def _arguments(raw: Any) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {"unparsed": raw}
 
 
-# How the agent's brief hands a run the note its station's previous run left.
+# How the agent's brief hands a run the note its station's previous run left. The note
+# may run over several lines: it ends where the brief's next "## " section starts.
 _GIVEN_NOTE: Final = re.compile(
-    r"^Your note from (?P<written>[^\n]*?\d{1,2}:\d{2}): (?P<text>.+)$", re.MULTILINE
+    r"^Your note from (?P<written>[^\n]*?\d{1,2}:\d{2}): (?P<text>.+?)(?=\n+## |\Z)",
+    re.MULTILINE | re.DOTALL,
 )
 
 
@@ -133,7 +135,8 @@ def answer(arguments: Mapping[str, Any], labels: Mapping[str, int]) -> Submitted
         if decision == Decision.KEEP
         else Move(
             direction=direction,
-            bikes_needed=bikes if isinstance(bikes, int) else 0,
+            # The tool's schema asks for an integer; a bool is an int in Python, so refuse it.
+            bikes_needed=bikes if isinstance(bikes, int) and not isinstance(bikes, bool) else 0,
             by_when=by_when if isinstance(by_when, str) else None,
         ),
         reason=passages(_text(move.get("reason")), labels),
@@ -150,7 +153,8 @@ def report(sent: Mapping[str, Any], labels: Mapping[str, int]) -> Report:
     """One report as the agent sent or saved it, with its kind's heading for the card."""
     kind = kinds.kind_of(str(sent.get("kind", "")))
     count = sent.get("faulty_bikes_count")
-    count = count if isinstance(count, int) else None
+    # The schema asks for an integer or nothing; anything else (a bool too) reads as no count.
+    count = count if isinstance(count, int) and not isinstance(count, bool) else None
     return Report(
         kind=kind,
         faulty_bikes_count=count,

@@ -3,10 +3,10 @@ import { moveText } from "../components/moves.ts";
 import { Passages } from "../components/Passages.tsx";
 
 /**
- * An answer of the agent laid out to read: the move against code's proposal, the
- * reason, the reports and the note it left itself. The final answer and every refused
- * attempt use it, so two attempts can be compared by eye.
+ * An answer of the agent laid out to read: the move, the reason and the reports. The
+ * decision and every refused attempt use it, so two attempts can be compared by eye.
  *
+ * It goes straight into the decision: the move itself, with no line naming whose it is.
  * A keep is sent with no move of its own: it kept code's proposal, which is shown.
  */
 export function AnswerParts({
@@ -16,7 +16,6 @@ export function AnswerParts({
   clock,
   reason,
   reports,
-  note,
   runId,
   savedInstead = null,
   onCite,
@@ -27,35 +26,14 @@ export function AnswerParts({
   clock: string;
   reason: Passage[];
   reports: Report[];
-  note: Passage[];
   runId: string;
   savedInstead?: Move | null;
   onCite?: (label: string) => void;
 }) {
-  const kept = decision === "keep";
-  const shown = kept ? (proposal ?? move) : move;
+  const shown = decision === "keep" ? (proposal ?? move) : move;
   return (
     <>
-      {shown && (
-        <div className="moves" data-change={decision === "change"}>
-          {proposal && decision === "change" && (
-            <div>
-              <span className="who">Code's proposal</span>
-              <span className="move-line">{moveText(proposal, clock)}</span>
-            </div>
-          )}
-          <div>
-            <span className="who">
-              {decision === "change"
-                ? "Agent's answer"
-                : kept && proposal
-                  ? "Code's proposal, kept"
-                  : "Move"}
-            </span>
-            <span className="move-line">{moveText(shown, clock)}</span>
-          </div>
-        </div>
-      )}
+      {shown && <p className="decision-move">{moveText(shown, clock)}</p>}
       {savedInstead && <p className="quiet">Saved instead: {moveText(savedInstead, clock)}</p>}
       {reason.length > 0 && (
         <p className="prose">
@@ -71,11 +49,7 @@ export function AnswerParts({
               className="report"
               data-action={String(report.kind.needs_action)}
             >
-              <span className="kind">
-                {report.kind.title}
-                {report.faulty_bikes_count !== null && `, about ${report.faulty_bikes_count} bikes`}
-              </span>{" "}
-              <span className="meta">{report.kind.kind}</span>
+              <span className="kind">{report.heading}</span>
               <p className="prose">
                 <Passages passages={report.reason} runId={runId} onCite={onCite} />
               </p>
@@ -83,14 +57,27 @@ export function AnswerParts({
           ))}
         </ul>
       )}
-      {note.length > 0 && (
-        <div className="next-note">
-          <span className="who">Note to itself for the next run</span>
-          <p className="prose">
-            <Passages passages={note} runId={runId} onCite={onCite} />
-          </p>
-        </div>
-      )}
     </>
+  );
+}
+
+/** What the agent left for its station's next run, as its own section. */
+export function NextNote({
+  note,
+  runId,
+  onCite,
+}: {
+  note: Passage[];
+  runId: string;
+  onCite?: (label: string) => void;
+}) {
+  if (note.length === 0) return null;
+  return (
+    <section className="next-note" aria-label="Note to itself for the next run">
+      <h4>Note to itself for the next run</h4>
+      <p className="prose">
+        <Passages passages={note} runId={runId} onCite={onCite} />
+      </p>
+    </section>
   );
 }

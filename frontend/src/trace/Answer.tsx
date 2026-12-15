@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import type { Passage, ToolStep, Trace } from "../api.ts";
 import { moveText } from "../components/moves.ts";
 import { setView } from "../url.ts";
-import { AnswerParts } from "./AnswerParts.tsx";
-import { CallDetail, RawJson } from "./CallDetail.tsx";
+import { AnswerParts, NextNote } from "./AnswerParts.tsx";
+import { CallDetail } from "./CallDetail.tsx";
 import { callsOf } from "./steps.ts";
 
 /** Each cited call, once, with the labels cited from it, in the order first cited. */
@@ -24,11 +24,11 @@ function citedCalls(
 }
 
 /**
- * The run's answer: the move against code's proposal, the reason and reports with live
- * citations, then one folded box per cited tool call. A citation opens its box and
- * scrolls to it.
+ * The run's decision: the move, the reason and reports with live citations, one folded
+ * box per cited tool call, then the note it left for the next run. A citation opens
+ * its box and scrolls to it.
  */
-export function FinalAnswer({
+export function Decision({
   trace,
   call,
   cite,
@@ -92,8 +92,7 @@ export function FinalAnswer({
   return (
     <>
       <h3 className="answer-title">
-        {call ? "Final answer" : "Saved decision"}
-        {call && <span className="meta">submit_decision</span>}
+        Decision
         {decision?.decision === "change" && <span className="tag-change">Changed</span>}
       </h3>
       {!call && (
@@ -111,12 +110,10 @@ export function FinalAnswer({
         clock={clock}
         reason={decision?.reason ?? submitted?.reason ?? []}
         reports={decision?.reports ?? submitted?.reports ?? []}
-        note={trace.note_for_next_run}
         runId={runId}
         savedInstead={savedInstead}
         onCite={onCite}
       />
-      {call && <RawJson call={call} />}
       {cited.length > 0 && (
         <section className="cited" aria-label="Cited tool calls">
           {cited.map(({ call: source, labels }) => {
@@ -156,6 +153,7 @@ export function FinalAnswer({
           })}
         </section>
       )}
+      <NextNote note={trace.note_for_next_run} runId={runId} onCite={onCite} />
     </>
   );
 }
