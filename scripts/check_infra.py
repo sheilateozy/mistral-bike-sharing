@@ -67,7 +67,8 @@ IGNORE = re.compile(
     r"trivy:ignore:|zizmor:\s*ignore\[)",
     re.IGNORECASE,
 )
-EXPLAINED = re.compile(IGNORE.pattern + r"\s*[\w.,\- \]]+?\s*(?:#|--)\s*\w{2,}", re.IGNORECASE)
+# The reason may start with a one-letter word ("# a base image pins it ...").
+EXPLAINED = re.compile(IGNORE.pattern + r"\s*[\w.,\- \]]+?\s*(?:#|--)\s*.*?\w{2,}", re.IGNORECASE)
 
 
 # --- Finding the files ---
