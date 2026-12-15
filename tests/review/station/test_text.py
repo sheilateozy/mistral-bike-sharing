@@ -154,6 +154,8 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
     for tool in ("`query_data`", "`web_search`", "`submit_decision`", "`objective`"):
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
+    # Moved on whenever the prompt, the tools or the station map changes.
+    assert PROMPT_VERSION == "station-2026-12-16.18"
     assert NEED.name == "station"
 
 

@@ -175,6 +175,8 @@ def test_the_reasons_carry_their_length_limits_and_reports_are_only_for_action()
     move = schema["properties"]["move"]["properties"]
     reports = schema["properties"]["reports"]
     assert "At most 3 sentences and 60 words" in move["reason"]["description"]
+    # With a report, the move's reason is one short sentence, as the prompt says.
+    assert "With a report: one sentence of at most 25 words" in move["reason"]["description"]
     report_reason = reports["items"]["properties"]["reason"]["description"]
     assert "At most 4 sentences and 80 words" in report_reason
     # What is wrong and the evidence; the page adds the operator's action from the kind.

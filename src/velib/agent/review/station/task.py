@@ -31,6 +31,8 @@ SUBMIT_DECISION: Final = "submit_decision"
 # refused or cut (owner, 16 Dec 2026).
 NOTE_MAX_WORDS: Final = 150
 MOVE_REASON_MAX_WORDS: Final = 60
+# With a report, the move's reason only says what the problem means for bikes here.
+MOVE_REASON_WITH_REPORT_MAX_WORDS: Final = 25
 REPORT_REASON_MAX_WORDS: Final = 80
 NOTE_REFUSED_ABOVE: Final = 170
 
@@ -256,7 +258,9 @@ class StationTask:
                     "description": "At most 3 sentences and "
                     f"{MOVE_REASON_MAX_WORDS} words, always filled, for keep too. The operator "
                     "reads it on the station's card, under the move. It says what is happening "
-                    f"at the station and what drives the move. {_CITE}",
+                    "at the station and what drives the move. With a report: one sentence of at "
+                    f"most {MOVE_REASON_WITH_REPORT_MAX_WORDS} words, on what the problem means "
+                    f"for bikes here; the report's reason holds the rest. {_CITE}",
                 },
             },
             description="The bikes to move at this station: keep code's proposal or change it.",
