@@ -13,8 +13,8 @@ from typing import Final
 
 from velib.agent import tables
 from velib.agent.job import anomaly, inputs, needs
+from velib.agent.job.weather import weather_words
 from velib.agent.readers import CalendarHour, UsualHour
-from velib.agent.review.plan_review.weather import weather_words
 from velib.agent.review.station import facts
 from velib.models import StationHour
 

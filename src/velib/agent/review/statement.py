@@ -61,7 +61,7 @@ rows (`test_a_field_form_function_with_an_escaped_name_can_t_read_past_the_clock
 in tests/test_asof.py). Every U&-escaped name is now refused. Known limits left:
 an unescaped field-form call of a name no word check lists, such as `(ts).age`,
 still reaches the real time; a replay's search path shows the schema's name; a
-cast to a relation's row type (`null::asof.plans`) shows its column names;
+cast to a relation's row type (`null::asof.needs`) shows its column names;
 `('to' || 'day')::date`, a clock word built from pieces, reads the real date; and
 the input, output, send and receive functions of the catalog types (`regclassin`,
 `regclassout`, `regroleout`, `regnamespaceout`, `regtypein` and their kin, called
@@ -219,7 +219,7 @@ _HIDDEN_KEYWORDS: Final = frozenset(
         _Op.SVFOP_CURRENT_SCHEMA,
     }
 )
-# Types whose input looks a name up in the catalog ('plans'::regclass).
+# Types whose input looks a name up in the catalog ('needs'::regclass).
 _CATALOG_TYPES: Final = frozenset(
     {
         "regclass",
@@ -465,8 +465,8 @@ def _built_in(name: tuple[pglast.ast.String, ...] | None) -> str | None:
 def _hidden(name: str) -> bool:
     """Whether a function of this name reads something outside the table map.
 
-    A function named after a catalog type, regclass('plans'), looks the name up
-    like the cast 'plans'::regclass does.
+    A function named after a catalog type, regclass('needs'), looks the name up
+    like the cast 'needs'::regclass does.
     """
     lowered = name.lower()
     return (

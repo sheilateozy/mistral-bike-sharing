@@ -1,4 +1,9 @@
-"""The plan review's own part of a run: its final tool, and the checks on a decision."""
+"""A task for the shared loop's tests: keep or change one station's draft move.
+
+It stands in for a real task, so the loop and the shared checks are tested on
+their own: a final tool with a nullable field, a validator that refuses some
+answers, and checks of the task's own that can fail beside the shared ones.
+"""
 
 import dataclasses
 from collections.abc import Sequence
@@ -7,10 +12,9 @@ from typing import Any, ClassVar, Final, Literal, Self
 import pydantic
 
 from velib.agent.review import checks
-from velib.agent.review.plan_review import prompt
 from velib.agent.review.tools import Arguments, tool
 
-TASK_NAME: Final = "plan_review"
+TASK_NAME: Final = "draft_review"
 SUBMIT_DECISION: Final = "submit_decision"
 
 SUBMIT_DECISION_TOOL: Final = tool(
@@ -27,17 +31,12 @@ SUBMIT_DECISION_TOOL: Final = tool(
         "move": {
             "type": ["integer", "null"],
             "description": "Only with 'change': the bikes the truck brings in (a positive "
-            "number) or takes away (a negative number) before 06:00. 0 means no truck. "
-            "null with 'keep'.",
+            "number) or takes away (a negative number). 0 means no truck. null with 'keep'.",
         },
         "reason": {
             "type": "string",
-            "description": "Two or three plain sentences for the dispatcher: what the "
-            "forecast expects here tomorrow, how that compares with a usual day, and why "
-            "this count. With 'change', also what the draft missed. Never say why the "
-            "forecast expects something. Right after each fact that came from a tool, put "
-            "that result's id in square brackets, such as [q3] or [w2]. Use only numbers "
-            "that are in your brief or in your results.",
+            "description": "Why this count, in plain sentences. Right after each fact that "
+            "came from a tool, put that result's id in square brackets, such as [q3] or [w2].",
         },
     },
     # Strict mode wants every property listed; a keep sends move as null.
@@ -69,18 +68,18 @@ class StationDraft(pydantic.BaseModel):
 
     station_id: int
     docks: int
-    count_at_0130: int
+    bikes_now: int
     draft_move: int
 
 
 @dataclasses.dataclass(frozen=True)
-class PlanReviewTask:
+class DraftTask:
     """The review of one station's draft: a `Task` whose answer keeps or changes the move."""
 
     station: StationDraft
     brief: str
-    system_prompt: str = dataclasses.field(default_factory=prompt.system_prompt)
-    prompt_version: str = prompt.PROMPT_VERSION
+    system_prompt: str
+    prompt_version: str
 
     name: ClassVar[str] = TASK_NAME
     final_tool: ClassVar[dict[str, Any]] = SUBMIT_DECISION_TOOL
@@ -96,7 +95,7 @@ class PlanReviewTask:
             return []
         problems = []
         station = self.station
-        count_after = station.count_at_0130 + answer.move
+        count_after = station.bikes_now + answer.move
         if answer.move == station.draft_move:
             problems.append(
                 f"A move of {station.draft_move} is the draft's own move. Submit 'keep' to leave "
@@ -105,7 +104,7 @@ class PlanReviewTask:
         elif not 0 <= count_after <= station.docks:
             problems.append(
                 f"A move of {answer.move} would leave the station holding {count_after} bikes. "
-                f"It holds {station.count_at_0130} now and has {station.docks} docks, so the "
+                f"It holds {station.bikes_now} now and has {station.docks} docks, so the "
                 f"move must leave between 0 and {station.docks}."
             )
         # Whether each label exists is the shared check's job; here a change needs one.

@@ -1,6 +1,6 @@
 # The hourly job's own tables
 
-This map is written to go into an LLM prompt as it is. It covers what the hourly job writes: Timestral's forecasts, their scores, the need list, the anomalies and the answers given for each station. The hourly data they are built from has its own map, above.
+This map is written to go into an LLM prompt as it is. It covers what the hourly job writes: Timestral's forecasts, the need list, the anomalies and the answers given for each station. The hourly data they are built from has its own map, above.
 
 ## Rules for every table here
 
@@ -17,8 +17,8 @@ Key: `forecast_run_id`.
 
 | Column | Meaning |
 |---|---|
-| `forecast_run_id` | The run's id. `forecasts`, `forecast_scores` and `anomalies` point at it. |
-| `source` | Who forecast: `timestral` (the model) or `baseline` (the averages approach: the same hour on the same kind of day, averaged over the past). |
+| `forecast_run_id` | The run's id. `forecasts` and `anomalies` point at it. |
+| `source` | Who forecast: always `timestral`, the model. |
 | `as_of` | The hour the run forecast from: the end of the last whole hour it used. |
 | `status` | `ok`, `failed` or `running`. Use only `ok` runs. |
 
@@ -34,17 +34,6 @@ Key: `(forecast_run_id, station_id, target, target_ts, level)`.
 | `level` | The forecast level. There are 21: 0.01, 0.05, 0.10, then every 0.05 up to 0.90, then 0.95 and 0.99. The value at level 0.80 means "an 80% chance the real number is at or below this". 0.50 is the middle forecast. |
 | `value` | The forecast number, in riders or bikes. |
 | `source`, `as_of` | Copied from the run. |
-
-## forecast_scores: a forecast hour against what happened
-
-Key: `(forecast_run_id, station_id, target, target_ts)`. Written once the hour is over, so recent runs have fewer rows.
-
-| Column | Meaning |
-|---|---|
-| `middle` | The run's 0.50 value for the hour. |
-| `actual` | What happened: `pickups_model` or `returns_model` from `station_hourly_model`, or the bike count at the end of the hour. NULL when the hour is hidden (the station was empty, full or shut for too long to see its riders). |
-| `error` | `middle - actual`. Above zero: the forecast was too high. NULL when `actual` is NULL. |
-| `target`, `target_ts`, `hours_ahead`, `source`, `as_of` | As in `forecasts`. |
 
 ## needs: what each station needs, as code worked it out
 
@@ -103,7 +92,7 @@ Nothing here says whether the operator carried out an earlier move.
 ## Joins
 
 - A station and hour across the job's tables: `(clock, station_id)`.
-- A forecast hour and what happened: `forecast_scores`, or `station_hourly_model` on `station_id` and `ts = target_ts`.
+- A forecast hour and what happened: `station_hourly_model` on `station_id` and `ts = target_ts`.
 - Paris time of a forecast hour: `calendar_hourly.ts = target_ts`.
 
 ## Example

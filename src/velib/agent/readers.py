@@ -2,7 +2,7 @@
 
 "As of" is the one rule here: a read takes only rows stamped at or before the
 moment it is given, never the current time. So the same call gives the same
-answer in a live run and in a replay of that night, as long as history has not
+answer in a live run and in a replay of that hour, as long as history has not
 been corrected since.
 
 The hourly views are not tables of the application, so they are described here
@@ -16,11 +16,9 @@ from collections.abc import Sequence
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.agent.plan import StationFacts
-from velib.models import TIMESTAMPTZ, DayType, StationHour, StationStatus
+from velib.models import TIMESTAMPTZ, DayType, StationHour
 
 HOUR = datetime.timedelta(hours=1)
-QUARTER_MINUTES = 15
 # An hour's flows are whole when all four of its quarter-hours were counted.
 FLOW_MARKS_IN_AN_HOUR = 4
 # A rate per minute served needs at least this many served minutes behind it.
@@ -68,42 +66,6 @@ class CalendarHour:
 def last_hour_end(as_of: datetime.datetime) -> datetime.datetime:
     """The end of the last whole hour that had ended at `as_of`: `as_of` cut to the hour."""
     return as_of.astimezone(datetime.UTC).replace(minute=0, second=0, microsecond=0)
-
-
-def last_quarter_mark(as_of: datetime.datetime) -> datetime.datetime:
-    """The quarter-hour mark at or before `as_of`: the stamp of the newest 15-minute rows."""
-    in_utc = as_of.astimezone(datetime.UTC)
-    return in_utc.replace(
-        minute=in_utc.minute - in_utc.minute % QUARTER_MINUTES, second=0, microsecond=0
-    )
-
-
-async def station_facts(
-    session: sqlalchemy.ext.asyncio.AsyncSession,
-    station_ids: Sequence[int],
-    mark: datetime.datetime,
-) -> dict[int, StationFacts]:
-    """What each station reported at the quarter-hour `mark`, from `station_status_15min`.
-
-    A station with no row stamped exactly `mark` is absent: an older row is not
-    used in its place, because a station that skipped a mark has stopped reporting.
-    """
-    found = await session.scalars(
-        sqlalchemy.select(StationStatus).where(
-            StationStatus.station_id.in_(station_ids), StationStatus.ts == mark
-        )
-    )
-    return {
-        row.station_id: StationFacts(
-            bikes=row.bikes,
-            free_docks=row.docks,
-            is_installed=row.is_installed,
-            is_renting=row.is_renting,
-            is_returning=row.is_returning,
-            is_dead=row.is_dead,
-        )
-        for row in found
-    }
 
 
 async def usual_hours(

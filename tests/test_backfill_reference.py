@@ -1,7 +1,9 @@
-"""The calendar of Paris days, and where each station is and which stations are near it."""
+"""The calendar of Paris days, and which stations are near each other."""
 
+import asyncio
 import datetime
 import json
+import os
 import pathlib
 
 import httpx2
@@ -11,7 +13,7 @@ from tests.bulk import SessionFactory
 from velib import db
 from velib.backfill import reference
 from velib.collector import fetching
-from velib.models import CalendarDay, Station, StationFacts, StationNeighbour
+from velib.models import CalendarDay, Station, StationNeighbour
 
 HOLIDAYS = {"2026-11-01": "Toussaint", "2026-11-11": "11 novembre", "2027-05-01": "1er mai"}
 # As the ministry's API gives them with timezone=Europe/Paris: local midnights.
@@ -104,44 +106,6 @@ def test_a_utc_mark_belongs_to_the_paris_day_of_its_moment() -> None:
     )
 
 
-def square(west: float, south: float, east: float, north: float) -> list[list[list[float]]]:
-    """A GeoJSON polygon's rings for a box; GeoJSON points are [longitude, latitude]."""
-    return [[[west, south], [east, south], [east, north], [west, north], [west, south]]]
-
-
-AREAS = {
-    "type": "FeatureCollection",
-    "features": [
-        {
-            "properties": {"code": "75104", "nom": "Paris 4e Arrondissement"},
-            "geometry": {"type": "Polygon", "coordinates": square(2.34, 48.85, 2.37, 48.86)},
-        },
-        {
-            # Two separate pieces, the second with a hole in it.
-            "properties": {"code": "94041", "nom": "Ivry-sur-Seine"},
-            "geometry": {
-                "type": "MultiPolygon",
-                "coordinates": [
-                    square(2.37, 48.80, 2.40, 48.82),
-                    [*square(2.40, 48.80, 2.50, 48.90), *square(2.44, 48.84, 2.46, 48.86)],
-                ],
-            },
-        },
-    ],
-}
-
-
-def test_a_point_gets_the_area_whose_outline_contains_it() -> None:
-    areas = reference.areas([AREAS])
-
-    assert reference.area_of(48.855, 2.35, areas) == ("75104", "Paris 4e Arrondissement")
-    assert reference.area_of(48.81, 2.38, areas) == ("94041", "Ivry-sur-Seine")
-    assert reference.area_of(48.89, 2.49, areas) == ("94041", "Ivry-sur-Seine")
-    # In the hole, and outside everything.
-    assert reference.area_of(48.85, 2.45, areas) is None
-    assert reference.area_of(48.90, 2.30, areas) is None
-
-
 def test_neighbours_are_the_stations_within_600_metres_listed_both_ways() -> None:
     # 0.005 degrees of latitude is 556 m; 0.006 is 667 m.
     places = {1: (48.85, 2.35), 2: (48.855, 2.35), 3: (48.861, 2.35), 4: (48.95, 2.35)}
@@ -153,22 +117,21 @@ def test_neighbours_are_the_stations_within_600_metres_listed_both_ways() -> Non
 
 
 class FakeOfficialSites:
-    """The three official sites: answers with small made-up files and keeps the requests."""
+    """The two official sites: answers with small made-up files and keeps the requests."""
 
     def __init__(self) -> None:
         self.requests: list[httpx2.Request] = []
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
-        """Answer by host: holidays, school calendar, or outlines."""
+        """Answer by host: holidays, or the school calendar."""
         self.requests.append(request)
         if request.url.host == "calendrier.api.gouv.fr":
             return httpx2.Response(200, json=HOLIDAYS)
-        if request.url.host == "data.education.gouv.fr":
-            return httpx2.Response(200, json=SCHOOL)
-        return httpx2.Response(200, json=AREAS)
+        assert request.url.host == "data.education.gouv.fr", request.url
+        return httpx2.Response(200, json=SCHOOL)
 
 
-async def test_the_reference_step_saves_the_official_files_and_loads_the_three_tables_once(
+async def test_the_reference_step_saves_the_official_files_and_loads_the_two_tables_once(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
     listed = datetime.datetime(2026, 12, 12, tzinfo=datetime.UTC)
@@ -195,23 +158,18 @@ async def test_the_reference_step_saves_the_official_files_and_loads_the_three_t
 
     first, second = await run(), await run()
 
-    assert first == {"calendar_days": 61, "station_facts": 3, "station_neighbours": 2}
-    assert second == {"calendar_days": 0, "station_facts": 0, "station_neighbours": 0}
+    assert first == {"calendar_days": 61, "station_neighbours": 2}
+    assert second == {"calendar_days": 0, "station_neighbours": 0}
+    assert sorted(await asyncio.to_thread(os.listdir, tmp_path)) == [
+        "public_holidays.json",
+        "school_holidays_paris.json",
+    ]
     assert json.loads((tmp_path / "public_holidays.json").read_text()) == HOLIDAYS
     async with session_factory() as session:
-        facts = (
-            await session.execute(
-                sqlalchemy.select(StationFacts.station_id, StationFacts.area_code).order_by(
-                    StationFacts.station_id
-                )
-            )
-        ).all()
         days = await session.scalar(sqlalchemy.select(sqlalchemy.func.count(CalendarDay.day)))
         pairs = await session.scalar(
             sqlalchemy.select(sqlalchemy.func.count(StationNeighbour.station_id))
         )
-    # Station 4 is inside no outline, so it gets no row rather than a guess.
-    assert [tuple(row) for row in facts] == [(1, "75104"), (2, "75104"), (3, "94041")]
     assert (days, pairs) == (61, 2)
     # Nothing about us goes out: each request is a plain GET of a public file.
     assert all(request.method == "GET" for request in fake.requests)

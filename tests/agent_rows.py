@@ -123,10 +123,10 @@ def stepping_clock(start: datetime.datetime) -> Callable[[], datetime.datetime]:
 
 
 def forecast_run(run_id: uuid.UUID, as_of: datetime.datetime, **changed: object) -> Row:
-    """An `agent.forecast_runs` row of a baseline run that ended well."""
+    """An `agent.forecast_runs` row of a Timestral run that ended well."""
     return {
         "forecast_run_id": run_id,
-        "source": Source.BASELINE,
+        "source": Source.TIMESTRAL,
         "model": "same_hour_same_kind_of_day",
         "settings": {},
         "as_of": as_of,

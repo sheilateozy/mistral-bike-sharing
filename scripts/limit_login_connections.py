@@ -1,6 +1,8 @@
 """Cap how many connections the agent, llm, llm_replay and llm_station logins may hold at once.
 
-A runaway caller then cannot take every connection from the collector. Run it
+A runaway caller then cannot take every connection from the collector. The
+`llm` and `llm_replay` logins hold no role since revision 4e7b65011bee, so they
+can read nothing; their caps stay until Terraform removes the two logins. Run it
 as the collector's login, from your own machine and never inside a pod, after
 Terraform has created the four logins (safe to run again). Open a tunnel to
 the database proxy in a collector pod, which logs the collector in without a

@@ -294,9 +294,12 @@ def test_check_logins_reads_the_station_password_and_checks_the_station_login() 
     shell = (REPO / "scripts/check_logins.sh").read_text()
     python = (REPO / "scripts/check_logins.py").read_text()
     assert '--secret "$(jq -r .llm_station <<<"$secrets")"' in shell
-    assert "agent_password, llm_password, replay_password, station_password =" in python
-    assert 'asof_checks(station, "llm_station", "llm_asof_station_ro", PLAN_VIEWS)' in python
-    assert 'asof_checks(replay, "llm_replay", "llm_asof_ro")' in python
+    # The two logins the hourly design dropped are neither read nor checked any more.
+    assert ".llm <<<" not in shell
+    assert ".llm_replay <<<" not in shell
+    assert "agent_password, station_password = sys.stdin.read().split()" in python
+    assert 'asof_checks(station, "llm_station", "llm_asof_station_ro")' in python
+    assert 'passes_the_start_up_check(url("llm_station", station_password))' in python
 
 
 def test_every_login_terraform_makes_gets_a_connection_cap() -> None:

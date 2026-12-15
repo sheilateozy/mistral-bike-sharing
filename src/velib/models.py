@@ -265,23 +265,6 @@ class CalendarDay(Base):
     school_holiday_name: sqlalchemy.orm.Mapped[str | None]
 
 
-class StationFacts(Base):
-    """Where a station is: the Paris arrondissement or the town its coordinates fall in.
-
-    `area_code` is the INSEE code of the official boundary that contains the
-    station (75101 to 75120 for the Paris arrondissements, the commune's code
-    elsewhere). Worked out once from the coordinates in `stations`.
-    """
-
-    __tablename__ = "station_facts"
-
-    station_id: sqlalchemy.orm.Mapped[int] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.BigInteger, primary_key=True, autoincrement=False
-    )
-    area_code: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(index=True)
-    area_name: sqlalchemy.orm.Mapped[str]
-
-
 class StationNeighbour(Base):
     """A station within 600 metres of another, as the crow flies; each pair is stored both ways."""
 

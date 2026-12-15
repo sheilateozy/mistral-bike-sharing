@@ -27,7 +27,6 @@ TABLES = {
     "backfill_log",
     "flows_15min",
     "calendar_days",
-    "station_facts",
     "station_neighbours",
     "station_hourly",
     "station_neighbours_hourly",

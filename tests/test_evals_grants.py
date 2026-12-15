@@ -1,9 +1,11 @@
 """No LLM login can read the eval's score rows (`agent.evals`): the agent must never see its scores.
 
-Revision 5d48d6a6f74e gives `llm_ro` SELECT on every new table in schema agent by
-default; the evals revision takes it back. Each login here is a member of one LLM
-role only, on a database set up like live (no superuser), as the live logins `llm`,
-`llm_replay` and `llm_station` are.
+Revision 5d48d6a6f74e gave `llm_ro` SELECT on every new table in schema agent by
+default. Revision 4e7b65011bee, before the evals revision, drops `llm_ro` and
+`llm_asof_ro` (the logins `llm` and `llm_replay` went with the nightly agent), so the
+evals revision takes that right back only if `llm_ro` is still there. Each login here
+is a member of one LLM role only, on a database set up like live (no superuser), as
+the live login `llm_station` is; a role that no longer exists is checked to be gone.
 """
 
 from collections.abc import Iterator
@@ -13,13 +15,11 @@ import psycopg.errors
 import pytest
 import sqlalchemy
 import sqlalchemy.exc
-import testcontainers.community.postgres
-import testcontainers.core.config
 
 from tests.conftest import alembic_config
 from tests.test_asof import live_like_database, make_login
 
-BEFORE_EVALS = "c71e4d9a2b58"
+BEFORE_EVALS = "4e7b65011bee"
 LLM_ROLES = {"llm": "llm_ro", "llm_replay": "llm_asof_ro", "llm_station": "llm_asof_station_ro"}
 
 
@@ -62,25 +62,13 @@ def test_no_llm_login_can_read_the_score_rows(migrator: sqlalchemy.Engine, login
         engine.dispose()
 
 
-def test_the_revision_runs_when_the_old_llm_role_is_already_gone() -> None:
-    """A parallel revision drops `llm_ro`; if it runs first, this one must not fail on it."""
-    testcontainers.core.config.testcontainers_config.ryuk_disabled = True
-    with testcontainers.community.postgres.PostgresContainer(
-        "postgres:17", driver="psycopg"
-    ) as postgres:
-        url = postgres.get_connection_url()
-        config = alembic_config(url)
-        alembic.command.upgrade(config, BEFORE_EVALS)
-        superuser = sqlalchemy.create_engine(url)
-        with superuser.begin() as connection:
-            connection.execute(sqlalchemy.text("DROP OWNED BY llm_ro"))
-            connection.execute(sqlalchemy.text("DROP ROLE llm_ro"))
-        try:
-            alembic.command.upgrade(config, "head")
-            with superuser.connect() as connection:
-                assert sqlalchemy.inspect(connection).has_table("evals", schema="agent")
-        finally:
-            superuser.dispose()
+def test_the_revision_runs_with_the_old_llm_role_already_gone(migrator: sqlalchemy.Engine) -> None:
+    """The removal revision dropped `llm_ro` first; the evals revision must not need it."""
+    with migrator.connect() as connection:
+        assert not connection.scalar(
+            sqlalchemy.text("SELECT count(*) FROM pg_roles WHERE rolname = 'llm_ro'")
+        )
+        assert sqlalchemy.inspect(connection).has_table("evals", schema="agent")
 
 
 def test_the_agent_role_still_writes_the_score_rows(migrator: sqlalchemy.Engine) -> None:
@@ -101,5 +89,8 @@ def test_the_evals_revision_can_be_undone_and_applied_again(migrator: sqlalchemy
     with migrator.connect() as connection:
         assert sqlalchemy.inspect(connection).has_table("evals", schema="agent")
         assert not connection.scalar(
-            sqlalchemy.text("SELECT has_table_privilege('llm_ro', 'agent.evals', 'SELECT')")
+            sqlalchemy.text(
+                "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'llm%'"
+                " AND has_table_privilege(oid, 'agent.evals', 'SELECT')"
+            )
         )

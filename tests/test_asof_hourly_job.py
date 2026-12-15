@@ -20,7 +20,6 @@ from velib.agent.tables import (
     Anomaly,
     Forecast,
     ForecastRun,
-    ForecastScore,
     Need,
     StationDecision,
 )
@@ -37,11 +36,7 @@ HIDDEN = {"hour_id", "run_kind", "label", "agent_run_id", "saved_at"}
 RUN_DETAILS = {"forecast_runs": {"model", "settings", "started_at", "finished_at"}}
 TELLS = HIDDEN | RUN_DETAILS["forecast_runs"]
 NEW_VIEWS = {"needs": Need, "anomalies": Anomaly, "decisions": StationDecision}
-FORECAST_VIEWS = {
-    "forecast_runs": ForecastRun,
-    "forecasts": Forecast,
-    "forecast_scores": ForecastScore,
-}
+FORECAST_VIEWS = {"forecast_runs": ForecastRun, "forecasts": Forecast}
 
 type Row = dict[str, Any]
 
@@ -67,10 +62,10 @@ async def at_clock(
 
 
 def forecast_run(number: int, **changed: object) -> Row:
-    """A finished live baseline run at the clock."""
+    """A finished live Timestral run at the clock."""
     return {
         "forecast_run_id": uuid.UUID(int=number),
-        "source": "baseline",
+        "source": "timestral",
         "model": f"model {number}",
         "settings": {},
         "as_of": CLOCK,
@@ -313,18 +308,18 @@ async def test_no_view_the_job_reads_shows_what_tells_a_live_run_from_a_replay(
         assert not set(await view_columns(engine, f"asof.{view}")) & TELLS, view
 
 
-async def test_a_live_forecast_run_hides_the_replays_at_the_same_clock_and_source(
+async def test_a_live_forecast_run_hides_the_replays_at_the_same_clock(
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
 ) -> None:
     runs = [
         forecast_run(1, run_kind="replay", label="set1", started_at=CLOCK + 9 * HOUR),
         forecast_run(2),
         forecast_run(3, run_kind="replay", label="set2", started_at=CLOCK + 8 * HOUR),
-        # Another source at the same clock is another run to show.
-        forecast_run(4, source="timestral", run_kind="replay", label="old", started_at=CLOCK),
+        # At another clock with only replays, the newest one shows.
         forecast_run(
-            5, source="timestral", run_kind="replay", label="new", started_at=CLOCK + HOUR
+            4, as_of=CLOCK - HOUR, run_kind="replay", label="old", started_at=CLOCK - HOUR
         ),
+        forecast_run(5, as_of=CLOCK - HOUR, run_kind="replay", label="new", started_at=CLOCK),
     ]
     await insert(engine, ForecastRun, runs)
     await insert(engine, Forecast, [forecast(run, run["forecast_run_id"].int) for run in runs])
@@ -346,19 +341,17 @@ async def test_a_run_that_finished_ok_shows_before_a_failed_live_run_at_the_same
         forecast_run(2, run_kind="replay", label="set1", started_at=CLOCK + 9 * HOUR),
         forecast_run(3, run_kind="replay", label="set2", started_at=CLOCK + 8 * HOUR),
         # With no ok run at all, the live one still shows, as failed.
-        forecast_run(4, source="timestral", status="failed"),
+        forecast_run(4, as_of=CLOCK - 2 * HOUR, status="failed"),
         # A live run stuck running (its pod crashed) loses to an ok replay too.
         forecast_run(5, as_of=CLOCK - HOUR, status="running"),
         forecast_run(6, as_of=CLOCK - HOUR, run_kind="replay", label="set1"),
     ]
     await insert(engine, ForecastRun, runs)
     await insert(engine, Forecast, [forecast(run, run["forecast_run_id"].int) for run in runs])
-    await insert(engine, ForecastScore, [score(run) for run in runs])
     later = CLOCK + 10 * HOUR
 
     shown = await at_clock(engine, "SELECT forecast_run_id, status FROM asof.forecast_runs", later)
     values = await at_clock(engine, "SELECT value FROM asof.forecasts ORDER BY 1", later)
-    scored = await at_clock(engine, "SELECT middle FROM asof.forecast_scores ORDER BY 1", later)
 
     assert sorted((run.int, status) for run, status in shown) == [
         (2, "ok"),
@@ -366,61 +359,6 @@ async def test_a_run_that_finished_ok_shows_before_a_failed_live_run_at_the_same
         (6, "ok"),
     ]
     assert values == [(2.0,), (4.0,), (6.0,)]
-    assert scored == [(2.0,), (4.0,), (6.0,)]
-
-
-def score(run: Row) -> Row:
-    """A score row of `run` for the hour after its clock; its middle is the run's number."""
-    return {
-        "forecast_run_id": run["forecast_run_id"],
-        "source": run["source"],
-        "as_of": run["as_of"],
-        "run_kind": run["run_kind"],
-        "station_id": 1,
-        "target": "pickups",
-        "target_ts": run["as_of"] + HOUR,
-        "hours_ahead": 1,
-        "actual": 3.0,
-        "middle": float(run["forecast_run_id"].int),
-        "error": 0.0,
-    }
-
-
-async def test_scores_show_only_for_the_runs_the_forecast_views_show(
-    engine: sqlalchemy.ext.asyncio.AsyncEngine,
-) -> None:
-    # A live run and a replay at the same clock and source: only the live one's scores show.
-    runs = [
-        forecast_run(1, run_kind="replay", label="set1"),
-        forecast_run(2),
-    ]
-    await insert(engine, ForecastRun, runs)
-    await insert(
-        engine,
-        ForecastScore,
-        [
-            {
-                "forecast_run_id": run["forecast_run_id"],
-                "source": run["source"],
-                "as_of": run["as_of"],
-                "run_kind": run["run_kind"],
-                "station_id": 1,
-                "target": "pickups",
-                "target_ts": run["as_of"] + HOUR,
-                "hours_ahead": 1,
-                "actual": 3.0,
-                "middle": float(run["forecast_run_id"].int),
-                "error": 0.0,
-            }
-            for run in runs
-        ],
-    )
-
-    shown = await at_clock(
-        engine, "SELECT middle FROM asof.forecast_scores ORDER BY 1", CLOCK + 2 * HOUR
-    )
-
-    assert shown == [(2.0,)]
 
 
 async def test_a_forecast_query_for_one_station_and_clock_reads_by_index(

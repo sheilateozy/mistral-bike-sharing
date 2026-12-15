@@ -113,8 +113,6 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
         scene.SURGE: "ok",
         scene.BOTH: "failed",
     }
-    assert (runs[scene.FILLS].decision, runs[scene.FILLS].move) == ("keep", None)
-    assert runs[scene.FILLS].reason == "As code proposes [context]."
     # Each run keeps its own configuration, with the tools exactly as the model got them.
     fills_settings = runs[scene.FILLS].settings
     assert fills_settings is not None

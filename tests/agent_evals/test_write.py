@@ -98,7 +98,6 @@ async def _build(session_factory: SessionFactory) -> dict[datetime.datetime, uui
         [
             agent_run(
                 agent_run_id=run_id,
-                plan_run_id=None,
                 task="station",
                 clock=clock,
                 station_id=DAY_STATION,

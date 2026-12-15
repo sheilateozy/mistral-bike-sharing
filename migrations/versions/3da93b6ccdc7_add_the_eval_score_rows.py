@@ -19,7 +19,7 @@ A run's rows go with the run (ON DELETE CASCADE): a score without its run means 
 Every statement can run again over itself. Going back drops the table.
 
 Revision ID: 3da93b6ccdc7
-Revises: c71e4d9a2b58
+Revises: 4e7b65011bee
 Create Date: 2026-12-16 12:00:00.000000
 """
 
@@ -31,7 +31,7 @@ import sqlalchemy.dialects.postgresql
 
 # Revision identifiers, used by Alembic.
 revision: str = "3da93b6ccdc7"
-down_revision: str | Sequence[str] | None = "c71e4d9a2b58"
+down_revision: str | Sequence[str] | None = "4e7b65011bee"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

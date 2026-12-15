@@ -2,7 +2,7 @@
 
 import pytest
 
-from velib.agent.review.plan_review.weather import weather_words
+from velib.agent.job.weather import weather_words
 
 # Open-Meteo's own table of WMO weather codes, copied from its forecast API docs.
 OPEN_METEO_TABLE = {

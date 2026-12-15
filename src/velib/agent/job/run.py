@@ -454,7 +454,6 @@ async def _save_answer(
         store.add_run(
             session,
             record,
-            plan_run_id=None,
             station_id=station.station_id,
             run_kind=run_set.run_kind,
             label=run_set.label,

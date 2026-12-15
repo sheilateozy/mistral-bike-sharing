@@ -35,7 +35,7 @@ def test_the_prompt_ends_with_both_table_maps_as_they_are() -> None:
         encoding="utf-8"
     )
     assert NEED.system_prompt.endswith(hourly + "\n" + station)
-    for view in ("forecast_runs", "forecasts", "forecast_scores", "needs", "anomalies"):
+    for view in ("forecast_runs", "forecasts", "needs", "anomalies"):
         assert f"## {view}" in station
     assert "## decisions" in station
 
@@ -154,6 +154,8 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
     for tool in ("`query_data`", "`web_search`", "`submit_decision`", "`objective`"):
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
+    # Moved on whenever the prompt, the tools or the station map changes.
+    assert PROMPT_VERSION == "station-2026-12-16.18"
     assert NEED.name == "station"
 
 

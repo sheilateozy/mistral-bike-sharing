@@ -132,7 +132,7 @@ async def test_a_query_login_wider_than_the_station_agent_s_stops_the_hour_befor
     ran: list[datetime.datetime] = []
 
     async def too_wide(_engine: Any) -> None:
-        raise job_main.login.QueryLoginTooWide("asof.plans")
+        raise job_main.login.QueryLoginTooWide("asof.forecast_scores")
 
     async def records(clock: datetime.datetime, **_kwargs: Any) -> None:
         ran.append(clock)

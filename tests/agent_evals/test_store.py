@@ -43,7 +43,7 @@ async def test_a_rerun_replaces_each_row_by_its_key_and_never_adds_a_second(
     await save(
         session_factory,
         tables.AgentRun,
-        [agent_run(agent_run_id=RUN, plan_run_id=None, task="station", clock=T)],
+        [agent_run(agent_run_id=RUN, task="station", clock=T)],
     )
 
     def rows(saved: float, so_far: float) -> list[EvalRow]:
@@ -118,7 +118,7 @@ async def test_deleting_a_run_deletes_its_score_rows(session_factory: SessionFac
     await save(
         session_factory,
         tables.AgentRun,
-        [agent_run(agent_run_id=RUN, plan_run_id=None, task="station", clock=T)],
+        [agent_run(agent_run_id=RUN, task="station", clock=T)],
     )
     await save_rows(
         session_factory,
