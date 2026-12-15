@@ -61,7 +61,8 @@ rows (`test_a_field_form_function_with_an_escaped_name_can_t_read_past_the_clock
 in tests/test_asof.py). Every U&-escaped name is now refused. Known limits left:
 an unescaped field-form call of a name no word check lists, such as `(ts).age`,
 still reaches the real time; a replay's search path shows the schema's name; a
-cast to a relation's row type (`null::asof.plans`) shows its column names. The
+cast to a relation's row type (`null::asof.plans`) shows its column names;
+`('to' || 'day')::date`, a clock word built from pieces, reads the real date. The
 second guard for all of these is the eval judge, which reads every query.
 
 It reads only the table map. A query may name only relations of the schemas its
@@ -258,6 +259,9 @@ _HIDDEN_WORD: Final = re.compile(
     r"(?<![a-z0-9_$])(information_schema|"
     + "|".join(sorted(_HIDDEN_FUNCTIONS - _NO_ARGUMENT))
     + "|"
+    # Not oid: oid(x) only turns a number into an oid, and the word is a common column.
+    + "|".join(sorted(_CATALOG_TYPES - {"oid"}))
+    + "|"
     + "|".join(f"{prefix}[a-z0-9_]*" for prefix in _HIDDEN_PREFIXES)
     # Not the schema name itself: pg_catalog.now() is a clock word replaced above, and a
     # relation of pg_catalog is refused by the tree check wherever it is named.
@@ -452,9 +456,17 @@ def _built_in(name: tuple[pglast.ast.String, ...] | None) -> str | None:
 
 
 def _hidden(name: str) -> bool:
-    """Whether a function of this name reads something outside the table map."""
+    """Whether a function of this name reads something outside the table map.
+
+    A function named after a catalog type, regclass('plans'), looks the name up
+    like the cast 'plans'::regclass does.
+    """
     lowered = name.lower()
-    return lowered in _HIDDEN_FUNCTIONS or lowered.startswith(_HIDDEN_PREFIXES)
+    return (
+        lowered in _HIDDEN_FUNCTIONS
+        or lowered in _CATALOG_TYPES
+        or lowered.startswith(_HIDDEN_PREFIXES)
+    )
 
 
 class _Finder(pglast.visitors.Visitor):

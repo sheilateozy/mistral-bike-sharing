@@ -1,5 +1,6 @@
 """scripts/agent_job_secrets.sh: the station login's password and the API keys go into Secrets, or nothing does."""
 
+import importlib.util
 import os
 import pathlib
 import re
@@ -296,3 +297,25 @@ def test_check_logins_reads_the_station_password_and_checks_the_station_login() 
     assert "agent_password, llm_password, replay_password, station_password =" in python
     assert 'asof_checks(station, "llm_station", "llm_asof_station_ro", PLAN_VIEWS)' in python
     assert 'asof_checks(replay, "llm_replay", "llm_asof_ro")' in python
+
+
+def test_every_login_terraform_makes_gets_a_connection_cap() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "limit_login_connections", REPO / "scripts/limit_login_connections.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    block = re.search(
+        r"password_logins = \{(.*?)\}", (REPO / "infra/logins.tf").read_text(), re.DOTALL
+    )
+    assert block is not None
+    logins = set(re.findall(r"^\s*(\w+)\s*=", block.group(1), re.MULTILINE))
+    assert set(module.LIMITS) == logins
+    # The read-back lists the same logins, so a missing cap shows as a mismatch.
+    listed = re.search(
+        r"WHERE rolname IN \(([^)]*)\)", (REPO / "scripts/limit_login_connections.py").read_text()
+    )
+    assert listed is not None
+    assert set(re.findall(r"'(\w+)'", listed.group(1))) == logins

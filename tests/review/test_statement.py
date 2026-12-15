@@ -552,6 +552,14 @@ NOT_IN_MAP = "isn't available in query_data. A query may only read the tables in
         "select 'plans'::regclass",
         "select cast('needs' as regclass)::oid",
         "select 'agent'::regnamespace",
+        # The same lookup written as a function call, in any schema or in field form.
+        "select regclass('plans')",
+        "select pg_catalog.regclass('plans')::text",
+        "select regnamespace('agent')",
+        "select regtype('int4')",
+        "select oid('16384')",
+        "select (r).regclass from (select 'plans'::text) t(r)",
+        "select ('agent'::text).regnamespace",
         # A field-form call, which the tree shows as a column: the plain text still catches it.
         "select ('velib.as_of'::text).current_setting",
         "select (n).pg_stat_get_backend_activity_start from generate_series(1, 9) n",
@@ -577,7 +585,7 @@ NOT_IN_MAP = "isn't available in query_data. A query may only read the tables in
         "select getpgusername()",
         "select system_user",
         # An array of a catalog name type.
-        "select ('{pg_views}'::_regclass)[1]",
+        "select ('{plans}'::_regclass)[1]",
         # A name written with a Unicode escape, which no word check can read.
         'select (x).U&"ts\\005fstat" from needs',
         'select u&"needs" from needs',
@@ -672,3 +680,21 @@ def test_each_layer_alone_refuses_the_functions_that_read_a_named_relation_or_th
     # and the word check on the plain text, which also sees a field-form call.
     assert statement._hidden(name)
     assert statement._HIDDEN_WORD.search(f"select ('x'::text).{name}")
+
+
+@pytest.mark.parametrize("name", sorted(statement._CATALOG_TYPES - {"oid"}))
+def test_each_layer_alone_refuses_a_function_named_after_a_catalog_type(name: str) -> None:
+    # regclass('plans') looks the name up like 'plans'::regclass; the field form
+    # ('plans'::text).regclass is a column to the tree, so the word check stands too.
+    assert statement._hidden(name)
+    assert statement._HIDDEN_WORD.search(f"select ('x'::text).{name}")
+
+
+def test_oid_is_refused_as_a_function_but_left_alone_as_a_word() -> None:
+    # oid(x) only turns a number into an oid, and `oid` is a common column name.
+    assert statement._hidden("oid")
+    assert not statement._HIDDEN_WORD.search("select oid from t")
+
+
+def test_the_word_check_alone_refuses_information_schema() -> None:
+    assert statement._HIDDEN_WORD.search("select 'x' as information_schema")
