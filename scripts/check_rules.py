@@ -37,6 +37,8 @@ TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore", re.IGNORECASE)
 # Raw SQL in a repo that has an ORM. The only check_rules.py rule with an ignore comment,
 # because a few jobs (COPY bulk loads) have no ORM form. Ruff keeps the code: lint.external.
 RAW_SQL = "SQL001"
+# Libraries whose `sleep` is a real fixed wait in a test.
+SLEEP_MODULES = ("time", "asyncio", "anyio", "trio")
 ORM_PACKAGES = {"sqlalchemy", "sqlmodel", "flask-sqlalchemy"}
 SQL_BUILDERS = {
     "sqlalchemy.text",
@@ -408,8 +410,23 @@ def is_success_status_only(node: ast.AST) -> bool:
     )
 
 
+def real_sleeps(tree: ast.Module) -> set[str]:
+    """The call names in this file that are a library's fixed wait, not a fake clock's hook.
+
+    Only these count: `time.sleep`, `asyncio.sleep` and the like, the bare `sleep` when it
+    was imported from one of them, and Playwright's `*.wait_for_timeout`. A fake clock's
+    `self.on_sleep(...)` or an injected `sleep` argument is how a test avoids waiting.
+    """
+    names = {f"{module}.sleep" for module in SLEEP_MODULES}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in SLEEP_MODULES:
+            names |= {alias.asname or alias.name for alias in node.names if alias.name == "sleep"}
+    return names
+
+
 def check_tests(tree: ast.Module) -> Iterator[Problem]:
     """Tests check real outcomes: no mocks, no fixed waits, more than a status code."""
+    sleeps = real_sleeps(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             arguments = {arg.arg for arg in node.args.args}
@@ -427,7 +444,7 @@ def check_tests(tree: ast.Module) -> Iterator[Problem]:
                 )
         if isinstance(node, ast.Call):
             called = ast.unparse(node.func)
-            if called.endswith(("sleep", ".wait_for_timeout")):
+            if called in sleeps or called.endswith(".wait_for_timeout"):
                 yield node.lineno, "don't wait a fixed time in a test; wait for the result itself"
             if call_name(node).startswith(("assert_called", "assert_awaited", "assert_not_called")):
                 yield node.lineno, "don't check that a mock was called; check the outcome"
