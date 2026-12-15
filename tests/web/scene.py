@@ -12,7 +12,7 @@ Two replay hours and one live hour, on the job's ten stations:
   - station E: only an anomaly fired; the agent found it ordinary but moved bikes.
   - station F: only an anomaly fired; the agent failed, so the fallback moved nothing.
 - Replay `trial`, 4 Dec 10:00 UTC: missed, with a reason. 09:00 has no row.
-- Live, 4 Dec 08:00 UTC: running, nothing saved yet.
+- Live, 4 Dec 08:00 UTC: running; code listed station B, whose run hasn't answered yet.
 """
 
 import datetime
@@ -359,7 +359,12 @@ async def build(session_factory: SessionFactory) -> None:
     await save(
         session_factory,
         Need,
-        [_need(A, 1), _need(C, 2, bikes_needed=6), _need(H, 3, bikes_needed=0)],
+        [
+            _need(A, 1),
+            _need(C, 2, bikes_needed=6),
+            _need(H, 3, bikes_needed=0),
+            _need(B, 1, hour_id=LIVE_HOUR_ID),
+        ],
     )
     await save(
         session_factory,

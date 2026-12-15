@@ -2,6 +2,7 @@
 
 import datetime
 import decimal
+import secrets
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -320,6 +321,11 @@ def test_missed_hours_and_hours_with_no_row_are_shown_not_hidden(
 def test_a_live_hour_still_running_says_so(both: fastapi.testclient.TestClient) -> None:
     live = _get(both, "/api/sources/live/hours/2026-12-04T08:00:00Z")
     assert (live["state"], live["run_kind"], live["label"]) == ("running", "live", None)
+    # Code listed B and its run hasn't answered: a card with code's move, pending.
+    b = _station(live, scene.B)
+    assert (b["display"], b["decision"], b["proposal"]["rank"]) == ("card", None, 1)
+    # A station with neither a listing nor a run shows nothing.
+    assert _station(live, scene.A)["display"] == "none"
 
 
 def test_a_clock_off_the_hour_is_refused(client: fastapi.testclient.TestClient) -> None:
@@ -561,18 +567,32 @@ async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
             _move_saves(scene.RUN_B, None, outcome=None, unscored="few_flow_marks"),
             # C's run failed and code's fallback was saved: scored like any other.
             _move_saves(scene.RUN_C, "2.6", outcome="full", outcome_at="2026-12-04T09:30:00+00:00"),
+            # This hour's total, written twice: the newer row counts.
+            _eval("day_saves_so_far", "20", clock=scene.CLOCK, created_at=utc(12, 4, 11)),
             _eval(
                 "day_saves_so_far", "38", clock=scene.CLOCK, paris_day=datetime.date(2026, 12, 4)
             ),
-            # Another set's total, and this set's total for another hour: not this hour's.
-            _eval("day_saves_so_far", "99", clock=scene.CLOCK, label=scene.OLDER_LABEL),
-            _eval("day_saves_so_far", "41", clock=utc(12, 4, 10)),
-            # A row of another metric for run A is not its score.
-            _eval("code_saves", "50", agent_run_id=scene.RUN_A),
+            # Rows that aren't this hour's total, each newer than it, so code that
+            # ignored what tells them apart would pick one: another set's total at this
+            # clock, and this set's total for 10:00.
+            _eval(
+                "day_saves_so_far",
+                "99",
+                clock=scene.CLOCK,
+                label=scene.OLDER_LABEL,
+                created_at=utc(12, 4, 13),
+            ),
+            _eval("day_saves_so_far", "41", clock=utc(12, 4, 10), created_at=utc(12, 4, 13)),
+            # 10:00's newest total couldn't be worked out: no total, not the older 41.
+            _eval("day_saves_so_far", None, clock=utc(12, 4, 10), created_at=utc(12, 4, 14)),
+            # A newer row of another metric for run A is not its score.
+            _eval("code_saves", "50", agent_run_id=scene.RUN_A, created_at=utc(12, 4, 13)),
         ],
     )
     hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
     assert hour["day_saves_so_far"] == 38
+    later = _get(client, "/api/sources/scratch/hours/2026-12-04T10:00:00Z?label=trial")
+    assert later["day_saves_so_far"] is None
     assert _station(hour, scene.A)["score"] == {
         "saves": 6,
         "outcome": "empty",
@@ -610,6 +630,15 @@ async def test_live_reads_only_live_score_rows(
         [
             _eval("day_saves_so_far", "5", clock=scene.CLOCK, run_kind="live", label=None),
             _eval("day_saves_so_far", "38", clock=scene.CLOCK),
+            # A newer replay row with no label, at the live hour's clock: only run_kind
+            # tells it from the live total.
+            _eval(
+                "day_saves_so_far",
+                "77",
+                clock=scene.CLOCK,
+                label=None,
+                created_at=utc(12, 4, 14),
+            ),
             _move_saves(scene.RUN_A_LIVE, "3", run_kind="live", label=None),
             # A replay row naming the live run is not the live run's score.
             _move_saves(scene.RUN_A_LIVE, "8", created_at=utc(12, 4, 14)),
@@ -620,3 +649,66 @@ async def test_live_reads_only_live_score_rows(
     trial = _get(both, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
     assert trial["day_saves_so_far"] == 38
     assert _get(both, f"/api/sources/live/runs/{scene.RUN_A_LIVE}")["score"]["saves"] == 3
+
+
+async def test_a_score_row_with_broken_details_keeps_its_number_and_never_breaks_the_hour(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    # Another session writes these rows. A detail the page can't read drops the trouble
+    # line, never the whole hour: a time that isn't one, a time with no offset (it would
+    # read as the browser's own time), and a trouble that isn't empty or full.
+    await _save_evals(
+        evals,
+        [
+            _move_saves(scene.RUN_A, "6", outcome="empty", outcome_at="soon"),
+            _move_saves(scene.RUN_E, "4", outcome="full", outcome_at="2026-12-04T10:15:00"),
+            _move_saves(scene.RUN_C, "2", outcome="flooded", outcome_at="2026-12-04T09:30:00Z"),
+            # A value that isn't a number is no score.
+            _move_saves(scene.RUN_B, "NaN", outcome=None),
+        ],
+    )
+    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    no_trouble = {"outcome": None, "outcome_at": None}
+    assert _station(hour, scene.A)["score"] == {"saves": 6} | no_trouble
+    assert _station(hour, scene.E)["score"] == {"saves": 4} | no_trouble
+    assert _station(hour, scene.C)["score"] == {"saves": 2} | no_trouble
+    assert _station(hour, scene.B)["score"] is None
+    assert _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")["score"]["saves"] == 6
+
+
+async def test_a_login_that_may_not_read_agent_evals_sees_no_scores_not_an_error(
+    database_url: str, session_factory: SessionFactory, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await scene.build(session_factory)
+    await _save_evals(evals, [_move_saves(scene.RUN_A, "6", outcome=None)])
+    # A login like a live one set up before the eval build's grant: it reads every
+    # table the page needs, but not agent.evals.
+    # A fresh random password each run, so no password sits in the code.
+    password = secrets.token_hex(16)
+    statements = [
+        f"CREATE ROLE page_without_evals LOGIN PASSWORD '{password}'",
+        "GRANT USAGE ON SCHEMA agent, public TO page_without_evals",
+        "GRANT SELECT ON ALL TABLES IN SCHEMA agent, public TO page_without_evals",
+        "REVOKE SELECT ON agent.evals FROM page_without_evals",
+    ]
+    async with evals.begin() as connection:
+        for statement in statements:
+            await connection.exec_driver_sql(statement)  # noqa: SQL001 - role setup has no SQLAlchemy construct
+    try:
+        url = sqlalchemy.make_url(database_url).set(
+            username="page_without_evals", password=password
+        )
+        settings = WebSettings(
+            _env_file=None,
+            sources=["scratch"],
+            scratch_database_url=url.render_as_string(hide_password=False),
+        )
+        with _client(settings, utc(12, 4, 12, 20)) as reading:
+            hour = _get(reading, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+            assert _station(hour, scene.A)["decision"] is not None
+            assert _station(hour, scene.A)["score"] is None
+            assert _get(reading, f"/api/sources/scratch/runs/{scene.RUN_A}")["score"] is None
+    finally:
+        async with evals.begin() as connection:
+            for statement in ["DROP OWNED BY page_without_evals", "DROP ROLE page_without_evals"]:
+                await connection.exec_driver_sql(statement)  # noqa: SQL001 - role setup has no SQLAlchemy construct

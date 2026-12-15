@@ -6,9 +6,11 @@ without the table, or a run without a row, has no score yet, and the page shows 
 """
 
 import datetime
+import logging
+import math
 import uuid
 from collections.abc import Sequence
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import pydantic
 import sqlalchemy
@@ -19,6 +21,8 @@ from velib.agent.tables import RunKind
 from velib.web import schemas
 
 type Session = sqlalchemy.ext.asyncio.AsyncSession
+
+logger = logging.getLogger(__name__)
 
 MOVE_SAVES: Final = "move_saves"
 DAY_SAVES_SO_FAR: Final = "day_saves_so_far"
@@ -38,16 +42,27 @@ EVALS: Final = sqlalchemy.Table(
     sqlalchemy.Column("created_at", sqlalchemy.DateTime(timezone=True)),
 )
 
-_WHEN: Final = pydantic.TypeAdapter(datetime.datetime | None)
+# A time with its offset: one without would read as the browser's own time.
+_WHEN: Final = pydantic.TypeAdapter(pydantic.AwareDatetime)
 
 
 async def present(session: Session) -> bool:
-    """Whether this database has agent.evals yet."""
+    """Whether this database has agent.evals yet, readable by this login.
+
+    A table the login may not read counts as no table: the page then shows no scores
+    rather than failing the whole hour.
+    """
     name = sqlalchemy.literal("agent.evals", sqlalchemy.Text)
-    found = await session.scalar(
-        sqlalchemy.select(sqlalchemy.func.to_regclass(name).cast(sqlalchemy.Text))
+    found = sqlalchemy.func.to_regclass(name)
+    readable = await session.scalar(
+        sqlalchemy.select(
+            sqlalchemy.case(
+                (found.is_(None), False),
+                else_=sqlalchemy.func.has_table_privilege(found, "SELECT"),
+            )
+        )
     )
-    return found is not None
+    return bool(readable)
 
 
 def _same_set(kind: RunKind, label: str | None) -> sqlalchemy.ColumnElement[bool]:
@@ -58,17 +73,40 @@ def _same_set(kind: RunKind, label: str | None) -> sqlalchemy.ColumnElement[bool
     )
 
 
-def _score(value: Any, details: dict[str, Any] | None) -> schemas.MoveScore | None:
-    """A move_saves row as the page shows it; None when the hour couldn't be scored."""
-    if value is None:
+def _trouble(
+    run_id: uuid.UUID, details: dict[str, Any]
+) -> tuple[Literal["empty", "full"], datetime.datetime] | None:
+    """The real trouble a move_saves row records, if the page can read it.
+
+    Another session writes these rows. A detail the page can't read loses only the
+    line under the score, with one warning, never the hour.
+    """
+    outcome, outcome_at = details.get("outcome"), details.get("outcome_at")
+    if outcome is None:
         return None
-    details = details or {}
-    outcome = details.get("outcome")
-    known = outcome if outcome in ("empty", "full") else None
+    if outcome not in ("empty", "full"):
+        logger.warning("Score of run %s: unknown outcome %r, line left out", run_id, outcome)
+        return None
+    try:
+        return outcome, _WHEN.validate_python(outcome_at)
+    except pydantic.ValidationError:
+        logger.warning(
+            "Score of run %s: unreadable outcome_at %r, line left out", run_id, outcome_at
+        )
+        return None
+
+
+def _score(
+    run_id: uuid.UUID, value: Any, details: dict[str, Any] | None
+) -> schemas.MoveScore | None:
+    """A move_saves row as the page shows it; None when the hour couldn't be scored."""
+    if value is None or not math.isfinite(value):
+        return None
+    trouble = _trouble(run_id, details or {})
     return schemas.MoveScore(
         saves=float(value),
-        outcome=known,
-        outcome_at=_WHEN.validate_python(details.get("outcome_at")) if known else None,
+        outcome=trouble[0] if trouble else None,
+        outcome_at=trouble[1] if trouble else None,
     )
 
 
@@ -88,7 +126,7 @@ async def move_scores(
         .ext(sqlalchemy.dialects.postgresql.distinct_on(EVALS.c.agent_run_id))
         .order_by(EVALS.c.agent_run_id, EVALS.c.created_at.desc())
     )
-    scores = {run_id: _score(value, details) for run_id, value, details in rows}
+    scores = {run_id: _score(run_id, value, details) for run_id, value, details in rows}
     return {run_id: score for run_id, score in scores.items() if score is not None}
 
 
@@ -108,4 +146,4 @@ async def day_saves_so_far(
         .order_by(EVALS.c.created_at.desc())
         .limit(1)
     )
-    return None if value is None else float(value)
+    return None if value is None or not math.isfinite(value) else float(value)
