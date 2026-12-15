@@ -27,6 +27,9 @@ requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]
+# Collect only the repo's own tests. Without this, pytest also walks git-ignored private
+# folders in the checkout, and one stray *_test.py there fails every commit and merge.
+testpaths = ["tests"]
 strict_config = true
 strict_markers = true
 strict_xfail = true
