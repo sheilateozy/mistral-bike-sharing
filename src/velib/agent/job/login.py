@@ -13,6 +13,8 @@ from typing import Final
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
+from velib.agent.review import sql
+
 # Views the station agent may never read: nightly replays need them with their run set.
 REFUSED: Final = ("asof.plans", "asof.plan_curves", "asof.plan_scores")
 # A view it must read: without it the login is not the station agent's at all.
@@ -21,21 +23,13 @@ NEEDED: Final = "asof.needs"
 REFUSED_SCHEMAS: Final = ("agent",)
 
 
-# The catalog, which every login may read: naming a view as 'asof.plans'::regclass
-# would need USAGE on asof, which a wrong login may lack, so its oid is looked up.
-_NAMESPACES = sqlalchemy.table(
-    "pg_namespace", sqlalchemy.column("oid"), sqlalchemy.column("nspname"), schema="pg_catalog"
-)
-_RELATIONS = sqlalchemy.table(
-    "pg_class",
-    sqlalchemy.column("oid"),
-    sqlalchemy.column("relname"),
-    sqlalchemy.column("relnamespace"),
-    schema="pg_catalog",
-)
+# A view's oid is looked up in the catalog: naming it as 'asof.plans'::regclass would
+# need USAGE on asof, which a wrong login may lack.
+_NAMESPACES = sql.CATALOG_NAMESPACES
+_RELATIONS = sql.CATALOG_RELATIONS
 
 
-def _can_read(name: str) -> sqlalchemy.Select[tuple[bool]]:
+def _can_read(name: str) -> sqlalchemy.Select[bool]:
     """Whether the login may SELECT from `name` (schema.view); false if there is none."""
     schema, relation = name.split(".")
     return (
@@ -52,7 +46,7 @@ def _can_read(name: str) -> sqlalchemy.Select[tuple[bool]]:
     )
 
 
-def _uses(schema: str) -> sqlalchemy.Select[tuple[bool]]:
+def _uses(schema: str) -> sqlalchemy.Select[bool]:
     """Whether the login may use `schema`."""
     return sqlalchemy.select(sqlalchemy.func.has_schema_privilege(schema, "USAGE"))
 

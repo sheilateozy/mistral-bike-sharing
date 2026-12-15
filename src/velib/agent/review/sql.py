@@ -17,10 +17,11 @@ schemas a runner is given only say where a bare table name is looked up.
 """
 
 import asyncio
+import dataclasses
 import datetime
 import decimal
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 import pydantic
@@ -81,6 +82,73 @@ def make_query_engine(database_url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:
     )
 
 
+# The system catalog, which every login may read.
+CATALOG_NAMESPACES: Final = sqlalchemy.table(
+    "pg_namespace", sqlalchemy.column("oid"), sqlalchemy.column("nspname"), schema="pg_catalog"
+)
+CATALOG_RELATIONS: Final = sqlalchemy.table(
+    "pg_class",
+    sqlalchemy.column("oid"),
+    sqlalchemy.column("relname"),
+    sqlalchemy.column("relnamespace"),
+    sqlalchemy.column("relkind"),
+    schema="pg_catalog",
+)
+# Tables, views, materialised views, partitioned and foreign tables: what FROM can read.
+_READ_KINDS: Final = ("r", "v", "m", "p", "f")
+
+
+def _relations_of(schemas: Sequence[str]) -> sqlalchemy.Select[str, str, bool]:
+    """Every relation of `schemas`, with whether the login may SELECT from it."""
+    return (
+        sqlalchemy.select(
+            CATALOG_NAMESPACES.c.nspname,
+            CATALOG_RELATIONS.c.relname,
+            sqlalchemy.func.has_table_privilege(CATALOG_RELATIONS.c.oid, "SELECT"),
+        )
+        .select_from(
+            CATALOG_RELATIONS.join(
+                CATALOG_NAMESPACES, CATALOG_NAMESPACES.c.oid == CATALOG_RELATIONS.c.relnamespace
+            )
+        )
+        .where(
+            CATALOG_NAMESPACES.c.nspname.in_(schemas),
+            CATALOG_RELATIONS.c.relkind.in_(_READ_KINDS),
+        )
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Readable:
+    """The relations of a runner's schemas, each with whether its login may read it."""
+
+    schemas: tuple[str, ...]
+    relations: Mapping[str, Mapping[str, bool]]
+
+    def _found(self, schema: str | None, name: str) -> bool | None:
+        """Whether the relation the name finds is readable; None if it finds none.
+
+        A bare name finds the first schema of the search path that has it, as
+        PostgreSQL looks it up.
+        """
+        for each in self.schemas if schema is None else (schema,):
+            if each in self.schemas and name in self.relations.get(each, {}):
+                return self.relations[each][name]
+        return None
+
+    def allows(self, schema: str | None, name: str, ctes: frozenset[str]) -> bool:
+        """Whether a query may name this relation.
+
+        A bare name that a CTE of the query defines reads the CTE, unless a relation
+        of the runner's schemas has that name too: a CTE's own body would then read
+        the relation, so that relation must be readable.
+        """
+        found = self._found(schema, name)
+        if found is None:
+            return schema is None and name in ctes
+        return found
+
+
 class QueryRunner:
     """Runs the LLM's queries against the schemas one run may read."""
 
@@ -100,6 +168,24 @@ class QueryRunner:
         self._schemas = tuple(schemas)
         self._timeout = timeout
         self._turns = asyncio.Semaphore(at_once)
+        self._readable: Readable | None = None
+        self._reading = asyncio.Lock()
+
+    async def readable(self) -> Readable:
+        """The relations of this runner's schemas and whether its login may read each.
+
+        Read once, from the catalog, on this runner's own connection: the LLM's gate
+        is not in this path. A relation made later is unknown until the process restarts.
+        """
+        async with self._reading:
+            if self._readable is None:
+                async with self._engine.connect() as connection:
+                    rows = await connection.execute(_relations_of(self._schemas))
+                relations: dict[str, dict[str, bool]] = {}
+                for schema, name, may_read in rows:
+                    relations.setdefault(schema, {})[name] = bool(may_read)
+                self._readable = Readable(self._schemas, relations)
+            return self._readable
 
     async def run(self, query: str, *, as_of: datetime.datetime) -> QueryResult:
         """The rows `query` returns, all of them, with the run's clock set to `as_of`.

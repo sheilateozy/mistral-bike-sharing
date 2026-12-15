@@ -24,7 +24,7 @@ def fixed(query: str) -> str:
         "with late as (select * from rides where day > date '2026-11-25') select * from late",
         "select note as now, pickups as today from rides limit 1",
         # A function of the project's own that happens to share a clock word's name.
-        "select reports.now(), reports.age(day), reports.pg_stat_x() from rides limit 1",
+        "select reports.now(), reports.age(day) from rides limit 1",
         'select \'é\', "now" from (select 1 as "now") t',
     ],
 )
@@ -263,7 +263,8 @@ def test_a_special_word_inside_a_longer_value_is_refused_with_the_run_time(query
     ],
 )
 def test_a_special_word_in_plain_words_is_left_alone(query: str) -> None:
-    assert statement.prepare(query, CLOCK) == statement.Prepared(query, ())
+    prepared = statement.prepare(query, CLOCK)
+    assert (prepared.sql, prepared.replaced) == (query, ())
 
 
 # The strict rule: a text that holds one of the four words PostgreSQL reads as the
@@ -351,7 +352,8 @@ def test_a_text_holding_a_clock_word_is_refused_outside_the_three_allowed_shapes
     ],
 )
 def test_the_allowed_shapes_and_other_words_run_exactly_as_written(query: str) -> None:
-    assert statement.prepare(query, CLOCK) == statement.Prepared(query, ())
+    prepared = statement.prepare(query, CLOCK)
+    assert (prepared.sql, prepared.replaced) == (query, ())
 
 
 # A time of day with a named zone takes its summer or winter offset from the real date,
@@ -425,9 +427,10 @@ def test_changing_a_setting_or_running_sql_inside_a_text_is_refused(query: str) 
         statement.prepare(query, CLOCK)
 
 
-def test_reading_a_setting_is_left_alone() -> None:
-    query = "select current_setting('velib.as_of') from rides"
-    assert fixed(query) == query
+def test_reading_a_setting_is_refused_too() -> None:
+    # The clock setting names the cut the asof views make: reading it gives the cut away.
+    with pytest.raises(statement.Refused, match="isn't available"):
+        statement.prepare("select current_setting('velib.as_of') from rides", CLOCK)
 
 
 @pytest.mark.parametrize(
@@ -492,3 +495,112 @@ def test_the_names_are_refused_anywhere_in_the_text_as_a_second_check(query: str
 def test_the_text_check_leaves_longer_words_alone(query: str) -> None:
     """The text check matches a whole word only, so a name the LLM makes up isn't refused."""
     assert fixed(query) == query
+
+
+# The one refusal the LLM reads for anything outside its table map: it says nothing of why.
+NOT_IN_MAP = "isn't available in query_data. A query may only read the tables in its table map."
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # The catalog, qualified or bare, and hidden in a subquery, a CTE or a join.
+        "select * from pg_class",
+        "select definition from pg_views",
+        "select attname from pg_catalog.pg_attribute",
+        "select column_name from information_schema.columns",
+        "select * from INFORMATION_SCHEMA.tables",
+        'select * from "pg_catalog"."pg_class"',
+        "select * from needs where station_id in (select oid::int from pg_class)",
+        "with v as (select definition from pg_views) select * from v",
+        "select * from needs n join pg_namespace s on true",
+        "select * from needs where exists (select 1 from information_schema.views)",
+        "select (select count(*) from pg_attribute) from needs",
+        "select * from velib.asof.needs",
+        # Functions that read settings, view bodies, rights or catalog notes.
+        "select current_setting('velib.as_of')",
+        "select pg_catalog.current_setting('search_path')",
+        "select pg_get_viewdef('needs')",
+        "select pg_get_viewdef(16384, true)",
+        "select pg_get_functiondef(1)",
+        "select pg_get_expr(null, 0)",
+        "select has_table_privilege('plans', 'select')",
+        "select has_schema_privilege('agent', 'usage')",
+        "select has_column_privilege('plans', 'label', 'select')",
+        "select pg_backend_pid()",
+        "select pg_typeof(1)",
+        "select reports.pg_stat_x() from rides",
+        "select obj_description(1)",
+        "select col_description(1, 1)",
+        "select to_regclass('plans')",
+        "select current_database()",
+        "select current_schemas(true)",
+        "select current_schema()",
+        "select version()",
+        "select inet_server_addr()",
+        "select txid_current()",
+        "select * from needs where station_id = (select length(current_setting('velib.as_of')))",
+        "with c as (select pg_get_viewdef('needs') as d) select * from c",
+        # Who and where the query runs: the login and database names differ between runs.
+        "select current_user",
+        "select session_user",
+        "select current_role",
+        "select user",
+        "select current_catalog",
+        "select current_schema",
+        # A name cast to a catalog type looks the object up in the catalog.
+        "select 'plans'::regclass",
+        "select cast('needs' as regclass)::oid",
+        "select 'agent'::regnamespace",
+        # A field-form call, which the tree shows as a column: the plain text still catches it.
+        "select ('velib.as_of'::text).current_setting",
+    ],
+)
+def test_a_query_outside_the_table_map_is_refused_with_one_message(query: str) -> None:
+    with pytest.raises(statement.Refused) as refused:
+        statement.prepare(query, CLOCK)
+    said = str(refused.value)
+    assert said.endswith(NOT_IN_MAP)
+    # Before the fixed words it names only what the query wrote, and so says nothing of why.
+    what = said.removesuffix(f" {NOT_IN_MAP}").removeprefix("The type ").removesuffix("()")
+    assert what.lower() in query.lower()
+
+
+def test_the_refusal_names_what_was_asked_for_and_no_more() -> None:
+    with pytest.raises(statement.Refused) as refused:
+        statement.prepare("select * from pg_views", CLOCK)
+    assert str(refused.value) == f"pg_views {NOT_IN_MAP}"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select station_id, rank from needs where rank <= 3",
+        "with listed as (select * from needs) select * from listed join decisions using (station_id)",
+        "select * from asof.needs",
+        # Words that only look like catalog names stay allowed.
+        "select count(*) as pg_count, 'pg' as note from needs",
+        "select pages_seen from flows_15min",
+        "select upper(name), coalesce(x, 0), date_trunc('hour', ts) from stations",
+    ],
+)
+def test_ordinary_reads_still_pass_and_name_their_relations(query: str) -> None:
+    prepared = statement.prepare(query, CLOCK)
+    assert prepared.sql == query
+    assert prepared.relations
+
+
+def test_the_relations_a_query_names_are_kept_with_their_schema_and_its_cte_names() -> None:
+    prepared = statement.prepare(
+        "with listed as (select * from asof.needs) "
+        "select * from listed join decisions d using (station_id) "
+        "where exists (select 1 from forecasts)",
+        CLOCK,
+    )
+    assert set(prepared.relations) == {
+        ("asof", "needs"),
+        (None, "listed"),
+        (None, "decisions"),
+        (None, "forecasts"),
+    }
+    assert prepared.ctes == frozenset({"listed"})

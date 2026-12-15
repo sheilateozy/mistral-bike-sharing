@@ -27,7 +27,16 @@ class ClockedQueries:
         return statement.prepare(query, self._clock)
 
     async def run(self, prepared: statement.Prepared) -> QueryResult:
-        """The rows of a prepared query; raises `QueryFailed` with a text for the LLM."""
+        """The rows of a prepared query; raises `QueryFailed` with a text for the LLM.
+
+        Every relation the query names must be one the runner's login may read in
+        the runner's own schemas, or the query is refused before it is sent.
+        """
+        readable = await self._runner.readable()
+        for schema, name in prepared.relations:
+            if not readable.allows(schema, name, prepared.ctes):
+                written = name if schema is None else f"{schema}.{name}"
+                raise statement.Refused(statement.NOT_IN_MAP.format(what=written))
         return await self._runner.run(prepared.sql, as_of=self._clock)
 
     def about(self, prepared: statement.Prepared) -> dict[str, Any]:

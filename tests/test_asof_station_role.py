@@ -14,7 +14,7 @@ import pathlib
 import re
 import types
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import psycopg.errors
@@ -35,7 +35,7 @@ from tests.test_asof_hourly_job import (
     score,
 )
 from velib.agent.job import login
-from velib.agent.review import sql
+from velib.agent.review import queries, sql, statement
 from velib.agent.tables import (
     AgentHour,
     AgentRun,
@@ -371,3 +371,72 @@ def test_check_logins_passes_the_station_login_and_fails_a_login_that_reads_the_
         - {"llm_station is a member of llm_asof_station_ro only, with no admin flag"}
     )
     assert all(results[name] for name in others), results
+
+
+def _all_map_examples() -> dict[str, list[str]]:
+    """Every SQL example in the three maps, by map."""
+    maps = {
+        "hourly": HOURLY_MAP,
+        "station": STATION_MAP,
+        "nightly": _map("agent", "table_map_agent.md"),
+    }
+    return {name: re.findall(r"```sql\n(.*?)```", text, re.DOTALL) for name, text in maps.items()}
+
+
+@pytest.fixture
+async def gated(station: sqlalchemy.Engine) -> AsyncIterator[queries.ClockedQueries]:
+    """The station agent's queries, as the job makes them: the station login, schema asof."""
+    engine = sql.make_query_engine(station.url.render_as_string(hide_password=False))
+    yield queries.ClockedQueries(sql.QueryRunner(engine, ("asof",)), CLOCK + 3 * 24 * HOUR)
+    await engine.dispose()
+
+
+async def _through_the_gate(gated: queries.ClockedQueries, query: str) -> sql.QueryResult:
+    return await gated.run(gated.prepare(query))
+
+
+async def test_every_station_and_hourly_map_example_passes_the_gate_as_the_station_login(
+    gated: queries.ClockedQueries,
+) -> None:
+    examples = _all_map_examples()
+    assert examples["station"]
+    assert examples["hourly"]
+    for example in examples["station"] + examples["hourly"]:
+        await _through_the_gate(gated, example)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select * from plans",
+        "select * from asof.plans",
+        "select * from plan_curves",
+        "select n.* from needs n join asof.plan_scores s on true",
+        "select * from needs where exists (select 1 from plans)",
+        "with p as (select * from plans) select * from p",
+        # A CTE named after a view it may not read: its own body would read that view.
+        "with plans as (select * from plans) select * from plans",
+        # A schema the runner isn't fenced to, even one whose table the login can't read.
+        "select * from agent.decisions",
+        "select * from public.station_hourly",
+        "select * from no_such_table",
+    ],
+)
+async def test_a_relation_off_the_runner_s_list_is_refused_before_the_database_sees_it(
+    gated: queries.ClockedQueries, query: str
+) -> None:
+    with pytest.raises(statement.Refused) as refused:
+        await _through_the_gate(gated, query)
+    assert str(refused.value).endswith(statement.NOT_IN_MAP.format(what="").strip())
+    assert "permission" not in str(refused.value)
+
+
+async def test_a_cte_reads_under_its_own_name_and_the_runner_still_sets_the_clock_itself(
+    gated: queries.ClockedQueries,
+) -> None:
+    # The runner's own set_config calls (clock, search path, limits) never pass the
+    # agent's gate: without the clock, any asof view would fail.
+    result = await _through_the_gate(
+        gated, "with listed_plans as (select * from decisions) select count(*) from listed_plans"
+    )
+    assert result.rows == [[1]]

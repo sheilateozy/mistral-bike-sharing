@@ -62,10 +62,21 @@ reads: that SQL can move the clock, read rows after it, and set it back, so the
 runner's read-back sees nothing. The same forms reach the real time (`(ts).age`,
 or `clock_timestamp()` inside the text) and the `pg_stat_get_*` counters. The
 test `test_a_field_form_function_reads_past_the_clock` in tests/test_asof.py
-shows the leak and is marked as an expected failure. Two smaller ones: the view
-bodies in `pg_views.definition` show the clock setting's name, and a replay's
+shows the leak and is marked as an expected failure. A smaller one: a replay's
 search path shows the schema's name. The second guard for all of these is the
 eval judge, which reads every query of every run.
+
+It reads only the table map. A query may name only relations of the schemas its
+runner is fenced to that the runner's login may read (an allow-list, checked in
+`ClockedQueries.run` against `QueryRunner.readable`). Before that, this gate
+refuses the system catalog and information_schema, qualified or bare, anywhere
+in the query; functions that read a setting (`current_setting`), a view body
+(the `pg_get_*def` family and every other `pg_*` function), the login's rights
+(`has_*_privilege`) or a catalog note; casts to the catalog's name types such as
+`regclass`; and the names of the login, the database and the server. Their
+answers would show the clock the asof views cut at, the live/replay pick, or
+names that differ between runs. The refusal the LLM reads says only that a query
+may read the tables in its table map (`NOT_IN_MAP`), never why.
 
 What this guard is: the correctness guard for "what time is it" in the LLM's
 SQL, so every query of a run agrees on one clock. What it is not: the data
@@ -134,7 +145,83 @@ _SETTING_OR_SQL_WORD: Final = re.compile(
     + "|".join(sorted(_SETTING_OR_SQL_FUNCTIONS, key=len, reverse=True))
     + r")(?![a-z0-9_$])"
 )
+_Op = pglast.enums.SQLValueFunctionOp
 _REFUSED_RELATIONS: Final = frozenset({"pg_cursors", "pg_prepared_statements", "pg_prepared_xacts"})
+# Outside the table map. A query may read only relations of the schemas its runner is
+# fenced to (`QueryRunner.readable` holds that list, checked in `ClockedQueries.run`).
+# Here, before any database is asked, the gate refuses what is never on such a list:
+# the system catalog and information_schema, whose view bodies and column lists would
+# show the clock setting the asof views cut at and the live/replay pick; functions that
+# read a setting, a view body, the login's rights or a catalog note; and the names of
+# the login, the database and the server, which differ between runs. The refusal says
+# only that the query may read its table map's tables, never why.
+NOT_IN_MAP: Final = (
+    "{what} isn't available in query_data. A query may only read the tables in its table map."
+)
+_CATALOG_SCHEMAS: Final = frozenset({"pg_catalog", "information_schema", "pg_toast"})
+# Every relation of the system catalog is named pg_...; a bare one is found there first,
+# whatever the search path says.
+_CATALOG_PREFIX: Final = "pg_"
+_HIDDEN_FUNCTIONS: Final = frozenset(
+    {
+        "current_setting",
+        "current_database",
+        "current_catalog",
+        "current_schema",
+        "current_schemas",
+        "current_user",
+        "current_role",
+        "session_user",
+        "user",
+        "version",
+        "inet_server_addr",
+        "inet_server_port",
+        "inet_client_addr",
+        "inet_client_port",
+        "obj_description",
+        "col_description",
+        "shobj_description",
+        "row_security_active",
+        "format_type",
+    }
+)
+_HIDDEN_PREFIXES: Final = ("pg_", "has_", "to_reg", "txid_", "xid", "aclexplode", "acldefault")
+# The keywords the parser turns into the login's, the schema's or the database's name.
+_HIDDEN_KEYWORDS: Final = frozenset(
+    {
+        _Op.SVFOP_CURRENT_ROLE,
+        _Op.SVFOP_CURRENT_USER,
+        _Op.SVFOP_USER,
+        _Op.SVFOP_SESSION_USER,
+        _Op.SVFOP_CURRENT_CATALOG,
+        _Op.SVFOP_CURRENT_SCHEMA,
+    }
+)
+# Types whose input looks a name up in the catalog ('plans'::regclass).
+_CATALOG_TYPES: Final = frozenset(
+    {
+        "regclass",
+        "regtype",
+        "regproc",
+        "regprocedure",
+        "regoper",
+        "regoperator",
+        "regnamespace",
+        "regrole",
+        "regconfig",
+        "regdictionary",
+        "regcollation",
+        "oid",
+    }
+)
+# The same names as whole words in the plain text, a check apart from the tree: it
+# catches a field-form call, `('x'::text).current_setting`, which the tree shows as a
+# column. No table or column of the maps has such a name; a quoted text holding one is
+# refused too, which costs nothing real.
+_HIDDEN_WORD: Final = re.compile(
+    r"(?<![a-z0-9_$])(current_setting|information_schema|pg_get_[a-z0-9_]*|"
+    r"has_[a-z0-9_]*_privilege)(?![a-z0-9_$])"
+)
 _STATISTICS_PREFIX: Final = "pg_stat"
 # The text inputs PostgreSQL reads as the current time (table 8.13 of its manual, and
 # `datetktbl` in its datetime.c), as days from today. Its other special inputs, 'epoch',
@@ -185,8 +272,6 @@ _CLOSE: Final = "ASCII_41"
 _STRING_TOKEN: Final = "SCONST"  # noqa: S105 - the parser's name for a quoted string token, not a secret
 _COMMENTS: Final = frozenset({"SQL_COMMENT", "C_COMMENT"})
 
-_Op = pglast.enums.SQLValueFunctionOp
-
 
 class Refused(QueryFailed):
     """A query that will not be run; `str()` is the text to show the LLM."""
@@ -198,6 +283,9 @@ class Prepared:
 
     sql: str
     replaced: tuple[str, ...]
+    # Every relation the query names, as (schema or None, name), and its CTEs' names.
+    relations: tuple[tuple[str | None, str], ...] = ()
+    ctes: frozenset[str] = frozenset()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -321,6 +409,12 @@ def _built_in(name: tuple[pglast.ast.String, ...] | None) -> str | None:
     return None
 
 
+def _hidden(name: str) -> bool:
+    """Whether a function of this name reads something outside the table map."""
+    lowered = name.lower()
+    return lowered in _HIDDEN_FUNCTIONS or lowered.startswith(_HIDDEN_PREFIXES)
+
+
 class _Finder(pglast.visitors.Visitor):
     """Walks one statement and notes every use of the clock, refusing what can't be replaced."""
 
@@ -335,6 +429,9 @@ class _Finder(pglast.visitors.Visitor):
         self.cast_specials: set[int] = set()
         # Those that are a pattern, or a longer text cast to text inside a comparison.
         self.allowed: set[int] = set()
+        # Every relation named, as (schema or None, name), and every CTE's name.
+        self.relations: list[tuple[str | None, str]] = []
+        self.ctes: set[str] = set()
 
     def _note(self, location: int | None, replacement: str, name: str) -> None:
         """Remember a clock word to replace; one the parser gave no place for is refused."""
@@ -373,6 +470,16 @@ class _Finder(pglast.visitors.Visitor):
             # Whatever schema is in front: none but pg_catalog holds them today.
             raise Refused(_SETTING_OR_SQL_REFUSAL.format(name=parts[-1]))
         name = _built_in(node.funcname)
+        if (
+            parts
+            and _hidden(parts[-1])
+            and not (
+                name is not None
+                and (name in _REFUSED_FUNCTIONS or name.startswith(_STATISTICS_PREFIX))
+            )
+        ):
+            # Whatever schema is in front. The real-time ones above keep their own refusal.
+            raise Refused(NOT_IN_MAP.format(what=f"{parts[-1]}()"))
         if name is None:
             return
         if name in _TIME_OF_DAY_FUNCTIONS:
@@ -391,6 +498,8 @@ class _Finder(pglast.visitors.Visitor):
     ) -> None:
         """Note a keyword such as CURRENT_DATE."""
         del ancestors
+        if node.op in _HIDDEN_KEYWORDS:
+            raise Refused(NOT_IN_MAP.format(what=node.op.name.removeprefix("SVFOP_")))
         replacement = None if node.op is None else self._clock.keyword(node.op, node.typmod)
         if replacement is not None:
             self._note(node.location, replacement, "")
@@ -402,6 +511,8 @@ class _Finder(pglast.visitors.Visitor):
         del ancestors
         if node.names and node.names[-1].sval in _TIME_OF_DAY_TYPES:
             raise self._clock.time_of_day_refusal()
+        if node.names and node.names[-1].sval in _CATALOG_TYPES:
+            raise Refused(NOT_IN_MAP.format(what=f"The type {node.names[-1].sval}"))
 
     def visit_RangeVar(
         self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.RangeVar
@@ -411,6 +522,22 @@ class _Finder(pglast.visitors.Visitor):
         name = node.relname or ""
         if name.startswith(_STATISTICS_PREFIX) or name in _REFUSED_RELATIONS:
             raise self._clock.refusal(f"The view {node.relname}")
+        schema = node.schemaname
+        if (
+            node.catalogname is not None
+            or (schema is not None and schema.lower() in _CATALOG_SCHEMAS)
+            or (schema is None and name.lower().startswith(_CATALOG_PREFIX))
+        ):
+            raise Refused(NOT_IN_MAP.format(what=name))
+        self.relations.append((schema, name))
+
+    def visit_CommonTableExpr(
+        self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.CommonTableExpr
+    ) -> None:
+        """Note a CTE's name: a bare name that matches one reads the CTE, not a table."""
+        del ancestors
+        if node.ctename:
+            self.ctes.add(node.ctename)
 
     def visit_TypeCast(
         self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.TypeCast
@@ -487,6 +614,9 @@ def _find(query: str, clock: _Clock) -> _Finder:
     finder = _Finder(clock)
     finder(statements[0])
     finder.refuse_unvouched_texts()
+    hidden = _HIDDEN_WORD.search(query.lower())
+    if hidden:
+        raise Refused(NOT_IN_MAP.format(what=hidden.group()))
     return finder
 
 
@@ -577,9 +707,11 @@ def prepare(query: str, clock: datetime.datetime) -> Prepared:
 
 def _prepare(query: str, fixed: _Clock) -> Prepared:
     """The work of `prepare`, for a clock already in UTC."""
-    pieces = _splices(query, _find(query, fixed), fixed)
+    finder = _find(query, fixed)
+    named = {"relations": tuple(finder.relations), "ctes": frozenset(finder.ctes)}
+    pieces = _splices(query, finder, fixed)
     if not pieces:
-        return Prepared(query, ())
+        return Prepared(query, (), **named)
     sql, end = "", 0
     for start, stop, replacement, _ in pieces:
         if start < end:
@@ -591,4 +723,4 @@ def _prepare(query: str, fixed: _Clock) -> Prepared:
     left = _find(sql, fixed)
     if left.at or left.cast_specials:
         raise fixed.refusal("A clock word the code could not replace")
-    return Prepared(sql, tuple(name for *_, name in pieces))
+    return Prepared(sql, tuple(name for *_, name in pieces), **named)
