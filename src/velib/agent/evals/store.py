@@ -6,9 +6,13 @@ INSERT ... ON CONFLICT can name only one, so the two kinds go in two statements,
 one transaction. A replaced row takes the new value, details, judge and time. A value
 goes as the decimal of the float's shortest round-trip form, `repr` (a float8 cast
 would keep only 15 digits).
+
+A written row of the live set should never change (see `write`). If one does, it is
+written all the same, with a warning naming the row and its old and new value.
 """
 
 import dataclasses
+import datetime
 import decimal
 from collections.abc import Sequence
 from typing import Any
@@ -16,10 +20,13 @@ from typing import Any
 import sqlalchemy
 import sqlalchemy.dialects.postgresql
 import sqlalchemy.ext.asyncio
+import structlog
 
 from velib.agent.evals import table
 from velib.agent.evals.eval_rows import EvalRow
 from velib.agent.evals.table import Eval
+
+log = structlog.get_logger()
 
 
 async def save_rows(
@@ -35,13 +42,14 @@ async def save_rows(
         ([row for row in rows if row.agent_run_id is None], table.SET_KEY, table.SET_ROW),
     )
     for kind, key, _ in by_key:
-        keys = [tuple(getattr(row, column) for column in key) for row in kind]
+        keys = [_key(row, key) for row in kind]
         if len(set(keys)) < len(keys):
             raise ValueError(f"a key of {', '.join(key)} comes twice in one write")
     async with session_factory() as session, session.begin():
         for kind, key, where in by_key:
             if not kind:
                 continue
+            await _warn_of_live_changes(session, kind, key, where)
             insert = sqlalchemy.dialects.postgresql.insert(Eval).values(
                 [_values(row) for row in kind]
             )
@@ -58,6 +66,53 @@ async def save_rows(
                 )
             )
     return len(rows)
+
+
+async def _warn_of_live_changes(
+    session: sqlalchemy.ext.asyncio.AsyncSession,
+    rows: Sequence[EvalRow],
+    key: tuple[str, ...],
+    where: sqlalchemy.ColumnElement[bool],
+) -> None:
+    """Warn of each live row whose stored value the write is about to change."""
+    live = {_key(row, key): _values(row)["value"] for row in rows if row.run_kind == "live"}
+    if not live:
+        return
+    columns = [getattr(Eval, column) for column in key]
+    # Only the stored rows these could replace: their runs, or their days.
+    near = (
+        Eval.agent_run_id.in_({row.agent_run_id for row in rows if row.run_kind == "live"})
+        if "agent_run_id" in key
+        else Eval.paris_day.in_({row.paris_day for row in rows if row.run_kind == "live"})
+    )
+    stored = await session.execute(
+        sqlalchemy.select(*columns, Eval.value).where(
+            where, near, Eval.metric.in_({row.metric for row in rows})
+        )
+    )
+    for *found, old in stored:
+        found_key = tuple(found)
+        if found_key in live and live[found_key] != old:
+            log.warning(
+                "eval_live_row_changed",
+                metric=found_key[0],
+                key=[_text(part) for part in found_key[1:]],
+                old=None if old is None else str(old),
+                new=None if live[found_key] is None else str(live[found_key]),
+            )
+
+
+def _key(row: EvalRow, key: tuple[str, ...]) -> tuple[Any, ...]:
+    return tuple(getattr(row, column) for column in key)
+
+
+def _text(part: object) -> str | None:
+    """A key part for the log: a day or time in ISO 8601 (UTC for a time), else its text."""
+    if isinstance(part, datetime.datetime):
+        return part.astimezone(datetime.UTC).isoformat()
+    if isinstance(part, datetime.date):
+        return part.isoformat()
+    return None if part is None else str(part)
 
 
 def _values(row: EvalRow) -> dict[str, Any]:

@@ -122,7 +122,11 @@ def move_saves(cards: Sequence[Card], run_set: RunSet) -> list[EvalRow]:
             card.score.agent if isinstance(card.score, Saved) else None,
             {
                 "outcome": card.outcome,
-                "outcome_at": card.outcome_at.isoformat() if card.outcome_at else None,
+                "outcome_at": (
+                    card.outcome_at.astimezone(datetime.UTC).isoformat()
+                    if card.outcome_at
+                    else None
+                ),
                 "unscored": None if isinstance(card.score, Saved) else card.score,
             },
             agent_run_id=card.agent_run_id,

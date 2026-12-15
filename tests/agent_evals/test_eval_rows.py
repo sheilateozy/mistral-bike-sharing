@@ -31,6 +31,14 @@ def _card(**changes: object) -> Card:
     return Card(**(base | changes))  # ty: ignore[invalid-argument-type] # fields as given
 
 
+def test_move_saves_gives_outcome_at_in_utc_whatever_zone_the_database_used() -> None:
+    paris = datetime.timezone(datetime.timedelta(hours=1))
+    card = _card(outcome="full", outcome_at=(T + HOUR).astimezone(paris))
+    (row,) = eval_rows.move_saves([card], REPLAY)
+    assert row.details is not None
+    assert row.details["outcome_at"] == (T + HOUR).isoformat()
+
+
 def test_move_saves_writes_one_row_per_saved_run_with_its_trouble_and_reason() -> None:
     # Unrounded: a fraction of a rider, from the hidden riders' estimate, stays as it is.
     kept = _card(outcome="empty", outcome_at=T + 2 * HOUR, score=Saved(agent=1.25, code=2.0))

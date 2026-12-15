@@ -1,5 +1,6 @@
 """The score rows: written to `agent.evals` by key, so a re-run replaces and never duplicates."""
 
+import dataclasses
 import datetime
 import decimal
 import uuid
@@ -7,8 +8,9 @@ import uuid
 import pytest
 import sqlalchemy
 import sqlalchemy.exc
+import structlog
 
-from tests.agent_rows import SessionFactory, save, utc
+from tests.agent_rows import HOUR, SessionFactory, save, utc
 from tests.test_agent_tables import agent_run
 from velib.agent import tables
 from velib.agent.evals.eval_rows import EvalRow
@@ -127,3 +129,46 @@ async def test_deleting_a_run_deletes_its_score_rows(session_factory: SessionFac
     async with session_factory() as session, session.begin():
         await session.execute(sqlalchemy.delete(tables.AgentRun))
     assert await _stored(session_factory) == []
+
+
+async def test_a_live_row_whose_value_changes_is_written_with_a_warning(
+    session_factory: SessionFactory,
+) -> None:
+    """A written live row should never change (see `write`); if one does, the write goes
+    ahead and says which row, and from what to what. A replay set may change quietly."""
+    await save(session_factory, tables.AgentRun, [agent_run(agent_run_id=RUN)])
+    first = [
+        EvalRow("day_saves_so_far", "live", None, 1.5, None, paris_day=DAY, clock=T),
+        EvalRow("day_saves_so_far", "live", None, 2.0, None, paris_day=DAY, clock=T + HOUR),
+        EvalRow("move_saves", "live", None, 3.0, {"outcome": None}, agent_run_id=RUN),
+        EvalRow("day_saves_so_far", "replay", "night-a", 1.0, None, paris_day=DAY, clock=T),
+    ]
+    await save_rows(session_factory, first)
+    again = [
+        dataclasses.replace(first[0], value=2.5),
+        first[1],
+        dataclasses.replace(first[2], value=None),
+        dataclasses.replace(first[3], value=9.0),
+    ]
+    with structlog.testing.capture_logs() as logs:
+        await save_rows(session_factory, again)
+
+    changed = [log for log in logs if log["event"] == "eval_live_row_changed"]
+    assert [
+        (log["log_level"], log["metric"], log["key"], log["old"], log["new"]) for log in changed
+    ] == [
+        ("warning", "move_saves", [str(RUN)], "3.0", None),
+        (
+            "warning",
+            "day_saves_so_far",
+            ["live", None, DAY.isoformat(), T.isoformat()],
+            "1.5",
+            "2.5",
+        ),
+    ]
+    values = [row[6] for row in await _stored(session_factory)]
+    assert sorted(value for value in values if isinstance(value, decimal.Decimal)) == [
+        decimal.Decimal("2.0"),
+        decimal.Decimal("2.5"),
+        decimal.Decimal("9.0"),
+    ]
