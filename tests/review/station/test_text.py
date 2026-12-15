@@ -399,8 +399,11 @@ def test_bikes_that_never_leave_comes_right_after_what_to_look_up() -> None:
         "of the last 24 hours. Broken bikes show as a floor: the count falls to the same number "
         "N, of 1 or more, and stays there for an hour or more at hours when riders usually take "
         "bikes, while pick-ups stop. Riders are treating the station as empty. Then file "
-        "faulty_bikes with N. A count that touched N once, or sat at N only at night or at "
-        "another quiet hour, isn't evidence."
+        "faulty_bikes with N. Judge pick-ups over the readings where the count stays at N, not "
+        "the reading where it falls to N: a pick-up there is the last good bike leaving. A "
+        "pick-up straight after a return, with the count back at N, is the returned bike going "
+        "out again, not one of the N. A count that touched N once, or sat at N only at night or "
+        "at another quiet hour, isn't evidence."
     )
     assert row in flat
     look_up = flat.index("**What to look up.**")
@@ -409,8 +412,9 @@ def test_bikes_that_never_leave_comes_right_after_what_to_look_up() -> None:
 
 def test_an_sql_example_shows_the_floor_of_the_last_24_hours() -> None:
     prompt = NEED.system_prompt
-    floor = prompt[prompt.index("The lowest bike count in the last 24 hours") :]
+    floor = prompt[prompt.index("The lowest bike count N in the last 24 hours") :]
     example = floor[floor.index("```sql") :].split("```")[1]
     assert "station_status_15min" in example
     assert "interval '24 hours'" in example
     assert "min(" in example
+    assert "lag(" in example

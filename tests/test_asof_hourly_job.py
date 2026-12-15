@@ -439,13 +439,19 @@ async def test_every_sql_example_in_the_station_prompt_runs_on_the_asof_views(
         assert result.columns, example
 
 
-async def test_the_floor_example_returns_the_rows_at_the_minimum_with_their_paris_hour(
+async def test_the_floor_example_returns_the_readings_that_began_and_ended_at_the_floor(
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
 ) -> None:
-    # A floor of 2 bikes across one hour boundary; 7 bikes at every other mark of the day.
+    # A floor of 2 bikes from 09:45 to 10:30 UTC; 7 bikes at every other mark of the day.
+    # The 09:45 reading falls to 2 (the last good bike leaving): it began at 7, so it is
+    # left out. 10:15 holds a return and a pick-up: the returned bike going out again.
     station = 213688169
-    floor = {CLOCK - 4 * HOUR - datetime.timedelta(minutes=15 * k) for k in range(-1, 2)}
-    marks = [CLOCK - datetime.timedelta(minutes=15 * k) for k in range(96)]
+    floor = {CLOCK - 4 * HOUR - datetime.timedelta(minutes=15 * k) for k in range(-2, 2)}
+    marks = [CLOCK - datetime.timedelta(minutes=15 * k) for k in range(97)]
+    trips = {
+        CLOCK - 4 * HOUR - datetime.timedelta(minutes=15): (1, 0),
+        CLOCK - 4 * HOUR + datetime.timedelta(minutes=15): (1, 1),
+    }
     await insert(engine, CalendarDay, [calendar_day(CLOCK.date() - k * HOUR * 24) for k in (0, 1)])
     await insert(
         engine,
@@ -456,8 +462,8 @@ async def test_the_floor_example_returns_the_rows_at_the_minimum_with_their_pari
         {
             "station_id": station,
             "ts": ts,
-            "pickups": 0,
-            "returns": 0,
+            "pickups": trips.get(ts, (0, 0))[0],
+            "returns": trips.get(ts, (0, 0))[1],
             "truck_in": 0,
             "truck_out": 0,
             "steps": 1,
@@ -476,8 +482,9 @@ async def test_the_floor_example_returns_the_rows_at_the_minimum_with_their_pari
         statement.prepare(example, CLOCK).sql, as_of=CLOCK
     )
 
-    got = [(row[0], row[1], row[3]) for row in result.rows]
-    # 09:45 and 10:00 UTC end slots of the hour 09:00-10:00 UTC, which starts at 10:00 in
-    # Paris, so Paris hour 10; 10:15 UTC ends the first slot of the next hour (Paris hour 11).
-    assert [(bikes, hour) for _, bikes, hour in got] == [(2, 10), (2, 10), (2, 11)]
-    assert [datetime.datetime.fromisoformat(ts) for ts, _, _ in got] == sorted(floor)
+    assert result.columns == ["ts", "bikes", "pickups", "returns", "paris_hour"]
+    # 10:00 UTC ends the hour 09:00-10:00 UTC, which starts at 10:00 in Paris (UTC+1 in
+    # December, and calendar_hourly gives an hour the Paris hour it starts in): hour 10.
+    # 10:15 and 10:30 UTC end slots of the next hour: Paris hour 11.
+    assert [row[1:] for row in result.rows] == [[2, 0, 0, 10], [2, 1, 1, 11], [2, 0, 0, 11]]
+    assert [datetime.datetime.fromisoformat(row[0]) for row in result.rows] == sorted(floor)[1:]

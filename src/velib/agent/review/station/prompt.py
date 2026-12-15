@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.10"
+PROMPT_VERSION: Final = "station-2026-12-15.11"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \
@@ -64,8 +64,11 @@ near it in the next few hours when it is busy or near a venue.
 **Bikes that never leave.** In every run, look at the lowest bike count in the readings of the \
 last 24 hours. Broken bikes show as a floor: the count falls to the same number N, of 1 or \
 more, and stays there for an hour or more at hours when riders usually take bikes, while \
-pick-ups stop. Riders are treating the station as empty. Then file faulty_bikes with N. A count \
-that touched N once, or sat at N only at night or at another quiet hour, isn't evidence.
+pick-ups stop. Riders are treating the station as empty. Then file faulty_bikes with N. Judge \
+pick-ups over the readings where the count stays at N, not the reading where it falls to N: a \
+pick-up there is the last good bike leaving. A pick-up straight after a return, with the count \
+back at N, is the returned bike going out again, not one of the N. A count that touched N once, \
+or sat at N only at night or at another quiet hour, isn't evidence.
 
 **When the forecast is wide.** The context gives the count forecast at three levels. A big gap \
 between the low and the high one means Timestral is unsure. That alone doesn't justify a \
@@ -229,20 +232,26 @@ WHERE h.station_id = 213688169 AND h.ts > now() - interval '6 hours'
 ORDER BY h.ts
 ```
 
-The lowest bike count in the last 24 hours, and each 15 minutes the station sat at it, with \
-its pick-ups and the Paris hour:
+The lowest bike count N in the last 24 hours, and each 15 minutes that began and ended at N, \
+with its pick-ups, returns and Paris hour. A reading that falls to N is left out:
 
 ```sql
-SELECT s.ts, s.bikes, f.pickups, c.paris_hour
-FROM station_status_15min s
-JOIN flows_15min f USING (station_id, ts)
+WITH readings AS (
+  SELECT ts, bikes, lag(bikes) OVER (ORDER BY ts) AS bikes_before
+  FROM station_status_15min
+  WHERE station_id = 213688169 AND ts > now() - interval '24 hours 15 minutes'
+), floor AS (
+  SELECT min(bikes) AS n FROM readings WHERE ts > now() - interval '24 hours'
+)
+SELECT r.ts, r.bikes, f.pickups, f.returns, c.paris_hour
+FROM readings r
+CROSS JOIN floor
+JOIN flows_15min f ON f.station_id = 213688169 AND f.ts = r.ts
 JOIN calendar_hourly c
-  ON c.ts = date_bin('1 hour', s.ts - interval '15 minutes', timestamptz 'epoch')
+  ON c.ts = date_bin('1 hour', r.ts - interval '15 minutes', timestamptz 'epoch')
             + interval '1 hour'
-WHERE s.station_id = 213688169 AND s.ts > now() - interval '24 hours'
-  AND s.bikes = (SELECT min(bikes) FROM station_status_15min
-                 WHERE station_id = 213688169 AND ts > now() - interval '24 hours')
-ORDER BY s.ts
+WHERE r.ts > now() - interval '24 hours' AND r.bikes = floor.n AND r.bikes_before = floor.n
+ORDER BY r.ts
 ```
 
 # The tables you can query
