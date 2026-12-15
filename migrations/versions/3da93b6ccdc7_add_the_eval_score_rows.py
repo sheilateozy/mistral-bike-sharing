@@ -8,9 +8,9 @@ The two keys are partial unique indexes, which the writer's upsert names.
 
 Revision 5d48d6a6f74e set a default privilege that gives `llm_ro` SELECT on every
 new table in schema agent. The agent must never see how its moves scored, so this
-revision takes that right back on this table by name, if `llm_ro` is still there: a
-parallel revision drops that role, and either may run first. No other LLM role has a
-right on schema agent. There is no asof view of this table.
+revision takes that right back on this table by name, if `llm_ro` is still there. Its
+parent, 4e7b65011bee, drops that role, so the REVOKE only matters on a database where
+the role was kept. No other LLM role has a right on schema agent. There is no asof view of this table.
 
 The metric's name is checked by the writer, not here: only move_saves and
 day_saves_so_far are tied down, and the other names may change without a migration.

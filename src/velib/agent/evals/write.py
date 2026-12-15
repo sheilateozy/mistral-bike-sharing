@@ -2,6 +2,19 @@
 
 Writes `move_saves` (one row per saved run) and `day_saves_so_far` (one row per Paris
 day and hour of the set's days); the other metrics wait for the eval design.
+
+Every write scores the set again from the decisions that exist now and replaces its
+rows, so a score always matches the decision shown next to it. An hour is written
+only once its station data is final (`score.score_run_set`), so more station data
+never changes a written row. A written row of the live set stays as it is on two
+assumptions about its decisions:
+
+- a missed live hour is marked missed and never run again as live, so no clock's
+  decisions are replaced after its rows are written;
+- the agent job is stopped at 51 past the hour, so no live hour turns OK late and
+  adds moves to hours already written.
+
+A replay set can be run again on purpose; its rows then follow the new decisions.
 """
 
 from collections.abc import Sequence
