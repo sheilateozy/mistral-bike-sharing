@@ -77,7 +77,7 @@ async def test_a_rerun_replaces_each_row_by_its_key_and_never_adds_a_second(
     ]
 
 
-async def test_the_table_refuses_a_second_row_for_one_key_and_an_unknown_metric(
+async def test_the_table_refuses_a_second_row_for_one_key_and_an_empty_metric(
     session_factory: SessionFactory,
 ) -> None:
     row = {"metric": "day_saves_so_far", "run_kind": "live", "paris_day": DAY, "clock": T}
@@ -86,6 +86,33 @@ async def test_the_table_refuses_a_second_row_for_one_key_and_an_unknown_metric(
     with pytest.raises(sqlalchemy.exc.IntegrityError, match="evals_set_key"):
         async with session_factory() as session, session.begin():
             await session.execute(sqlalchemy.insert(Eval).values(row))
-    with pytest.raises(sqlalchemy.exc.IntegrityError, match="metric_known"):
+    with pytest.raises(sqlalchemy.exc.IntegrityError, match="metric_not_empty"):
         async with session_factory() as session, session.begin():
-            await session.execute(sqlalchemy.insert(Eval).values(row | {"metric": "vibes"}))
+            await session.execute(sqlalchemy.insert(Eval).values(row | {"metric": ""}))
+    # Any other name is the writer's to refuse: the names not yet tied down may change.
+    async with session_factory() as session, session.begin():
+        await session.execute(sqlalchemy.insert(Eval).values(row | {"metric": "proposed_one"}))
+
+
+async def test_the_writer_refuses_a_metric_it_does_not_know(
+    session_factory: SessionFactory,
+) -> None:
+    unknown = EvalRow("vibes", "live", None, 1.0, None, paris_day=DAY, clock=T)  # ty: ignore[invalid-argument-type] # the wrong name on purpose
+    with pytest.raises(ValueError, match="vibes"):
+        await save_rows(session_factory, [unknown])
+    assert await _stored(session_factory) == []
+
+
+async def test_deleting_a_run_deletes_its_score_rows(session_factory: SessionFactory) -> None:
+    await save(
+        session_factory,
+        tables.AgentRun,
+        [agent_run(agent_run_id=RUN, plan_run_id=None, task="station", clock=T)],
+    )
+    await save_rows(
+        session_factory,
+        [EvalRow("move_saves", "replay", "set-a", 1.0, None, agent_run_id=RUN)],
+    )
+    async with session_factory() as session, session.begin():
+        await session.execute(sqlalchemy.delete(tables.AgentRun))
+    assert await _stored(session_factory) == []

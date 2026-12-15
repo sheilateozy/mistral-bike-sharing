@@ -22,7 +22,10 @@ async def save_rows(
     session_factory: sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
     rows: Sequence[EvalRow],
 ) -> int:
-    """Upsert `rows`; gives how many were written."""
+    """Upsert `rows`; gives how many were written. Refuses a metric the spec doesn't name."""
+    unknown = sorted({row.metric for row in rows} - set(table.METRICS))
+    if unknown:
+        raise ValueError(f"no metric of the spec is named {', '.join(unknown)}")
     by_key = (
         ([row for row in rows if row.agent_run_id is not None], table.RUN_KEY, table.RUN_ROW),
         ([row for row in rows if row.agent_run_id is None], table.SET_KEY, table.SET_ROW),

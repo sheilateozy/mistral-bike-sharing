@@ -6,7 +6,8 @@ live), `paris_day` and `clock` (the hour's start). Each kind of key is unique fo
 metric, through two partial unique indexes, so the writer upserts: a re-run replaces a
 row and never adds a second. `eval_id` is only the row's own key.
 
-No LLM role may read the table: the agent must never see how its moves scored.
+No LLM role may read the table: the agent must never see how its moves scored. A
+run's rows go when the run is deleted.
 """
 
 import datetime
@@ -22,6 +23,8 @@ from velib.agent.tables import SCHEMA, RunKind
 from velib.models import TIMESTAMPTZ, Base
 
 # Every metric the spec names; only move_saves and day_saves_so_far are written today.
+# The writer refuses any other name; the table only refuses an empty one, so a name
+# that changes needs no migration.
 METRICS: Final = (
     "move_saves",
     "code_saves",
@@ -53,7 +56,7 @@ class Eval(Base):
 
     __tablename__ = "evals"
     __table_args__ = (
-        _known("metric", METRICS, "metric_known"),
+        sqlalchemy.CheckConstraint("metric <> ''", name="metric_not_empty"),
         _known("run_kind", tuple(RunKind), "run_kind_known"),
         sqlalchemy.Index(
             "evals_run_key",
@@ -76,7 +79,7 @@ class Eval(Base):
     )
     metric: sqlalchemy.orm.Mapped[str]
     agent_run_id: sqlalchemy.orm.Mapped[uuid.UUID | None] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.ForeignKey(f"{SCHEMA}.agent_runs.agent_run_id")
+        sqlalchemy.ForeignKey(f"{SCHEMA}.agent_runs.agent_run_id", ondelete="CASCADE")
     )
     run_kind: sqlalchemy.orm.Mapped[str]
     label: sqlalchemy.orm.Mapped[str | None]

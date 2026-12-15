@@ -13,6 +13,8 @@ import psycopg.errors
 import pytest
 import sqlalchemy
 import sqlalchemy.exc
+import testcontainers.community.postgres
+import testcontainers.core.config
 
 from tests.conftest import alembic_config
 from tests.test_asof import live_like_database, make_login
@@ -32,13 +34,23 @@ def migrator() -> Iterator[sqlalchemy.Engine]:
 
 @pytest.mark.parametrize("login", sorted(LLM_ROLES))
 def test_no_llm_login_can_read_the_score_rows(migrator: sqlalchemy.Engine, login: str) -> None:
+    """Each LLM role that exists can't read the table; one a later revision dropped passes.
+
+    The old roles `llm_ro` and `llm_asof_ro` (logins `llm`, `llm_replay`) are being
+    removed by a parallel revision; whichever runs first, none may read the scores.
+    """
+    role = LLM_ROLES[login]
     with migrator.connect() as connection:
+        if not connection.scalar(
+            sqlalchemy.text("SELECT count(*) FROM pg_roles WHERE rolname = :role"), {"role": role}
+        ):
+            return
         granted = connection.scalar(
             sqlalchemy.text("SELECT has_table_privilege(:role, 'agent.evals', 'SELECT')"),
-            {"role": LLM_ROLES[login]},
+            {"role": role},
         )
     assert not granted
-    engine = sqlalchemy.create_engine(make_login(migrator, f"test_{login}", LLM_ROLES[login]))
+    engine = sqlalchemy.create_engine(make_login(migrator, f"test_{login}", role))
     try:
         with (
             engine.connect() as connection,
@@ -48,6 +60,27 @@ def test_no_llm_login_can_read_the_score_rows(migrator: sqlalchemy.Engine, login
         assert isinstance(refused.value.orig, psycopg.errors.InsufficientPrivilege)
     finally:
         engine.dispose()
+
+
+def test_the_revision_runs_when_the_old_llm_role_is_already_gone() -> None:
+    """A parallel revision drops `llm_ro`; if it runs first, this one must not fail on it."""
+    testcontainers.core.config.testcontainers_config.ryuk_disabled = True
+    with testcontainers.community.postgres.PostgresContainer(
+        "postgres:17", driver="psycopg"
+    ) as postgres:
+        url = postgres.get_connection_url()
+        config = alembic_config(url)
+        alembic.command.upgrade(config, BEFORE_EVALS)
+        superuser = sqlalchemy.create_engine(url)
+        with superuser.begin() as connection:
+            connection.execute(sqlalchemy.text("DROP OWNED BY llm_ro"))
+            connection.execute(sqlalchemy.text("DROP ROLE llm_ro"))
+        try:
+            alembic.command.upgrade(config, "head")
+            with superuser.connect() as connection:
+                assert sqlalchemy.inspect(connection).has_table("evals", schema="agent")
+        finally:
+            superuser.dispose()
 
 
 def test_the_agent_role_still_writes_the_score_rows(migrator: sqlalchemy.Engine) -> None:

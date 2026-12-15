@@ -8,8 +8,13 @@ The two keys are partial unique indexes, which the writer's upsert names.
 
 Revision 5d48d6a6f74e set a default privilege that gives `llm_ro` SELECT on every
 new table in schema agent. The agent must never see how its moves scored, so this
-revision takes that right back on this table by name. No other LLM role has a right
-on schema agent. There is no asof view of this table.
+revision takes that right back on this table by name, if `llm_ro` is still there: a
+parallel revision drops that role, and either may run first. No other LLM role has a
+right on schema agent. There is no asof view of this table.
+
+The metric's name is checked by the writer, not here: only move_saves and
+day_saves_so_far are tied down, and the other names may change without a migration.
+A run's rows go with the run (ON DELETE CASCADE): a score without its run means nothing.
 
 Every statement can run again over itself. Going back drops the table.
 
@@ -31,19 +36,6 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 SCHEMA = "agent"
-METRICS = (
-    "move_saves",
-    "code_saves",
-    "day_saves_so_far",
-    "day_saves",
-    "period_saves",
-    "per_decision",
-    "flags_in_time",
-    "forecast_accuracy",
-    "forecast_chances",
-    "grounding",
-    "trace_judge",
-)
 RUN_KINDS = ("live", "replay")
 
 
@@ -78,9 +70,11 @@ def upgrade() -> None:
             server_default=sqlalchemy.func.now(),
             nullable=False,
         ),
-        _known("metric", METRICS, "metric_known"),
+        sqlalchemy.CheckConstraint("metric <> ''", name="metric_not_empty"),
         _known("run_kind", RUN_KINDS, "run_kind_known"),
-        sqlalchemy.ForeignKeyConstraint(["agent_run_id"], [f"{SCHEMA}.agent_runs.agent_run_id"]),
+        sqlalchemy.ForeignKeyConstraint(
+            ["agent_run_id"], [f"{SCHEMA}.agent_runs.agent_run_id"], ondelete="CASCADE"
+        ),
         sqlalchemy.PrimaryKeyConstraint("eval_id"),
         schema=SCHEMA,
         if_not_exists=True,
@@ -105,7 +99,15 @@ def upgrade() -> None:
         postgresql_nulls_not_distinct=True,
     )
     # 5d48d6a6f74e's default privilege gave llm_ro SELECT on this new table: take it back.
-    op.execute(f"REVOKE ALL ON {SCHEMA}.evals FROM llm_ro")
+    op.execute(
+        """
+        DO $$ BEGIN
+          IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'llm_ro') THEN
+            REVOKE ALL ON agent.evals FROM llm_ro;
+          END IF;
+        END $$
+        """
+    )
 
 
 def downgrade() -> None:
