@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Finish and prove the three extra database logins, "agent", "llm" and "llm_replay".
+# Finish and prove the four extra database logins, "agent", "llm", "llm_replay" and
+# "llm_station".
 #
 #   scripts/check_logins.sh
 #
@@ -8,8 +9,8 @@
 # database proxy inside a collector pod (the database has no public address),
 # reads each password from Secret Manager, and then:
 #
-#   1. sets the llm and llm_replay logins' own defaults: read-only transactions and a
-#      30-second limit per statement. PostgreSQL lets a login set these for
+#   1. sets the llm, llm_replay and llm_station logins' own defaults: read-only
+#      transactions and a 30-second limit per statement. PostgreSQL lets a login set these for
 #      itself. They are defaults a session can switch off, not a guard: the
 #      guard is that the login holds no right to write.
 #   2. checks what each login can and cannot do, and prints one line per check.
@@ -69,7 +70,8 @@ if ! grep -q "Forwarding from 127.0.0.1:${port}" "$forward_log"; then
   exit 1
 fi
 
-# Three lines on the pipe: the agent's password, then the llm's, then the llm_replay's.
+# Four lines on the pipe: the agent's password, then the llm's, the llm_replay's and
+# the llm_station's.
 {
   gcloud secrets versions access latest --project "$project" \
     --secret "$(jq -r .agent <<<"$secrets")"
@@ -79,5 +81,8 @@ fi
   echo
   gcloud secrets versions access latest --project "$project" \
     --secret "$(jq -r .llm_replay <<<"$secrets")"
+  echo
+  gcloud secrets versions access latest --project "$project" \
+    --secret "$(jq -r .llm_station <<<"$secrets")"
   echo
 } | uv run python scripts/check_logins.py --port "$port" --database "$database"

@@ -1,8 +1,8 @@
-"""Cap how many connections the agent, llm and llm_replay logins may hold at once.
+"""Cap how many connections the agent, llm, llm_replay and llm_station logins may hold at once.
 
 A runaway caller then cannot take every connection from the collector. Run it
 as the collector's login, inside a collector pod, after Terraform has created
-the three logins (safe to run again):
+the four logins (safe to run again):
 
     kubectl -n velib exec -i POD -c collector -- python - < scripts/limit_login_connections.py
 
@@ -17,7 +17,7 @@ import sys
 import sqlalchemy
 
 # Small next to the database's limit, and enough for one agent process each.
-LIMITS = {"agent": 10, "llm": 5, "llm_replay": 5}
+LIMITS = {"agent": 10, "llm": 5, "llm_replay": 5, "llm_station": 5}
 
 
 def main() -> int:
@@ -31,7 +31,7 @@ def main() -> int:
         held = connection.execute(
             sqlalchemy.text(
                 "SELECT rolname, rolconnlimit FROM pg_roles"
-                " WHERE rolname IN ('agent', 'llm', 'llm_replay')"
+                " WHERE rolname IN ('agent', 'llm', 'llm_replay', 'llm_station')"
                 " ORDER BY 1"
             )
         ).all()

@@ -9,7 +9,10 @@ only, on a database set up like live (no superuser).
 
 import datetime
 import importlib.resources
+import importlib.util
+import pathlib
 import re
+import types
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -31,6 +34,8 @@ from tests.test_asof_hourly_job import (
     need,
     score,
 )
+from velib.agent.job import login
+from velib.agent.review import sql
 from velib.agent.tables import (
     AgentHour,
     AgentRun,
@@ -47,6 +52,7 @@ from velib.agent.tables import (
 
 # ruff: noqa: S608 - every statement here is built from view names read from the database
 
+REPO = pathlib.Path(__file__).resolve().parents[1]
 STATION_ROLE = "llm_asof_station_ro"
 NIGHTLY_ONLY = ("plans", "plan_curves", "plan_scores")
 CLOCK = datetime.datetime(2026, 12, 12, 14, tzinfo=datetime.UTC)
@@ -268,3 +274,100 @@ def test_the_station_map_lists_exactly_each_view_s_columns(station: sqlalchemy.E
             )
         }
         assert columns == shown, view
+
+
+# Groups that each break one rule of the start-up check, and nothing else.
+ONE_WRONG_RIGHT = {
+    # Everything the station role has, plus one plan view.
+    "test_plus_plans": "GRANT SELECT ON asof.plans TO test_plus_plans",
+    "test_plus_plan_scores": "GRANT SELECT ON asof.plan_scores TO test_plus_plan_scores",
+    # Everything the station role has, plus USAGE on the raw tables' schema.
+    "test_plus_agent": "GRANT USAGE ON SCHEMA agent TO test_plus_agent",
+    # Everything the station role has but the need list.
+    "test_minus_needs": "REVOKE SELECT ON asof.needs FROM test_minus_needs",
+}
+
+
+def _group_like_the_station_role_but(migrator: sqlalchemy.Engine, name: str) -> str:
+    """A group with the station role's rights, then the one change ONE_WRONG_RIGHT names."""
+    with migrator.begin() as connection:
+        connection.execute(sqlalchemy.text(f"DROP ROLE IF EXISTS {name}"))
+        connection.execute(sqlalchemy.text(f"CREATE ROLE {name} NOLOGIN"))
+        connection.execute(sqlalchemy.text(f"GRANT USAGE ON SCHEMA asof TO {name}"))
+        for (view,) in connection.execute(
+            sqlalchemy.text(
+                "SELECT table_name FROM information_schema.role_table_grants"
+                f" WHERE grantee = '{STATION_ROLE}' AND privilege_type = 'SELECT'"
+            )
+        ):
+            connection.execute(sqlalchemy.text(f"GRANT SELECT ON asof.{view} TO {name}"))
+        connection.execute(sqlalchemy.text(ONE_WRONG_RIGHT[name]))
+    return name
+
+
+@pytest.mark.parametrize(
+    ("group", "too_wide"),
+    [
+        (STATION_ROLE, False),
+        ("llm_asof_ro", True),
+        ("llm_ro", True),
+        *((name, True) for name in ONE_WRONG_RIGHT),
+    ],
+)
+async def test_the_job_refuses_to_start_on_a_query_login_that_can_read_the_plan_views(
+    migrator: sqlalchemy.Engine, group: str, *, too_wide: bool
+) -> None:
+    if group in ONE_WRONG_RIGHT:
+        group = _group_like_the_station_role_but(migrator, group)
+    engine = sql.make_query_engine(make_login(migrator, f"test_start_{group}", group))
+    try:
+        if too_wide:
+            with pytest.raises(login.QueryLoginTooWide):
+                await login.check_query_login(engine)
+        else:
+            await login.check_query_login(engine)
+    finally:
+        await engine.dispose()
+
+
+def _check_logins() -> types.ModuleType:
+    """scripts/check_logins.py, which is a script, not a package module."""
+    spec = importlib.util.spec_from_file_location("check_logins", REPO / "scripts/check_logins.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(("group", "station_like"), [(STATION_ROLE, True), ("llm_asof_ro", False)])
+def test_check_logins_passes_the_station_login_and_fails_a_login_that_reads_the_plan_views(
+    migrator: sqlalchemy.Engine, group: str, *, station_like: bool
+) -> None:
+    check_logins = _check_logins()
+    url = sqlalchemy.make_url(make_login(migrator, "llm_station", group))
+    with psycopg.connect(
+        url.set(drivername="postgresql").render_as_string(hide_password=False)
+    ) as login:
+        check_logins.set_defaults(login)
+    with psycopg.connect(
+        url.set(drivername="postgresql").render_as_string(hide_password=False)
+    ) as login:
+        results = dict(
+            check_logins.asof_checks(login, "llm_station", STATION_ROLE, check_logins.PLAN_VIEWS)
+        )
+
+    # This database has no reading in the last day, so that one check can't pass here.
+    del results["llm_station reads asof.station_status_15min up to the clock and not past it"]
+    plan_checks = {f"llm_station is refused {view}" for view in check_logins.PLAN_VIEWS}
+    assert plan_checks <= set(results)
+    assert all(results[name] == station_like for name in plan_checks)
+    assert results["llm_station is a member of llm_asof_station_ro only, with no admin flag"] == (
+        station_like
+    )
+    others = (
+        set(results)
+        - plan_checks
+        - {"llm_station is a member of llm_asof_station_ro only, with no admin flag"}
+    )
+    assert all(results[name] for name in others), results
