@@ -347,16 +347,43 @@ async def test_a_run_that_finished_ok_shows_before_a_failed_live_run_at_the_same
         forecast_run(3, run_kind="replay", label="set2", started_at=CLOCK + 8 * HOUR),
         # With no ok run at all, the live one still shows, as failed.
         forecast_run(4, source="timestral", status="failed"),
+        # A live run stuck running (its pod crashed) loses to an ok replay too.
+        forecast_run(5, as_of=CLOCK - HOUR, status="running"),
+        forecast_run(6, as_of=CLOCK - HOUR, run_kind="replay", label="set1"),
     ]
     await insert(engine, ForecastRun, runs)
     await insert(engine, Forecast, [forecast(run, run["forecast_run_id"].int) for run in runs])
+    await insert(engine, ForecastScore, [score(run) for run in runs])
     later = CLOCK + 10 * HOUR
 
     shown = await at_clock(engine, "SELECT forecast_run_id, status FROM asof.forecast_runs", later)
     values = await at_clock(engine, "SELECT value FROM asof.forecasts ORDER BY 1", later)
+    scored = await at_clock(engine, "SELECT middle FROM asof.forecast_scores ORDER BY 1", later)
 
-    assert sorted((run.int, status) for run, status in shown) == [(2, "ok"), (4, "failed")]
-    assert values == [(2.0,), (4.0,)]
+    assert sorted((run.int, status) for run, status in shown) == [
+        (2, "ok"),
+        (4, "failed"),
+        (6, "ok"),
+    ]
+    assert values == [(2.0,), (4.0,), (6.0,)]
+    assert scored == [(2.0,), (4.0,), (6.0,)]
+
+
+def score(run: Row) -> Row:
+    """A score row of `run` for the hour after its clock; its middle is the run's number."""
+    return {
+        "forecast_run_id": run["forecast_run_id"],
+        "source": run["source"],
+        "as_of": run["as_of"],
+        "run_kind": run["run_kind"],
+        "station_id": 1,
+        "target": "pickups",
+        "target_ts": run["as_of"] + HOUR,
+        "hours_ahead": 1,
+        "actual": 3.0,
+        "middle": float(run["forecast_run_id"].int),
+        "error": 0.0,
+    }
 
 
 async def test_scores_show_only_for_the_runs_the_forecast_views_show(
@@ -488,3 +515,72 @@ async def test_the_floor_example_returns_the_readings_that_began_and_ended_at_th
     # 10:15 and 10:30 UTC end slots of the next hour: Paris hour 11.
     assert [row[1:] for row in result.rows] == [[2, 0, 0, 10], [2, 1, 1, 11], [2, 0, 0, 11]]
     assert [datetime.datetime.fromisoformat(row[0]) for row in result.rows] == sorted(floor)[1:]
+
+
+MINUTES_15 = datetime.timedelta(minutes=15)
+
+
+async def _floor_rows(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine, bikes_at: dict[int, int]
+) -> list[datetime.datetime]:
+    """The clocks the floor example returns when the station holds `bikes_at[k]` k marks back.
+
+    Every other mark holds 7 bikes, from 99 marks back (before the example's window) to the
+    clock. Another station sits at 0 bikes all day, which the example must ignore.
+    """
+    station, other = 213688169, 213688170
+    marks = {k: CLOCK - k * MINUTES_15 for k in range(100)}
+    await insert(
+        engine, CalendarDay, [calendar_day(CLOCK.date() - k * HOUR * 24) for k in (0, 1, 2)]
+    )
+    await insert(
+        engine,
+        StationStatus,
+        [station_status(station, ts, bikes=bikes_at.get(k, 7)) for k, ts in marks.items()]
+        + [station_status(other, ts, bikes=0) for ts in marks.values()],
+    )
+    await insert(
+        engine,
+        Flow,
+        [
+            {
+                "station_id": one,
+                "ts": ts,
+                "pickups": 0,
+                "returns": 0,
+                "truck_in": 0,
+                "truck_out": 0,
+                "steps": 1,
+            }
+            for one in (station, other)
+            for ts in marks.values()
+        ],
+    )
+    (example,) = [
+        block
+        for block in re.findall(r"```sql\n(.*?)```", system_prompt(anomaly_facts()), re.DOTALL)
+        if "station_status_15min" in block
+    ]
+    result = await sql.QueryRunner(engine, LLM_SCHEMAS).run(
+        statement.prepare(example, CLOCK).sql, as_of=CLOCK
+    )
+    return [datetime.datetime.fromisoformat(row[0]) for row in result.rows]
+
+
+async def test_the_floor_example_takes_the_first_reading_s_start_from_before_the_window(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    # 2 bikes from 97 marks back (24 h 15 min) to 94 back. The first two are outside the
+    # 24 hours, but 96 back starts the window's first reading (95 back) at 2, so 95 counts.
+    rows = await _floor_rows(engine, {97: 2, 96: 2, 95: 2, 94: 2})
+
+    assert rows == [CLOCK - 95 * MINUTES_15, CLOCK - 94 * MINUTES_15]
+
+
+async def test_a_lower_count_just_before_the_window_does_not_set_the_floor(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    # 1 bike at exactly 24 hours back (outside the window); the day's floor is 2, 20 hours back.
+    rows = await _floor_rows(engine, {96: 1, 81: 2, 80: 2, 79: 2})
+
+    assert rows == [CLOCK - 80 * MINUTES_15, CLOCK - 79 * MINUTES_15]
