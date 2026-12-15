@@ -18,7 +18,7 @@ import datetime
 import itertools
 import math
 import random
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Final
 
 # t at 97.5% for 1 to 30 degrees of freedom; past 30, the normal 1.96 is close enough.
@@ -113,3 +113,32 @@ def decisions_needed(*, sd: float, effect: float) -> int:
     for m decisions a day whose differences correlate by rho.
     """
     return math.ceil((_Z_975 + _Z_80) ** 2 * sd**2 / effect**2)
+
+
+_RESAMPLES: Final = 2_000
+
+
+def resampled_range[T](
+    days: Sequence[T],
+    statistic: Callable[[Sequence[T]], float | None],
+    *,
+    min_days: int = 5,
+) -> tuple[float, float] | None:
+    """The 95% range of `statistic` over the days, from resampling whole days 2,000 times.
+
+    Each resample draws as many days as there are, with replacement, from a fixed seed;
+    the range is the 2.5th and 97.5th percentiles of the statistic. A resample where the
+    statistic is None (nothing to divide by) is skipped. Below `min_days` days, None.
+    """
+    if len(days) < min_days:
+        return None
+    draw = random.Random(_SEED)  # noqa: S311 - a seeded resample of days for a range, not a secret
+    found = sorted(
+        value
+        for value in (statistic(draw.choices(days, k=len(days))) for _ in range(_RESAMPLES))
+        if value is not None
+    )
+    if not found:
+        return None
+    pick = lambda share: found[min(round(share * (len(found) - 1)), len(found) - 1)]
+    return pick(0.025), pick(0.975)

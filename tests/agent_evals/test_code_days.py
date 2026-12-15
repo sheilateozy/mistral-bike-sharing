@@ -666,3 +666,45 @@ async def test_code_days_with_no_cap_list_every_candidate(
         }
     assert listed[False] == {**dict.fromkeys(ZERO, "no move"), SKEW: "add_bikes 13 at +0h"}
     assert listed[True] == {SKEW: "add_bikes 13 at +0h"}
+
+
+async def test_code_days_write_the_observed_score_of_codes_list_and_averages(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """SKEW was really empty all through its 3 hours after T: on mean flows with zeros
+    dropped, code's one flag (add 13) is a true flag. On the middle, code lists only the
+    five ZERO stations at 0 bikes: no flag, but 5 listed at all, and none of them was
+    stuck full, so all 5 would be false flags."""
+    await _build_skew(session_factory)
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            sqlalchemy.update(StationHour)
+            .where(StationHour.station_id == SKEW, StationHour.ts > T)
+            .values(readings_empty=60, readings_got=60)
+        )
+    found = {}
+    for rule, drop_zero in (("mean_flows", True), ("code", False)):
+        summary = await score_code_days(
+            session_factory,
+            first_day=DAY,
+            last_day=DAY,
+            out_dir=tmp_path / rule,
+            stations=[SKEW, *ZERO],
+            order="chance",
+            sizing=rule,
+            drop_zero=drop_zero,
+        )
+        found[rule] = summary["observed"]
+        written = json.loads((tmp_path / rule / "summary.json").read_text())
+        assert written["observed"]["code"]["flags"] == found[rule]["code"]["flags"]
+    mean, middle = found["mean_flows"], found["code"]
+    assert (mean["code"]["flags"], mean["code"]["flags_true"]) == (1, 1)
+    assert mean["code"]["precision"]["value"] == 1.0
+    assert mean["code"]["stuck_share"]["value"] == 1.0
+    assert middle["code"]["flags"] == 0
+    assert (middle["code_listed_at_all"]["flags"], middle["code_listed_at_all"]["flags_false"]) == (
+        5,
+        5,
+    )
+    assert {"averages", "code_minus_averages", "matched"} <= middle.keys()
+    assert {"code", "averages", "code_minus_averages"} <= middle["matched"].keys()

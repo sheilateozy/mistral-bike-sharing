@@ -29,7 +29,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from velib.agent import readers, tables
-from velib.agent.evals import report, rungs, sizing
+from velib.agent.evals import observed, report, rungs, sizing
 from velib.agent.evals.replay import NO_MOVE, HourRiders, Move, TurnedAway, hour_riders, play
 from velib.agent.evals.sizing import Rule as Sizing
 from velib.agent.job import inputs
@@ -316,7 +316,16 @@ async def score_code_days(
     )
     if not decided:
         raise ValueError(f"{label}: no decision to score")
-    return await _score(session_factory, label, decided, needs, clocks, stations, out_dir, extra)
+    code_lists = {
+        clock: [
+            observed.Listed(need.station_id, need.direction, need.bikes_needed or 0)
+            for need in found
+        ]
+        for clock, found in listed.items()
+    }
+    return await _score(
+        session_factory, label, decided, needs, clocks, stations, out_dir, extra, code_lists
+    )
 
 
 async def _score(
@@ -328,8 +337,13 @@ async def _score(
     stations: Sequence[int],
     out_dir: pathlib.Path,
     extra: Mapping[str, Any],
+    code_lists: observed.Lists | None = None,
 ) -> dict[str, Any]:
-    """Score `decided` and every rung around them at `clocks`; write the files; return the summary."""
+    """Score `decided` and every rung around them at `clocks`; write the files; return the summary.
+
+    With `code_lists` (code's need list at each clock, in order), the summary also holds
+    the observed-only score of that list and of the averages list.
+    """
     if not clocks:
         raise ValueError(f"{label}: no clock to score")
     days = sorted({_paris_day(clock) for clock in clocks})
@@ -339,7 +353,17 @@ async def _score(
 
     # Every replay (hindsight's search above all) is CPU work: it runs off the event loop.
     return await asyncio.to_thread(
-        _score_world, label, decided, needs, clocks, days, stations, world, out_dir, extra
+        _score_world,
+        label,
+        decided,
+        needs,
+        clocks,
+        days,
+        stations,
+        world,
+        out_dir,
+        extra,
+        code_lists,
     )
 
 
@@ -353,6 +377,7 @@ def _score_world(
     world: World,
     out_dir: pathlib.Path,
     extra: Mapping[str, Any],
+    code_lists: observed.Lists | None = None,
 ) -> dict[str, Any]:
     """Play every rung on what `world` holds, then write the files and return the summary."""
     decision_rows = [row for one in decided for row in _decision_rows(label, one, world)]
@@ -383,8 +408,56 @@ def _score_world(
     ]
     scored = report.Scored(decision_rows, averages_rows, day_rows, deadline_rows, every_rows)
     summary = report.summarise(label, scored, [fill.name for fill in FILLS]) | dict(extra)
+    if code_lists is not None:
+        summary["observed"] = _observed(code_lists, averages_by_clock, stations, clocks, world)
     report.write_files(out_dir, summary, scored)
     return summary
+
+
+def _observed(
+    code_lists: observed.Lists,
+    averages_by_clock: Mapping[datetime.datetime, Sequence[rungs.AveragesNeed]],
+    stations: Sequence[int],
+    clocks: Sequence[datetime.datetime],
+    world: World,
+) -> dict[str, Any]:
+    """The observed-only score (`observed`) of code's list and of the averages list.
+
+    Code's list is scored on its needs above 0 and, apart, on every station listed; both
+    lists are also scored cut to the same number of flags at each clock.
+    """
+    hours = {
+        key: observed.Hour(
+            row.readings_empty, row.readings_full, row.truck_in or 0, row.truck_out or 0
+        )
+        for key, row in world.hours.items()
+        if _problem(row) is None and not row.is_dead
+    }
+    averages_lists = {
+        clock: [
+            observed.Listed(need.station_id, need.move.direction, need.move.bikes)
+            for need in listed
+        ]
+        for clock, listed in averages_by_clock.items()
+    }
+    found = observed.troubles(hours, stations, clocks)
+    count = lambda flagged: observed.count(flagged, hours, stations, clocks, found)
+    code, averages = count(observed.flags(code_lists)), count(observed.flags(averages_lists))
+    cut = observed.matched(observed.flags(code_lists), observed.flags(averages_lists))
+    code_cut, averages_cut = count(cut[0]), count(cut[1])
+    return {
+        "code": observed.summarise(code),
+        "code_listed_at_all": observed.summarise(
+            count(observed.flags(code_lists, need_above_0=False))
+        ),
+        "averages": observed.summarise(averages),
+        "code_minus_averages": observed.paired(code, averages),
+        "matched": {
+            "code": observed.summarise(code_cut),
+            "averages": observed.summarise(averages_cut),
+            "code_minus_averages": observed.paired(code_cut, averages_cut),
+        },
+    }
 
 
 async def _decided(
