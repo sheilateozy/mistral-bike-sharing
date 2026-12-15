@@ -16,7 +16,6 @@ import { isBuiltExample } from "./runSets.ts";
 import { DayTotal } from "./Score.tsx";
 import { Failure, Loading } from "./States.tsx";
 import { StationCard } from "./StationCard.tsx";
-import { hasScore } from "./scores.ts";
 import { DevControls } from "./TopBar.tsx";
 
 /**
@@ -189,13 +188,7 @@ export function HourView({
       {hour.isError && <Failure error={hour.error} />}
       {hour.isPending && <Loading what="Reading this hour" />}
       {data && (
-        <div
-          className="stage"
-          ref={stage}
-          aria-busy={hour.isPlaceholderData}
-          // An hour with no score on any card yet gives the score column back to the text.
-          data-scored={data.stations.some((s) => s.display === "card" && hasScore(s.score))}
-        >
+        <div className="stage" ref={stage} aria-busy={hour.isPlaceholderData}>
           {column(left, "west of the centre")}
           <div className="middle">
             <DayTotal saves={data.day_saves_so_far} />
