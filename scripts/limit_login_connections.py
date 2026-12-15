@@ -1,10 +1,19 @@
-"""Cap how many connections the agent, llm and llm_replay logins may hold at once.
+"""Cap how many connections the agent, llm, llm_replay and llm_station logins may hold at once.
 
 A runaway caller then cannot take every connection from the collector. Run it
-as the collector's login, inside a collector pod, after Terraform has created
-the three logins (safe to run again):
+as the collector's login, from your own machine and never inside a pod, after
+Terraform has created the four logins (safe to run again). Open a tunnel to
+the database proxy in a collector pod, which logs the collector in without a
+password:
 
-    kubectl -n velib exec -i POD -c collector -- python - < scripts/limit_login_connections.py
+    kubectl -n velib port-forward pod/POD 15432:5432
+
+Then, in another terminal, with USER being the output of
+`terraform -chdir=infra output -raw collector_database_user` with its `@`
+written as `%40`:
+
+    DATABASE_URL=postgresql+psycopg://USER@127.0.0.1:15432/velib \
+      uv run python scripts/limit_login_connections.py
 
 Cloud SQL may refuse: the logins are created by Google's API, and a login may
 only alter roles it administers. On a refusal nothing is changed, and the cap
@@ -17,7 +26,7 @@ import sys
 import sqlalchemy
 
 # Small next to the database's limit, and enough for one agent process each.
-LIMITS = {"agent": 10, "llm": 5, "llm_replay": 5}
+LIMITS = {"agent": 10, "llm": 5, "llm_replay": 5, "llm_station": 5}
 
 
 def main() -> int:
@@ -31,7 +40,7 @@ def main() -> int:
         held = connection.execute(
             sqlalchemy.text(
                 "SELECT rolname, rolconnlimit FROM pg_roles"
-                " WHERE rolname IN ('agent', 'llm', 'llm_replay')"
+                " WHERE rolname IN ('agent', 'llm', 'llm_replay', 'llm_station')"
                 " ORDER BY 1"
             )
         ).all()

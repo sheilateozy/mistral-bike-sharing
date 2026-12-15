@@ -12,8 +12,20 @@
 # It uses two things the collector's release owns: the `collector` service account
 # (its Google identity may reach Cloud SQL) and the `collector-config` settings
 # (INSTANCE_CONNECTION_NAME). It reads three Secrets, none committed:
-# velib-db-agent (scripts/agent_db_secret.sh), and velib-db-llm-replay and
+# velib-db-agent (scripts/agent_db_secret.sh), and velib-db-llm-station and
 # agent-job-keys (scripts/agent_job_secrets.sh).
+#
+# Go-live order, each step only after the one before it worked:
+#   1. the migrations up to c71e4d9a2b58 on live (it makes the role
+#      llm_asof_station_ro, which the login must join);
+#   2. the Terraform apply that makes the llm_station login and its Secret Manager
+#      secret (infra/logins.tf), then scripts/check_logins.sh, then
+#      scripts/limit_login_connections.py (caps llm_station at 5 connections);
+#   3. scripts/agent_job_secrets.sh, which makes the Kubernetes Secrets;
+#   4. this CronJob.
+# If this CronJob runs with a wider query login by mistake (an older copy of this
+# file used llm_replay), the job stops at start with QueryLoginTooWide and runs no
+# agent (velib/agent/job/login.py): it never falls back to a wider login.
 #
 # It runs on the hourly forecast's machine (compute class forecast-hourly), which
 # is up from 8 past while the forecast runs. The project's SSD quota has no room
@@ -127,12 +139,13 @@ spec:
                     secretKeyRef:
                       name: velib-db-agent
                       key: password
-                # The `llm_replay` login (role llm_asof_ro), which the agent's own SQL
-                # runs under: it reads only the clock-cut views of schema asof.
-                - name: LLM_REPLAY_DB_PASSWORD
+                # The `llm_station` login (role llm_asof_station_ro), which the agent's
+                # own SQL runs under: it reads only the clock-cut asof views the station
+                # agent's table maps describe.
+                - name: LLM_STATION_DB_PASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: velib-db-llm-replay
+                      name: velib-db-llm-station
                       key: password
                 # Set by the overlay, from `terraform output database_name`.
                 - name: DATABASE_NAME
@@ -143,7 +156,7 @@ spec:
                 - name: DATABASE_URL
                   value: postgresql+psycopg://agent:$(AGENT_DB_PASSWORD)@127.0.0.1:5432/$(DATABASE_NAME)
                 - name: LLM_DATABASE_URL
-                  value: postgresql+psycopg://llm_replay:$(LLM_REPLAY_DB_PASSWORD)@127.0.0.1:5432/$(DATABASE_NAME)
+                  value: postgresql+psycopg://llm_station:$(LLM_STATION_DB_PASSWORD)@127.0.0.1:5432/$(DATABASE_NAME)
                 - name: MISTRAL_API_KEY
                   valueFrom:
                     secretKeyRef:

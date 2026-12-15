@@ -203,7 +203,7 @@ async def test_a_failed_query_gets_no_label(runner: sql.QueryRunner) -> None:
     record = await run(scripted, runner)
     assert [c.ok for c in record.tool_calls] == [False, False, True]
     assert record.tool_calls[0].result_id is None
-    assert 'relation "nowhere" does not exist' in (record.tool_calls[0].error or "")
+    assert (record.tool_calls[0].error or "").startswith("nowhere isn't available in query_data.")
     assert record.tool_calls[1].error == "[q1] is not a result of this run."
 
 

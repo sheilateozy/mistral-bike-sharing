@@ -2,13 +2,18 @@
 
 import datetime
 import importlib.resources
+import json
 import re
 
 import pytest
 
 from tests.review.station.factories import EARLIER, QUIET, anomaly_facts, station_facts
 from velib.agent.review import statement
-from velib.agent.review.station.task import PROMPT_VERSION, StationTask
+from velib.agent.review.station.task import (
+    NOTE_REFUSED_ABOVE,
+    PROMPT_VERSION,
+    StationTask,
+)
 
 NEED = StationTask(station_facts())
 BOTH = StationTask(station_facts(anomaly_fired=True, anomaly=QUIET))
@@ -77,7 +82,7 @@ def test_the_kinds_of_report_carry_what_to_check_and_what_the_operator_does() ->
         ("station_fault", "Sends a technician"),
         ("faulty_bikes", "Sends a repair crew"),
         ("access_blocked", "Keeps trucks away"),
-        ("other", "Reads the reason and acts on it"),
+        ("other", "Reads the reason and decides what to do."),
     ):
         assert f"| `{kind}` |" in prompt
         assert does in prompt
@@ -87,6 +92,11 @@ def test_the_kinds_of_report_carry_what_to_check_and_what_the_operator_does() ->
     # The test that tells the first four from unusual_demand comes only with the anomaly kinds.
     assert "unusual_demand" not in prompt
     assert "A march that closes the street is access_blocked" in ANOMALY_ONLY.system_prompt
+    assert "say ordinary and what you checked" not in ANOMALY_ONLY.system_prompt
+    assert (
+        "If the cause is nothing special, say ordinary and what explains the trips, such as the "
+        "weather or a station that was full."
+    ) in " ".join(ANOMALY_ONLY.system_prompt.split())
     assert "Never a heads-up with nothing to do" in prompt
     # Something weekly is ordinary, not unusual_demand.
     assert "A dated outside event" in ANOMALY_ONLY.system_prompt
@@ -98,9 +108,8 @@ def test_the_instructions_carry_the_rules_learned_from_the_first_traces() -> Non
     # Reports only when the operator should act; most runs have none.
     assert 'If the honest ending is "no action needed", it isn\'t a report' in prompt
     assert "Most runs have no report" in prompt
-    # Facts an earlier note checked today stand, except what can change within hours.
-    assert "don't search for it again" in prompt
-    assert "can change within hours" in prompt
+    # A fact the note holds for the 3 hours is not looked up again; what can change is.
+    assert "is not looked up again" in prompt
     # The agent can't see what the operator did.
     assert "never say whether it was carried out" in prompt
     assert "never subtract bikes you advised before" in prompt
@@ -108,7 +117,7 @@ def test_the_instructions_carry_the_rules_learned_from_the_first_traces() -> Non
     assert "it is still going on" in prompt
     assert "a surge in the last hour, is not enough" in prompt
     # Reasons for the operator, short, without the old quotable line.
-    assert "Give only what drives the move" in prompt
+    assert "For the move, give only what drives it" in prompt
     assert "don't mention code, the forecast model, levels, tables or columns" in prompt
     assert "is not a reason to change the number" not in prompt
     assert "leads, not facts" not in prompt
@@ -121,9 +130,15 @@ def test_the_prompt_says_which_table_has_which_columns_with_a_joined_example() -
         "`truck_in`, `truck_out`, `readings_got`, `readings_empty`, `readings_full`",
         "`flows_15min`: `pickups`, `returns`, `truck_in`, `truck_out`",
         "JOIN calendar_hourly c USING (ts)",
-        "LEFT JOIN station_neighbours_hourly n USING (station_id, ts)",
+        "m.neighbours, m.neighbour_readings_empty, m.neighbour_readings_full",
+        "named `neighbour_readings_got`, `neighbour_readings_empty`, `neighbour_readings_full`",
+        "Prefer `station_hourly_model`; you never need both.",
+        "the model's numbers (`pickups_model`, `returns_model`) are on `station_hourly_model`",
     ):
-        assert said in prompt
+        assert said in " ".join(prompt.split())
+    # The example no longer joins the neighbours view, whose names differ from the model's.
+    assert "station_neighbours_hourly n" not in prompt
+    assert "neighbours_readings_empty" not in prompt
 
 
 def test_the_prompt_says_how_to_cite_and_that_pages_are_data() -> None:
@@ -200,9 +215,23 @@ def test_the_brief_gives_chances_and_the_forecast_per_hour_with_paris_hour_label
         assert label in brief
     # Step 2: 35% chance full, bikes 17.2 / 19.4 / 19.6, pick-ups 1.0 / 4.5 / 6.2.
     assert "| 15:00-16:00 | 35% | 1% | 17.2 | 19.4 | 19.6 |" in brief
-    assert "| 15:00-16:00 | 1.0 | 4.5 | 6.2 | 3.0 | 7.8 | 14.5 | 2.9 | 9.2 |" in brief
+    # Each target's weighted average over the 21 levels follows its three levels.
+    assert "| 15:00-16:00 | 1.0 | 4.5 | 6.2 | 5.0 | 3.0 | 7.8 | 14.5 | 10.2 | 2.9 | 9.2 |" in brief
     # Step 3 has no usual riders on record.
-    assert "| 16:00-17:00 | 1.0 | 5.5 | 6.2 | 3.0 | 7.8 | 15.5 | not known | not known |" in brief
+    assert (
+        "| 16:00-17:00 | 1.0 | 5.5 | 6.2 | 6.0 | 3.0 | 7.8 | 15.5 | 11.2 | not known | not known |"
+        in brief
+    )
+    assert "| Pick-ups high | Pick-ups average | Returns low |" in brief
+    assert "and the average over all 21 levels that code sized the move on" in brief
+
+
+def test_an_anomaly_only_brief_has_no_averages_since_code_sized_no_move() -> None:
+    brief = ANOMALY_ONLY.brief
+    assert "average" not in brief.split("## The next 3 hours")[1].split("##")[0].replace(
+        "the averages approach", ""
+    )
+    assert "| 15:00-16:00 | 1.0 | 4.5 | 6.2 | 3.0 | 7.8 | 14.5 | 2.9 | 9.2 |" in brief
 
 
 def test_the_brief_gives_the_state_and_the_weather() -> None:
@@ -309,10 +338,114 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
         "Don't list what you checked and found clear",
     ):
         assert said in prompt
-    assert "at most 60 words" in prompt
+    assert (
+        "The move's reason may have at most 60 words and a report's reason at most 80, not "
+        "counting the labels."
+    ) in " ".join(prompt.split())
+    flat = " ".join(prompt.split())
+    assert "Aim for about" not in flat
+    # The search rule lives in the note paragraph only, with the re-check before a change.
+    assert "don't search for it again" not in flat
+    assert (
+        "and for what the note doesn't cover; check one of those again before you change a "
+        "move because of it."
+    ) in flat
+    assert (
+        "**The earlier answers.** You can't see what the operator did with earlier advice, so "
+        "never say whether it was carried out. The bikes now in the context is the real count: "
+        "work from it, and never subtract bikes you advised before."
+    ) in flat
+    assert (
+        "and add what you found. A fact in your note that holds for the whole 3 hours, such as a "
+        "market open daily or a station closed for weeks, is not looked up again. Search only for "
+        "what could have changed since the note's check time, such as a strike, a march or a line "
+        "incident, and for what the note doesn't cover; check one of those again before you "
+        "change a move because of it."
+    ) in flat
+    assert "at most 150" in flat
     # The default no longer asks for the checks in the reason.
     assert "Say in the reason what you checked" not in prompt
     assert (
         "The reason then says what is happening at the station that calls for the move. What "
         "you checked and found clear goes in the note for the next run."
     ) in " ".join(prompt.split())
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_the_agent_never_reads_the_count_code_refuses_the_note_above(task: StationTask) -> None:
+    # Told 150; refused only above 170, which stays in code.
+    read = " ".join((task.system_prompt, task.brief, json.dumps(task.final_tool)))
+    assert not re.search(rf"\b{NOTE_REFUSED_ABOVE}\b", read)
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_the_reason_and_report_rows_follow_the_owner_s_changes() -> None:
+    flat = _flat(NEED.system_prompt)
+    # Everything about a problem goes in the report, once; the move's reason only names it.
+    assert (
+        "**A report and the move.** A station that isn't working or can't be reached gets 0 "
+        "bikes. Faulty bikes don't serve riders: count them out of the bikes now when you judge "
+        "the number, and give your estimate of how many there are and how you got it. "
+        "Everything about the problem goes in the report's reason, once. When there is a report, "
+        "the move's reason says in one short sentence, of at most 25 words, what the problem "
+        "means for bikes here, "
+        "such as \"The station isn't serving riders [q1, q4], so bikes brought here wouldn't "
+        "reach anyone.\" It carries the labels of the report's evidence, gives none of the "
+        "problem's figures, times or evidence in words, and doesn't say that a report was filed."
+    ) in flat
+    # No reason tells the operator what to do; the page shows the kind's action.
+    assert "The page shows that action next to the kind, so never write it yourself." in flat
+    assert (
+        "**How to write a reason.** The operator reads a reason on a small card, next to the "
+        "move itself, and knows nothing about how you work. A reason explains; it never tells "
+        "the operator what to do. For the move, give only what drives it: what is happening at "
+        "the station, and the one or two facts behind the number and the time."
+    ) in flat
+
+
+def test_bikes_that_never_leave_comes_right_after_what_to_look_up() -> None:
+    flat = _flat(NEED.system_prompt)
+    row = (
+        "**Bikes that never leave.** In every run, look at the lowest bike count in the readings "
+        "of the last 24 hours. Broken bikes show as a floor: the count falls to the same number "
+        "N, of 1 or more, and stays there for an hour or more at hours when riders usually take "
+        "bikes, while pick-ups stop. Riders are treating the station as empty. Then file "
+        "faulty_bikes with N. Judge it on the 15-minute readings, never on hourly totals: an "
+        "hour's total mixes in the readings where the count moved. Look only at the readings "
+        "where the count stays at N, not the reading where it falls to N: a pick-up there is the "
+        "last good bike leaving. In a reading at N with as many returns as pick-ups, no bike of "
+        "the N left: the returned bike went out again. A count that touched N once, or sat at N "
+        "only at night or at another quiet hour, isn't evidence."
+    )
+    assert row in flat
+    look_up = flat.index("**What to look up.**")
+    assert flat.index("**When the forecast is wide.**") > flat.index(row) > look_up
+
+
+def test_an_sql_example_shows_the_floor_of_the_last_24_hours() -> None:
+    prompt = NEED.system_prompt
+    floor = prompt[prompt.index("The lowest bike count N in the last 24 hours") :]
+    example = floor[floor.index("```sql") :].split("```")[1]
+    assert "station_status_15min" in example
+    assert "interval '24 hours'" in example
+    assert "min(" in example
+    assert "lag(" in example
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_the_agent_is_told_code_checks_no_reason_s_length(task: StationTask) -> None:
+    # Code checks a reason's labels and that it is filled, never its length (owner, 16 Dec).
+    flat = _flat(task.system_prompt)
+    checks = flat[flat.index("Code then checks") : flat.index("If a check fails")]
+    assert "reason has at most" not in checks
+    assert "reason at most" not in checks
+    # However it is worded: the only word count in the checks is the note's.
+    assert re.findall(r"(\d+) words", checks) == ["150"]
+    assert "every reason is filled" in checks
+    assert "the note for the next run has at most 150 words, labels not counted" in checks
+    # The lengths are still told, as instructions.
+    assert "at most 25 words" in flat
+    assert "The move's reason may have at most 60 words and a report's reason at most 80" in flat

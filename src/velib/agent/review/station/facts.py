@@ -47,6 +47,8 @@ class StepFacts(_Fact):
     bikes: ThreeLevels  # the bike count at the end of the hour, levels 0.10/0.50/0.90
     pickups: ThreeLevels
     returns: ThreeLevels
+    pickups_average: float  # the weighted average of the 21 levels, which the sizing plays
+    returns_average: float
     usual_pickups: float | None  # the averages approach; None when history has no such hour
     usual_returns: float | None
 
@@ -74,9 +76,8 @@ class WeatherHour(_Fact):
 class Proposal(_Fact):
     """Code's proposal. "No move" is `bikes_needed` 0 with `direction` and `by_when` None.
 
-    A station on the need list has a direction even when bikes_needed is 0: the
-    sizing found no number of bikes that helps. Its `by_when` is then None.
-    `by_when` is "now" or one of `StationFacts.by_when_choices`.
+    `by_when` is "now" or one of `StationFacts.by_when_choices`, and None when no
+    bikes are needed.
     """
 
     direction: Direction | None

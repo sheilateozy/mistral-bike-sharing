@@ -156,6 +156,32 @@ def test_sizing_keeps_the_smallest_x_with_the_fewest_turned_away() -> None:
     assert need.riders_expected == pytest.approx(18.0)
 
 
+def test_the_level_weights_are_the_spec_s_and_add_up_to_one() -> None:
+    weights = needs.LEVEL_WEIGHTS
+    assert list(weights) == list(tables.KNOTS)
+    assert sum(weights.values()) == 1
+    ends, near_ends = (D("0.01"), D("0.99")), (D("0.05"), D("0.95"))
+    assert all(weights[level] == D("0.03") for level in ends)
+    assert all(weights[level] == D("0.045") for level in near_ends)
+    assert all(weights[k] == D("0.05") for k in tables.KNOTS if k not in ends + near_ends)
+
+
+def test_sizing_plays_the_weighted_average_of_the_levels_not_the_middle() -> None:
+    # Returns are 3 at every level but 0.99, which is 103: the average is 3 + 0.03 x 100 = 6.
+    # On the average, +5 an hour from 15 bikes in 20 docks needs 10 removed; on the middle
+    # (+2 an hour) 1 would do.
+    lopsided = {**levels(3.0), D("0.99"): 103.0}
+    s = station(bikes=15, free=5, counts=[{"0.01": 17, "0.99": 20}, 20.0, 20.0])
+    assert s.forecast is not None
+    forecast = s.forecast.model_copy(update={"returns": [lopsided] * 3})
+    need = needs.work_out(s.model_copy(update={"forecast": forecast}), threshold=D("0.01"))
+    assert need.bikes_needed == 10
+    assert need.returns_average == pytest.approx([6.0, 6.0, 6.0])
+    assert need.pickups_average == pytest.approx([1.0, 1.0, 1.0])
+    # Riders expected stays at the middle level: 3 returns in each of the 3 hours.
+    assert need.riders_expected == pytest.approx(9.0)
+
+
 def test_sizing_applies_the_change_at_the_start_of_the_deadline_hour() -> None:
     # Empties only at step 3: the change lands before step 3, after two hours of flows.
     s = station(
@@ -194,17 +220,21 @@ def test_no_reading_and_no_forecast() -> None:
 
 
 def _filling(station_id: int, top: float, returns: float) -> needs.StationNow:
-    """A station that may fill at step 1: chance 0.15 with `top` 19.6, 0.10 with 19.4."""
+    """A station that may fill at step 1: chance 0.15 with `top` 19.6, 0.10 with 19.4.
+
+    18 bikes in 20 docks, `returns` an hour and no pick-ups: it overflows, so bikes are needed.
+    """
     return station(
         station_id,
-        bikes=10,
-        free=10,
+        bikes=18,
+        free=2,
         counts=[{"0.01": 12, "0.50": 15, "0.80": 19.0, "0.85": top, "0.99": 22}, 15.0, 15.0],
+        pickups=[0.0] * 3,
         returns=[returns] * 3,
     )
 
 
-def test_need_list_by_chance_alone_sorts_by_chance_then_riders_then_id_and_keeps_five() -> None:
+def test_need_list_by_chance_alone_sorts_by_chance_then_riders_then_id() -> None:
     stations = [
         _filling(7, 19.6, 1.0),  # chance 0.15
         _filling(3, 19.6, 1.0),  # chance 0.15, same riders, lower id
@@ -215,23 +245,43 @@ def test_need_list_by_chance_alone_sorts_by_chance_then_riders_then_id_and_keeps
         station(8),  # not a candidate
     ]
     worked = [needs.work_out(s, threshold=D("0.01")) for s in stations]
-    listed = needs.need_list(worked, length=5, order="chance")
-    assert [need.station_id for need in listed] == [5, 3, 7, 2, 4]
+    listed = needs.need_list(worked, order="chance")
+    assert [need.station_id for need in listed] == [5, 3, 7, 2, 4, 9]
 
 
-def test_need_list_sorts_by_chance_times_riders_then_chance_then_id_and_keeps_five() -> None:
+def test_need_list_sorts_by_chance_times_riders_then_chance_then_id() -> None:
     stations = [
         _filling(7, 19.6, 1.0),  # 0.15 x 3 = 0.45
         _filling(5, 19.6, 4.0),  # 0.15 x 12 = 1.8
         _filling(9, 19.4, 4.0),  # 0.10 x 12 = 1.2: beats a higher chance with fewer riders
         _filling(6, 19.4, 6.0),  # 0.10 x 18 = 1.8: ties with 5, which has the higher chance
         _filling(2, 19.6, 1.0),  # 0.45, ties with 7 on both: the lower id first
-        _filling(4, 19.4, 1.0),  # 0.10 x 3 = 0.3: sixth, left out
+        _filling(4, 19.4, 1.0),  # 0.10 x 3 = 0.3: sixth, and still listed
         station(8),  # not a candidate
     ]
     worked = [needs.work_out(s, threshold=D("0.01")) for s in stations]
-    listed = needs.need_list(worked, length=5, order="chance_times_riders")
-    assert [need.station_id for need in listed] == [5, 6, 9, 2, 7]
+    listed = needs.need_list(worked, order="chance_times_riders")
+    assert [need.station_id for need in listed] == [5, 6, 9, 2, 7, 4]
     assert [need.chance * need.riders_expected for need in listed] == pytest.approx(
-        [1.8, 1.8, 1.2, 0.45, 0.45]
+        [1.8, 1.8, 1.2, 0.45, 0.45, 0.3]
     )
+
+
+def test_the_need_list_is_every_candidate_that_needs_bikes_with_no_limit() -> None:
+    eight = [_filling(station_id, 19.6, 2.0) for station_id in range(1, 9)]
+    # A candidate whose sizing finds no bikes that help: as many pick-ups as returns.
+    balanced = station(9, counts=[{"0.01": 5, "0.99": 20}, 10.0, 10.0])
+    worked = [needs.work_out(s, threshold=D("0.01")) for s in [*eight, balanced]]
+    assert worked[-1].candidate
+    assert worked[-1].bikes_needed == 0
+
+    listed = needs.need_list(worked, order="chance_times_riders")
+
+    assert [need.station_id for need in listed] == list(range(1, 9))
+
+
+def test_an_hour_with_no_station_that_needs_bikes_has_an_empty_list() -> None:
+    quiet = [station(1), station(2, counts=[{"0.01": 5, "0.99": 20}, 10.0, 10.0])]
+    worked = [needs.work_out(s, threshold=D("0.01")) for s in quiet]
+
+    assert needs.need_list(worked, order="chance_times_riders") == []

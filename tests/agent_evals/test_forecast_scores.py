@@ -253,7 +253,7 @@ async def test_the_command_scores_the_forecast_days(
     assert summary["clocks"] == 1
     assert summary["accuracy"]["all_clocks"]["with_stuck"]["bikes"]["1"]["timestral"] == 2
     with pytest.raises(SystemExit):
-        evals_command.main(["--forecast-days", day, day, "--no-cap", "--out", str(tmp_path)])
+        evals_command.main(["--forecast-days", day, day, "--drop-zero", "--out", str(tmp_path)])
 
 
 def test_hours_out_of_service_or_dead_give_no_miss_and_5_minutes_is_stuck() -> None:

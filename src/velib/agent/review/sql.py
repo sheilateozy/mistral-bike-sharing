@@ -17,10 +17,11 @@ schemas a runner is given only say where a bare table name is looked up.
 """
 
 import asyncio
+import dataclasses
 import datetime
 import decimal
 import math
-from collections.abc import Sequence
+from collections.abc import Coroutine, Mapping, Sequence
 from typing import Any, Final
 
 import pydantic
@@ -81,6 +82,73 @@ def make_query_engine(database_url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:
     )
 
 
+# The system catalog, which every login may read.
+CATALOG_NAMESPACES: Final = sqlalchemy.table(
+    "pg_namespace", sqlalchemy.column("oid"), sqlalchemy.column("nspname"), schema="pg_catalog"
+)
+CATALOG_RELATIONS: Final = sqlalchemy.table(
+    "pg_class",
+    sqlalchemy.column("oid"),
+    sqlalchemy.column("relname"),
+    sqlalchemy.column("relnamespace"),
+    sqlalchemy.column("relkind"),
+    schema="pg_catalog",
+)
+# Tables, views, materialised views, partitioned and foreign tables: what FROM can read.
+_READ_KINDS: Final = ("r", "v", "m", "p", "f")
+
+
+def _relations_of(schemas: Sequence[str]) -> sqlalchemy.Select[str, str, bool]:
+    """Every relation of `schemas`, with whether the login may SELECT from it."""
+    return (
+        sqlalchemy.select(
+            CATALOG_NAMESPACES.c.nspname,
+            CATALOG_RELATIONS.c.relname,
+            sqlalchemy.func.has_table_privilege(CATALOG_RELATIONS.c.oid, "SELECT"),
+        )
+        .select_from(
+            CATALOG_RELATIONS.join(
+                CATALOG_NAMESPACES, CATALOG_NAMESPACES.c.oid == CATALOG_RELATIONS.c.relnamespace
+            )
+        )
+        .where(
+            CATALOG_NAMESPACES.c.nspname.in_(schemas),
+            CATALOG_RELATIONS.c.relkind.in_(_READ_KINDS),
+        )
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Readable:
+    """The relations of a runner's schemas, each with whether its login may read it."""
+
+    schemas: tuple[str, ...]
+    relations: Mapping[str, Mapping[str, bool]]
+
+    def _found(self, schema: str | None, name: str) -> bool | None:
+        """Whether the relation the name finds is readable; None if it finds none.
+
+        A bare name finds the first schema of the search path that has it, as
+        PostgreSQL looks it up.
+        """
+        for each in self.schemas if schema is None else (schema,):
+            if each in self.schemas and name in self.relations.get(each, {}):
+                return self.relations[each][name]
+        return None
+
+    def allows(self, schema: str | None, name: str, ctes: frozenset[str]) -> bool:
+        """Whether a query may name this relation.
+
+        A bare name that a CTE of the query defines reads the CTE, unless a relation
+        of the runner's schemas has that name too: a CTE's own body would then read
+        the relation, so that relation must be readable.
+        """
+        found = self._found(schema, name)
+        if found is None:
+            return schema is None and name in ctes
+        return found
+
+
 class QueryRunner:
     """Runs the LLM's queries against the schemas one run may read."""
 
@@ -100,6 +168,50 @@ class QueryRunner:
         self._schemas = tuple(schemas)
         self._timeout = timeout
         self._turns = asyncio.Semaphore(at_once)
+        self._readable: Readable | None = None
+        self._reading = asyncio.Lock()
+
+    async def readable(self) -> Readable:
+        """The relations of this runner's schemas and whether its login may read each.
+
+        Read once, from the catalog, on this runner's own connection: the LLM's gate
+        is not in this path. A relation made later is unknown until the process restarts.
+        """
+        async with self._reading:
+            if self._readable is None:
+                self._readable = await self._guarded(self._read_catalog())
+            return self._readable
+
+    async def _read_catalog(self) -> Readable:
+        """Read the relations of this runner's schemas from the catalog."""
+        async with self._engine.connect() as connection:
+            # Read-only, with the time limit; the clock set here cuts nothing this reads.
+            await connection.execute(self._limits(_clock_text(datetime.datetime.now(datetime.UTC))))
+            rows = await connection.execute(_relations_of(self._schemas))
+        relations: dict[str, dict[str, bool]] = {}
+        for schema, name, may_read in rows:
+            relations.setdefault(schema, {})[name] = bool(may_read)
+        return Readable(self._schemas, relations)
+
+    async def _guarded[T](self, work: Coroutine[Any, Any, T]) -> T:
+        """`work` within this runner's bound, with a lost database as a retry message.
+
+        Raises `QueryFailed` with a text for the LLM if the database can't be reached
+        or goes silent; a failed read is not kept, so the next query tries again.
+        """
+        give_up_after = CONNECT_SECONDS + self._timeout.total_seconds() + GRACE_SECONDS
+        try:
+            async with asyncio.timeout(give_up_after):
+                return await work
+        except TimeoutError as error:
+            logger.warning("review_query_database_silent", seconds=give_up_after)
+            raise QueryFailed(
+                "The database did not answer in time. Try the query again."
+            ) from error
+        except sqlalchemy.exc.DBAPIError as error:
+            # The driver's text can hold the address, so only the kind of error is logged.
+            logger.warning("review_query_database_unreachable", error=type(error.orig).__name__)
+            raise QueryFailed("The database could not be reached. Try the query again.") from error
 
     async def run(self, query: str, *, as_of: datetime.datetime) -> QueryResult:
         """The rows `query` returns, all of them, with the run's clock set to `as_of`.
@@ -110,21 +222,9 @@ class QueryRunner:
         Raises `QueryFailed` with a text for the LLM if the database refuses the
         query, stops it at the time limit, can't be reached, or goes silent.
         """
-        give_up_after = CONNECT_SECONDS + self._timeout.total_seconds() + GRACE_SECONDS
-        try:
-            # The wait for a turn is not counted: each query ahead is itself bounded.
-            async with self._turns, asyncio.timeout(give_up_after):
-                return await self._run(query, _clock_text(as_of))
-        except TimeoutError as error:
-            logger.warning("review_query_database_silent", seconds=give_up_after)
-            raise QueryFailed(
-                "The database did not answer in time. Try the query again."
-            ) from error
-        except sqlalchemy.exc.DBAPIError as error:
-            # The connection itself failed. The driver's text can hold the address, so
-            # only the kind of error is logged and the LLM gets a plain sentence.
-            logger.warning("review_query_database_unreachable", error=type(error.orig).__name__)
-            raise QueryFailed("The database could not be reached. Try the query again.") from error
+        # The wait for a turn is not counted: each query ahead is itself bounded.
+        async with self._turns:
+            return await self._guarded(self._run(query, _clock_text(as_of)))
 
     async def _run(self, query: str, clock: str) -> QueryResult:
         """Run `query` on a fresh connection, inside the limits and at the clock `clock`."""

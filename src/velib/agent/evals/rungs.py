@@ -94,10 +94,11 @@ def averages_need(
     )
 
 
-def averages_list(needs: Sequence[AveragesNeed], *, length: int) -> list[AveragesNeed]:
-    """The first `length` candidates by riders expected, then the lower station id.
+def averages_list(needs: Sequence[AveragesNeed]) -> list[AveragesNeed]:
+    """Every candidate that needs bikes, by riders expected, then the lower station id; no cap.
 
     The averages forecast is one number, not a range, so every candidate's chance
     is 1 and the spec's order (chance times riders expected) is riders expected.
     """
-    return sorted(needs, key=lambda need: (-need.riders_expected, need.station_id))[:length]
+    moving = [need for need in needs if need.move.bikes > 0]
+    return sorted(moving, key=lambda need: (-need.riders_expected, need.station_id))

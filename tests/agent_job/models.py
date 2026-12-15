@@ -21,7 +21,8 @@ class StationModels:
     """Keeps every station's move as code proposed it, except the stations it is told to break.
 
     A station in `fail` gets a failed model call; one in `hang` never gets a reply.
-    An anomaly is reported with `anomaly_kind` as the first report.
+    An anomaly is reported with `anomaly_kind` as the first report. Every move's reason
+    is `move_reason`, and every report's reason `report_reason`.
     """
 
     name = "scripted-model"
@@ -33,6 +34,8 @@ class StationModels:
         fail: Sequence[int] = (scene.BOTH,),
         hang: Sequence[int] = (),
         anomaly_kind: str = "ordinary",
+        move_reason: str = "As code proposes [context].",
+        report_reason: str = "Looked at the hours [context].",
     ) -> None:
         self.briefs: list[str] = []
         # The tools each call was sent, by the station's name.
@@ -40,6 +43,8 @@ class StationModels:
         self._fail = [scene.NAMES[station] for station in fail]
         self._hang = [scene.NAMES[station] for station in hang]
         self._anomaly_kind = anomaly_kind
+        self._move_reason = move_reason
+        self._report_reason = report_reason
 
     async def complete(
         self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
@@ -57,10 +62,15 @@ class StationModels:
             await asyncio.Event().wait()
         reports = []
         if "an anomaly fired here" in brief:
-            reason = "Looked at the hours [context]."
-            reports = [{"kind": self._anomaly_kind, "faulty_bikes_count": None, "reason": reason}]
+            reports = [
+                {
+                    "kind": self._anomaly_kind,
+                    "faulty_bikes_count": None,
+                    "reason": self._report_reason,
+                }
+            ]
         answer = {
-            "move": KEEP | {"reason": "As code proposes [context]."},
+            "move": KEEP | {"reason": self._move_reason},
             "reports": reports,
             "note_for_next_run": NOTE,
         }

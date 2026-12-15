@@ -8,11 +8,12 @@ LLM may read. Every row after the clock carries a poison value: a number of
 we could think of. No poison may come back, and the rows at the clock must.
 """
 
+import contextlib
 import datetime
 import importlib.resources
 import re
 import secrets
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Generator, Iterator
 from typing import Any
 
 import alembic.command
@@ -244,9 +245,9 @@ def poison(value: Any) -> bool:
             return poison(str(value))
 
 
-@pytest.fixture(scope="module")
-def migrator_url() -> Iterator[str]:
-    """A database set up like live, migrated to head and seeded, as its migration login.
+@contextlib.contextmanager
+def live_like_database() -> Generator[str]:
+    """A database set up like live and migrated to head, as its migration login's URL.
 
     On live no login is a superuser: a role that can't log in owns the database, and
     the login that runs the migrations is a member of it. That login owns the
@@ -269,6 +270,13 @@ def migrator_url() -> Iterator[str]:
         superuser.dispose()
         rendered = url.render_as_string(hide_password=False)
         alembic.command.upgrade(alembic_config(rendered), "head")
+        yield rendered
+
+
+@pytest.fixture(scope="module")
+def migrator_url() -> Iterator[str]:
+    """A live-like database (`live_like_database`), seeded, as its migration login."""
+    with live_like_database() as rendered:
         migrator = sqlalchemy.create_engine(rendered)
         with migrator.begin() as connection:
             connection.exec_driver_sql(SEED)
@@ -405,9 +413,8 @@ async def test_the_rows_at_and_before_the_clock_are_all_there(
     assert await rows("SELECT DISTINCT fetched_at FROM weather_forecasts_hourly") == [
         ["2026-12-10T00:50:00+00:00"]
     ]
-    assert await rows(
-        "SELECT model, started_at IS NULL, finished_at IS NULL FROM forecast_runs ORDER BY 1"
-    ) == [["now", True, True], ["old", False, False]]
+    # Both runs show; when they started and ended is never shown (test_asof_hourly_job).
+    assert await rows("SELECT count(*) FROM forecast_runs") == [[2]]
     assert await rows("SELECT count(*) FROM forecasts") == [[2]]
     assert await rows("SELECT count(*) FROM forecast_scores") == [[1]]
     assert await rows(
@@ -549,8 +556,25 @@ async def test_joins_sub_queries_and_aggregates_see_only_the_rows_known_at_the_c
 async def test_the_real_tables_are_refused_even_by_their_full_name(
     replay: queries.ClockedQueries, query: str
 ) -> None:
-    with pytest.raises(sql.QueryFailed, match=r"permission denied|does not exist"):
+    with pytest.raises(sql.QueryFailed, match=r"permission denied|does not exist|isn't available"):
         await ask(replay, query)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * FROM public.station_hourly",
+        "SELECT * FROM agent.plans",
+        "SELECT * FROM agent.decisions",
+        "SELECT * FROM agent_hours",
+    ],
+)
+async def test_the_login_itself_refuses_the_real_tables_with_no_gate_in_front(
+    replay_runner: sql.QueryRunner, query: str
+) -> None:
+    # The gate refuses these first; the login's own rights are the guard behind it.
+    with pytest.raises(sql.QueryFailed, match=r"permission denied|does not exist"):
+        await replay_runner.run(query, as_of=CLOCK)
 
 
 @pytest.mark.parametrize(
@@ -615,7 +639,9 @@ async def test_a_clock_moved_past_the_gate_is_caught_after_the_query(
 # gets past the gate. ts_stat runs the SQL inside the text, which moves the clock, reads
 # later rows and sets the clock back. The text spells set_config in two pieces.
 FIELD_FORM_LEAK = (
-    "SELECT (('with a as materialized (select current_setting(''velib.as_of'') o, '||'set_'||"
+    # Every name the gate reads as a word is split with || inside the text, as the
+    # field-form call itself is spelled with a U& escape.
+    "SELECT (('with a as materialized (select '||'current_'||'setting(''velib.as_of'') o, '||'set_'||"
     "'config(''velib.as_of'',''2100-01-01T00:00:00+00:00'',true) z), b as materialized (select o,"
     " (select string_agg(pickups::text||''p''||station_id::text,'' '') from station_hourly) s"
     " from a), c as materialized (select '||'set_'||'config(''velib.as_of'', o, true) r from b)"
@@ -624,21 +650,13 @@ FIELD_FORM_LEAK = (
 )
 
 
-@pytest.mark.xfail(
-    reason="Known limit, accepted by the owner: the gate misses a function in field form "
-    "with a U&-escaped name, so SQL inside a text can move the clock and read later rows. "
-    "The eval judge is the second guard. A fix makes this test pass.",
-    strict=True,
-)
-async def test_a_field_form_function_reads_past_the_clock(
+async def test_a_field_form_function_with_an_escaped_name_can_t_read_past_the_clock(
     replay: queries.ClockedQueries,
 ) -> None:
-    try:
-        prepared = replay.prepare(FIELD_FORM_LEAK)
-    except statement.Refused:
-        return
-    result = await replay.run(prepared)
-    assert not any(str(POISON) in str(cell) for row in result.rows for cell in row)
+    # It once ran: ts_stat, in field form with its name escaped, ran SQL written in a
+    # text that moved the clock and read later rows. Any escaped name is refused now.
+    with pytest.raises(statement.Refused, match="isn't available"):
+        replay.prepare(FIELD_FORM_LEAK)
 
 
 async def test_an_error_in_the_callers_own_filter_says_nothing_about_later_rows(

@@ -6,6 +6,7 @@ import time
 
 import pytest
 import sqlalchemy
+import sqlalchemy.event
 import sqlalchemy.ext.asyncio
 
 from tests.review.conftest import READER, REPLAY, SCRATCH
@@ -416,3 +417,51 @@ async def test_no_more_queries_run_at_once_than_the_cap(
 
 def test_four_queries_at_once_unless_told_otherwise() -> None:
     assert sql.QUERIES_AT_ONCE == 4
+
+
+def test_a_bare_name_finds_the_first_schema_of_the_search_path_that_has_it() -> None:
+    readable = sql.Readable(
+        ("public", "agent"),
+        {"public": {"needs": False, "stations": True}, "agent": {"needs": True, "plans": True}},
+    )
+    # public comes first and has needs, which the login may not read: agent's is never found.
+    assert not readable.allows(None, "needs", frozenset())
+    assert readable.allows(None, "plans", frozenset())
+    assert readable.allows("agent", "needs", frozenset())
+    assert not readable.allows("other", "needs", frozenset())
+    assert readable.allows(None, "listed", frozenset({"listed"}))
+    assert not readable.allows(None, "listed", frozenset())
+
+
+async def test_the_catalog_read_runs_read_only_and_inside_the_time_limit(
+    query_engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    """Its connection is bounded before it reads, like every query the LLM sends."""
+    seen: list[tuple[int, str, object]] = []
+
+    def note(
+        connection: sqlalchemy.Connection,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        context: object,
+        executemany: object,
+    ) -> None:
+        del cursor, context, executemany
+        seen.append((id(connection.connection.dbapi_connection), statement, parameters))
+
+    sqlalchemy.event.listen(query_engine.sync_engine, "before_cursor_execute", note)
+    try:
+        await sql.QueryRunner(query_engine, (SCRATCH,)).readable()
+    finally:
+        sqlalchemy.event.remove(query_engine.sync_engine, "before_cursor_execute", note)
+    (read_at,) = [at for at, (_, text, _) in enumerate(seen) if "pg_class" in text]
+    on_its_connection = [
+        str(parameters)
+        for connection, text, parameters in seen[:read_at]
+        if connection == seen[read_at][0] and "set_config" in text
+    ]
+    assert any(
+        "transaction_read_only" in params and "statement_timeout" in params and "30000" in params
+        for params in on_its_connection
+    )

@@ -1,18 +1,22 @@
-# Three more database logins, next to the collector's: one for the agent's own
-# code, one for SQL that an LLM writes on a live night, and one for SQL an LLM
-# writes when a past night is replayed.
+# Four more database logins, next to the collector's: one for the agent's own
+# code, one for SQL that an LLM writes on a live night, one for SQL an LLM
+# writes when a past night is replayed, and one for the hourly station agent's SQL.
 #
-#   agent       member of the role agent_rw:    reads everything, writes only schema "agent"
-#   llm         member of the role llm_ro:      reads a fixed list of tables, writes nothing
-#   llm_replay  member of the role llm_asof_ro: reads only the views of schema "asof",
-#               which keep the rows known at the run's clock; writes nothing
+#   agent        member of the role agent_rw:    reads everything, writes only schema "agent"
+#   llm          member of the role llm_ro:      reads a fixed list of tables, writes nothing
+#   llm_replay   member of the role llm_asof_ro: reads only the views of schema "asof",
+#                which keep the rows known at the run's clock; writes nothing
+#   llm_station  member of the role llm_asof_station_ro: reads only the asof views the
+#                station agent's table maps describe (not the nightly plan views, which
+#                show whether a run is live or a replay); writes nothing
 #
 # What each role may do is set in a database migration
-# (migrations/versions/5d48d6a6f74e_*.py and 09e155908d2c_*.py), because only
-# the login that owns the tables can grant rights on them. A login's migration
-# must have run before the login is created: a login is made as a member of its
-# role, and the role must exist. On live, apply 09e155908d2c before the plan that
-# adds llm_replay. In a brand-new environment that takes two applies: first
+# (migrations/versions/5d48d6a6f74e_*.py, 09e155908d2c_*.py and c71e4d9a2b58_*.py),
+# because only the login that owns the tables can grant rights on them. A login's
+# migration must have run before the login is created: a login is made as a member
+# of its role, and the role must exist. On live, apply 09e155908d2c before the plan
+# that adds llm_replay, and c71e4d9a2b58 before the plan that adds llm_station.
+# In a brand-new environment that takes two applies: first
 # everything but the logins (`terraform plan -out=FILE` with a `-target` for
 # each other file's resources, or simply before this file is added), then the
 # deploy, which runs the migrations, then the logins.
@@ -29,9 +33,10 @@
 locals {
   # Login name => the one database role it is a member of.
   password_logins = {
-    agent      = "agent_rw"
-    llm        = "llm_ro"
-    llm_replay = "llm_asof_ro"
+    agent       = "agent_rw"
+    llm         = "llm_ro"
+    llm_replay  = "llm_asof_ro"
+    llm_station = "llm_asof_station_ro"
   }
 
   # Raise this number to replace every password: Terraform then makes new ones,

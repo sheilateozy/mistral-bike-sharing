@@ -1,7 +1,8 @@
-"""Set the two LLM logins' defaults and check what the agent, llm and llm_replay logins can do.
+"""Set the LLM logins' defaults and check what the agent, llm, llm_replay and llm_station logins can do.
 
 Run by scripts/check_logins.sh, which opens the tunnel to the database and pipes
-in the three passwords, one per line: the agent's, the llm's, the llm_replay's.
+in the four passwords, one per line: the agent's, the llm's, the llm_replay's and
+the llm_station's.
 Prints one line per check and exits 0 only if every check came out as expected.
 The only row it writes is deleted again in the same transaction.
 """
@@ -16,7 +17,7 @@ import psycopg.errors
 import psycopg.sql
 
 CONNECT_SECONDS = 15
-# What the two LLM logins get as their own defaults (see the shell script for why).
+# What the LLM logins get as their own defaults (see the shell script for why).
 LLM_DEFAULTS = {"default_transaction_read_only": "on", "statement_timeout": "30s"}
 INSERT_A_RUN = """
     INSERT INTO agent.forecast_runs
@@ -25,9 +26,17 @@ INSERT_A_RUN = """
 """
 
 
-def refused(connection: psycopg.Connection, statement: str) -> bool:
-    """Whether the database refuses `statement` for lack of a privilege; nothing is kept."""
+def refused(
+    connection: psycopg.Connection, statement: str, clock: datetime.datetime | None = None
+) -> bool:
+    """Whether the database refuses `statement` for lack of a privilege; nothing is kept.
+
+    With `clock`, the asof views' clock is set first, so a view the login may read
+    answers instead of failing on the missing clock.
+    """
     try:
+        if clock is not None:
+            connection.execute("SELECT set_config('velib.as_of', %s, true)", (clock.isoformat(),))
         connection.execute(statement)  # ty: ignore[no-matching-overload] # fixed text from this file
     except psycopg.errors.InsufficientPrivilege:
         return True
@@ -87,56 +96,69 @@ def fails_with(
     return False
 
 
-def replay_checks(replay: psycopg.Connection) -> list[tuple[str, bool]]:
-    """What the llm_replay login can and cannot do, one check per line."""
-    facts = role_facts(replay)
-    sys.stdout.write(f"llm_replay: {facts}\n")
+# The nightly plan views: llm_station must be refused them, for they show the run set.
+PLAN_VIEWS = ("asof.plans", "asof.plan_curves", "asof.plan_scores")
+
+
+def asof_checks(
+    login: psycopg.Connection, user: str, role: str, refused_views: tuple[str, ...] = ()
+) -> list[tuple[str, bool]]:
+    """What a login of schema asof (llm_replay, llm_station) can and cannot do, one check per line."""
+    facts = role_facts(login)
+    sys.stdout.write(f"{user}: {facts}\n")
     # A clock a day back, so rows after it exist: the views must hide them.
     clock = datetime.datetime.now(datetime.UTC).replace(microsecond=0) - datetime.timedelta(days=1)
-    replay.execute("SELECT set_config('velib.as_of', %s, true)", (clock.isoformat(),))
-    newest = replay.execute(
+    login.execute("SELECT set_config('velib.as_of', %s, true)", (clock.isoformat(),))
+    newest = login.execute(
         "SELECT max(ts) FROM asof.station_status_15min WHERE ts > %s",
         (clock - datetime.timedelta(hours=1),),
     ).fetchone()
-    replay.rollback()
+    login.rollback()
     newest_ts = None if newest is None else newest[0]
     # The defaults are switched off first, so it is the privileges that refuse.
-    replay.execute("SET default_transaction_read_only = off")
-    replay.commit()
+    login.execute("SET default_transaction_read_only = off")
+    login.commit()
     return [
         (
-            "llm_replay is a member of llm_asof_ro only, with no admin flag",
-            "member_of=[llm_asof_ro]" in facts and "True" not in facts,
+            f"{user} is a member of {role} only, with no admin flag",
+            f"member_of=[{role}]" in facts and "True" not in facts,
         ),
         (
-            "llm_replay has its two defaults",
+            f"{user} has its two defaults",
             all(f"{k}={v}" in facts for k, v in LLM_DEFAULTS.items()),
         ),
         (
-            "llm_replay reads asof.station_status_15min up to the clock and not past it",
+            f"{user} reads asof.station_status_15min up to the clock and not past it",
             newest_ts is not None and clock - datetime.timedelta(hours=1) < newest_ts <= clock,
         ),
         (
-            "llm_replay gets an error from a view when no clock is set",
+            f"{user} gets an error from a view when no clock is set",
             # Never set in this session, or set earlier and now '' (not a time).
             fails_with(
-                replay,
+                login,
                 "SELECT 1 FROM asof.station_hourly LIMIT 1",
                 (psycopg.errors.UndefinedObject, psycopg.errors.InvalidDatetimeFormat),
             ),
         ),
         (
-            "llm_replay is refused the real table public.station_hourly",
-            refused(replay, "SELECT 1 FROM public.station_hourly LIMIT 1"),
+            f"{user} is refused the real table public.station_hourly",
+            refused(login, "SELECT 1 FROM public.station_hourly LIMIT 1"),
         ),
         (
-            "llm_replay is refused schema agent",
-            refused(replay, "SELECT 1 FROM agent.plans LIMIT 1"),
+            f"{user} is refused schema agent",
+            refused(login, "SELECT 1 FROM agent.plans LIMIT 1"),
         ),
         (
-            "llm_replay is refused CREATE TEMP TABLE",
-            refused(replay, "CREATE TEMP TABLE made_by_llm_replay (n int)"),
+            f"{user} is refused CREATE TEMP TABLE",
+            refused(login, f"CREATE TEMP TABLE made_by_{user} (n int)"),
         ),
+    ] + [
+        (
+            f"{user} is refused {view}",
+            # The names come from PLAN_VIEWS in this file, never from input.
+            refused(login, f"SELECT 1 FROM {view} LIMIT 1", clock),  # noqa: S608 - fixed names from this file
+        )
+        for view in refused_views
     ]
 
 
@@ -146,7 +168,7 @@ def main() -> int:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--database", required=True)
     args = parser.parse_args()
-    agent_password, llm_password, replay_password = sys.stdin.read().split()
+    agent_password, llm_password, replay_password, station_password = sys.stdin.read().split()
     results: list[tuple[str, bool]] = []
 
     def connect(user: str, password: str) -> psycopg.Connection:
@@ -159,7 +181,11 @@ def main() -> int:
             connect_timeout=CONNECT_SECONDS,
         )
 
-    for user, password in (("llm", llm_password), ("llm_replay", replay_password)):
+    for user, password in (
+        ("llm", llm_password),
+        ("llm_replay", replay_password),
+        ("llm_station", station_password),
+    ):
         with connect(user, password) as login:
             set_defaults(login)
     # A new session, so the defaults just set are the ones in force.
@@ -202,7 +228,9 @@ def main() -> int:
         ]
 
     with connect("llm_replay", replay_password) as replay:
-        results += replay_checks(replay)
+        results += asof_checks(replay, "llm_replay", "llm_asof_ro")
+    with connect("llm_station", station_password) as station:
+        results += asof_checks(station, "llm_station", "llm_asof_station_ro", PLAN_VIEWS)
 
     with connect("agent", agent_password) as agent:
         facts = role_facts(agent)

@@ -52,12 +52,14 @@ def test_averages_do_not_flag_a_calm_station_or_one_with_no_usual() -> None:
     assert averages_need(7, bikes=0, docks=20, usual=None) is None
 
 
-def test_the_averages_list_puts_the_most_riders_expected_first_then_the_lower_id() -> None:
-    def need(station_id: int, riders: float) -> AveragesNeed:
-        return AveragesNeed(station_id, Move("add_bikes", 1, 0), riders, 1)
+def test_the_averages_list_holds_every_need_above_0_most_riders_expected_first() -> None:
+    def need(station_id: int, riders: float, bikes: int = 1) -> AveragesNeed:
+        return AveragesNeed(station_id, Move("add_bikes", bikes, 0), riders, 1)
 
-    found = averages_list([need(3, 5.0), need(1, 9.0), need(2, 5.0), need(4, 1.0)], length=3)
-    assert [n.station_id for n in found] == [1, 2, 3]
+    found = averages_list(
+        [need(3, 5.0), need(1, 9.0), need(2, 5.0), need(4, 1.0), need(5, 20.0, bikes=0)]
+    )
+    assert [n.station_id for n in found] == [1, 2, 3, 4]  # no cap; the need of 0 is left out
 
 
 def test_the_averages_rung_runs_codes_own_work_out_on_a_flat_forecast(

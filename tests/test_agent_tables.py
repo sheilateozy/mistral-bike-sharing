@@ -569,7 +569,6 @@ async def test_one_row_of_each_table_reads_back_as_it_was_saved(
         (Need, need(status="skipped")),
         (Need, need(direction="move_bikes")),
         (Need, need(rank=0)),
-        (Need, need(rank=6)),
         (Need, need(bikes_needed=-1)),
         (Need, need(rank=None)),
         (Need, need(direction=None)),
@@ -993,7 +992,168 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
     for sql in (upgrade, downgrade):
         # Each revision's SQL starts with a "-- Running upgrade A -> B" line.
         revisions = sql.split("-- Running ")[1:]
-        assert len(revisions) == 2
+        assert len(revisions) == 5
         for revision in revisions:
             first_statement = revision.split("\n", 1)[1].strip().split(";")[0]
             assert first_statement == "SET LOCAL lock_timeout = '5s'", revision
+
+
+FORECAST_VIEWS_OF_THE_JOB = ("forecast_runs", "forecasts", "forecast_scores")
+
+
+def asof_forecast_views(database_url: str) -> dict[str, tuple[Any, ...]]:
+    """Each forecast view of schema asof: its query, options, grants and columns."""
+    engine = sqlalchemy.create_engine(database_url)
+    with engine.connect() as connection:
+        found = {
+            name: tuple(
+                connection.execute(
+                    sqlalchemy.text(
+                        "SELECT pg_get_viewdef(c.oid), c.reloptions, c.relacl::text,"
+                        " (SELECT array_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod)"
+                        "  ORDER BY a.attnum) FROM pg_attribute a"
+                        "  WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)"
+                        " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+                        " WHERE n.nspname = 'asof' AND c.relname = :name"
+                    ),
+                    {"name": name},
+                ).one()
+            )
+            for name in FORECAST_VIEWS_OF_THE_JOB
+        }
+    engine.dispose()
+    return found
+
+
+def test_undoing_the_run_details_revision_puts_the_forecast_views_back_as_they_were(
+    database_url: str,
+) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    alembic.command.downgrade(config, "b7e2c4a91f30")
+    try:
+        alembic.command.upgrade(config, "e5a1d8c3f702")
+        made = asof_forecast_views(database_url)
+        alembic.command.upgrade(config, "head")
+        assert asof_forecast_views(database_url) != made
+
+        alembic.command.downgrade(config, "e5a1d8c3f702")
+
+        assert asof_forecast_views(database_url) == made
+    finally:
+        alembic.command.upgrade(config, "head")
+
+
+def needs_checks(database_url: str) -> dict[str, str]:
+    """The CHECK constraints of agent.needs, by name."""
+    engine = sqlalchemy.create_engine(database_url)
+    with engine.connect() as connection:
+        found = dict(
+            connection.execute(
+                sqlalchemy.text(
+                    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
+                    " WHERE conrelid = 'agent.needs'::regclass AND contype = 'c'"
+                )
+            ).all()
+        )
+    engine.dispose()
+    return found
+
+
+def listed_need(rank: int) -> Row:
+    """A listed station of a saved hour at `rank`."""
+    return {
+        "hour_id": uuid.UUID(int=900),
+        "clock": CLOCK,
+        "station_id": STATION,
+        "status": "listed",
+        "rank": rank,
+        "direction": "add_bikes",
+        "bikes_needed": 3,
+        "chance": 0.4,
+        "threshold": decimal.Decimal("0.01"),
+        "sizing_rule": "weighted_mean_flows",
+    }
+
+
+def test_a_need_list_may_rank_past_five_but_never_below_one(database_url: str) -> None:
+    empty_the_agent_tables(database_url)
+    engine = sqlalchemy.create_engine(database_url)
+    the_hour = {
+        "hour_id": uuid.UUID(int=900),
+        "clock": CLOCK,
+        "run_kind": "live",
+        "label": None,
+        "status": "ok",
+        "why": None,
+        "forecast_run_id": None,
+        "started_at": CLOCK,
+        "finished_at": CLOCK,
+    }
+    try:
+        with engine.begin() as connection:
+            connection.execute(sqlalchemy.insert(AgentHour).values(the_hour))
+            connection.execute(sqlalchemy.insert(Need).values(listed_need(rank=8)))
+        with (
+            pytest.raises(sqlalchemy.exc.IntegrityError, match="rank_from_one"),
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                sqlalchemy.update(Need).values(rank=0).where(Need.hour_id == the_hour["hour_id"])
+            )
+    finally:
+        engine.dispose()
+        empty_the_agent_tables(database_url)
+
+
+# The rank check as revision b7e2c4a91f30 made it, as PostgreSQL prints it back.
+RANK_ONE_TO_FIVE = "CHECK (((rank >= 1) AND (rank <= 5)))"
+
+
+def test_undoing_the_uncapped_list_revision_puts_the_rank_check_back(database_url: str) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    try:
+        assert needs_checks(database_url)["ck_needs_rank_from_one"] == "CHECK ((rank >= 1))"
+
+        alembic.command.downgrade(config, "adeb005ed167")
+
+        checks = needs_checks(database_url)
+        assert checks["ck_needs_rank_range"] == RANK_ONE_TO_FIVE
+        assert "ck_needs_rank_from_one" not in checks
+    finally:
+        alembic.command.upgrade(config, "head")
+
+
+def test_undoing_the_uncapped_list_revision_fails_while_a_rank_above_five_is_saved(
+    database_url: str,
+) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    engine = sqlalchemy.create_engine(database_url)
+    the_hour = {
+        "hour_id": uuid.UUID(int=900),
+        "clock": CLOCK,
+        "run_kind": "live",
+        "label": None,
+        "status": "ok",
+        "why": None,
+        "forecast_run_id": None,
+        "started_at": CLOCK,
+        "finished_at": CLOCK,
+    }
+    try:
+        with engine.begin() as connection:
+            connection.execute(sqlalchemy.insert(AgentHour).values(the_hour))
+            connection.execute(sqlalchemy.insert(Need).values(listed_need(rank=6)))
+
+        with pytest.raises(sqlalchemy.exc.IntegrityError, match="ck_needs_rank_range"):
+            alembic.command.downgrade(config, "adeb005ed167")
+
+        with engine.connect() as connection:
+            assert connection.scalar(sqlalchemy.select(Need.rank)) == 6
+        assert needs_checks(database_url)["ck_needs_rank_from_one"] == "CHECK ((rank >= 1))"
+    finally:
+        engine.dispose()
+        empty_the_agent_tables(database_url)
+        alembic.command.upgrade(config, "head")

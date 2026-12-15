@@ -53,13 +53,18 @@ def wiring(monkeypatch: pytest.MonkeyPatch) -> None:
     """Settings for `_main`, with addresses that are never reached."""
     for name, value in {
         "DATABASE_URL": "postgresql+psycopg://agent:x@127.0.0.1:1/velib",
-        "LLM_DATABASE_URL": "postgresql+psycopg://llm_replay:x@127.0.0.1:1/velib",
+        "LLM_DATABASE_URL": "postgresql+psycopg://llm_station:x@127.0.0.1:1/velib",
         "MISTRAL_API_KEY": "mistral-test-key",
         "EXA_API_KEY": "exa-test-key",
     }.items():
         monkeypatch.setenv(name, value)
     get_review_settings.cache_clear()
     monkeypatch.setattr(job_main.settings_file, "development_stations", lambda: [1, 2])
+
+    async def narrow(_engine: Any) -> None:
+        """The login check passes: these addresses are never reached."""
+
+    monkeypatch.setattr(job_main.login, "check_query_login", narrow)
 
 
 def _said_anywhere(logs: Sequence[Mapping[str, Any]], text: str) -> bool:
@@ -118,3 +123,27 @@ async def test_a_replay_searches_with_its_clock_as_the_cutoff(
 
     assert await job_main._main(plan(PAST, "dev", NOW)) == 0
     assert seen == {"clock": PAST, "cutoff": PAST, "wait": False}
+
+
+@pytest.mark.usefixtures("wiring")
+async def test_a_query_login_wider_than_the_station_agent_s_stops_the_hour_before_any_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[datetime.datetime] = []
+
+    async def too_wide(_engine: Any) -> None:
+        raise job_main.login.QueryLoginTooWide("asof.plans")
+
+    async def records(clock: datetime.datetime, **_kwargs: Any) -> None:
+        ran.append(clock)
+
+    monkeypatch.setattr(job_main.login, "check_query_login", too_wide)
+    monkeypatch.setattr(job_main, "run_hour", records)
+
+    with structlog.testing.capture_logs() as logs:
+        code = await job_main._main(plan(PAST, "dev", NOW))
+
+    assert (code, ran) == (1, [])
+    assert [line["error_type"] for line in logs if line["event"] == "agent_hour_failed"] == [
+        "QueryLoginTooWide"
+    ]

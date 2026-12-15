@@ -25,10 +25,14 @@ from velib.agent.review.tools import tool
 TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION
 SUBMIT_DECISION: Final = "submit_decision"
-# The longest texts of an answer, in words, counted without citation labels.
-NOTE_MAX_WORDS: Final = 120
+# The longest texts of an answer, in words, counted without citation labels: what
+# the agent is told. Code refuses only a note well over its limit (a model can't
+# count its own words exactly). A reason's length is an instruction only, never
+# refused or cut (owner, 16 Dec 2026).
+NOTE_MAX_WORDS: Final = 150
 MOVE_REASON_MAX_WORDS: Final = 60
 REPORT_REASON_MAX_WORDS: Final = 80
+NOTE_REFUSED_ABOVE: Final = 170
 
 # The kinds of report every run may give, and those only a run where an anomaly fired may.
 REPORT_KINDS: Final = ("station_fault", "faulty_bikes", "access_blocked", "other")
@@ -165,24 +169,13 @@ class StationTask:
         return problems
 
     def _length_problems(self, answer: DecisionAnswer) -> list[str]:
-        """The texts over their word limits, each counted without its labels."""
+        """The note, if well over its word limit, counted without its labels.
+
+        Refused above `NOTE_REFUSED_ABOVE`; the message names the told limit.
+        """
         problems = []
-        said = words(answer.move.reason)
-        if said > MOVE_REASON_MAX_WORDS:
-            problems.append(
-                f"move.reason has {said} words without its labels; it may have at most "
-                f"{MOVE_REASON_MAX_WORDS}. Shorten it to what is happening at the station and "
-                "what drives the move."
-            )
-        for number, report in enumerate(answer.reports, start=1):
-            said = words(report.reason)
-            if said > REPORT_REASON_MAX_WORDS:
-                problems.append(
-                    f"Report {number}'s reason has {said} words without its labels; it may have "
-                    f"at most {REPORT_REASON_MAX_WORDS}. Shorten it."
-                )
         said = words(answer.note_for_next_run)
-        if said > NOTE_MAX_WORDS:
+        if said > NOTE_REFUSED_ABOVE:
             problems.append(
                 f"note_for_next_run has {said} words without its labels; it may have at most "
                 f"{NOTE_MAX_WORDS}. Keep only what your next run would otherwise have to find "
@@ -215,9 +208,9 @@ class StationTask:
                     "reason": {
                         "type": "string",
                         "description": "At most 4 sentences and "
-                        f"{REPORT_REASON_MAX_WORDS} words: what is wrong, the evidence for it, and "
-                        "what it means for the operator. For faulty_bikes, how the count was "
-                        f"estimated. {_CITE}",
+                        f"{REPORT_REASON_MAX_WORDS} words: what is wrong and the evidence for it. It "
+                        "never says what the operator should do; the page adds that from the "
+                        f"kind. For faulty_bikes, how the count was estimated. {_CITE}",
                     },
                 }
             ),

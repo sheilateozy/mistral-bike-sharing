@@ -37,8 +37,8 @@ async def _main(
     days: Sequence[datetime.date] | None,
     order: needs.Order | None,
     rule: Sizing,
+    earlier_cap: int | None,
     drop_zero: bool,
-    no_cap: bool,
     out_dir: pathlib.Path,
 ) -> None:
     """Score the label, or code on the days, on the database the settings name."""
@@ -54,8 +54,8 @@ async def _main(
                 stations=development_stations(),
                 order=order,
                 sizing=rule,
+                earlier_cap=earlier_cap,
                 drop_zero=drop_zero,
-                no_cap=no_cap,
             )
         else:
             summary = await score_label(
@@ -119,24 +119,32 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--sizing",
         choices=sizing.RULES,
         default="code",
-        help="with --code-days: how each move is sized (default: code's own, on the middle)",
+        help="with --code-days: how each move is sized (default: code's own, the weighted"
+        " average; earlier_middle is the earlier design, kept for comparison)",
+    )
+    parser.add_argument(
+        "--earlier-cap",
+        type=int,
+        metavar="N",
+        help="with --code-days: the EARLIER list design, kept for comparison: the first N"
+        " candidates, needs of 0 bikes included (default: the job's list, every need above 0)",
     )
     parser.add_argument(
         "--drop-zero",
         action="store_true",
-        help="with --code-days: drop needs of 0 bikes before the list is taken",
-    )
-    parser.add_argument(
-        "--no-cap",
-        action="store_true",
-        help="with --code-days: list every candidate, not only the job's first few",
+        help="with --earlier-cap: drop needs of 0 bikes before the first N are taken",
     )
     parser.add_argument("--out", required=True, type=pathlib.Path, help="folder for the results")
     arguments = parser.parse_args(argv)
     if not arguments.code_days and (
-        arguments.order or arguments.sizing != "code" or arguments.drop_zero or arguments.no_cap
+        arguments.order
+        or arguments.sizing != "code"
+        or arguments.earlier_cap is not None
+        or arguments.drop_zero
     ):
-        parser.error("--order, --sizing, --drop-zero and --no-cap go with --code-days only")
+        parser.error("--order, --sizing, --earlier-cap and --drop-zero go with --code-days only")
+    if arguments.drop_zero and arguments.earlier_cap is None:
+        parser.error("--drop-zero goes with --earlier-cap: the job's list already drops needs of 0")
     configure_logging("INFO")
     if arguments.forecast_days:
         asyncio.run(_forecast_main(arguments.forecast_days, arguments.out))
@@ -147,8 +155,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             arguments.code_days,
             arguments.order,
             arguments.sizing,
+            arguments.earlier_cap,
             arguments.drop_zero,
-            arguments.no_cap,
             arguments.out,
         )
     )

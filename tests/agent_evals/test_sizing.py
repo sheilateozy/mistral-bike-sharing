@@ -38,13 +38,15 @@ def _adding(rule: sizing.Rule, bikes: int, docks: int, forecast: needs.Forecast)
     )
 
 
-def test_mean_flows_sizes_on_the_mean_of_the_levels_where_code_sizes_on_the_middle() -> None:
+def test_mean_flows_sizes_on_the_mean_of_the_levels_where_the_earlier_design_used_the_middle() -> (
+    None
+):
     # 3 of 20, adding. Pick-ups are 1 an hour at the 0.50 level and below, 10 above: the
     # middle is 1, the mean of the 21 levels (11 x 1 + 10 x 10) / 21 = 5.29 an hour.
-    # On the middle, 3 bikes last 3 hours: code adds 0. On the mean, 15.86 go in 3
-    # hours: 12 bikes leave 0.86 short, 13 cover it.
+    # On the middle, 3 bikes last 3 hours: the earlier design adds 0. On the mean, 15.86
+    # go in 3 hours: 12 bikes leave 0.86 short, 13 cover it.
     forecast = _forecast({False: 1.0, True: 10.0}, {False: 0.0, True: 0.0}, middle_is_high=False)
-    assert _adding("code", 3, 20, forecast) == 0
+    assert _adding("earlier_middle", 3, 20, forecast) == 0
     assert _adding("mean_flows", 3, 20, forecast) == 13
 
 
@@ -54,15 +56,16 @@ def test_the_level_pairings_differ_when_pick_ups_and_returns_move_apart() -> Non
     # it (as on the middle, which is a high level). Independent: 110 of the 441 pairs have
     # 2 pick-ups and no return (-2 an hour), which takes 5 bikes; 5 bikes overflow no pair,
     # since the pairs with returns only (+1 an hour) reach 1 + 5 + 3 = 9. Mean flows:
-    # -0.52 an hour, so 1 bike.
+    # -0.52 an hour, so 1 bike. Code (the weighted average): the levels from 0.50 up weigh
+    # 0.525, so -0.525 an hour, and 1 bike.
     forecast = _forecast({False: 0.0, True: 2.0}, {False: 0.0, True: 1.0}, middle_is_high=True)
     assert {rule: _adding(rule, 1, 10, forecast) for rule in sizing.RULES} == {
-        "code": 2,
+        "code": 1,
+        "earlier_middle": 2,
         "mean_flows": 1,
-        "weighted_mean": 1,  # the levels from 0.50 up weigh 0.525: -0.525 an hour
         "independent": 5,
         "same_level": 2,
-        "usual_floor": 2,  # no usual value given: code's own sizing
+        "usual_floor": 2,  # no usual value given: the earlier design's sizing
     }
 
 
@@ -120,7 +123,7 @@ def test_usual_floor_sizes_the_driving_side_on_the_larger_of_the_middle_and_the_
     # 3 of 20, adding: pick-ups drive the move. The middle is 1 an hour; the usual pick-ups
     # are 6, 0.5 and 6 an hour, so the floor plays 6, 1 and 6: 13 over 3 hours, and
     # 3 + x - 13 >= 0 needs x = 10. The usual returns (9 an hour) are never used,
-    # since returns don't drive an add. Without a usual value, the variant is code's sizing.
+    # since returns don't drive an add. Without a usual value, the earlier design's sizing.
     forecast = _forecast({False: 1.0, True: 1.0}, {False: 0.0, True: 0.0}, middle_is_high=False)
     usual = [HourRiders(6.0, 9.0), HourRiders(0.5, 9.0), HourRiders(6.0, 9.0)]
     size = lambda found: sizing.bikes(
@@ -133,7 +136,7 @@ def test_usual_floor_sizes_the_driving_side_on_the_larger_of_the_middle_and_the_
         usual=found,
     )
     assert size(usual) == 10
-    assert size(None) == _adding("code", 3, 20, forecast) == 0
+    assert size(None) == _adding("earlier_middle", 3, 20, forecast) == 0
 
 
 def test_usual_floor_when_removing_floors_the_returns_and_never_the_pick_ups() -> None:
@@ -154,19 +157,10 @@ def test_usual_floor_when_removing_floors_the_returns_and_never_the_pick_ups() -
         usual=found,
     )
     assert size("usual_floor", usual) == 6
-    assert size("code", None) == 0
+    assert size("earlier_middle", None) == 0
 
 
-def test_the_level_weights_are_the_share_of_outcomes_each_level_stands_for() -> None:
-    weights = {float(level): weight for level, weight in sizing.LEVEL_WEIGHTS.items()}
-    ends = {0.01: 0.03, 0.99: 0.03, 0.05: 0.045, 0.95: 0.045}
-    assert weights == pytest.approx(
-        {float(level): ends.get(float(level), 0.05) for level in tables.KNOTS}
-    )
-    assert sum(weights.values()) == pytest.approx(1.0)
-
-
-def test_weighted_mean_gives_each_level_its_share_where_mean_flows_gives_equal_weight() -> None:
+def test_code_gives_each_level_its_share_where_mean_flows_gives_equal_weight() -> None:
     # 3 of 20, adding. Pick-ups are 100 an hour at the 0.99 level and 0 below. The plain
     # mean is 100 / 21 = 4.76 an hour, 14.29 in 3 hours: 12 bikes cover it. The weighted
     # mean is 0.03 x 100 = 3 an hour, 9 in 3 hours: 6 bikes cover it. The middle is 0.
@@ -175,15 +169,15 @@ def test_weighted_mean_gives_each_level_its_share_where_mean_flows_gives_equal_w
     forecast = needs.Forecast(
         bikes=[dict.fromkeys(tables.KNOTS, 5.0)] * 3, pickups=[top] * 3, returns=[zero] * 3
     )
-    assert _adding("code", 3, 20, forecast) == 0
+    assert _adding("earlier_middle", 3, 20, forecast) == 0
     assert _adding("mean_flows", 3, 20, forecast) == 12
-    assert _adding("weighted_mean", 3, 20, forecast) == 6
+    assert _adding("code", 3, 20, forecast) == 6
 
 
-def test_weighted_mean_weights_the_returns_too() -> None:
+def test_code_weights_the_returns_too() -> None:
     # 17 of 20 (3 free docks), removing. Returns are 100 an hour at the 0.99 level and 0
     # below. Plain mean: 14.29 in 3 hours, so 12 bikes must go (11 leave 14 free, 0.29
-    # short). Weighted: 9 in 3 hours, so 6. The middle is 0: code removes 0.
+    # short). Code, weighted: 9 in 3 hours, so 6. The middle is 0: the earlier design removes 0.
     top = {level: (100.0 if level == max(tables.KNOTS) else 0.0) for level in tables.KNOTS}
     zero = dict.fromkeys(tables.KNOTS, 0.0)
     forecast = needs.Forecast(
@@ -192,8 +186,8 @@ def test_weighted_mean_weights_the_returns_too() -> None:
     removing = lambda rule: sizing.bikes(
         rule, bikes=17, docks=20, direction="remove_bikes", at_step=0, forecast=forecast
     )
-    assert {rule: removing(rule) for rule in ("code", "mean_flows", "weighted_mean")} == {
-        "code": 0,
+    assert {rule: removing(rule) for rule in ("earlier_middle", "mean_flows", "code")} == {
+        "earlier_middle": 0,
         "mean_flows": 12,
-        "weighted_mean": 6,
+        "code": 6,
     }

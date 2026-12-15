@@ -11,6 +11,8 @@ from collections.abc import Awaitable, Callable
 import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
+import structlog
+import structlog.testing
 
 from tests.agent_job import scene
 from tests.agent_job.models import StationModels
@@ -190,13 +192,21 @@ async def test_hours_never_run_are_recorded_at_most_2_days_back(
     # The job was off for 5 days: only the last 2 days of lost hours are written.
     await _live_hour_row(session_factory, scene.CLOCK - 5 * 24 * scene.HOUR, tables.HourStatus.OK)
 
-    await _live_hour(session_factory, engine, WallClock(scene.CLOCK + 8 * MINUTE), StationModels())
+    with structlog.testing.capture_logs() as logs:
+        await _live_hour(
+            session_factory, engine, WallClock(scene.CLOCK + 8 * MINUTE), StationModels()
+        )
 
     missed = sorted(
         at for at, row in (await _hours(session_factory)).items() if row.status == "missed"
     )
     assert len(missed) == 48
     assert (missed[0], missed[-1]) == (scene.CLOCK - 48 * scene.HOUR, scene.CLOCK - scene.HOUR)
+    # One warning an alert can match, with the hours it recorded.
+    (said,) = [log for log in logs if log["event"] == "agent_hours_never_ran"]
+    assert said["log_level"] == "warning"
+    assert said["count"] == 48
+    assert (said["first"], said["last"]) == (missed[0].isoformat(), missed[-1].isoformat())
 
 
 async def test_the_first_live_hour_records_no_earlier_hours(
@@ -204,9 +214,13 @@ async def test_the_first_live_hour_records_no_earlier_hours(
 ) -> None:
     await scene.build(session_factory, live=True)
 
-    await _live_hour(session_factory, engine, WallClock(scene.CLOCK + 8 * MINUTE), StationModels())
+    with structlog.testing.capture_logs() as logs:
+        await _live_hour(
+            session_factory, engine, WallClock(scene.CLOCK + 8 * MINUTE), StationModels()
+        )
 
     assert list(await _hours(session_factory)) == [scene.CLOCK]
+    assert not [log for log in logs if log["event"] == "agent_hours_never_ran"]
 
 
 async def test_an_anomaly_at_a_station_with_no_forecast_gets_a_no_run_fallback(

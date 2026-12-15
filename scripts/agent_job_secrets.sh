@@ -3,9 +3,10 @@
 #
 #   scripts/agent_job_secrets.sh PROJECT KUBE_CONTEXT [ENV_FILE]
 #
-# - velib-db-llm-replay, key `password`: the `llm_replay` login's password, which
+# - velib-db-llm-station, key `password`: the `llm_station` login's password, which
 #   the agent's own SQL runs under. It is read from Secret Manager
-#   (velib-db-llm_replay-password, made by infra/logins.tf).
+#   (velib-db-llm_station-password, made by infra/logins.tf). Run this after the
+#   Terraform apply that makes that login, and before the CronJob is applied.
 # - agent-job-keys, keys MISTRAL_API_KEY and EXA_API_KEY: read from ENV_FILE
 #   (the repo's Git-ignored .env, lines KEY=value, quotes and `export` allowed)
 #   when it is given. Without it, from stdin: the Mistral key on the first line
@@ -57,20 +58,20 @@ already_there() {
   return 0
 }
 
-if ! already_there velib-db-llm-replay "$password_key"; then
+if ! already_there velib-db-llm-station "$password_key"; then
   # A failed read stops the script here (set -e), before anything is made.
   password="$(gcloud secrets versions access latest --project "$project" \
-    --secret velib-db-llm_replay-password)"
+    --secret velib-db-llm_station-password)"
   if [[ -z "$password" ]]; then
-    echo "Secret Manager gave an empty password for velib-db-llm_replay-password;" \
+    echo "Secret Manager gave an empty password for velib-db-llm_station-password;" \
       "nothing was made." >&2
     exit 1
   fi
   # printf is built into bash, so the password is never in a process's arguments.
   printf '%s' "$password" \
-    | kube create secret generic velib-db-llm-replay --from-file="${password_key}=/dev/stdin"
+    | kube create secret generic velib-db-llm-station --from-file="${password_key}=/dev/stdin"
   unset password
-  kube label secret velib-db-llm-replay app.kubernetes.io/part-of=velib-agent
+  kube label secret velib-db-llm-station app.kubernetes.io/part-of=velib-agent
 fi
 
 if ! already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY; then
@@ -85,17 +86,24 @@ if ! already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY; then
       name="${line%%=*}"
       [[ "$line" == *=* ]] || continue
       value="${line#*=}"
-      for quote in '"' "'"; do
-        if ((${#value} >= 2)) && [[ "${value:0:1}" == "$quote" && "${value: -1}" == "$quote" ]]; then
-          value="${value:1:${#value}-2}"
+      # As python-dotenv reads it: a quoted value ends at its closing quote; an
+      # unquoted one ends at " #" (a comment), trailing spaces dropped.
+      quote="${value:0:1}"
+      if [[ "$quote" == '"' || "$quote" == "'" ]]; then
+        rest="${value:1}"
+        if [[ "$rest" == *"$quote"* ]]; then
+          value="${rest%%"$quote"*}"
         fi
-      done
+      else
+        value="${value%% #*}"
+        value="${value%"${value##*[![:space:]]}"}"
+      fi
       case "$name" in
         MISTRAL_API_KEY) mistral="$value" ;;
         EXA_API_KEY) exa="$value" ;;
       esac
     done <"$env_file"
-    unset line value
+    unset line value rest
   else
     if [[ -t 0 ]]; then
       echo "Paste the Mistral API key, then Enter, then the Exa API key, then Enter:" >&2

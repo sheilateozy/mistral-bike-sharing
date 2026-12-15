@@ -154,6 +154,8 @@ def station_facts(
                 bikes=_three(forecast[tables.Target.BIKES_AVAILABLE][step - 1], NEED_LEVELS),
                 pickups=_three(forecast[tables.Target.PICKUPS][step - 1], NEED_LEVELS),
                 returns=_three(forecast[tables.Target.RETURNS][step - 1], NEED_LEVELS),
+                pickups_average=need.pickups_average[step - 1],
+                returns_average=need.returns_average[step - 1],
                 usual_pickups=typical.pickups if typical else None,
                 usual_returns=typical.returns if typical else None,
             )

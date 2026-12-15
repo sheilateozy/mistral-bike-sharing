@@ -1,0 +1,78 @@
+"""The start-up check on the login the LLM's SQL runs under.
+
+The hourly job's LLM must never be able to tell a live run from a replay, so its
+SQL runs as `llm_station`, a member of `llm_asof_station_ro` only: that role reads
+the asof views the station agent's maps describe and not the nightly plan views,
+which show the run set. If the job is started with a wider login by mistake (the
+old cronjob's `llm_replay`, or the live `llm`), it stops before any agent runs,
+rather than quietly giving the LLM more than it may see.
+"""
+
+import asyncio
+from typing import Final
+
+import sqlalchemy
+import sqlalchemy.ext.asyncio
+
+from velib.agent.review import sql
+
+# Views the station agent may never read: nightly replays need them with their run set.
+REFUSED: Final = ("asof.plans", "asof.plan_curves", "asof.plan_scores")
+# A view it must read: without it the login is not the station agent's at all.
+NEEDED: Final = "asof.needs"
+# How long the check may take, the connection included.
+CHECK_SECONDS: Final = 60
+# Schemas holding the raw, uncut tables.
+REFUSED_SCHEMAS: Final = ("agent",)
+
+
+# A view's oid is looked up in the catalog: naming it as 'asof.plans'::regclass would
+# need USAGE on asof, which a wrong login may lack.
+_NAMESPACES = sql.CATALOG_NAMESPACES
+_RELATIONS = sql.CATALOG_RELATIONS
+
+
+def _can_read(name: str) -> sqlalchemy.Select[bool]:
+    """Whether the login may SELECT from `name` (schema.view); false if there is none."""
+    schema, relation = name.split(".")
+    return (
+        sqlalchemy.select(
+            sqlalchemy.func.coalesce(
+                sqlalchemy.func.bool_or(
+                    sqlalchemy.func.has_table_privilege(_RELATIONS.c.oid, "SELECT")
+                ),
+                sqlalchemy.false(),
+            )
+        )
+        .select_from(_RELATIONS.join(_NAMESPACES, _NAMESPACES.c.oid == _RELATIONS.c.relnamespace))
+        .where(_NAMESPACES.c.nspname == schema, _RELATIONS.c.relname == relation)
+    )
+
+
+def _uses(schema: str) -> sqlalchemy.Select[bool]:
+    """Whether the login may use `schema`."""
+    return sqlalchemy.select(sqlalchemy.func.has_schema_privilege(schema, "USAGE"))
+
+
+class QueryLoginTooWide(RuntimeError):
+    """The LLM's login can read more than the station agent may, or not what it needs."""
+
+
+async def check_query_login(engine: sqlalchemy.ext.asyncio.AsyncEngine) -> None:
+    """Raise `QueryLoginTooWide` unless the login has exactly the station agent's reach here.
+
+    Asks the database about the login's own rights; reads no rows.
+    """
+    # A hung database fails the hour here, at once, not at the CronJob's deadline.
+    async with asyncio.timeout(CHECK_SECONDS), engine.connect() as connection:
+        refused = [name for name in REFUSED if await connection.scalar(_can_read(name))]
+        refused += [name for name in REFUSED_SCHEMAS if await connection.scalar(_uses(name))]
+        needed = await connection.scalar(_uses("asof")) and await connection.scalar(
+            _can_read(NEEDED)
+        )
+    if refused or not needed:
+        # Names of database objects only: no address, no login name, no password.
+        raise QueryLoginTooWide(
+            f"the LLM's database login can read {refused} and needed {NEEDED}: {bool(needed)}."
+            " It must be llm_station (role llm_asof_station_ro)."
+        )

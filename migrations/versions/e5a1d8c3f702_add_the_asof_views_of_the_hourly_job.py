@@ -48,8 +48,8 @@ checks the plan names an index.
 Known limits, left as they are:
 
 - `asof.plans` still shows `run_kind` and `label`: it is the nightly agent's and
-  is not changed here. `asof.forecast_scores` loses `run_kind`, like the other
-  two forecast views.
+  is not changed here. `asof.forecast_scores` loses `run_kind` and, like
+  `asof.forecasts`, shows only the runs `asof.forecast_runs` shows.
 - An anomaly's `forecast_run_id` is shown. When a replay's own forecast run is
   hidden behind a live run of the same `as_of`, that id is not in
   `asof.forecast_runs`.
@@ -197,20 +197,22 @@ JOIN ({SHOWN_RUNS}) AS shown
   ON shown.forecast_run_id = forecast.forecast_run_id AND shown.as_of = forecast.as_of
 WHERE forecast.as_of <= {CLOCK}
 """,
-    # The cut of revision 09e155908d2c, less run_kind.
+    # The cut of revision 09e155908d2c, less run_kind, for the runs `forecasts` shows.
     "forecast_scores": f"""
-SELECT forecast_run_id,
-       source,
-       as_of,
-       station_id,
-       target,
-       target_ts,
-       hours_ahead,
-       actual,
-       middle,
-       error
-FROM agent.forecast_scores
-WHERE as_of <= {CLOCK} AND target_ts <= {CLOCK}
+SELECT score.forecast_run_id,
+       score.source,
+       score.as_of,
+       score.station_id,
+       score.target,
+       score.target_ts,
+       score.hours_ahead,
+       score.actual,
+       score.middle,
+       score.error
+FROM agent.forecast_scores AS score
+JOIN ({SHOWN_RUNS}) AS shown
+  ON shown.forecast_run_id = score.forecast_run_id AND shown.as_of = score.as_of
+WHERE score.as_of <= {CLOCK} AND score.target_ts <= {CLOCK}
 """,
 }
 
