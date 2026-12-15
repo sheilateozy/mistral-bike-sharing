@@ -1106,17 +1106,54 @@ def test_a_need_list_may_rank_past_five_but_never_below_one(database_url: str) -
         empty_the_agent_tables(database_url)
 
 
+# The rank check as revision b7e2c4a91f30 made it, as PostgreSQL prints it back.
+RANK_ONE_TO_FIVE = "CHECK (((rank >= 1) AND (rank <= 5)))"
+
+
 def test_undoing_the_uncapped_list_revision_puts_the_rank_check_back(database_url: str) -> None:
     config = alembic_config(database_url)
     empty_the_agent_tables(database_url)
-    alembic.command.downgrade(config, "adeb005ed167")
     try:
-        made = needs_checks(database_url)
-        alembic.command.upgrade(config, "head")
-        assert needs_checks(database_url) != made
+        assert needs_checks(database_url)["ck_needs_rank_from_one"] == "CHECK ((rank >= 1))"
 
         alembic.command.downgrade(config, "adeb005ed167")
 
-        assert needs_checks(database_url) == made
+        checks = needs_checks(database_url)
+        assert checks["ck_needs_rank_range"] == RANK_ONE_TO_FIVE
+        assert "ck_needs_rank_from_one" not in checks
     finally:
+        alembic.command.upgrade(config, "head")
+
+
+def test_undoing_the_uncapped_list_revision_fails_while_a_rank_above_five_is_saved(
+    database_url: str,
+) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    engine = sqlalchemy.create_engine(database_url)
+    the_hour = {
+        "hour_id": uuid.UUID(int=900),
+        "clock": CLOCK,
+        "run_kind": "live",
+        "label": None,
+        "status": "ok",
+        "why": None,
+        "forecast_run_id": None,
+        "started_at": CLOCK,
+        "finished_at": CLOCK,
+    }
+    try:
+        with engine.begin() as connection:
+            connection.execute(sqlalchemy.insert(AgentHour).values(the_hour))
+            connection.execute(sqlalchemy.insert(Need).values(listed_need(rank=6)))
+
+        with pytest.raises(sqlalchemy.exc.IntegrityError, match="ck_needs_rank_range"):
+            alembic.command.downgrade(config, "adeb005ed167")
+
+        with engine.connect() as connection:
+            assert connection.scalar(sqlalchemy.select(Need.rank)) == 6
+        assert needs_checks(database_url)["ck_needs_rank_from_one"] == "CHECK ((rank >= 1))"
+    finally:
+        engine.dispose()
+        empty_the_agent_tables(database_url)
         alembic.command.upgrade(config, "head")

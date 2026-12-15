@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.14"
+PROMPT_VERSION: Final = "station-2026-12-15.15"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \

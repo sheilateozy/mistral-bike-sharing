@@ -554,6 +554,28 @@ NOT_IN_MAP = "isn't available in query_data. A query may only read the tables in
         "select 'agent'::regnamespace",
         # A field-form call, which the tree shows as a column: the plain text still catches it.
         "select ('velib.as_of'::text).current_setting",
+        # The XML functions read a relation, a schema or the database named in a text.
+        "select table_to_xml('pg_views', true, false, '')",
+        "select table_to_xmlschema('pg_views', true, false, '')",
+        "select table_to_xml_and_xmlschema('pg_views', true, false, '')",
+        "select schema_to_xml('pg_catalog', true, false, '')",
+        "select schema_to_xmlschema('pg_catalog', true, false, '')",
+        "select schema_to_xml_and_xmlschema('pg_catalog', true, false, '')",
+        "select database_to_xml(true, false, '')",
+        "select database_to_xmlschema(true, false, '')",
+        "select database_to_xml_and_xmlschema(true, false, '')",
+        "select cursor_to_xml('c', 1, true, false, '')",
+        "select cursor_to_xmlschema('c', true, false, '')",
+        "select (xpath('//usename/text()', table_to_xml('pg_stat_activity', true, false, '')))[1]",
+        # More ways to the login's name.
+        "select getpgusername()",
+        "select system_user",
+        # An array of a catalog name type.
+        "select ('{pg_views}'::_regclass)[1]",
+        # A name written with a Unicode escape, which no word check can read.
+        'select (x).U&"ts\\005fstat" from needs',
+        'select u&"needs" from needs',
+        "select 1 from U&\"!006eeeds\" UESCAPE '!'",
     ],
 )
 def test_a_query_outside_the_table_map_is_refused_with_one_message(query: str) -> None:
@@ -604,3 +626,28 @@ def test_the_relations_a_query_names_are_kept_with_their_schema_and_its_cte_name
         (None, "forecasts"),
     }
     assert prepared.ctes == frozenset({"listed"})
+
+
+XML_FAMILY = (
+    "table_to_xml",
+    "table_to_xmlschema",
+    "table_to_xml_and_xmlschema",
+    "schema_to_xml",
+    "schema_to_xmlschema",
+    "schema_to_xml_and_xmlschema",
+    "database_to_xml",
+    "database_to_xmlschema",
+    "database_to_xml_and_xmlschema",
+    "cursor_to_xml",
+    "cursor_to_xmlschema",
+)
+
+
+@pytest.mark.parametrize("name", [*XML_FAMILY, "current_setting"])
+def test_each_layer_alone_refuses_the_functions_that_read_a_named_relation_or_the_cut(
+    name: str,
+) -> None:
+    # Two checks stand guard, so each is pinned by itself: the tree's function list,
+    # and the word check on the plain text, which also sees a field-form call.
+    assert statement._hidden(name)
+    assert statement._HIDDEN_WORD.search(f"select ('x'::text).{name}")

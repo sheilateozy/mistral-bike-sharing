@@ -21,7 +21,7 @@ import dataclasses
 import datetime
 import decimal
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Coroutine, Mapping, Sequence
 from typing import Any, Final
 
 import pydantic
@@ -179,13 +179,39 @@ class QueryRunner:
         """
         async with self._reading:
             if self._readable is None:
-                async with self._engine.connect() as connection:
-                    rows = await connection.execute(_relations_of(self._schemas))
-                relations: dict[str, dict[str, bool]] = {}
-                for schema, name, may_read in rows:
-                    relations.setdefault(schema, {})[name] = bool(may_read)
-                self._readable = Readable(self._schemas, relations)
+                self._readable = await self._guarded(self._read_catalog())
             return self._readable
+
+    async def _read_catalog(self) -> Readable:
+        """Read the relations of this runner's schemas from the catalog."""
+        async with self._engine.connect() as connection:
+            # Read-only, with the time limit; the clock set here cuts nothing this reads.
+            await connection.execute(self._limits(_clock_text(datetime.datetime.now(datetime.UTC))))
+            rows = await connection.execute(_relations_of(self._schemas))
+        relations: dict[str, dict[str, bool]] = {}
+        for schema, name, may_read in rows:
+            relations.setdefault(schema, {})[name] = bool(may_read)
+        return Readable(self._schemas, relations)
+
+    async def _guarded[T](self, work: Coroutine[Any, Any, T]) -> T:
+        """`work` within this runner's bound, with a lost database as a retry message.
+
+        Raises `QueryFailed` with a text for the LLM if the database can't be reached
+        or goes silent; a failed read is not kept, so the next query tries again.
+        """
+        give_up_after = CONNECT_SECONDS + self._timeout.total_seconds() + GRACE_SECONDS
+        try:
+            async with asyncio.timeout(give_up_after):
+                return await work
+        except TimeoutError as error:
+            logger.warning("review_query_database_silent", seconds=give_up_after)
+            raise QueryFailed(
+                "The database did not answer in time. Try the query again."
+            ) from error
+        except sqlalchemy.exc.DBAPIError as error:
+            # The driver's text can hold the address, so only the kind of error is logged.
+            logger.warning("review_query_database_unreachable", error=type(error.orig).__name__)
+            raise QueryFailed("The database could not be reached. Try the query again.") from error
 
     async def run(self, query: str, *, as_of: datetime.datetime) -> QueryResult:
         """The rows `query` returns, all of them, with the run's clock set to `as_of`.
@@ -196,21 +222,9 @@ class QueryRunner:
         Raises `QueryFailed` with a text for the LLM if the database refuses the
         query, stops it at the time limit, can't be reached, or goes silent.
         """
-        give_up_after = CONNECT_SECONDS + self._timeout.total_seconds() + GRACE_SECONDS
-        try:
-            # The wait for a turn is not counted: each query ahead is itself bounded.
-            async with self._turns, asyncio.timeout(give_up_after):
-                return await self._run(query, _clock_text(as_of))
-        except TimeoutError as error:
-            logger.warning("review_query_database_silent", seconds=give_up_after)
-            raise QueryFailed(
-                "The database did not answer in time. Try the query again."
-            ) from error
-        except sqlalchemy.exc.DBAPIError as error:
-            # The connection itself failed. The driver's text can hold the address, so
-            # only the kind of error is logged and the LLM gets a plain sentence.
-            logger.warning("review_query_database_unreachable", error=type(error.orig).__name__)
-            raise QueryFailed("The database could not be reached. Try the query again.") from error
+        # The wait for a turn is not counted: each query ahead is itself bounded.
+        async with self._turns:
+            return await self._guarded(self._run(query, _clock_text(as_of)))
 
     async def _run(self, query: str, clock: str) -> QueryResult:
         """Run `query` on a fresh connection, inside the limits and at the clock `clock`."""

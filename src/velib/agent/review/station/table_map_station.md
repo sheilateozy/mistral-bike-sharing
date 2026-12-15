@@ -56,7 +56,7 @@ Key: `(clock, station_id)`. Each hour, code checks every station of the job. Eve
 | `rank` | The station's place on the need list, from 1: by `chance` times `riders_expected`, highest first. NULL unless listed. |
 | `name`, `bikes_now`, `docks` | The station's name, its bikes at the end of the hour, and its docks (bikes plus free docks then). |
 | `direction` | `add_bikes` (it could empty) or `remove_bikes` (it could fill). |
-| `bikes_needed` | The bikes code proposes to move. 0 means no number of bikes helps. |
+| `bikes_needed` | The bikes code proposes to move, always above 0. NULL unless listed. |
 | `by_when` | When the move must be done by: `now`, or a Paris clock time such as `14:00`, the start of an hour. |
 | `deadline_ts` | The same moment, in UTC. |
 | `chance` | The chance of filling (for `remove_bikes`) or emptying (for `add_bikes`) in the next 3 hours, 0 to 1. |

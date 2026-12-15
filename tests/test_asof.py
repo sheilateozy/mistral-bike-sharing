@@ -650,21 +650,13 @@ FIELD_FORM_LEAK = (
 )
 
 
-@pytest.mark.xfail(
-    reason="Known limit, accepted by the owner: the gate misses a function in field form "
-    "with a U&-escaped name, so SQL inside a text can move the clock and read later rows. "
-    "The eval judge is the second guard. A fix makes this test pass.",
-    strict=True,
-)
-async def test_a_field_form_function_reads_past_the_clock(
+async def test_a_field_form_function_with_an_escaped_name_can_t_read_past_the_clock(
     replay: queries.ClockedQueries,
 ) -> None:
-    try:
-        prepared = replay.prepare(FIELD_FORM_LEAK)
-    except statement.Refused:
-        return
-    result = await replay.run(prepared)
-    assert not any(str(POISON) in str(cell) for row in result.rows for cell in row)
+    # It once ran: ts_stat, in field form with its name escaped, ran SQL written in a
+    # text that moved the clock and read later rows. Any escaped name is refused now.
+    with pytest.raises(statement.Refused, match="isn't available"):
+        replay.prepare(FIELD_FORM_LEAK)
 
 
 async def test_an_error_in_the_callers_own_filter_says_nothing_about_later_rows(

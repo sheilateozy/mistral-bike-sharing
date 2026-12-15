@@ -294,8 +294,9 @@ def work_out(station: StationNow, *, threshold: decimal.Decimal) -> Need:
 def need_list(worked_out: Sequence[Need], *, order: Order) -> list[Need]:
     """Every candidate whose bikes needed is above 0, in `order`, with no limit on length.
 
-    The order only sets each listed station's rank. chance_times_riders: chance times riders expected, highest first; ties go to the
-    higher chance, then the lower id. chance: chance, then riders expected, then the
+    The order only sets each listed station's rank. chance_times_riders: chance
+    times riders expected, highest first; ties go to the higher chance, then the
+    lower id. chance: chance, then riders expected, then the
     lower id. The first is the spec's; the second is kept so the old order can be run.
     """
     candidates = [need for need in worked_out if need.candidate and (need.bikes_needed or 0) > 0]

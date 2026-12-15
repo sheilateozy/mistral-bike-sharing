@@ -440,3 +440,29 @@ async def test_a_cte_reads_under_its_own_name_and_the_runner_still_sets_the_cloc
         gated, "with listed_plans as (select * from decisions) select count(*) from listed_plans"
     )
     assert result.rows == [[1]]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select table_to_xml('pg_views', true, false, '')::text",
+        "select table_to_xml('asof.plans', true, false, '')::text",
+        "select database_to_xml(true, false, '')::text",
+    ],
+)
+async def test_no_xml_function_shows_the_station_login_a_view_body_or_a_name(
+    gated: queries.ClockedQueries, query: str
+) -> None:
+    with pytest.raises(statement.Refused, match="isn't available"):
+        await _through_the_gate(gated, query)
+
+
+async def test_an_unreachable_database_is_a_retry_message_even_for_the_first_query() -> None:
+    # Nothing listens on port 1: the catalog read that comes first fails to connect.
+    engine = sql.make_query_engine("postgresql+psycopg://nobody:x@127.0.0.1:1/none")
+    try:
+        gated = queries.ClockedQueries(sql.QueryRunner(engine, ("asof",)), CLOCK)
+        with pytest.raises(sql.QueryFailed, match="could not be reached"):
+            await _through_the_gate(gated, "select 1 from needs")
+    finally:
+        await engine.dispose()

@@ -52,19 +52,17 @@ read-back of the clock catches only a query that leaves it moved; a query that
 moves it and sets it back, or that fails with row values in its error, is
 stopped here or not at all.
 
-Known limit of this guard, found in the last review and accepted by the owner:
-the gate reads function names only where the tree shows a function call. So it
-misses a one-argument function called in field form, `(x).f`, which PostgreSQL
-reads as `f(x)`, above all when the name is spelled with a U& escape
-(`U&"ts\005fstat"`), which the plain-text check can't see either. Through
-`ts_stat` such a query runs SQL written inside a text, which this gate never
-reads: that SQL can move the clock, read rows after it, and set it back, so the
-runner's read-back sees nothing. The same forms reach the real time (`(ts).age`,
-or `clock_timestamp()` inside the text) and the `pg_stat_get_*` counters. The
-test `test_a_field_form_function_reads_past_the_clock` in tests/test_asof.py
-shows the leak and is marked as an expected failure. A smaller one: a replay's
-search path shows the schema's name. The second guard for all of these is the
-eval judge, which reads every query of every run.
+The gate reads function names only where the tree shows a function call, so a
+one-argument function called in field form, `(x).f`, which PostgreSQL reads as
+`f(x)`, is caught by the plain-text word checks alone. A name spelled with a U&
+escape (`U&"ts\005fstat"`) would hide from those too, and through `ts_stat` such
+a query once ran SQL written inside a text that moved the clock and read later
+rows (`test_a_field_form_function_with_an_escaped_name_can_t_read_past_the_clock`
+in tests/test_asof.py). Every U&-escaped name is now refused. Known limits left:
+an unescaped field-form call of a name no word check lists, such as `(ts).age`,
+still reaches the real time; a replay's search path shows the schema's name; a
+cast to a relation's row type (`null::asof.plans`) shows its column names. The
+second guard for all of these is the eval judge, which reads every query.
 
 It reads only the table map. A query may name only relations of the schemas its
 runner is fenced to that the runner's login may read (an allow-list, checked in
@@ -183,9 +181,25 @@ _HIDDEN_FUNCTIONS: Final = frozenset(
         "shobj_description",
         "row_security_active",
         "format_type",
+        "getpgusername",
+        "system_user",
     }
 )
-_HIDDEN_PREFIXES: Final = ("pg_", "has_", "to_reg", "txid_", "xid", "aclexplode", "acldefault")
+# The XML functions read a relation, a schema, a cursor or the whole database named in a
+# text, which neither this gate nor the allow-list sees (PostgreSQL 17, section 9.15.4).
+_HIDDEN_PREFIXES: Final = (
+    "pg_",
+    "has_",
+    "to_reg",
+    "txid_",
+    "xid",
+    "aclexplode",
+    "acldefault",
+    "table_to_xml",
+    "schema_to_xml",
+    "database_to_xml",
+    "cursor_to_xml",
+)
 # The keywords the parser turns into the login's, the schema's or the database's name.
 _HIDDEN_KEYWORDS: Final = frozenset(
     {
@@ -220,7 +234,7 @@ _CATALOG_TYPES: Final = frozenset(
 # refused too, which costs nothing real.
 _HIDDEN_WORD: Final = re.compile(
     r"(?<![a-z0-9_$])(current_setting|information_schema|pg_get_[a-z0-9_]*|"
-    r"has_[a-z0-9_]*_privilege)(?![a-z0-9_$])"
+    r"has_[a-z0-9_]*_privilege|(?:table|schema|database|cursor)_to_xml[a-z0-9_]*)(?![a-z0-9_$])"
 )
 _STATISTICS_PREFIX: Final = "pg_stat"
 # The text inputs PostgreSQL reads as the current time (table 8.13 of its manual, and
@@ -271,6 +285,7 @@ _OPEN: Final = "ASCII_40"
 _CLOSE: Final = "ASCII_41"
 _STRING_TOKEN: Final = "SCONST"  # noqa: S105 - the parser's name for a quoted string token, not a secret
 _COMMENTS: Final = frozenset({"SQL_COMMENT", "C_COMMENT"})
+_ESCAPED_NAME: Final = "UIDENT"
 
 
 class Refused(QueryFailed):
@@ -511,7 +526,8 @@ class _Finder(pglast.visitors.Visitor):
         del ancestors
         if node.names and node.names[-1].sval in _TIME_OF_DAY_TYPES:
             raise self._clock.time_of_day_refusal()
-        if node.names and node.names[-1].sval in _CATALOG_TYPES:
+        # An array type's name is the element type's with a _ in front: _regclass.
+        if node.names and node.names[-1].sval.lstrip("_") in _CATALOG_TYPES:
             raise Refused(NOT_IN_MAP.format(what=f"The type {node.names[-1].sval}"))
 
     def visit_RangeVar(
@@ -605,6 +621,11 @@ def _find(query: str, clock: _Clock) -> _Finder:
     found = _SETTING_OR_SQL_WORD.search(query.lower())
     if found:
         raise Refused(_SETTING_OR_SQL_REFUSAL.format(name=found.group()))
+    # A name written with a Unicode escape, U&"ts\005fstat", is one no word check here can
+    # read; in field form, (x).name, the tree doesn't show it as a function either. So
+    # every such name is refused: the maps never need one.
+    if any(token.name == _ESCAPED_NAME for token in pglast.parser.scan(query)):
+        raise Refused(NOT_IN_MAP.format(what="U&"))
     try:
         statements = pglast.parse_sql(query)
     except pglast.parser.ParseError as error:

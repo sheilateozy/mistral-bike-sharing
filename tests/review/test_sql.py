@@ -416,3 +416,17 @@ async def test_no_more_queries_run_at_once_than_the_cap(
 
 def test_four_queries_at_once_unless_told_otherwise() -> None:
     assert sql.QUERIES_AT_ONCE == 4
+
+
+def test_a_bare_name_finds_the_first_schema_of_the_search_path_that_has_it() -> None:
+    readable = sql.Readable(
+        ("public", "agent"),
+        {"public": {"needs": False, "stations": True}, "agent": {"needs": True, "plans": True}},
+    )
+    # public comes first and has needs, which the login may not read: agent's is never found.
+    assert not readable.allows(None, "needs", frozenset())
+    assert readable.allows(None, "plans", frozenset())
+    assert readable.allows("agent", "needs", frozenset())
+    assert not readable.allows("other", "needs", frozenset())
+    assert readable.allows(None, "listed", frozenset({"listed"}))
+    assert not readable.allows(None, "listed", frozenset())
