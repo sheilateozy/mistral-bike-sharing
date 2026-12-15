@@ -4,7 +4,8 @@ A run's row is keyed by (metric, agent_run_id), every other row by (metric, run_
 label, paris_day, clock); each key is a partial unique index (see `table`), and one
 INSERT ... ON CONFLICT can name only one, so the two kinds go in two statements, in
 one transaction. A replaced row takes the new value, details, judge and time. A value
-goes as an exact decimal of the float (a float8 cast would keep only 15 digits).
+goes as the decimal of the float's shortest round-trip form, `repr` (a float8 cast
+would keep only 15 digits).
 """
 
 import dataclasses
@@ -60,7 +61,7 @@ async def save_rows(
 
 
 def _values(row: EvalRow) -> dict[str, Any]:
-    """The row's columns, its value as the exact decimal of the float."""
+    """The row's columns, its value as the decimal of the float's shortest round-trip form."""
     values = dataclasses.asdict(row)
     if row.value is not None:
         values["value"] = decimal.Decimal(repr(row.value))

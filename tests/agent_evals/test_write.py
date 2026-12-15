@@ -47,7 +47,8 @@ async def _build(session_factory: SessionFactory) -> dict[datetime.datetime, uui
         [
             station_hour(DAY_STATION, first + step * HOUR, bikes=8, docks=2)
             | special.get(first + step * HOUR, {})
-            for step in range(1, 25)
+            # One hour past the day: its last hour is final only once a later one is built.
+            for step in range(1, 26)
         ],
     )
     runs = {T: uuid.UUID(int=101), T + HOUR: uuid.UUID(int=102)}
@@ -159,25 +160,21 @@ async def test_every_saved_run_gets_its_card_and_every_hour_its_running_total(
 GAP_STATION = 23
 
 
-async def test_a_running_total_once_written_never_changes_when_later_hours_come_in(
-    session_factory: SessionFactory,
-) -> None:
-    """The reviewer's case. The station sits at 8 of 10; the hour starting at T+1h has 4
-    returns. Move A, advised at T, removes 3 with a deadline of T+2h; move B, advised at
-    T+1h, removes 3 by T+1h. B lands first, so it is applied, and A, landing 1 hour later,
-    is blocked. With data only up to T+2h, A's hour isn't in, so B is applied too: the
-    total at T+1h is 2 (no move turns 2 away, B none) at both cut-offs. Taken in clock
-    order, A would block B once its hour came in, and that total would drop to 0.
-    """
-    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+def _gap_hours(rebuilt_returns: int = 4) -> dict[datetime.datetime, dict[str, object]]:
+    """GAP_STATION's day, by hour end: 8 of 10 all day, with `rebuilt_returns` returns in
+    the hour starting at T+1h."""
     first = utc(12, 1, 23)
-    cut = T + 2 * HOUR
-    hours = {
+    return {
         ts: station_hour(GAP_STATION, ts, bikes=8, docks=2)
-        | ({"returns": 4} if ts == T + 2 * HOUR else {})
+        | ({"returns": rebuilt_returns} if ts == T + 2 * HOUR else {})
         for ts in (first + step * HOUR for step in range(25))
     }
-    await _save_hours(session_factory, [hour for ts, hour in hours.items() if ts <= cut])
+
+
+async def _save_gap_moves(session_factory: SessionFactory) -> None:
+    """Move A, advised at T, removes 3 with a deadline of T+2h; move B, advised at T+1h,
+    removes 3 by T+1h. Each is the agent's, saved by a run."""
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     moves = {T: (uuid.UUID(int=201), T + 2 * HOUR), T + HOUR: (uuid.UUID(int=202), T + HOUR)}
     agent_hours, needs, decisions = [], [], []
     for clock, (run_id, deadline) in moves.items():
@@ -216,27 +213,66 @@ async def test_a_running_total_once_written_never_changes_when_later_hours_come_
     await save(session_factory, tables.Need, needs)
     await save(session_factory, tables.StationDecision, decisions)
 
-    def at_b(written: list[EvalRow]) -> float | None:
-        return next(
-            row.value
-            for row in written
-            if row.metric == "day_saves_so_far" and row.clock == T + HOUR
-        )
 
-    before = at_b(await write_scores(session_factory, RUN_SET, []))
+def _so_far(written: list[EvalRow]) -> dict[datetime.datetime | None, float | None]:
+    return {row.clock: row.value for row in written if row.metric == "day_saves_so_far"}
+
+
+async def test_a_running_total_once_written_never_changes_when_later_hours_come_in(
+    session_factory: SessionFactory,
+) -> None:
+    """The reviewer's case. B lands first (T+1h), so it is applied, and A, landing 1 hour
+    later, is blocked. With data up to T+3h, the hour starting at T+1h is final (a later
+    hour is built) and the total there is 2 (no move turns 2 away, B none), at both
+    cut-offs. Taken in clock order, A would block B and that total would be 0.
+    """
+    await _save_gap_moves(session_factory)
+    hours = _gap_hours()
+    cut = T + 3 * HOUR
+    await _save_hours(session_factory, [hour for ts, hour in hours.items() if ts <= cut])
+
+    before = _so_far(await write_scores(session_factory, RUN_SET, []))
     await _save_hours(session_factory, [hour for ts, hour in hours.items() if ts > cut])
-    after = at_b(await write_scores(session_factory, RUN_SET, []))
+    after = _so_far(await write_scores(session_factory, RUN_SET, []))
 
-    assert before == after == 2
+    assert before[T + HOUR] == after[T + HOUR] == 2
+
+
+async def test_the_newest_hour_is_not_written_while_the_collector_can_still_rebuild_it(
+    session_factory: SessionFactory,
+) -> None:
+    """The collector rebuilds the newest hour once more (a raw file can land late). Here it
+    is first built with no returns, then rebuilt with its real 4, and the day goes on.
+    Every total written the first time is the same the second time, and the newest
+    hour's isn't written until a later hour is built."""
+    await _save_gap_moves(session_factory)
+    newest = T + 2 * HOUR
+    await _save_hours(session_factory, [hour for ts, hour in _gap_hours(0).items() if ts <= newest])
+    before = _so_far(await write_scores(session_factory, RUN_SET, []))
+
+    async with session_factory() as session, session.begin():
+        for model in (StationHour, StationStatus, Flow):
+            await session.execute(
+                sqlalchemy.delete(model).where(
+                    model.station_id == GAP_STATION, model.ts > newest - HOUR, model.ts <= newest
+                )
+            )
+    await _save_hours(session_factory, [hour for ts, hour in _gap_hours().items() if ts >= newest])
+    after = _so_far(await write_scores(session_factory, RUN_SET, []))
+
+    assert max(clock for clock in before if clock is not None) == newest - 2 * HOUR
+    assert {clock: after[clock] for clock in before} == before
+    assert after[T + HOUR] == 2
 
 
 async def test_nothing_is_written_before_its_hours_are_in(
     session_factory: SessionFactory,
 ) -> None:
-    """With the station's data only up to T+3h, the run at T has its 3 hours, just: it gets
-    its card. The run at T+1h doesn't yet. The running totals stop at the last hour in."""
+    """With data up to T+4h, the hour ending T+3h is final (the collector rebuilds only the
+    newest), so the run at T has its 3 hours, just: it gets its card. The run at T+1h
+    doesn't yet. The running totals stop at the last final hour."""
     runs = await _build(session_factory)
-    known_until = T + 3 * HOUR
+    known_until = T + 4 * HOUR
     async with session_factory() as session, session.begin():
         for model, ts in ((StationHour, StationHour.ts), (StationStatus, StationStatus.ts)):
             await session.execute(sqlalchemy.delete(model).where(ts > known_until))
@@ -247,7 +283,7 @@ async def test_nothing_is_written_before_its_hours_are_in(
     assert {row.agent_run_id for row in written} - {None} == {runs[T]}
     clocks = sorted(row.clock for row in written if row.clock is not None)
     first = utc(12, 1, 23)
-    assert clocks == [first + n * HOUR for n in range(int((known_until - first) / HOUR))]
+    assert clocks == [first + n * HOUR for n in range(int((known_until - first) / HOUR) - 1)]
 
 
 async def test_the_command_writes_every_run_set_with_a_finished_hour(

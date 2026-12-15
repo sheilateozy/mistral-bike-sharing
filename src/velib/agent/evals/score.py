@@ -379,8 +379,11 @@ async def score_run_set(
     Every finished hour of the set is read, whatever its label: a set the files command
     refuses (`NEVER_SCORED`) is still scored here against the database it ran on. Only
     decisions with a saved run (`agent_run_id`) get a score; the hours cover `stations`.
-    Nothing is given before its hours are in: a run only once the newest hourly row
-    reaches its clock + 3 hours, and an hour of a day only once that row reaches its end.
+    Nothing is given before its hours are final. The collector rebuilds the newest
+    hourly row once more (a raw file can land late), so an hour is final once a later
+    hour is built: a run gets its card once its clock + 3 hours is final, and an hour of
+    a day its running total once that hour is. A station with no row for a final hour
+    never gets one, so no total written here changes when more data comes in.
     """
     async with session_factory() as session:
         hours = list(
@@ -397,9 +400,10 @@ async def score_run_set(
         hour_ids = [hour.hour_id for hour in hours]
         decided = await _decided(session, hour_ids)
         needs = await _listed(session, hour_ids)
-        known_until = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
-    if known_until is None:
+        newest = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
+    if newest is None:
         return RunSetScores([], [])
+    final_until = newest - HOUR
     # The set's own stations are always replayed, even if the list given leaves one out.
     stations = sorted({*stations, *(one.station_id for one in decided)})
     clocks = sorted({hour.clock for hour in hours})
@@ -411,11 +415,11 @@ async def score_run_set(
         _run_set_scores, label or run_kind, decided, needs, clocks, days, stations, world
     )
     return RunSetScores(
-        [run for run in scored.runs if run.decided.clock + STEPS * HOUR <= known_until],
+        [run for run in scored.runs if run.decided.clock + STEPS * HOUR <= final_until],
         [
             row
             for row in scored.hours
-            if datetime.datetime.fromisoformat(row["clock"]) + HOUR <= known_until
+            if datetime.datetime.fromisoformat(row["clock"]) + HOUR <= final_until
         ],
     )
 
@@ -1306,9 +1310,10 @@ def _whole_day_rows(
 
     The day is replayed by `_day_play`: hours that can't be scored are skipped and the
     station restarts from its real count after them, and each rung's moves of the day
-    are applied in clock order at their deadline's hour, but only if no move was
-    applied at the station in the `GAP_HOURS` clocks before. A move of 0 bikes is never
-    applied. The hour rows hold the riders each rung turned away in that hour, from
+    are applied in the order they land, at their deadline's hour, by `_applied`: the
+    newest advice wins an hour two moves land in, and a move applies only if none was
+    applied at the station in the `GAP_HOURS` hours before its own. A move of 0 bikes
+    is never applied. The hour rows hold the riders each rung turned away in that hour, from
     the same replay, so a running total of them never changes once an hour is scored.
     """
     ends = day_hour_ends(day)

@@ -8,6 +8,7 @@ is a member of one LLM role only, on a database set up like live (no superuser),
 the live login `llm_station` is; a role that no longer exists is checked to be gone.
 """
 
+import importlib.resources
 from collections.abc import Iterator
 
 import alembic.command
@@ -34,10 +35,10 @@ def migrator() -> Iterator[sqlalchemy.Engine]:
 
 @pytest.mark.parametrize("login", sorted(LLM_ROLES))
 def test_no_llm_login_can_read_the_score_rows(migrator: sqlalchemy.Engine, login: str) -> None:
-    """Each LLM role that exists can't read the table; one a later revision dropped passes.
+    """Each LLM role that exists can't read the table.
 
-    The old roles `llm_ro` and `llm_asof_ro` (logins `llm`, `llm_replay`) are being
-    removed by a parallel revision; whichever runs first, none may read the scores.
+    The old roles `llm_ro` and `llm_asof_ro` (logins `llm`, `llm_replay`) were dropped by
+    4e7b65011bee, before the evals revision: for them the case only checks they're gone.
     """
     role = LLM_ROLES[login]
     with migrator.connect() as connection:
@@ -94,3 +95,14 @@ def test_the_evals_revision_can_be_undone_and_applied_again(migrator: sqlalchemy
                 " AND has_table_privilege(oid, 'agent.evals', 'SELECT')"
             )
         )
+
+
+def test_no_table_map_an_llm_reads_names_the_score_rows() -> None:
+    """The agent's prompts carry these maps: none may point it at its own scores."""
+    velib = importlib.resources.files("velib")
+    maps = (
+        velib / "table_map.md",
+        velib / "agent" / "review" / "station" / "table_map_station.md",
+    )
+    for table_map in maps:
+        assert "evals" not in table_map.read_text(encoding="utf-8"), table_map
