@@ -807,6 +807,24 @@ a.cite:hover {
   cursor: default;
 }
 
+.dot-copy {
+  pointer-events: none;
+}
+
+/* A dot whose station ran this hour opens that run. */
+.dot[role="button"] {
+  cursor: pointer;
+}
+
+.dot[role="button"]:focus-visible {
+  outline: none;
+}
+
+.dot[role="button"]:focus-visible .rim {
+  stroke: var(--focus);
+  stroke-width: 2.5;
+}
+
 .dot .rim {
   fill: var(--ink-faint);
   stroke: var(--ground-deep);

@@ -1,5 +1,6 @@
 import type { Station, StationHour } from "../api.ts";
 import paris from "../map/paris.json";
+import { setView } from "../url.ts";
 import { markOf, moveOf, moveTone } from "./moves.ts";
 
 /** Where a latitude and longitude fall on the map drawing (same projection as the shapes). */
@@ -68,44 +69,64 @@ export function ParisMap({
             // biome-ignore lint/suspicious/noArrayIndexKey: the shapes are fixed and never reorder
             <path key={index} className="water" d={path} />
           ))}
-          {/* The lit dot draws last, so it sits on top of any neighbour it overlaps. */}
-          {[...stations]
-            .sort((a, b) => Number(a.station_id === hot) - Number(b.station_id === hot))
-            .map((station) => {
-              const { x, y } = project(station);
-              const state = hour.get(station.station_id);
-              const active = state?.display === "card";
-              const mark = markOf(state);
-              const lit = hot === station.station_id;
-              return (
-                // biome-ignore lint/a11y/noStaticElementInteractions: hover only lights the card too; the card itself is the control
-                <g
-                  key={station.station_id}
-                  className="dot"
-                  data-active={active}
-                  data-hot={lit}
-                  data-tone={active ? moveTone(moveOf(state)) : "still"}
-                  data-anomaly={active && mark === "!"}
-                  data-station={station.station_id}
-                  transform={`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${size.toFixed(3)})`}
-                  onMouseEnter={() => onHot(station.station_id)}
-                  onMouseLeave={() => onHot(null)}
-                >
-                  <title>{station.name}</title>
-                  <circle className="rim" r={active ? (lit ? 12 : 10) : lit ? 5 : 3.5} />
-                  {active && mark && (
-                    <text className="rank" y="4">
-                      {mark}
-                    </text>
-                  )}
-                  {lit && (
-                    <text className="dot-name" x={active ? 16 : 9} y="4">
-                      {station.name}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
+          {/* Dots keep one order: a dot that moved in the page between press and release would lose the click. */}
+          {stations.map((station) => {
+            const { x, y } = project(station);
+            const state = hour.get(station.station_id);
+            const active = state?.display === "card";
+            const mark = markOf(state);
+            const lit = hot === station.station_id;
+            // A station that ran this hour opens its run from its dot, card or not.
+            const run = state?.decision?.agent_run_id ?? null;
+            const open = () => run && setView({ run, step: null, cite: null });
+            return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: a dot with a run is a button (role set below); one without only lights its card on hover
+              <g
+                key={station.station_id}
+                id={`dot-${station.station_id}`}
+                className="dot"
+                data-active={active}
+                data-hot={lit}
+                data-tone={active ? moveTone(moveOf(state)) : "still"}
+                data-anomaly={active && mark === "!"}
+                data-station={station.station_id}
+                transform={`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${size.toFixed(3)})`}
+                onMouseEnter={() => onHot(station.station_id)}
+                onMouseLeave={() => onHot(null)}
+                {...(run && {
+                  role: "button",
+                  tabIndex: 0,
+                  "aria-label": `${station.name}, open its run`,
+                  onClick: open,
+                  onKeyDown: (event: React.KeyboardEvent) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      open();
+                    }
+                  },
+                  onFocus: () => onHot(station.station_id),
+                  onBlur: () => onHot(null),
+                })}
+              >
+                <title>{station.name}</title>
+                <circle className="rim" r={active ? (lit ? 12 : 10) : lit ? 5 : 3.5} />
+                {active && mark && (
+                  <text className="rank" y="4">
+                    {mark}
+                  </text>
+                )}
+                {lit && (
+                  <text className="dot-name" x={active ? 16 : 9} y="4">
+                    {station.name}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+          {/* A copy of the lit dot sits on top of any neighbour it overlaps; the mouse passes through it. */}
+          {hot !== null && (
+            <use href={`#dot-${hot}`} className="dot-copy" aria-hidden="true" tabIndex={-1} />
+          )}
         </svg>
         {/* The map data's licence (ODbL) asks for this credit wherever the map is shown. */}
         <small className="credit">{paris.credit}</small>
