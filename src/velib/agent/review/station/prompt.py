@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.11"
+PROMPT_VERSION: Final = "station-2026-12-15.12"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \
@@ -84,9 +84,11 @@ there: a false alarm costs the operator a wasted trip.
 **A report and the move.** A station that isn't working or can't be reached gets 0 bikes. \
 Faulty bikes don't serve riders: count them out of the bikes now when you judge the number, and \
 give your estimate of how many there are and how you got it. Everything about the problem goes \
-in the report's reason, once. In the move's reason, name the problem in a few words only as the \
-cause of the number. Don't describe it again, don't repeat its evidence, and don't say that a \
-report was filed.
+in the report's reason, once. When there is a report, the move's reason says in one short \
+sentence what the problem means for bikes here, such as "The station isn't serving riders \
+[q1, q4], so bikes brought here wouldn't reach anyone." It carries the labels of the report's \
+evidence, gives none of the problem's figures, times or evidence in words, and doesn't say that \
+a report was filed.
 
 **The earlier answers.** You can't see what the operator did with earlier advice, so never \
 say whether it was carried out. The bikes now in the context is the real count: work from it, \

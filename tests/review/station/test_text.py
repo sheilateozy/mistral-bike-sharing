@@ -378,9 +378,11 @@ def test_the_reason_and_report_rows_follow_the_owner_s_changes() -> None:
         "**A report and the move.** A station that isn't working or can't be reached gets 0 "
         "bikes. Faulty bikes don't serve riders: count them out of the bikes now when you judge "
         "the number, and give your estimate of how many there are and how you got it. "
-        "Everything about the problem goes in the report's reason, once. In the move's reason, "
-        "name the problem in a few words only as the cause of the number. Don't describe it "
-        "again, don't repeat its evidence, and don't say that a report was filed."
+        "Everything about the problem goes in the report's reason, once. When there is a report, "
+        "the move's reason says in one short sentence what the problem means for bikes here, "
+        "such as \"The station isn't serving riders [q1, q4], so bikes brought here wouldn't "
+        "reach anyone.\" It carries the labels of the report's evidence, gives none of the "
+        "problem's figures, times or evidence in words, and doesn't say that a report was filed."
     ) in flat
     # No reason tells the operator what to do; the page shows the kind's action.
     assert "The page shows that action next to the kind, so never write it yourself." in flat
