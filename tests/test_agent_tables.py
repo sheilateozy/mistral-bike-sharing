@@ -997,3 +997,49 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
         for revision in revisions:
             first_statement = revision.split("\n", 1)[1].strip().split(";")[0]
             assert first_statement == "SET LOCAL lock_timeout = '5s'", revision
+
+
+FORECAST_VIEWS_OF_THE_JOB = ("forecast_runs", "forecasts", "forecast_scores")
+
+
+def asof_forecast_views(database_url: str) -> dict[str, tuple[Any, ...]]:
+    """Each forecast view of schema asof: its query, options, grants and columns."""
+    engine = sqlalchemy.create_engine(database_url)
+    with engine.connect() as connection:
+        found = {
+            name: tuple(
+                connection.execute(
+                    sqlalchemy.text(
+                        "SELECT pg_get_viewdef(c.oid), c.reloptions, c.relacl::text,"
+                        " (SELECT array_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod)"
+                        "  ORDER BY a.attnum) FROM pg_attribute a"
+                        "  WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)"
+                        " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+                        " WHERE n.nspname = 'asof' AND c.relname = :name"
+                    ),
+                    {"name": name},
+                ).one()
+            )
+            for name in FORECAST_VIEWS_OF_THE_JOB
+        }
+    engine.dispose()
+    return found
+
+
+def test_undoing_the_run_details_revision_puts_the_forecast_views_back_as_they_were(
+    database_url: str,
+) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    alembic.command.downgrade(config, "b7e2c4a91f30")
+    try:
+        alembic.command.upgrade(config, "e5a1d8c3f702")
+        made = asof_forecast_views(database_url)
+        alembic.command.upgrade(config, "head")
+        assert asof_forecast_views(database_url) != made
+
+        alembic.command.downgrade(config, "e5a1d8c3f702")
+
+        assert asof_forecast_views(database_url) == made
+    finally:
+        alembic.command.upgrade(config, "head")

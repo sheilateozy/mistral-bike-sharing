@@ -521,15 +521,17 @@ MINUTES_15 = datetime.timedelta(minutes=15)
 
 
 async def _floor_rows(
-    engine: sqlalchemy.ext.asyncio.AsyncEngine, bikes_at: dict[int, int]
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    bikes_at: dict[int, int],
+    missing: frozenset[int] = frozenset(),
 ) -> list[datetime.datetime]:
     """The clocks the floor example returns when the station holds `bikes_at[k]` k marks back.
 
     Every other mark holds 7 bikes, from 99 marks back (before the example's window) to the
-    clock. Another station sits at 0 bikes all day, which the example must ignore.
+    clock; the marks in `missing` have no reading. Another station sits at 0 bikes all day, which the example must ignore.
     """
     station, other = 213688169, 213688170
-    marks = {k: CLOCK - k * MINUTES_15 for k in range(100)}
+    marks = {k: CLOCK - k * MINUTES_15 for k in range(100) if k not in missing}
     await insert(
         engine, CalendarDay, [calendar_day(CLOCK.date() - k * HOUR * 24) for k in (0, 1, 2)]
     )
@@ -584,3 +586,13 @@ async def test_a_lower_count_just_before_the_window_does_not_set_the_floor(
     rows = await _floor_rows(engine, {96: 1, 81: 2, 80: 2, 79: 2})
 
     assert rows == [CLOCK - 80 * MINUTES_15, CLOCK - 79 * MINUTES_15]
+
+
+async def test_after_a_gap_at_the_window_s_edge_the_first_reading_has_no_start(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    # No reading exactly 24 hours back; the one before it (outside the example's 24 h 15 min
+    # of readings) doesn't give the window's first reading its start, so 95 back is left out.
+    rows = await _floor_rows(engine, {98: 2, 97: 2, 95: 2, 94: 2}, missing=frozenset({96}))
+
+    assert rows == [CLOCK - 94 * MINUTES_15]
