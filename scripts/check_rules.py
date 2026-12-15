@@ -25,10 +25,11 @@ MODEL_CLIENTS = {"Anthropic", "AsyncAnthropic", "OpenAI", "AsyncOpenAI"}
 SECRET_NAME = re.compile(r"(^|_)(key|token|secret|password)$")
 DATED_MODEL = re.compile(r"claude-[a-z0-9-]+-20\d{6}")
 SUPPRESSION = re.compile(r"#\s*(?:ruff:\s*)?(?:noqa|ty:\s*ignore|type:\s*ignore)", re.IGNORECASE)
-# Rule codes or names after the directive, then a reason.
+# Rule codes or names after the directive, then a reason with at least one real word.
+# The reason may start with a one-letter word ("- a lost connection ...").
 EXPLAINED = re.compile(
     r"#\s*(?:ruff:\s*)?(?:noqa:\s*[A-Z]+\d+(?:[,\s]+[A-Z]+\d+)*|ty:\s*ignore\[[^\]]+\])"
-    r"[\s#:-]+\w{2,}.*",
+    r"[\s#:-]+.*?\w{2,}.*",
     re.IGNORECASE,
 )
 # ty is set to ignore these (respect-type-ignore-comments = false), so they do nothing.
@@ -36,13 +37,27 @@ TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore", re.IGNORECASE)
 # Raw SQL in a repo that has an ORM. The only check_rules.py rule with an ignore comment,
 # because a few jobs (COPY bulk loads) have no ORM form. Ruff keeps the code: lint.external.
 RAW_SQL = "SQL001"
+# Libraries whose `sleep` is a real fixed wait in a test.
+SLEEP_MODULES = ("time", "asyncio", "anyio", "trio")
 ORM_PACKAGES = {"sqlalchemy", "sqlmodel", "flask-sqlalchemy"}
 SQL_BUILDERS = {
     "sqlalchemy.text",
     "sqlalchemy.sql.text",
     "sqlalchemy.sql.expression.text",
     "sqlmodel.text",
+    "sqlalchemy.DDL",
+    "sqlalchemy.schema.DDL",
+    "sqlalchemy.sql.ddl.DDL",
 }
+# Fine for a bare name or number (literal_column("total")), raw SQL for anything more,
+# such as literal_column("count(*) FILTER (WHERE ...)").
+LITERAL_COLUMN = {
+    "sqlalchemy.literal_column",
+    "sqlalchemy.sql.literal_column",
+    "sqlalchemy.sql.expression.literal_column",
+    "sqlmodel.literal_column",
+}
+PLAIN_COLUMN = re.compile(r'\s*("?[\w.]+"?|\*)\s*')
 # Calls flagged when their first argument is a statement written as a string. psycopg's
 # sql.SQL is here, not above, so pieces such as SQL(", ") aren't flagged.
 TAKES_SQL = {"execute", "executemany", "executescript", "copy", "SQL"}
@@ -318,6 +333,11 @@ def check_raw_sql(tree: ast.Module, source: str) -> Iterator[Problem]:
         if (
             ast.unparse(node.func) in SQL_BUILDERS
             or name == "exec_driver_sql"
+            or (
+                ast.unparse(node.func) in LITERAL_COLUMN
+                and first is not None
+                and not PLAIN_COLUMN.fullmatch(first)
+            )
             or (name in TAKES_SQL and first is not None and SQL_START.match(first))
         ):
             flagged.append(node)
@@ -390,8 +410,23 @@ def is_success_status_only(node: ast.AST) -> bool:
     )
 
 
+def real_sleeps(tree: ast.Module) -> set[str]:
+    """The call names in this file that are a library's fixed wait, not a fake clock's hook.
+
+    Only these count: `time.sleep`, `asyncio.sleep` and the like, the bare `sleep` when it
+    was imported from one of them, and Playwright's `*.wait_for_timeout`. A fake clock's
+    `self.on_sleep(...)` or an injected `sleep` argument is how a test avoids waiting.
+    """
+    names = {f"{module}.sleep" for module in SLEEP_MODULES}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in SLEEP_MODULES:
+            names |= {alias.asname or alias.name for alias in node.names if alias.name == "sleep"}
+    return names
+
+
 def check_tests(tree: ast.Module) -> Iterator[Problem]:
     """Tests check real outcomes: no mocks, no fixed waits, more than a status code."""
+    sleeps = real_sleeps(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             arguments = {arg.arg for arg in node.args.args}
@@ -409,7 +444,7 @@ def check_tests(tree: ast.Module) -> Iterator[Problem]:
                 )
         if isinstance(node, ast.Call):
             called = ast.unparse(node.func)
-            if called.endswith(("sleep", ".wait_for_timeout")):
+            if called in sleeps or called.endswith(".wait_for_timeout"):
                 yield node.lineno, "don't wait a fixed time in a test; wait for the result itself"
             if call_name(node).startswith(("assert_called", "assert_awaited", "assert_not_called")):
                 yield node.lineno, "don't check that a mock was called; check the outcome"

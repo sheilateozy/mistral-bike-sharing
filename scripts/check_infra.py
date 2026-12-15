@@ -67,7 +67,8 @@ IGNORE = re.compile(
     r"trivy:ignore:|zizmor:\s*ignore\[)",
     re.IGNORECASE,
 )
-EXPLAINED = re.compile(IGNORE.pattern + r"\s*[\w.,\- \]]+?\s*(?:#|--)\s*\w{2,}", re.IGNORECASE)
+# The reason may start with a one-letter word ("# a base image pins it ...").
+EXPLAINED = re.compile(IGNORE.pattern + r"\s*[\w.,\- \]]+?\s*(?:#|--)\s*.*?\w{2,}", re.IGNORECASE)
 
 
 # --- Finding the files ---
@@ -225,11 +226,25 @@ def check_terraform(root: Path) -> None:
     failures = []
     for folder in terraform_roots(root, repo_files(root)):
         if not (root / folder / ".terraform").is_dir():
-            failures.append(
-                f"Terraform in {folder} isn't set up yet. Run: "
-                f"terraform -chdir={folder} init -backend=false (or rerun setup_checks.py)"
+            # A fresh worktree has no .terraform folder. This init reads no state and
+            # touches no backend; it only fetches providers, so it's safe to run here.
+            init = run(
+                [
+                    terraform,
+                    f"-chdir={folder}",
+                    "init",
+                    "-backend=false",
+                    "-input=false",
+                    "-no-color",
+                ]
             )
-            continue
+            if init.returncode != 0:
+                failures.append(
+                    f"Terraform in {folder} isn't set up yet, and init failed:\n"
+                    f"{init.stdout}{init.stderr}\nRun: terraform -chdir={folder} init -backend=false "
+                    "(or rerun setup_checks.py)"
+                )
+                continue
         result = run([terraform, f"-chdir={folder}", "validate", "-no-color"])
         if result.returncode != 0:
             hint = ""

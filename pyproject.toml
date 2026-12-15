@@ -89,6 +89,9 @@ ignore = [
 "**/tests/**" = ["S101", "S105", "S106"]
 "**/test_*.py" = ["S101", "S105", "S106", "D101", "D102", "D103"]
 "**/conftest.py" = ["S101", "S105", "S106"]
+# A command-line script's output is what it's for, so print() is right there.
+"scripts/**" = ["T201"]
+"**/scripts/**" = ["T201"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"  # only matters if a docstring has sections (Args:, Raises:)
