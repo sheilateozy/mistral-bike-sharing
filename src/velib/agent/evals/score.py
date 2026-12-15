@@ -410,9 +410,8 @@ def _score_world(
             hour_rows += hourly
     deadline_rows = [
         row
-        for clock in clocks
         for station_id in stations
-        for row in _deadline_rows(clock, station_id, decided, needs, averages_by_clock, world)
+        for row in _deadline_rows(station_id, clocks, decided, needs, averages_by_clock, world)
     ]
     every_rows = [
         row
@@ -1267,77 +1266,99 @@ def _applied(
 
 
 def _deadline_rows(
-    clock: datetime.datetime,
     station_id: int,
+    clocks: Sequence[datetime.datetime],
     decided: Sequence[Decided],
     needs: Mapping[tuple[datetime.datetime, int], Move],
     averages: Mapping[datetime.datetime, Sequence[rungs.AveragesNeed]],
     world: World,
 ) -> list[Row]:
-    """Real trouble and flags for one station and clock, one row per rung.
+    """One station's real troubles, each counted once, and each rung's flags, as rows.
 
-    Real trouble (the spec's): a station not full at the clock whose real count is
-    full at the end of step 1, 2 or 3; the same for empty. It is caught in time when
-    the rung flagged the station in the matching direction (remove bikes for full)
-    with a deadline at or before the start of that hour. A flag "saw trouble" when
-    the real count reached its side at any of the 3 hour ends, even if it was there
-    already at the clock; one that didn't is a false flag, unless a van moved bikes
-    the way it asked inside the 3 hours.
+    A trouble (the spec's "The deadline") is the end of an hour, within the 3 hours
+    after one of `clocks`, where the station's real count is full (or empty) and wasn't
+    at the hour before. Per rung it is flagged when that rung advised a move of the
+    matching direction (remove bikes for full) at a clock in the 3 hours before it,
+    with a deadline at or before the start of its hour; the warning runs from the
+    earliest such clock. A flag (a move of more than 0 bikes) "saw trouble" when the
+    real count reached its side at any of its 3 hour ends, even if already there at
+    the clock; one that didn't is a flag without trouble, unless a van moved bikes the
+    way it asked inside the 3 hours. A flag at a clock with no count is not judged.
     """
-    now = world.hours.get((station_id, clock))
-    if now is None or now.bikes is None or now.docks is None:
-        return []
-    day = _paris_day(clock)
-    after = [world.hours.get((station_id, clock + step * HOUR)) for step in range(1, STEPS + 1)]
-    full_at = next((s for s, row in enumerate(after) if row and row.docks == 0), None)
-    empty_at = next((s for s, row in enumerate(after) if row and row.bikes == 0), None)
-    trouble = {
-        side: at
-        for side, at, already in (
-            ("remove_bikes", full_at, now.docks == 0),
-            ("add_bikes", empty_at, now.bikes == 0),
-        )
-        if at is not None and not already
-    }
-    agent = next(
-        (one for one in decided if one.clock == clock and one.station_id == station_id), None
-    )
+    by_clock = {one.clock: one.agent for one in decided if one.station_id == station_id}
     proposed = {
-        "code": needs.get((clock, station_id)),
-        "agent": agent.agent if agent else None,
-        "averages": next(
-            (need.move for need in averages.get(clock, ()) if need.station_id == station_id), None
-        ),
+        "code": {clock: needs.get((clock, station_id)) for clock in clocks},
+        "agent": {clock: by_clock.get(clock) for clock in clocks},
+        "averages": {
+            clock: next(
+                (need.move for need in averages.get(clock, ()) if need.station_id == station_id),
+                None,
+            )
+            for clock in clocks
+        },
     }
     # A move of 0 bikes (no move) is not a flag: no number of bikes helps there.
     flags = {
-        rung: move if move is not None and move.direction and move.bikes else None
-        for rung, move in proposed.items()
-    }
-    trucks = _truck(station_id, [clock + step * HOUR for step in range(1, STEPS + 1)], world)
-    rows = []
-    for rung, flag in flags.items():
-        row: Row = {
-            "rung": rung,
-            "period": _period(day),
-            "trouble": len(trouble),
-            "caught_in_time": sum(
-                1
-                for side, at in trouble.items()
-                if flag and flag.direction == side and flag.at_hour <= at
-            ),
-            "flags": int(flag is not None),
-            "flags_saw_trouble": 0,
-            "flags_truck": 0,
-            "flags_false": 0,
+        rung: {
+            clock: move
+            for clock, move in moves.items()
+            if move is not None and move.direction and move.bikes
         }
-        if flag is not None:
-            reached = full_at if flag.direction == "remove_bikes" else empty_at
-            if reached is not None:
-                row["flags_saw_trouble"] = 1
-            elif _truck_helped(flag.direction, trucks):
-                row["flags_truck"] = 1
+        for rung, moves in proposed.items()
+    }
+    events = [
+        (end, side)
+        for end in sorted({clock + step * HOUR for clock in clocks for step in range(1, STEPS + 1)})
+        for side in _SIDES
+        if _at_side(station_id, end, side, world)
+        and (before := world.hours.get((station_id, end - HOUR))) is not None
+        and getattr(before, _SIDES[side]) not in (None, 0)
+    ]
+    rows: list[Row] = []
+    for rung, flagged in flags.items():
+        for end, side in events:
+            early = [
+                clock
+                for clock, move in flagged.items()
+                if move.direction == side
+                and end - STEPS * HOUR <= clock < end
+                and clock + move.at_hour * HOUR <= end - HOUR
+            ]
+            rows.append(
+                {
+                    "rung": rung,
+                    "kind": "trouble",
+                    "period": _period(_paris_day(end - HOUR)),
+                    "flagged": bool(early),
+                    "warning_hours": (end - min(early)) / HOUR if early else None,
+                }
+            )
+        for clock, move in flagged.items():
+            if move.direction is None or _start(station_id, clock, world) is None:
+                continue
+            after = [clock + step * HOUR for step in range(1, STEPS + 1)]
+            if any(_at_side(station_id, end, move.direction, world) for end in after):
+                outcome = "saw_trouble"
+            elif _truck_helped(move.direction, _truck(station_id, after, world)):
+                outcome = "truck"
             else:
-                row["flags_false"] = 1
-        rows.append(row)
+                outcome = "without_trouble"
+            rows.append(
+                {
+                    "rung": rung,
+                    "kind": "flag",
+                    "period": _period(_paris_day(clock)),
+                    "outcome": outcome,
+                }
+            )
     return rows
+
+
+# The count a move's direction answers: removing bikes answers a full station (no docks).
+_SIDES: Final = {"remove_bikes": "docks", "add_bikes": "bikes"}
+
+
+def _at_side(station_id: int, end: datetime.datetime, side: str, world: World) -> bool:
+    """Whether the station's real count at `end` is full (`remove_bikes`) or empty (`add_bikes`)."""
+    row = world.hours.get((station_id, end))
+    return row is not None and getattr(row, _SIDES[side]) == 0

@@ -356,8 +356,12 @@ async def test_scores_each_saved_decision_against_no_move_code_and_hindsight(
     # was flagged "remove": trouble, not caught, and its flag is false. LATE was flagged
     # for after it filled: trouble, not caught in time, but its flag saw trouble.
     deadline = summary["dev"]["deadline"]["code"]
-    assert (deadline["trouble"], deadline["caught_in_time"]) == (3, 1)
-    assert (deadline["flags"], deadline["flags_saw_trouble"], deadline["flags_false"]) == (6, 3, 3)
+    assert (deadline["troubles"], deadline["flagged_before"]) == (3, 1)
+    assert (
+        deadline["flags"],
+        deadline["flags_saw_trouble"],
+        deadline["flags_without_trouble"],
+    ) == (6, 3, 3)
     # The order of the rungs holds under every estimate; a pair's sign can still flip:
     # EMPTY's code-versus-no-move is -1 with hidden riders and 0 without.
     order = summary["dev"]["order"]
@@ -669,6 +673,117 @@ async def test_the_whole_day_skips_an_unfit_hour_and_restarts_from_the_real_coun
         if row["scored"] == "True" and (float(row["no_move"]) or float(row["agent"]))
     }
     assert turned_away == {T - HOUR: (1.0, 1.0), T + HOUR: (2.0, 0.0)}
+
+
+EVENT_STATION = 22
+
+
+async def test_a_trouble_is_counted_once_and_its_warning_runs_from_the_earliest_flag(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """The station holds 5, 6, 7, 8, then 10 of 10 (full) at the end of the hour after
+    T+1h, stays full one more hour, then drops to 9.
+
+    All three clocks, T-1h, T and T+1h, see that fill coming: it is one trouble, at T+2h;
+    staying full at T+3h is no new one. Code asks to remove 1 at T with a deadline of
+    T+1h: flagged, warned 2 hours ahead. The agent asks to remove 1 at T-1h (3 hours
+    ahead, the edge of the window), to add 2 at T (no empty came: a flag without
+    trouble) and to remove 2 at T+1h: flagged, and the warning runs from the earliest
+    flag, 3 hours. Its remove at T-2h, 4 hours ahead, is outside the 3 hours before the
+    trouble: no warning from it, and nothing came in its own 3 hours. Under the old
+    count, each clock saw it: 3 troubles.
+    """
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    counts = {
+        T - 2 * HOUR: 5,
+        T - HOUR: 6,
+        T: 7,
+        T + HOUR: 8,
+        T + 2 * HOUR: 10,
+        T + 3 * HOUR: 10,
+        T + 4 * HOUR: 9,
+    }
+    await _save_hours(
+        session_factory,
+        [
+            station_hour(EVENT_STATION, end, bikes=bikes, docks=10 - bikes)
+            for end, bikes in counts.items()
+        ],
+    )
+    hours, needs, decisions = [], [], []
+    for clock, code, agent in (
+        (T - 2 * HOUR, None, ("remove_bikes", 1, T - 2 * HOUR)),
+        (T - HOUR, None, ("remove_bikes", 1, T - HOUR)),
+        (T, ("remove_bikes", 1, T + HOUR), ("add_bikes", 2, T)),
+        (T + HOUR, None, ("remove_bikes", 2, T + HOUR)),
+    ):
+        hour_id = uuid.uuid4()
+        hours.append(
+            {
+                "hour_id": hour_id,
+                "clock": clock,
+                "run_kind": tables.RunKind.REPLAY,
+                "label": "event-test",
+                "status": tables.HourStatus.OK,
+                "why": None,
+                "forecast_run_id": None,
+                "started_at": clock,
+                "finished_at": clock,
+            }
+        )
+        if code is not None:
+            needs.append(
+                _need(
+                    hour_id,
+                    EVENT_STATION,
+                    1,
+                    clock=clock,
+                    direction=code[0],
+                    bikes_needed=code[1],
+                    deadline_ts=code[2],
+                )
+            )
+        decisions.append(
+            _decision(
+                hour_id,
+                EVENT_STATION,
+                clock=clock,
+                on_need_list=code is not None,
+                anomaly_fired=code is None,
+                source=tables.DecisionSource.AGENT,
+                decision=tables.Decision.CHANGE,
+                direction=agent[0],
+                bikes_needed=agent[1],
+                deadline_ts=agent[2],
+            )
+        )
+    await save(session_factory, tables.AgentHour, hours)
+    await save(session_factory, tables.Need, needs)
+    await save(session_factory, tables.StationDecision, decisions)
+
+    summary = await score_label(
+        session_factory, label="event-test", out_dir=tmp_path, stations=[EVENT_STATION]
+    )
+
+    deadline = summary["dev"]["deadline"]
+    assert deadline["agent"] == {
+        "troubles": 1,
+        "flagged_before": 1,
+        "median_warning_hours": 3.0,
+        "flags": 4,
+        "flags_saw_trouble": 2,
+        "flags_truck": 0,
+        "flags_without_trouble": 2,
+    }
+    assert deadline["code"] == {
+        "troubles": 1,
+        "flagged_before": 1,
+        "median_warning_hours": 2.0,
+        "flags": 1,
+        "flags_saw_trouble": 1,
+        "flags_truck": 0,
+        "flags_without_trouble": 0,
+    }
 
 
 INSIDE = 31
@@ -1002,7 +1117,7 @@ async def test_a_need_of_0_bikes_with_no_deadline_is_no_move_and_no_flag(
     assert wrong["code"]["code_move"] == "no move"
     deadline = json.loads((tmp_path / "summary.json").read_text())["dev"]["deadline"]
     # Six flags before, WRONG's false one among them; now five, two of them false.
-    assert (deadline["code"]["flags"], deadline["code"]["flags_false"]) == (5, 2)
+    assert (deadline["code"]["flags"], deadline["code"]["flags_without_trouble"]) == (5, 2)
     assert deadline["agent"]["flags"] == 4
 
 
@@ -1020,8 +1135,8 @@ async def test_an_agent_change_to_no_move_is_no_flag_even_where_code_flagged(
         )
     await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
     deadline = json.loads((tmp_path / "summary.json").read_text())["dev"]["deadline"]
-    assert (deadline["agent"]["flags"], deadline["agent"]["caught_in_time"]) == (3, 0)
-    assert (deadline["code"]["flags"], deadline["code"]["caught_in_time"]) == (6, 1)
+    assert (deadline["agent"]["flags"], deadline["agent"]["flagged_before"]) == (3, 0)
+    assert (deadline["code"]["flags"], deadline["code"]["flagged_before"]) == (6, 1)
 
 
 async def test_the_built_examples_label_is_never_scored(

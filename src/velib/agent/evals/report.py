@@ -332,6 +332,27 @@ def _order(decisions: Sequence[Row], fills: Sequence[str]) -> dict[str, Any]:
     return found
 
 
+DEADLINE_RUNGS: Final = ("code", "agent", "averages")
+
+
+def _deadline(rows: Sequence[Row], rung: str) -> dict[str, Any]:
+    """One rung's troubles (each counted once) and flags, from `score._deadline_rows`."""
+    troubles = [row for row in rows if row["rung"] == rung and row["kind"] == "trouble"]
+    outcomes = collections.Counter(
+        row["outcome"] for row in rows if row["rung"] == rung and row["kind"] == "flag"
+    )
+    warnings = [row["warning_hours"] for row in troubles if row["flagged"]]
+    return {
+        "troubles": len(troubles),
+        "flagged_before": len(warnings),
+        "median_warning_hours": statistics.median(warnings) if warnings else None,
+        "flags": outcomes.total(),
+        "flags_saw_trouble": outcomes["saw_trouble"],
+        "flags_truck": outcomes["truck"],
+        "flags_without_trouble": outcomes["without_trouble"],
+    }
+
+
 def summarise(label: str, scored: Scored, fills: Sequence[str]) -> dict[str, Any]:
     """The summary of one label, per period (development days, held-out week, later)."""
     summary: dict[str, Any] = {"label": label, "main_fill": fills[0]}
@@ -342,11 +363,7 @@ def summarise(label: str, scored: Scored, fills: Sequence[str]) -> dict[str, Any
         one = {
             (row["clock"], row["station_id"]): row for row in in_period if row["fill"] == fills[0]
         }
-        deadline: dict[str, dict[str, int]] = {}
-        for row in scored.deadlines:
-            if row["period"] == period:
-                totals = deadline.setdefault(row["rung"], collections.Counter())
-                totals.update({key: value for key, value in row.items() if isinstance(value, int)})
+        deadlines = [row for row in scored.deadlines if row["period"] == period]
         changes = [row for row in one.values() if row["decision"] == "change"]
         summary[period] = {
             "decisions": len(one),
@@ -362,7 +379,7 @@ def summarise(label: str, scored: Scored, fills: Sequence[str]) -> dict[str, Any
                 "changes": len(changes),
                 "citing": sum(bool(row["cites_tool"]) for row in changes),
             },
-            "deadline": {rung: dict(totals) for rung, totals in deadline.items()},
+            "deadline": {rung: _deadline(deadlines, rung) for rung in DEADLINE_RUNGS},
             "fills": {
                 fill: _fill_summary(
                     in_period,
@@ -489,16 +506,22 @@ def markdown(summary: dict[str, Any], decisions: Sequence[Row]) -> str:
                 )
                 + "|"
             )
-        lines += ["", "Deadlines (real trouble caught in time; flags and what came after):", ""]
         lines += [
-            "| Rung | Trouble | Caught in time | Flags | Saw trouble | A van helped | False |",
-            "|---|---|---|---|---|---|---|",
+            "",
+            "Deadlines (each real trouble counted once; flags and what came after):",
+            "",
+            (
+                "| Rung | Troubles | Flagged before | Median warning (h) | Flags | Saw trouble "
+                "| A van helped | Without trouble |"
+            ),
+            "|---|---|---|---|---|---|---|---|",
         ]
         for rung, row in part["deadline"].items():
             lines.append(
-                f"| {rung} | {row.get('trouble', 0)} | {row.get('caught_in_time', 0)} "
-                f"| {row.get('flags', 0)} | {row.get('flags_saw_trouble', 0)} "
-                f"| {row.get('flags_truck', 0)} | {row.get('flags_false', 0)} |"
+                f"| {rung} | {row['troubles']} | {row['flagged_before']} "
+                f"| {_number(row['median_warning_hours'])} | {row['flags']} "
+                f"| {row['flags_saw_trouble']} | {row['flags_truck']} "
+                f"| {row['flags_without_trouble']} |"
             )
         day = fill["whole_day"]
         lines += [
