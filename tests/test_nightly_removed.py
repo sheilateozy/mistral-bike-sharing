@@ -44,6 +44,7 @@ PLAN_RUN = uuid.UUID(int=4)
 REVIEW_RUN = uuid.UUID(int=5)
 STATION_RUN = uuid.UUID(int=6)
 HOUR = uuid.UUID(int=7)
+TRIAGE_RUN = uuid.UUID(int=8)
 STATION = 213688169
 # Everything the removal deletes or keeps, as the database held it before: one row of
 # each nightly kind, and the hourly job's own rows beside them.
@@ -78,6 +79,8 @@ INSERT INTO agent.agent_runs (agent_run_id, plan_run_id, station_id, run_kind, m
   prompt_version, started_at, turns, status, decision, move, reason, messages, task, clock) VALUES
   ('{REVIEW_RUN}', '{PLAN_RUN}', {STATION}, 'live', 'm', 'p', '2026-12-11 23:45+00', 2, 'ok',
    'keep', 3, 'plan review', '[]', 'plan_review', NULL),
+  ('{TRIAGE_RUN}', NULL, {STATION}, 'live', 'm', 'p', '2026-12-12 14:05+00', 1, 'ok',
+   NULL, NULL, NULL, '[]', 'anomaly_triage', '2026-12-12 14:00+00'),
   ('{STATION_RUN}', NULL, {STATION}, 'live', 'm', 'p', '2026-12-12 14:03+00', 3, 'ok',
    'change', 4, 'station run', '[]', 'station', '2026-12-12 14:00+00');
 INSERT INTO agent.tool_calls (agent_run_id, seq, tool, arguments, ok)

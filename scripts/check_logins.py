@@ -4,6 +4,12 @@ Run by scripts/check_logins.sh, which opens the tunnel to the database and pipes
 in the two passwords, one per line: the agent's, then the llm_station's.
 Prints one line per check and exits 0 only if every check came out as expected.
 The only row it writes is deleted again in the same transaction.
+
+It also checks, as the agent login and from the catalog alone, that the two
+retired logins `llm` and `llm_replay` hold no role and no privilege on any
+table or view in schemas agent, asof and public. Revision 4e7b65011bee dropped
+their roles, but the logins can still connect until they are deleted from the
+instance; once deleted, they pass as gone.
 """
 
 import argparse
@@ -23,6 +29,25 @@ from velib.agent.review import sql
 CONNECT_SECONDS = 15
 # What the LLM's login gets as its own defaults (see the shell script for why).
 LLM_DEFAULTS = {"default_transaction_read_only": "on", "statement_timeout": "30s"}
+# The logins of the removed nightly design: kept by Terraform until deleted, with no rights.
+RETIRED_LOGINS = ("llm", "llm_replay")
+# A login's memberships, and the relations in agent, asof and public it holds any right
+# on: every right of a table or view, or any of the four a single column can carry.
+RETIRED_LOGIN_FACTS = """
+    SELECT (SELECT coalesce(string_agg(g.rolname, ',' ORDER BY g.rolname), '')
+            FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+            WHERE m.member = r.oid),
+           (SELECT coalesce(string_agg(n.nspname || '.' || c.relname, ', '
+                                       ORDER BY n.nspname, c.relname), '')
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname IN ('agent', 'asof', 'public')
+              AND c.relkind IN ('r', 'v', 'm', 'p', 'f')
+              AND (has_table_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE,
+                                       TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+                   OR has_any_column_privilege(r.oid, c.oid,
+                                               'SELECT, INSERT, UPDATE, REFERENCES')))
+    FROM pg_roles r WHERE r.rolname = %s
+"""
 INSERT_A_RUN = """
     INSERT INTO agent.forecast_runs
       (forecast_run_id, source, model, settings, as_of, run_kind, started_at, status)
@@ -106,6 +131,29 @@ def passes_the_start_up_check(url: sqlalchemy.URL) -> bool:
         return True
 
     return asyncio.run(check())
+
+
+def retired_login_checks(
+    connection: psycopg.Connection, logins: tuple[str, ...] = RETIRED_LOGINS
+) -> list[tuple[str, bool]]:
+    """Whether each retired login is gone, or holds no role and no right on a table or view."""
+    results: list[tuple[str, bool]] = []
+    for login in logins:
+        row = connection.execute(RETIRED_LOGIN_FACTS, (login,)).fetchone()
+        connection.rollback()
+        if row is None:
+            results.append((f"{login} is gone from the database", True))
+            continue
+        member_of, rights_on = row
+        sys.stdout.write(f"{login}: member_of=[{member_of}] rights_on=[{rights_on}]\n")
+        results += [
+            (f"{login} (retired) is a member of no role", member_of == ""),
+            (
+                f"{login} (retired) holds no right on a table or view in agent, asof or public",
+                rights_on == "",
+            ),
+        ]
+    return results
 
 
 def asof_checks(login: psycopg.Connection, user: str, role: str) -> list[tuple[str, bool]]:
@@ -203,6 +251,7 @@ def main() -> int:
     results.append((start_up, passes_the_start_up_check(url("llm_station", station_password))))
 
     with connect("agent", agent_password) as agent:
+        results += retired_login_checks(agent)
         facts = role_facts(agent)
         sys.stdout.write(f"agent: {facts}\n")
         results += [

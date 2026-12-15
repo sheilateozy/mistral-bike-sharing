@@ -28,11 +28,40 @@ role's rights in this database away and leaves the role for that database's own
 upgrade to drop (it says so in a NOTICE). Live has one database, so the roles go
 there at once. Revoking needs the login that granted: the one that runs every
 migration. The two logins that were members (`llm`, `llm_replay`) stay, with no
-role; Terraform removes them in its own change.
+role, until they are deleted (see the go-live order below).
 
 Every statement can run again over itself. Going back makes every table, view,
 column, check, role and grant again as revision c71e4d9a2b58 left them, but
 empty: the deleted rows are gone, and the two roles have no member.
+
+Filling `public.station_facts` again after going back: its rows came from the
+history backfill's reference step, whose area code was removed with this
+revision. Check out commit c884e2f, the one before it, and from there run
+`python -m velib.backfill reference-fetch --folder F`, then
+`python -m velib.backfill reference-load --folder F --first D1 --last D2`, on the
+database at c71e4d9a2b58. That step adds only missing rows, so running it again
+is safe. On live it held 1,525 rows, one per station.
+
+Go-live order on live, each step only after the one before it worked and each
+with the owner's typed go:
+
+1. A reviewed Terraform change takes `llm` and `llm_replay` out of
+   `password_logins` in infra/logins.tf, and scripts/limit_login_connections.py
+   and its test lose those two caps in the same change. Terraform lists each
+   login's role in `database_roles`. While it does, any apply after this
+   revision would try to grant the dropped roles again and fail. Apply a saved
+   plan, read whole first. List for the owner by name everything it destroys or
+   changes: the two `google_sql_user` entries, which are forgotten, not deleted,
+   because of `deletion_policy = "ABANDON"`, and everything else keyed on
+   `password_logins` (Secret Manager secrets and versions, and any IAM binding
+   on them). If the plan touches anything outside those two logins, stop.
+2. This revision on live, with the hourly job's tables, as one reviewed step.
+   Then scripts/check_logins.sh, whose catalog check proves that `llm` and
+   `llm_replay` hold no role and no right on a table or view.
+3. In the same session, right after step 2: delete the two abandoned logins
+   from the instance (`gcloud sql users delete`) and remove any secret of theirs
+   that is left. A login with a working password that nothing manages is not
+   left on the database, even with no role.
 
 Revision ID: 4e7b65011bee
 Revises: c71e4d9a2b58

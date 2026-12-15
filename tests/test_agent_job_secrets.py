@@ -300,6 +300,8 @@ def test_check_logins_reads_the_station_password_and_checks_the_station_login() 
     assert "agent_password, station_password = sys.stdin.read().split()" in python
     assert 'asof_checks(station, "llm_station", "llm_asof_station_ro")' in python
     assert 'passes_the_start_up_check(url("llm_station", station_password))' in python
+    # The retired logins are checked from the catalog, as the agent login: no password.
+    assert "results += retired_login_checks(agent)" in python
 
 
 def test_every_login_terraform_makes_gets_a_connection_cap() -> None:
