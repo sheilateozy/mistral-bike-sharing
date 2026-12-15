@@ -7,7 +7,6 @@ expect from the API, so a rerun of that replay doesn't break them.
 """
 
 import datetime
-import math
 import re
 import zoneinfo
 from typing import Any
@@ -659,20 +658,34 @@ def test_step_labels_are_chips_and_tool_names_are_not_monospace(
     assert "mono" not in font.lower()
 
 
-def test_timings_read_in_seconds_and_never_zero(
-    page: playwright.sync_api.Page, base_url: str
-) -> None:
-    def quick(trace: dict[str, Any]) -> Any:
-        return next((c for c in _calls(trace) if c["duration_ms"] and c["duration_ms"] < 100), None)
+# (milliseconds, as it reads): tenths of a second rounded up, and whole seconds
+# rounded up past a minute, so no timing ever reads shorter than it took.
+TIMINGS = (
+    (55, "0.1 s"),
+    (1_201, "1.3 s"),
+    (1_230, "1.3 s"),
+    (59_901, "1 min 00 s"),
+    (61_001, "1 min 02 s"),
+)
 
-    url, _, call = _trace_where(page, base_url, quick)
+
+def test_timings_read_in_seconds_rounded_up(page: playwright.sync_api.Page, base_url: str) -> None:
+    url, trace, _ = _trace_where(page, base_url, lambda t: len(_calls(t)) >= len(TIMINGS) or None)
+
+    def timed(route: playwright.sync_api.Route) -> None:
+        body = route.fetch().json()
+        calls = [c for step in body["steps"] for c in step.get("tools", [])]
+        for index, (call, (ms, _)) in enumerate(zip(calls, TIMINGS, strict=False)):
+            call.update(duration_ms=ms, objective=f"Timed call {index}")
+        route.fulfill(json=body)
+
+    page.route(f"**/api/sources/scratch/runs/{trace['agent_run_id']}", timed)
     page.goto(url)
     steps = page.get_by_role("navigation", name="Steps of the run")
-    expect(steps).not_to_contain_text(re.compile(r"\d ms\b"))
-    expect(steps).not_to_contain_text("0.0 s")
-    seconds = math.ceil(call["duration_ms"] / 100) / 10
-    row = steps.get_by_role("button").filter(has_text=call["objective"]).first
-    expect(row).to_contain_text(f"{seconds:.1f} s")
+    for index, (_, shown) in enumerate(TIMINGS):
+        row = steps.get_by_role("button").filter(has_text=f"Timed call {index}")
+        expect(row).to_contain_text(shown)
+    expect(steps).not_to_contain_text(re.compile(r"\d ms\b|0\.0 s|60\.0 s|60 s"))
 
 
 def test_result_tables_round_align_and_mark_empty_cells(
@@ -764,26 +777,85 @@ def test_the_trace_header_names_the_hours_the_arrows_go_to(
     expect(panel.get_by_text("Same station", exact=True)).to_have_count(0)
     for run, arrow in ((before, "previous"), (after, "next")):
         clock = page.request.get(f"{base_url}/api/sources/scratch/runs/{run}").json()["clock"]
-        button = panel.get_by_role("button", name=re.compile(f"{arrow} hour", re.IGNORECASE))
-        expect(button).to_contain_text(_paris_hour(clock))
+        # The visible hour is part of the button's name, for screen readers too.
+        name = re.compile(f"{arrow} run.*{_paris_hour(clock)}", re.IGNORECASE)
+        expect(panel.get_by_role("button", name=name)).to_be_enabled()
 
 
-def test_the_decision_stands_out_in_the_step_list_with_its_move(
+def test_an_arrow_with_no_run_to_go_to_is_dimmed_and_names_no_hour(
     page: playwright.sync_api.Page, base_url: str
+) -> None:
+    url, _, _ = _trace_where(
+        page, base_url, lambda t: True if t["previous_run"] is None and t["next_run"] else None
+    )
+    page.goto(url)
+    panel = page.get_by_role("dialog")
+    arrow = panel.get_by_role("button", name=re.compile("previous run", re.IGNORECASE))
+    expect(arrow).to_be_disabled()
+    expect(arrow).not_to_contain_text(re.compile(r"\d:\d\d"))
+    assert float(arrow.evaluate("e => getComputedStyle(e).opacity")) < 0.5
+
+
+def _tone_colour(page: playwright.sync_api.Page, name: str) -> str:
+    """A colour token of the page, as the browser computes it."""
+    return page.evaluate(
+        """name => {
+            const probe = document.createElement("span");
+            probe.style.color = `var(--${name})`;
+            document.body.append(probe);
+            const colour = getComputedStyle(probe).color;
+            probe.remove();
+            return colour;
+        }""",
+        name,
+    )
+
+
+@pytest.mark.parametrize(
+    ("direction", "tone"), [("add_bikes", "add"), ("remove_bikes", "remove"), (None, "ink-soft")]
+)
+def test_the_decision_stands_out_in_the_step_list_with_its_move(
+    page: playwright.sync_api.Page, base_url: str, direction: str | None, tone: str
 ) -> None:
     def moved(trace: dict[str, Any]) -> Any:
         move = (trace["decision"] or {}).get("move") or {}
-        return move if move.get("bikes_needed") and move.get("direction") else None
+        if direction is None:
+            return (
+                move if move and (move["direction"] is None or not move["bikes_needed"]) else None
+            )
+        return move if move.get("bikes_needed") and move.get("direction") == direction else None
 
     url, _, move = _trace_where(page, base_url, moved)
     page.goto(url)
     steps = page.get_by_role("navigation", name="Steps of the run")
     decision = steps.get_by_role("button", name=re.compile("^Decision"))
-    verb = "Add" if move["direction"] == "add_bikes" else "Remove"
-    expect(decision).to_contain_text(re.compile(f"{verb} {move['bikes_needed']} bikes?"))
+    if direction is None:
+        shown = decision.get_by_text("No move needed", exact=True)
+    else:
+        verb = "Add" if direction == "add_bikes" else "Remove"
+        shown = decision.get_by_text(re.compile(f"^{verb} {move['bikes_needed']} bikes? "))
+    expect(shown).to_be_visible()
+    # The move is in the serif, in its tone's colour; no move is the quiet ink.
+    look = shown.evaluate("e => [getComputedStyle(e).fontFamily, getComputedStyle(e).color]")
+    assert "Fraunces" in look[0]
+    assert look[1] == _tone_colour(page, tone)
     title = decision.get_by_text("Decision", exact=True)
-    font = title.evaluate("e => getComputedStyle(e).fontFamily")
-    assert "Fraunces" in font
+    assert "Fraunces" in title.evaluate("e => getComputedStyle(e).fontFamily")
+    sizes = [
+        float(e.evaluate("e => parseFloat(getComputedStyle(e).fontSize)"))
+        for e in (title, steps.get_by_text("Thinking", exact=True).first)
+    ]
+    assert sizes[0] > sizes[1] * 1.2
+    # Set apart from the steps above it: a rule, with space on both sides of it.
+    apart = decision.evaluate(
+        """button => {
+            const item = getComputedStyle(button.closest("li"));
+            return [item.borderTopWidth, item.marginTop, item.paddingTop].map(parseFloat);
+        }"""
+    )
+    assert apart[0] >= 1
+    assert apart[1] > 0
+    assert apart[2] > 0
 
 
 def test_the_note_for_the_next_run_is_a_section_level_with_the_decision(

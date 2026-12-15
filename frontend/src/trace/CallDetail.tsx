@@ -22,10 +22,15 @@ function cellText(cell: unknown): string | null {
   return text(cell);
 }
 
-/** True when every value in the column that isn't empty is a number. */
+/** True when every value in the column that isn't empty is a number, or a number sent as text. */
 function isNumberColumn(rows: Row[], column: number): boolean {
   const values = rows.map((row) => row[column]).filter((v) => v !== null && v !== undefined);
-  return values.length > 0 && values.every((v) => typeof v === "number");
+  return (
+    values.length > 0 &&
+    values.every(
+      (v) => typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v)),
+    )
+  );
 }
 
 /** A query's rows as a quiet table; the first rows show, the rest one click away. */

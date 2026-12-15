@@ -156,6 +156,9 @@ export function TracePanel({
   const changed = data?.decision?.decision === "change";
   // The run's answer, shown under "Decision" in the list: the move that was saved.
   const decided = data?.decision?.move ?? null;
+  // The hours of the station's runs either side, named on the arrows.
+  const previousHour = data?.previous_run_clock ? timeInParis(data.previous_run_clock) : null;
+  const nextHour = data?.next_run_clock ? timeInParis(data.next_run_clock) : null;
   return (
     <>
       <div className="scrim" onClick={close} aria-hidden="true" />
@@ -183,25 +186,25 @@ export function TracePanel({
               <button
                 type="button"
                 className="arrow"
-                aria-label="Same station, previous hour"
-                title="Same station, previous hour (←)"
+                aria-label={`Previous run, ${previousHour ?? "none"}`}
+                title={`This station's previous run${previousHour ? `, ${previousHour}` : ""} (←)`}
                 disabled={!data?.previous_run}
                 onClick={() => goRun(data?.previous_run ?? null)}
               >
                 <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
                   <path d="M9 2 4 7l5 5" fill="none" stroke="currentColor" strokeWidth="1.8" />
                 </svg>
-                {data?.previous_run_clock && timeInParis(data.previous_run_clock)}
+                {previousHour}
               </button>
               <button
                 type="button"
                 className="arrow"
-                aria-label="Same station, next hour"
-                title="Same station, next hour (→)"
+                aria-label={`Next run, ${nextHour ?? "none"}`}
+                title={`This station's next run${nextHour ? `, ${nextHour}` : ""} (→)`}
                 disabled={!data?.next_run}
                 onClick={() => goRun(data?.next_run ?? null)}
               >
-                {data?.next_run_clock && timeInParis(data.next_run_clock)}
+                {nextHour}
                 <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
                   <path d="m5 2 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" />
                 </svg>
