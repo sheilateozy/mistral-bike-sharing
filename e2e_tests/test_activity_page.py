@@ -949,3 +949,41 @@ def test_a_scored_card_says_what_its_move_saves_and_the_day_total_sits_above_the
     expect(card).not_to_contain_text("Saves")
     expect(page.get_by_text("riders so far")).to_be_visible()
     expect(page.get_by_text("38", exact=True)).to_be_visible()
+
+
+def test_scores_show_as_whole_riders(
+    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
+) -> None:
+    # The API passes scores through unrounded; the page shows whole riders, rounded half
+    # away from zero, and "rider" only at exactly one.
+    cards = [s for s in hour["stations"] if s["display"] == "card"]
+    assert len(cards) >= 5, "the test hour must have five cards"
+    no_trouble = {"outcome": None, "outcome_at": None}
+    tiny, tiny_trouble, one, half, below = cards[:5]
+    tiny["score"] = {"saves": 0.4} | no_trouble
+    tiny_trouble["score"] = {"saves": -0.4, "outcome": "full", "outcome_at": "2026-12-04T09:30:00Z"}
+    one["score"] = {"saves": 1.2} | no_trouble
+    half["score"] = {"saves": 2.5} | no_trouble
+    below["score"] = {"saves": -2.5} | no_trouble
+    hour["day_saves_so_far"] = 37.6
+    page.route(
+        re.compile(r"/api/sources/scratch/hours/2026-12-04T08(:|%3A)00(:|%3A)00Z"),
+        lambda route: route.fulfill(json=hour),
+    )
+    _open_hour(page, base_url)
+
+    def card(station: dict[str, Any]) -> playwright.sync_api.Locator:
+        return page.get_by_role("article", name=names[station["station_id"]], exact=True)
+
+    # Rounds to nothing and no trouble came: no score block at all.
+    expect(card(tiny)).not_to_contain_text("Saves")
+    expect(card(tiny)).not_to_contain_text("Costs")
+    # Rounds to nothing but real trouble came: the block stays, as "Saves 0", never "-0".
+    expect(card(tiny_trouble)).to_contain_text("Saves0ridersRan full at 10:30")
+    expect(card(tiny_trouble)).not_to_contain_text("-0")
+    expect(card(one)).to_contain_text("Saves1rider")
+    expect(card(one)).not_to_contain_text("riders")
+    expect(card(half)).to_contain_text("Saves3riders")
+    expect(card(below)).to_contain_text("Costs3riders")
+    expect(page.get_by_text("38", exact=True)).to_be_visible()
+    expect(page.get_by_text("37.6")).to_have_count(0)

@@ -587,6 +587,8 @@ async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
             _eval("day_saves_so_far", None, clock=utc(12, 4, 10), created_at=utc(12, 4, 14)),
             # A newer row of another metric for run A is not its score.
             _eval("code_saves", "50", agent_run_id=scene.RUN_A, created_at=utc(12, 4, 13)),
+            # A newer row of another metric for this set and clock is not the total.
+            _eval("move_saves", "77", clock=scene.CLOCK, created_at=utc(12, 4, 13)),
         ],
     )
     hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
@@ -674,6 +676,32 @@ async def test_a_score_row_with_broken_details_keeps_its_number_and_never_breaks
     assert _station(hour, scene.C)["score"] == {"saves": 2} | no_trouble
     assert _station(hour, scene.B)["score"] is None
     assert _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")["score"]["saves"] == 6
+
+
+@pytest.mark.parametrize("details", [["empty"], "full", 7, None], ids=repr)
+async def test_score_details_that_are_not_an_object_keep_the_number_and_drop_the_line(
+    client: fastapi.testclient.TestClient,
+    evals: sqlalchemy.ext.asyncio.AsyncEngine,
+    details: object,
+) -> None:
+    # Valid JSON, but not the object the page reads outcome from.
+    await _save_evals(evals, [_eval("move_saves", "6", agent_run_id=scene.RUN_A, details=details)])
+    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    assert _station(hour, scene.A)["score"] == {"saves": 6, "outcome": None, "outcome_at": None}
+
+
+async def test_a_run_whose_newest_score_row_has_no_number_has_no_score(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save_evals(
+        evals,
+        [
+            _move_saves(scene.RUN_A, "5", outcome=None, created_at=utc(12, 4, 11)),
+            _move_saves(scene.RUN_A, None, outcome=None, unscored="few_flow_marks"),
+        ],
+    )
+    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    assert _station(hour, scene.A)["score"] is None
 
 
 async def test_a_login_that_may_not_read_agent_evals_sees_no_scores_not_an_error(

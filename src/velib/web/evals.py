@@ -74,13 +74,18 @@ def _same_set(kind: RunKind, label: str | None) -> sqlalchemy.ColumnElement[bool
 
 
 def _trouble(
-    run_id: uuid.UUID, details: dict[str, Any]
+    run_id: uuid.UUID, details: object
 ) -> tuple[Literal["empty", "full"], datetime.datetime] | None:
     """The real trouble a move_saves row records, if the page can read it.
 
     Another session writes these rows. A detail the page can't read loses only the
     line under the score, with one warning, never the hour.
     """
+    if details is None:
+        return None
+    if not isinstance(details, dict):
+        logger.warning("Score of run %s: details are not an object, line left out", run_id)
+        return None
     outcome, outcome_at = details.get("outcome"), details.get("outcome_at")
     if outcome is None:
         return None
@@ -96,13 +101,11 @@ def _trouble(
         return None
 
 
-def _score(
-    run_id: uuid.UUID, value: Any, details: dict[str, Any] | None
-) -> schemas.MoveScore | None:
+def _score(run_id: uuid.UUID, value: Any, details: object) -> schemas.MoveScore | None:
     """A move_saves row as the page shows it; None when the hour couldn't be scored."""
     if value is None or not math.isfinite(value):
         return None
-    trouble = _trouble(run_id, details or {})
+    trouble = _trouble(run_id, details)
     return schemas.MoveScore(
         saves=float(value),
         outcome=trouble[0] if trouble else None,
