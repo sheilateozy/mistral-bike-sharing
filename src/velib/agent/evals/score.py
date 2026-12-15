@@ -379,6 +379,8 @@ async def score_run_set(
     Every finished hour of the set is read, whatever its label: a set the files command
     refuses (`NEVER_SCORED`) is still scored here against the database it ran on. Only
     decisions with a saved run (`agent_run_id`) get a score; the hours cover `stations`.
+    Nothing is given before its hours are in: a run only once the newest hourly row
+    reaches its clock + 3 hours, and an hour of a day only once that row reaches its end.
     """
     async with session_factory() as session:
         hours = list(
@@ -395,6 +397,9 @@ async def score_run_set(
         hour_ids = [hour.hour_id for hour in hours]
         decided = await _decided(session, hour_ids)
         needs = await _listed(session, hour_ids)
+        known_until = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
+    if known_until is None:
+        return RunSetScores([], [])
     # The set's own stations are always replayed, even if the list given leaves one out.
     stations = sorted({*stations, *(one.station_id for one in decided)})
     clocks = sorted({hour.clock for hour in hours})
@@ -402,8 +407,16 @@ async def score_run_set(
     moments = sorted({*clocks, *(day_hour_ends(day)[0] - HOUR for day in days)})
     async with session_factory() as session:
         world = await _read_world(session, stations, clocks, days, moments)
-    return await asyncio.to_thread(
+    scored = await asyncio.to_thread(
         _run_set_scores, label or run_kind, decided, needs, clocks, days, stations, world
+    )
+    return RunSetScores(
+        [run for run in scored.runs if run.decided.clock + STEPS * HOUR <= known_until],
+        [
+            row
+            for row in scored.hours
+            if datetime.datetime.fromisoformat(row["clock"]) + HOUR <= known_until
+        ],
     )
 
 

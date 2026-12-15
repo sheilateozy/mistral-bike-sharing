@@ -32,12 +32,13 @@ def _card(**changes: object) -> Card:
 
 
 def test_move_saves_writes_one_row_per_saved_run_with_its_trouble_and_reason() -> None:
-    kept = _card(outcome="empty", outcome_at=T + 2 * HOUR)
+    # Unrounded: a fraction of a rider, from the hidden riders' estimate, stays as it is.
+    kept = _card(outcome="empty", outcome_at=T + 2 * HOUR, score=Saved(agent=1.25, code=2.0))
     no_move = _card(on_need_list=False, score=Saved(agent=0.0, code=0.0), station_id=8)
     left_out = _card(score="out_of_service", station_id=9)
     rows = eval_rows.move_saves([kept, no_move, left_out], REPLAY)
     assert [(row.agent_run_id, row.value) for row in rows] == [
-        (kept.agent_run_id, 2.0),
+        (kept.agent_run_id, 1.25),
         (no_move.agent_run_id, 0.0),
         (left_out.agent_run_id, None),
     ]

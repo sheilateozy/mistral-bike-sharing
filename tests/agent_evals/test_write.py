@@ -17,6 +17,7 @@ from velib.agent.evals import write
 from velib.agent.evals.table import Eval
 from velib.agent.evals.write import write_scores
 from velib.agent.job.run import RunSet
+from velib.models import Flow, StationHour, StationStatus
 
 NO_RUN_STATION = 99
 RUN_SET = RunSet(tables.RunKind.REPLAY, "write-test")
@@ -153,6 +154,26 @@ async def test_every_saved_run_gets_its_card_and_every_hour_its_running_total(
     assert {clock: value for clock, value in so_far.items() if value} == {
         clock: decimal.Decimal(1) for clock in so_far if clock is not None and clock >= T + HOUR
     }
+
+
+async def test_nothing_is_written_before_its_hours_are_in(
+    session_factory: SessionFactory,
+) -> None:
+    """With the station's data only up to T+3h, the run at T has its 3 hours, just: it gets
+    its card. The run at T+1h doesn't yet. The running totals stop at the last hour in."""
+    runs = await _build(session_factory)
+    known_until = T + 3 * HOUR
+    async with session_factory() as session, session.begin():
+        for model, ts in ((StationHour, StationHour.ts), (StationStatus, StationStatus.ts)):
+            await session.execute(sqlalchemy.delete(model).where(ts > known_until))
+        await session.execute(sqlalchemy.delete(Flow).where(Flow.ts > known_until))
+
+    written = await write_scores(session_factory, RUN_SET, [])
+
+    assert {row.agent_run_id for row in written} - {None} == {runs[T]}
+    clocks = sorted(row.clock for row in written if row.clock is not None)
+    first = utc(12, 1, 23)
+    assert clocks == [first + n * HOUR for n in range(int((known_until - first) / HOUR))]
 
 
 async def test_the_command_writes_every_run_set_with_a_finished_hour(

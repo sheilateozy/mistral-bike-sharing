@@ -94,6 +94,17 @@ async def test_the_table_refuses_a_second_row_for_one_key_and_an_empty_metric(
         await session.execute(sqlalchemy.insert(Eval).values(row | {"metric": "proposed_one"}))
 
 
+async def test_the_writer_keeps_every_digit_and_refuses_two_rows_with_one_key(
+    session_factory: SessionFactory,
+) -> None:
+    third = 0.3333333333333433  # 16 significant digits: a float8 cast would keep 15
+    row = EvalRow("day_saves_so_far", "live", None, third, None, paris_day=DAY, clock=T)
+    await save_rows(session_factory, [row])
+    assert (await _stored(session_factory))[0][6] == decimal.Decimal(repr(third))
+    with pytest.raises(ValueError, match="twice"):
+        await save_rows(session_factory, [row, row])
+
+
 async def test_the_writer_refuses_a_metric_it_does_not_know(
     session_factory: SessionFactory,
 ) -> None:

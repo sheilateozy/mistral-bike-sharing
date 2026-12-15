@@ -3,11 +3,14 @@
 A run's row is keyed by (metric, agent_run_id), every other row by (metric, run_kind,
 label, paris_day, clock); each key is a partial unique index (see `table`), and one
 INSERT ... ON CONFLICT can name only one, so the two kinds go in two statements, in
-one transaction. A replaced row takes the new value, details, judge and time.
+one transaction. A replaced row takes the new value, details, judge and time. A value
+goes as an exact decimal of the float (a float8 cast would keep only 15 digits).
 """
 
 import dataclasses
+import decimal
 from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy
 import sqlalchemy.dialects.postgresql
@@ -30,12 +33,16 @@ async def save_rows(
         ([row for row in rows if row.agent_run_id is not None], table.RUN_KEY, table.RUN_ROW),
         ([row for row in rows if row.agent_run_id is None], table.SET_KEY, table.SET_ROW),
     )
+    for kind, key, _ in by_key:
+        keys = [tuple(getattr(row, column) for column in key) for row in kind]
+        if len(set(keys)) < len(keys):
+            raise ValueError(f"a key of {', '.join(key)} comes twice in one write")
     async with session_factory() as session, session.begin():
         for kind, key, where in by_key:
             if not kind:
                 continue
             insert = sqlalchemy.dialects.postgresql.insert(Eval).values(
-                [dataclasses.asdict(row) for row in kind]
+                [_values(row) for row in kind]
             )
             await session.execute(
                 insert.on_conflict_do_update(
@@ -50,3 +57,11 @@ async def save_rows(
                 )
             )
     return len(rows)
+
+
+def _values(row: EvalRow) -> dict[str, Any]:
+    """The row's columns, its value as the exact decimal of the float."""
+    values = dataclasses.asdict(row)
+    if row.value is not None:
+        values["value"] = decimal.Decimal(repr(row.value))
+    return values

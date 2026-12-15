@@ -1195,6 +1195,15 @@ def test_trouble_takes_the_earliest_hour_end_and_falls_back_to_it() -> None:
     assert trouble(1, T, before) == ("empty", T)
 
 
+def test_a_station_already_empty_at_the_clock_is_no_trouble_unless_an_hour_end_is() -> None:
+    # Empty at the clock (its minutes too), then 3 bikes at each of the 3 hour ends.
+    world = _world(
+        {T: 0, T + HOUR: 3, T + 2 * HOUR: 3, T + 3 * HOUR: 3},
+        {T: {"readings_empty": 15}, T + QUARTER: {"readings_empty": 15}},
+    )
+    assert trouble(1, T, world) is None
+
+
 def test_no_trouble_when_the_count_never_reaches_a_side() -> None:
     world = _world(
         {T + HOUR: 1, T + 2 * HOUR: 9, T + 4 * HOUR: 0},  # empty only after the 3 hours
