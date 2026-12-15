@@ -57,6 +57,22 @@ def play(
 ) -> TurnedAway:
     """Riders turned away when `riders` play, slice by slice, against a station of `start` bikes.
 
+    The total of `play_slices`.
+    """
+    lost = play_slices(start, docks, riders, *moves)
+    return TurnedAway(
+        no_bike=sum(one.no_bike for one in lost), no_dock=sum(one.no_dock for one in lost)
+    )
+
+
+def play_slices(
+    start: int,
+    docks: int,
+    riders: Sequence[HourRiders],
+    *moves: Move,
+) -> list[TurnedAway]:
+    """Riders turned away in each slice when `riders` play against a station of `start` bikes.
+
     At the start of slice `move.at_hour` (0 is now) the count changes by each move,
     in the order given, and never goes below 0 or above `docks`. In each slice the
     returns are added and the pick-ups taken off: whatever goes above `docks` is
@@ -66,20 +82,22 @@ def play(
     of 0 bikes, or with no direction, changes nothing.
     """
     count = float(start)
-    no_bike = no_dock = 0.0
+    lost = []
     for hour, seen in enumerate(riders):
         for move in moves:
             if hour == move.at_hour and move.direction is not None:
                 change = move.bikes if move.direction == "add_bikes" else -move.bikes
                 count = min(max(count + change, 0.0), float(docks))
         count += seen.returns - seen.pickups
+        no_bike = no_dock = 0.0
         if count < 0:
-            no_bike -= count
+            no_bike = -count
             count = 0.0
         elif count > docks:
-            no_dock += count - docks
+            no_dock = count - docks
             count = float(docks)
-    return TurnedAway(no_bike=no_bike, no_dock=no_dock)
+        lost.append(TurnedAway(no_bike=no_bike, no_dock=no_dock))
+    return lost
 
 
 def hour_riders(

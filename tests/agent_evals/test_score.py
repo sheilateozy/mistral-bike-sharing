@@ -454,6 +454,7 @@ async def test_the_command_reads_database_url_and_writes_the_files(
         "decisions.csv",
         "averages.csv",
         "whole_day.csv",
+        "day_hours.csv",
         "all_stations.csv",
         "summary.json",
         "report.md",
@@ -547,6 +548,127 @@ async def test_the_whole_day_carries_the_count_and_skips_a_move_too_soon_after_a
         "agent": 1.0,
     }
     assert (day["code_moves"], day["agent_moves"]) == ("1", "1")
+
+
+async def _save_day_decisions(
+    session_factory: SessionFactory,
+    label: str,
+    station_id: int,
+    moves: dict[datetime.datetime, tuple[int, int]],
+) -> None:
+    """One agent hour per clock, each with code's remove (first number) and the agent's (second)."""
+    rows: dict[type[Base], list[dict[str, object]]] = {
+        tables.AgentHour: [],
+        tables.Need: [],
+        tables.StationDecision: [],
+    }
+    for clock, (code, agent) in moves.items():
+        hour_id = uuid.uuid4()
+        rows[tables.AgentHour].append(
+            {
+                "hour_id": hour_id,
+                "clock": clock,
+                "run_kind": tables.RunKind.REPLAY,
+                "label": label,
+                "status": tables.HourStatus.OK,
+                "why": None,
+                "forecast_run_id": None,
+                "started_at": clock,
+                "finished_at": clock,
+            }
+        )
+        rows[tables.Need].append(
+            _need(
+                hour_id,
+                station_id,
+                1,
+                clock=clock,
+                direction="remove_bikes",
+                bikes_needed=code,
+                deadline_ts=clock,
+            )
+        )
+        rows[tables.StationDecision].append(
+            _decision(
+                hour_id,
+                station_id,
+                clock=clock,
+                source=tables.DecisionSource.AGENT,
+                decision=tables.Decision.CHANGE,
+                direction="remove_bikes",
+                bikes_needed=agent,
+                deadline_ts=clock,
+            )
+        )
+    for model, saved in rows.items():
+        await save(session_factory, model, saved)
+
+
+async def test_the_whole_day_skips_an_unfit_hour_and_restarts_from_the_real_count(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """The station sits at 8 of 10 all day. The hour before T has 3 returns; the hour after T
+    has too few flow marks (and 5 returns, which must not count); the next has 4 returns.
+
+    Code says remove 4 at T and again at T+1h; the agent says remove 3 at both. The moves
+    at T fall in the unfit hour, so neither is applied, and the 2-hour rule counts only
+    applied moves: the ones at T+1h are applied. The replay restarts at T+1h from the
+    real count, 8. No move: 1 (before T) + 2 (8 + 4 - 10) = 3. Code: 1 + 0 (4 + 4).
+    Agent: 1 + 0 (5 + 4). The running totals, from the same replay, never see hour T.
+    The count at the day's start isn't saved, so the first hour has nothing to start
+    from and is left out too: 2 hours left out.
+    """
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    first = utc(12, 1, 23)
+    special = {
+        T: {"returns": 3},
+        T + HOUR: {"returns": 5, "flow_marks": 3},
+        T + 2 * HOUR: {"returns": 4},
+    }
+    await _save_hours(
+        session_factory,
+        [
+            station_hour(
+                DAY_STATION,
+                first + step * HOUR,
+                bikes=8,
+                docks=2,
+                **special.get(first + step * HOUR, {}),
+            )
+            for step in range(1, 25)
+        ],
+    )
+    await _save_day_decisions(
+        session_factory, "skip-test", DAY_STATION, {T: (4, 3), T + HOUR: (4, 3)}
+    )
+
+    await score_label(session_factory, label="skip-test", out_dir=tmp_path, stations=[DAY_STATION])
+
+    day = next(row for row in _rows(tmp_path / "whole_day.csv") if row["fill"] == "served_rate")
+    assert (day["scored"], day.get("unscored_hours")) == ("True", "2")
+    assert {rung: float(day[rung]) for rung in ("no_move", "code", "agent")} == {
+        "no_move": 3.0,
+        "code": 1.0,
+        "agent": 1.0,
+    }
+    assert (day["code_moves"], day["agent_moves"]) == ("1", "1")
+    hours = {
+        datetime.datetime.fromisoformat(row["clock"]): row
+        for row in _rows(tmp_path / "day_hours.csv")
+        if row["fill"] == "served_rate"
+    }
+    assert len(hours) == 24
+    # Rows are keyed by the hour's start: the unfit hour is the one starting at T.
+    left_out = {
+        clock: row["why_not_scored"] for clock, row in hours.items() if row["scored"] != "True"
+    }
+    assert left_out == {T: "missing_flows", first: "no_reading"}
+    turned_away = {
+        clock: (float(row["no_move"]), float(row["agent"]))
+        for clock, row in hours.items()
+        if row["scored"] == "True" and (float(row["no_move"]) or float(row["agent"]))
+    }
+    assert turned_away == {T - HOUR: (1.0, 1.0), T + HOUR: (2.0, 0.0)}
 
 
 INSIDE = 31

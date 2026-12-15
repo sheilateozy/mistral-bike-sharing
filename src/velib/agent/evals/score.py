@@ -15,6 +15,7 @@ decision, estimate and rung), `averages.csv`, `whole_day.csv`, `all_stations.csv
 """
 
 import asyncio
+import collections
 import dataclasses
 import datetime
 import decimal
@@ -30,7 +31,15 @@ import sqlalchemy.ext.asyncio
 
 from velib.agent import readers, tables
 from velib.agent.evals import observed, report, rungs, sizing
-from velib.agent.evals.replay import NO_MOVE, HourRiders, Move, TurnedAway, hour_riders, play
+from velib.agent.evals.replay import (
+    NO_MOVE,
+    HourRiders,
+    Move,
+    TurnedAway,
+    hour_riders,
+    play,
+    play_slices,
+)
 from velib.agent.evals.sizing import Rule as Sizing
 from velib.agent.job import inputs
 from velib.agent.job import needs as job_needs
@@ -391,12 +400,14 @@ def _score_world(
         for need in listed
         for row in _averages_rows(label, clock, need, world)
     ]
-    day_rows = [
-        row
-        for day in days
-        for station_id in stations
-        for row in _whole_day_rows(label, day, station_id, decided, needs, averages_by_clock, world)
-    ]
+    day_rows, hour_rows = [], []
+    for day in days:
+        for station_id in stations:
+            whole, hourly = _whole_day_rows(
+                label, day, station_id, decided, needs, averages_by_clock, world
+            )
+            day_rows += whole
+            hour_rows += hourly
     deadline_rows = [
         row
         for clock in clocks
@@ -409,7 +420,9 @@ def _score_world(
         for station_id in stations
         for row in _every_rows(label, clock, station_id, decided, needs, averages_by_clock, world)
     ]
-    scored = report.Scored(decision_rows, averages_rows, day_rows, deadline_rows, every_rows)
+    scored = report.Scored(
+        decision_rows, averages_rows, day_rows, deadline_rows, every_rows, hour_rows
+    )
     summary = report.summarise(label, scored, [fill.name for fill in FILLS]) | dict(extra)
     if code_lists is not None:
         summary["observed"] = _observed(code_lists, averages_by_clock, stations, clocks, world)
@@ -775,25 +788,120 @@ def _played(
         return "no_reading"
     riders, vans, hidden_pickups, hidden_returns = [], [], 0.0, 0.0
     for end in (at + step * HOUR for step in range(1, hours + 1)):
-        slices = _slices(station_id, end, rule, world)
+        slices = _hour_slices(station_id, end, usuals, rule, world)
         if isinstance(slices, str):
             return slices
-        if slices is None:
-            riders += [HourRiders(0.0, 0.0)] * rule.per_hour
-            vans += [0.0] * rule.per_hour
-            continue
-        day = world.calendar.get(end)
-        if day is None:
-            return "missing_calendar"
-        rate = usuals.rate(rule, (station_id, day.paris_hour, day.working_day))
-        for pickups, returns, empty, full, van in slices:
-            vans.append(float(van))
-            seen = HourRiders(float(pickups), float(returns))
-            found = hour_riders(pickups, returns, empty, full, *rate)
+        for found, seen, van in slices:
+            vans.append(van)
             hidden_pickups += found.pickups - seen.pickups
             hidden_returns += found.returns - seen.returns
             riders.append(found)
     return Played(start[0], start[1], riders, rule.per_hour, hidden_pickups, hidden_returns, vans)
+
+
+def _hour_slices(
+    station_id: int, end: datetime.datetime, usuals: Usuals, rule: FillRule, world: World
+) -> list[tuple[HourRiders, HourRiders, float]] | str:
+    """Each slice of the hour ending at `end` as (riders with hidden ones, riders counted, van), or why not.
+
+    Hidden riders: per slice, the usual rate per hour over 60 times the minutes the
+    station sat empty (pick-ups) or full (returns), at the rate for the hour's Paris
+    clock hour. A dead station's hour has no riders and no van.
+    """
+    slices = _slices(station_id, end, rule, world)
+    if isinstance(slices, str):
+        return slices
+    if slices is None:
+        return [(HourRiders(0.0, 0.0), HourRiders(0.0, 0.0), 0.0)] * rule.per_hour
+    day = world.calendar.get(end)
+    if day is None:
+        return "missing_calendar"
+    rate = usuals.rate(rule, (station_id, day.paris_hour, day.working_day))
+    return [
+        (
+            hour_riders(pickups, returns, empty, full, *rate),
+            HourRiders(float(pickups), float(returns)),
+            float(van),
+        )
+        for pickups, returns, empty, full, van in slices
+    ]
+
+
+@dataclasses.dataclass(frozen=True)
+class DayPlay:
+    """One station's Paris day, replayed hour by hour with each rung's applied moves.
+
+    `hours` holds, for each hour of the day in order, the riders each rung turned away
+    in it, or why the hour was left out. `applied` is each rung's applied moves.
+    """
+
+    hours: list[dict[str, float] | str]
+    applied: dict[str, list[tuple[datetime.datetime, Move]]]
+
+
+def _day_play(
+    station_id: int,
+    day: datetime.date,
+    proposals: Mapping[str, Sequence[tuple[datetime.datetime, Move]]],
+    rule: FillRule,
+    world: World,
+) -> DayPlay:
+    """Replay one station's day for every rung, skipping each hour that can't be scored.
+
+    An hour left out is skipped: no move is applied in it and its riders aren't
+    played. The station's replay then starts again at the next good hour from its
+    real count, so the riders turned away up to any hour never change once that hour
+    is scored. Each rung's moves are applied at their deadline's hour by `_applied`,
+    over the hours that can be scored. Usual rates are those known at the day's start.
+    """
+    ends = day_hour_ends(day)
+    day_start = ends[0] - HOUR
+    usuals = world.usuals[day_start]
+    found: list[list[HourRiders] | str] = []
+    for end in ends:
+        slices = _hour_slices(station_id, end, usuals, rule, world)
+        found.append(slices if isinstance(slices, str) else [riders for riders, _, _ in slices])
+    # Runs of good hours, each from a real count at its start: (first hour, last hour, count).
+    runs: list[list[Any]] = []
+    for index, slices in enumerate(found):
+        if isinstance(slices, str):
+            continue
+        if runs and runs[-1][1] == index - 1:
+            runs[-1][1] = index
+            continue
+        start = _start(station_id, ends[index] - HOUR, world)
+        if start is None:  # no count to restart from: this hour is left out too
+            found[index] = "no_reading"
+            continue
+        runs.append([index, index, start])
+    good = {index for index, slices in enumerate(found) if not isinstance(slices, str)}
+    hour_of = lambda clock, move: int((clock - day_start) / HOUR) + move.at_hour
+    applied = {
+        rung: _applied([(clock, move) for clock, move in moves if hour_of(clock, move) in good])
+        for rung, moves in proposals.items()
+    }
+    played: dict[int, dict[str, float]] = collections.defaultdict(dict)
+    for first, last, (bikes, docks) in runs:
+        riders = [
+            one
+            for slices in found[first : last + 1]
+            if not isinstance(slices, str)
+            for one in slices
+        ]
+        for rung, moves in applied.items():
+            # A move outside this run falls on no slice of it, so the replay never makes it.
+            shifted = [
+                dataclasses.replace(move, at_hour=(hour_of(clock, move) - first) * rule.per_hour)
+                for clock, move in moves
+            ]
+            lost = play_slices(bikes, docks, riders, *shifted)
+            for offset in range(last - first + 1):
+                part = lost[offset * rule.per_hour : (offset + 1) * rule.per_hour]
+                played[first + offset][rung] = sum(one.total for one in part)
+    hours = [
+        slices if isinstance(slices, str) else played[index] for index, slices in enumerate(found)
+    ]
+    return DayPlay(hours, applied)
 
 
 def _window(
@@ -1075,15 +1183,17 @@ def _whole_day_rows(
     needs: Mapping[tuple[datetime.datetime, int], Move],
     averages: Mapping[datetime.datetime, Sequence[rungs.AveragesNeed]],
     world: World,
-) -> list[Row]:
-    """One row per estimate for one station's whole Paris day, carrying the count from hour to hour.
+) -> tuple[list[Row], list[Row]]:
+    """One row per estimate for one station's whole Paris day, and one row per hour at the main one.
 
-    Each rung's moves of the day are applied in clock order, at their deadline's
-    hour, but a move is applied only if none was applied at the station in the
-    `GAP_HOURS` clocks before its own. A move of 0 bikes is never applied.
+    The day is replayed by `_day_play`: hours that can't be scored are skipped and the
+    station restarts from its real count after them, and each rung's moves of the day
+    are applied in clock order at their deadline's hour, but only if no move was
+    applied at the station in the `GAP_HOURS` clocks before. A move of 0 bikes is never
+    applied. The hour rows hold the riders each rung turned away in that hour, from
+    the same replay, so a running total of them never changes once an hour is scored.
     """
     ends = day_hour_ends(day)
-    day_start = ends[0] - HOUR
     in_day = lambda clock: _paris_day(clock) == day
     proposals = {
         "no_move": [],
@@ -1111,24 +1221,35 @@ def _whole_day_rows(
         "period": _period(day),
         "station_id": station_id,
     }
-    rows = []
+    rows, hour_rows = [], []
     for rule in FILLS:
-        played = _played(station_id, day_start, len(ends), world.usuals[day_start], rule, world)
-        row: Row = common | {"fill": rule.name, "step": rule.step}
-        if isinstance(played, str):
-            rows.append(row | {"scored": False, "why_not_scored": played})
-            continue
-        row |= {"scored": True, "why_not_scored": ""}
-        for rung, moves in proposals.items():
-            applied = _applied(moves)
-            shifted = [
-                dataclasses.replace(move, at_hour=int((clock - day_start) / HOUR) + move.at_hour)
-                for clock, move in applied
-            ]
-            row[rung] = round(played.lost(*shifted).total, 6)
-            row[f"{rung}_moves"] = len(applied)
+        played = _day_play(station_id, day, proposals, rule, world)
+        left_out = [why for why in played.hours if isinstance(why, str)]
+        good = [hour for hour in played.hours if not isinstance(hour, str)]
+        row: Row = common | {
+            "fill": rule.name,
+            "step": rule.step,
+            "scored": bool(good),
+            "why_not_scored": "" if good else collections.Counter(left_out).most_common(1)[0][0],
+            "unscored_hours": len(left_out),
+        }
+        for rung in proposals:
+            row[rung] = round(sum(hour[rung] for hour in good), 6)
+            row[f"{rung}_moves"] = len(played.applied[rung])
         rows.append(row)
-    return rows
+        if rule.name != MAIN_FILL:
+            continue
+        for end, hour in zip(ends, played.hours, strict=True):
+            hour_row: Row = common | {"clock": (end - HOUR).isoformat(), "fill": rule.name}
+            if isinstance(hour, str):
+                hour_rows.append(hour_row | {"scored": False, "why_not_scored": hour})
+                continue
+            hour_rows.append(
+                hour_row
+                | {"scored": True, "why_not_scored": ""}
+                | {rung: round(hour[rung], 6) for rung in proposals}
+            )
+    return rows, hour_rows
 
 
 def _applied(

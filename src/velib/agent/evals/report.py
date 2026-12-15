@@ -42,6 +42,7 @@ class Scored:
     `decisions`: per decision, estimate and rung. `averages`: per station on the
     averages list. `days`: per station's whole Paris day. `deadlines`: per station,
     clock and rung. `every`: per station of the job (picked or not) and clock.
+    `day_hours`: per station and hour of each whole day, at the main estimate.
     """
 
     decisions: list[Row]
@@ -49,6 +50,7 @@ class Scored:
     days: list[Row]
     deadlines: list[Row]
     every: list[Row]
+    day_hours: list[Row]
 
 
 def write_files(out_dir: pathlib.Path, summary: dict[str, Any], scored: Scored) -> None:
@@ -57,6 +59,7 @@ def write_files(out_dir: pathlib.Path, summary: dict[str, Any], scored: Scored) 
     write_csv(out_dir / "decisions.csv", scored.decisions)
     write_csv(out_dir / "averages.csv", scored.averages)
     write_csv(out_dir / "whole_day.csv", scored.days)
+    write_csv(out_dir / "day_hours.csv", scored.day_hours)
     write_csv(out_dir / "all_stations.csv", scored.every)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str) + "\n")
     (out_dir / "report.md").write_text(markdown(summary, scored.decisions))
