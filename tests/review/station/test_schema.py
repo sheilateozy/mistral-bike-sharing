@@ -143,6 +143,7 @@ def test_a_good_answer_passes_and_keeps_its_values() -> None:
         ({}, [{"kind": "ordinary", "faulty_bikes_count": None, "reason": "x"}]),  # anomaly only
         ({}, [{"kind": "faulty_bikes", "faulty_bikes_count": -2, "reason": "x"}]),
         ({}, [{"kind": "other", "reason": "x"}]),  # a field left out
+        ({}, [{"kind": "other", "faulty_bikes_count": None, "reason": ""}]),  # an empty reason
     ],
 )
 def test_an_answer_the_schema_forbids_is_refused(

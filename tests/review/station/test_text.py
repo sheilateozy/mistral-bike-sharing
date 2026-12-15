@@ -442,6 +442,8 @@ def test_the_agent_is_told_code_checks_no_reason_s_length(task: StationTask) -> 
     checks = flat[flat.index("Code then checks") : flat.index("If a check fails")]
     assert "reason has at most" not in checks
     assert "reason at most" not in checks
+    # However it is worded: the only word count in the checks is the note's.
+    assert re.findall(r"(\d+) words", checks) == ["150"]
     assert "every reason is filled" in checks
     assert "the note for the next run has at most 150 words, labels not counted" in checks
     # The lengths are still told, as instructions.
