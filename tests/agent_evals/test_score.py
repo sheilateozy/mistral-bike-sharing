@@ -48,7 +48,7 @@ from tests.agent_rows import (
 )
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
-from velib.agent.evals.score import score_label
+from velib.agent.evals.score import World, score_label, trouble
 from velib.models import Base, Flow, Station, StationHour, StationStatus
 
 T = utc(12, 2, 8)
@@ -1148,3 +1148,56 @@ async def test_the_built_examples_label_is_never_scored(
         await score_label(
             session_factory, label="built-examples", out_dir=tmp_path, stations=STATIONS
         )
+
+
+def _world(hours: dict[datetime.datetime, int], quarters: dict[datetime.datetime, dict]) -> World:
+    """A world for station 1 of 10 docks: real bikes at each hour end, and 15-minute readings."""
+    return World(
+        hours={
+            (1, end): StationHour(**station_hour(1, end, bikes=bikes, docks=10 - bikes))
+            for end, bikes in hours.items()
+        },
+        flows={},
+        status={
+            (1, mark): StationStatus(**station_status(1, mark, **found))
+            for mark, found in quarters.items()
+        },
+        calendar={},
+        usuals={},
+    )
+
+
+def test_trouble_is_dated_by_the_first_quarter_really_empty_or_full() -> None:
+    # Full at the end of hour 2; its minute readings first show full in the quarter ending
+    # T+1h30, so the trouble is dated at that quarter's start, T+1h15.
+    world = _world(
+        {T + HOUR: 8, T + 2 * HOUR: 10, T + 3 * HOUR: 0},
+        {
+            T + HOUR + QUARTER: {"readings_empty": 2},  # empty minutes date no full
+            T + HOUR + 2 * QUARTER: {"readings_full": 3},
+            T + 2 * HOUR: {"readings_full": 15},
+        },
+    )
+    assert trouble(1, T, world) == ("full", T + HOUR + QUARTER)
+
+
+def test_trouble_takes_the_earliest_hour_end_and_falls_back_to_it() -> None:
+    # Empty at the end of hour 2 and full at hour 3: the earliest wins. Its minutes are not
+    # at hand, so it is dated at the end of hour 2.
+    world = _world({T + HOUR: 3, T + 2 * HOUR: 0, T + 3 * HOUR: 10}, {})
+    assert trouble(1, T, world) == ("empty", T + 2 * HOUR)
+    # The quarter that shows it can be no later than that hour's end: full minutes in the
+    # quarters after it date nothing.
+    later = _world({T + 3 * HOUR: 10}, {T + 3 * HOUR + 2 * QUARTER: {"readings_full": 15}})
+    assert trouble(1, T, later) == ("full", T + 3 * HOUR)
+    # The station's minutes before the clock are not in the window.
+    before = _world({T + HOUR: 0}, {T: {"readings_empty": 15}, T + QUARTER: {"readings_empty": 2}})
+    assert trouble(1, T, before) == ("empty", T)
+
+
+def test_no_trouble_when_the_count_never_reaches_a_side() -> None:
+    world = _world(
+        {T + HOUR: 1, T + 2 * HOUR: 9, T + 4 * HOUR: 0},  # empty only after the 3 hours
+        {T + QUARTER: {"readings_empty": 4}},  # minutes empty, but no hour end
+    )
+    assert trouble(1, T, world) is None

@@ -1362,3 +1362,35 @@ def _at_side(station_id: int, end: datetime.datetime, side: str, world: World) -
     """Whether the station's real count at `end` is full (`remove_bikes`) or empty (`add_bikes`)."""
     row = world.hours.get((station_id, end))
     return row is not None and getattr(row, _SIDES[side]) == 0
+
+
+def trouble(
+    station_id: int, clock: datetime.datetime, world: World
+) -> tuple[Literal["empty", "full"], datetime.datetime] | None:
+    """Whether the station really ran empty or full in the 3 hours after `clock`, and when.
+
+    Whether: the real count is empty (or full) at the end of hour 1, 2 or 3; the
+    earliest wins. When: the start of the first 15-minute slice, from `clock` to that
+    hour's end, whose minute readings show the station on that side; with none at hand,
+    that hour's end. None when the count reaches neither side.
+    """
+    for step in range(1, STEPS + 1):
+        end = clock + step * HOUR
+        row = world.hours.get((station_id, end))
+        if row is None:
+            continue
+        side: Literal["empty", "full"]
+        if row.bikes == 0:
+            side = "empty"
+        elif row.docks == 0:
+            side = "full"
+        else:
+            continue
+        for slice_end in (clock + n * QUARTER for n in range(1, step * QUARTERS_IN_AN_HOUR + 1)):
+            status = world.status.get((station_id, slice_end))
+            if status is not None and (
+                status.readings_empty if side == "empty" else status.readings_full
+            ):
+                return side, slice_end - QUARTER
+        return side, end
+    return None
