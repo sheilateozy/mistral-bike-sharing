@@ -5,7 +5,8 @@ The wording is the table in the agent's own instructions
 the agent was told a report sets in motion. A test holds the two together.
 `what_to_do` says the same thing to the operator, as an instruction; it is None when
 there is nothing to do, or when the reason itself must say it. `title` names the kind
-in the operator's words.
+in the operator's words. A report's heading joins the two (`heading`), so the card
+says what to do in code's words and leaves describing the problem to the agent.
 """
 
 from typing import Final
@@ -20,7 +21,7 @@ KINDS: Final = {
             title="Station fault",
             meaning="The station itself isn't working.",
             operator_does="Sends a technician.",
-            what_to_do="Send a technician.",
+            what_to_do="Send a technician",
             needs_action=True,
         ),
         ReportKind(
@@ -28,7 +29,7 @@ KINDS: Final = {
             title="Faulty bikes",
             meaning="The station shows bikes, but riders don't take them. Likely broken bikes.",
             operator_does="Sends a repair crew for about that many bikes.",
-            what_to_do="Send a repair crew for these bikes.",
+            what_to_do="Send a repair crew",
             needs_action=True,
         ),
         ReportKind(
@@ -36,7 +37,7 @@ KINDS: Final = {
             title="Access blocked",
             meaning="The station works, but people can't get to it.",
             operator_does="Keeps trucks away until it reopens.",
-            what_to_do="Keep trucks away until it reopens.",
+            what_to_do="Keep trucks away until it reopens",
             needs_action=True,
         ),
         ReportKind(
@@ -85,3 +86,18 @@ def kind_of(name: str) -> ReportKind:
         what_to_do=None,
         needs_action=True,
     )
+
+
+def heading(kind: ReportKind, faulty_bikes_count: int | None) -> str:
+    """A report's heading: the kind, then what the operator does, or the kind alone.
+
+    Such as "Station fault — Send a technician". A faulty-bikes report names how many
+    bikes the crew is for, when the agent counted them.
+    """
+    if kind.what_to_do is None:
+        return kind.title
+    todo = kind.what_to_do
+    if kind.kind == "faulty_bikes" and faulty_bikes_count is not None:
+        bikes = "bike" if faulty_bikes_count == 1 else "bikes"
+        todo = f"{todo} for about {faulty_bikes_count} {bikes}"
+    return f"{kind.title} — {todo}"

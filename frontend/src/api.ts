@@ -81,6 +81,8 @@ export interface ReportKind {
 export interface Report {
   kind: ReportKind;
   faulty_bikes_count: number | null;
+  /** The kind, then what the operator does, such as "Station fault — Send a technician". */
+  heading: string;
   reason: Passage[];
 }
 

@@ -138,15 +138,24 @@ def answer(arguments: Mapping[str, Any], labels: Mapping[str, int]) -> Submitted
         ),
         reason=passages(_text(move.get("reason")), labels),
         reports=[
-            Report(
-                kind=kinds.kind_of(str(report.get("kind", ""))),
-                faulty_bikes_count=report.get("faulty_bikes_count"),
-                reason=passages(_text(report.get("reason")), labels),
-            )
-            for report in (reports if isinstance(reports, list) else [])
-            if isinstance(report, Mapping)
+            report(item, labels)
+            for item in (reports if isinstance(reports, list) else [])
+            if isinstance(item, Mapping)
         ],
         note_for_next_run=passages(_text(arguments.get("note_for_next_run")), labels),
+    )
+
+
+def report(sent: Mapping[str, Any], labels: Mapping[str, int]) -> Report:
+    """One report as the agent sent or saved it, with its kind's heading for the card."""
+    kind = kinds.kind_of(str(sent.get("kind", "")))
+    count = sent.get("faulty_bikes_count")
+    count = count if isinstance(count, int) else None
+    return Report(
+        kind=kind,
+        faulty_bikes_count=count,
+        heading=kinds.heading(kind, count),
+        reason=passages(_text(sent.get("reason")), labels),
     )
 
 

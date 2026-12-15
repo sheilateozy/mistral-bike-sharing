@@ -36,7 +36,7 @@ from velib.agent.tables import (
     ToolCall,
 )
 from velib.models import Station
-from velib.web import kinds, schemas, trace
+from velib.web import schemas, trace
 
 type Session = sqlalchemy.ext.asyncio.AsyncSession
 
@@ -189,14 +189,7 @@ def _decision(row: StationDecision, labels: dict[str, int]) -> schemas.Decision:
         decision=tables.Decision(row.decision) if row.decision else None,
         move=_move(row.direction, row.bikes_needed, row.by_when),
         reason=trace.passages(row.reason, labels),
-        reports=[
-            schemas.Report(
-                kind=kinds.kind_of(report.get("kind", "")),
-                faulty_bikes_count=report.get("faulty_bikes_count"),
-                reason=trace.passages(report.get("reason"), labels),
-            )
-            for report in row.reports
-        ],
+        reports=[trace.report(report, labels) for report in row.reports],
         agent_run_id=row.agent_run_id,
         on_need_list=row.on_need_list,
         anomaly_fired=row.anomaly_fired,

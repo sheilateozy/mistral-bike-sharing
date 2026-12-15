@@ -36,7 +36,7 @@ function frame(stations: Station[]): { x: number; y: number; width: number; heig
 /**
  * Paris, its river and canals, and a dot for each of the ten stations. A station with
  * something to do wears its card's marker: the move's colour, and its rank on code's
- * list as a number ("!" when an anomaly alone brought it). Hovering a dot or its
+ * list as a number, or "!" in a red circle when an anomaly alone brought it. Hovering a dot or its
  * card lights both and names the station.
  */
 export function ParisMap({
@@ -55,64 +55,96 @@ export function ParisMap({
   const size = view.width / 320;
   return (
     <figure className="map">
-      <svg
-        viewBox={[view.x, view.y, view.width, view.height].map((n) => n.toFixed(1)).join(" ")}
-        role="img"
-        aria-label="Map of the ten stations in Paris"
-      >
-        {paris.districts.map((district) => (
-          <path key={district.number} className="district" d={district.path} />
-        ))}
-        {paris.water.map((path, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the shapes are fixed and never reorder
-          <path key={index} className="water" d={path} />
-        ))}
-        {/* The lit dot draws last, so it sits on top of any neighbour it overlaps. */}
-        {[...stations]
-          .sort((a, b) => Number(a.station_id === hot) - Number(b.station_id === hot))
-          .map((station) => {
-            const { x, y } = project(station);
-            const state = hour.get(station.station_id);
-            const active = state?.display === "card";
-            const mark = markOf(state);
-            const lit = hot === station.station_id;
-            return (
-              // biome-ignore lint/a11y/noStaticElementInteractions: hover only lights the card too; the card itself is the control
-              <g
-                key={station.station_id}
-                className="dot"
-                data-active={active}
-                data-hot={lit}
-                data-tone={active ? moveTone(moveOf(state)) : "still"}
-                data-station={station.station_id}
-                transform={`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${size.toFixed(3)})`}
-                onMouseEnter={() => onHot(station.station_id)}
-                onMouseLeave={() => onHot(null)}
-              >
-                <title>{station.name}</title>
-                <circle className="rim" r={active ? (lit ? 12 : 10) : lit ? 5 : 3.5} />
-                {active && mark && (
-                  <text className="rank" y="4" data-anomaly={mark === "!"}>
-                    {mark}
-                  </text>
-                )}
-                {lit && (
-                  <text className="dot-name" x={active ? 16 : 9} y="4">
-                    {station.name}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-      </svg>
+      <div className="map-frame">
+        <svg
+          viewBox={[view.x, view.y, view.width, view.height].map((n) => n.toFixed(1)).join(" ")}
+          role="img"
+          aria-label="Map of the ten stations in Paris"
+        >
+          {paris.districts.map((district) => (
+            <path key={district.number} className="district" d={district.path} />
+          ))}
+          {paris.water.map((path, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the shapes are fixed and never reorder
+            <path key={index} className="water" d={path} />
+          ))}
+          {/* The lit dot draws last, so it sits on top of any neighbour it overlaps. */}
+          {[...stations]
+            .sort((a, b) => Number(a.station_id === hot) - Number(b.station_id === hot))
+            .map((station) => {
+              const { x, y } = project(station);
+              const state = hour.get(station.station_id);
+              const active = state?.display === "card";
+              const mark = markOf(state);
+              const lit = hot === station.station_id;
+              return (
+                // biome-ignore lint/a11y/noStaticElementInteractions: hover only lights the card too; the card itself is the control
+                <g
+                  key={station.station_id}
+                  className="dot"
+                  data-active={active}
+                  data-hot={lit}
+                  data-tone={active ? moveTone(moveOf(state)) : "still"}
+                  data-anomaly={active && mark === "!"}
+                  data-station={station.station_id}
+                  transform={`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${size.toFixed(3)})`}
+                  onMouseEnter={() => onHot(station.station_id)}
+                  onMouseLeave={() => onHot(null)}
+                >
+                  <title>{station.name}</title>
+                  <circle className="rim" r={active ? (lit ? 12 : 10) : lit ? 5 : 3.5} />
+                  {active && mark && (
+                    <text className="rank" y="4">
+                      {mark}
+                    </text>
+                  )}
+                  {lit && (
+                    <text className="dot-name" x={active ? 16 : 9} y="4">
+                      {station.name}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+        </svg>
+        {/* The map data's licence (ODbL) asks for this credit wherever the map is shown. */}
+        <small className="credit">{paris.credit}</small>
+      </div>
       <figcaption>
-        <span className="legend">
-          <span className="key" data-tone="add" /> Add bikes
-          <span className="key" data-tone="remove" /> Remove bikes
-          <span className="key" data-tone="still" /> No move needed
-          <span className="key-note">1 = most urgent, ! = unusual trips</span>
-        </span>
-        <span className="credit">{paris.credit}</span>
+        <ul className="legend" aria-label="Map key">
+          <li>
+            <span className="sample" aria-hidden="true">
+              <span className="key" data-tone="add" />
+            </span>
+            Add bikes
+          </li>
+          <li>
+            <span className="sample" aria-hidden="true">
+              <span className="key" data-tone="remove" />
+            </span>
+            Remove bikes
+          </li>
+          <li>
+            <span className="sample" aria-hidden="true">
+              <span className="key" data-tone="still" />
+            </span>
+            No move needed
+          </li>
+          <li>
+            <span className="sample">
+              <span className="key-mark">1</span>
+            </span>
+            Most urgent
+          </li>
+          <li>
+            <span className="sample">
+              <span className="key-mark" data-anomaly="true">
+                !
+              </span>
+            </span>
+            Unusual trips
+          </li>
+        </ul>
       </figcaption>
     </figure>
   );

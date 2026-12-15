@@ -42,22 +42,6 @@ export function moveOf(station: StationHour | undefined): Move | undefined {
 }
 
 /**
- * Why a station is on screen, in words a dispatcher knows: "Most urgent" for the top
- * of code's list (the rest carry their rank as a number in the marker), and whether
- * trips were far off the forecast.
- */
-export function whyRun(station: StationHour): string {
-  const top = station.proposal?.rank === 1 ? "Most urgent" : null;
-  const anomaly = station.anomaly;
-  const off = anomaly
-    ? `far ${anomaly.kind === "surge" ? "busier" : "quieter"} than forecast`
-    : null;
-  if (top && off) return `${top}, and ${off}`;
-  if (top) return top;
-  return off ? off.charAt(0).toUpperCase() + off.slice(1) : "";
-}
-
-/**
  * A station's mark, shared by its card and its map dot: its rank on code's list, or "!"
  * when an anomaly alone brought it (unusual trips, not on code's list).
  */

@@ -19,6 +19,8 @@
   --add: #f2b441;
   --remove: #5fd0b0;
   --alert: #f27d95;
+  /* Unusual trips: the "!" a station wears when an anomaly alone brought it. */
+  --unusual: #f0605d;
   --focus: #ffe08a;
   --serif: "Fraunces Variable", Georgia, serif;
   --sans: "Figtree Variable", system-ui, sans-serif;
@@ -499,11 +501,6 @@ a {
   line-height: 1.2;
 }
 
-.card .why {
-  color: var(--ink-faint);
-  font-size: 0.82rem;
-}
-
 /* A station's mark, the same on its card and its map dot. */
 .marker {
   display: inline-grid;
@@ -531,6 +528,11 @@ a {
 .marker[data-tone="remove"] {
   background: var(--remove);
   border-color: var(--remove);
+}
+
+.marker[data-anomaly="true"] {
+  background: var(--unusual);
+  border-color: var(--unusual);
 }
 
 .marker[data-tone="add"]:empty,
@@ -624,10 +626,6 @@ a {
 .report .report-reason {
   color: var(--ink-soft);
   margin: 1px 0 2px;
-}
-
-.report .todo {
-  color: var(--ink);
 }
 
 .open-trace {
@@ -728,6 +726,10 @@ a.cite:hover {
   fill: var(--remove);
 }
 
+.dot[data-anomaly="true"] .rim {
+  fill: var(--unusual);
+}
+
 /* A card with neither a rank nor an anomaly (never expected): a ring, like its marker. */
 .dot[data-active="true"]:not(:has(.rank)) .rim {
   fill: var(--ground-deep);
@@ -763,32 +765,60 @@ a.cite:hover {
   pointer-events: none;
 }
 
-.map figcaption {
-  display: grid;
-  gap: 4px;
-  margin-top: 8px;
-  font-size: 0.76rem;
-  color: var(--ink-faint);
+.map-frame {
+  position: relative;
 }
 
+/* The licence's credit: small, in the map's own corner, out of the key. */
+.credit {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  font-size: 0.62rem;
+  color: var(--ink-faint);
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.map figcaption {
+  margin-top: 10px;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+/* The key: one list, colours (the move) in the first column, marks (why) in the second. */
 .legend {
+  display: grid;
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+  justify-content: start;
+  gap: 5px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend li {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  gap: 8px;
+  line-height: 1.2;
+}
+
+/* Every sample sits in the same box, so the meanings line up. */
+.sample {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
 .key {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  margin-left: 6px;
   background: var(--land-edge);
-}
-
-.key:first-child {
-  margin-left: 0;
 }
 
 .key[data-tone="add"] {
@@ -799,12 +829,22 @@ a.cite:hover {
   background: var(--remove);
 }
 
-.key-note {
-  margin-left: 10px;
+/* A small copy of the dots' marks: a numbered circle, and the red "!". */
+.key-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ground-deep);
+  background: var(--ink-faint);
 }
 
-.credit {
-  opacity: 0.8;
+.key-mark[data-anomaly="true"] {
+  background: var(--unusual);
 }
 
 /* ---------- States ---------- */

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { HourState, Station, StationHour } from "../api.ts";
 import { setView } from "../url.ts";
-import { markOf, moveOf, moveText, moveTone, whyRun } from "./moves.ts";
+import { markOf, moveOf, moveText, moveTone } from "./moves.ts";
 import { Passages } from "./Passages.tsx";
 
 /**
@@ -40,8 +40,9 @@ export function Marker({ station }: { station: StationHour }) {
 }
 
 /**
- * A station with something to do this hour, for the operator: the move, why, and what
- * to do about each report. Whether the agent kept or changed code's move is for the
+ * A station with something to do this hour, for the operator: the move, the agent's
+ * reason, and each report under a heading of its kind and what to do. Only the agent's
+ * own words describe the problem. Whether the agent kept or changed code's move is for the
  * engineer, so it shows only in the trace.
  */
 export function StationCard({
@@ -66,7 +67,6 @@ export function StationCard({
   const longReason = words(decision?.reason ?? []) > MOVE_WORDS;
   const longReport = (decision?.reports ?? []).map((report) => words(report.reason) > REPORT_WORDS);
   const long = longReason || longReport.some(Boolean);
-  const why = whyRun(station);
   // A card holding a report is marked by its name, so it can be found without opening it.
   const firstReport = decision?.reports[0];
   const reportCount = decision?.reports.length ?? 0;
@@ -91,7 +91,6 @@ export function StationCard({
             {reportCount > 1 && ` +${reportCount - 1}`}
           </span>
         )}
-        {why && <span className="why">{why}</span>}
         {runId && (
           <button
             type="button"
@@ -126,17 +125,11 @@ export function StationCard({
               className="report"
               data-action={String(report.kind.needs_action)}
             >
-              <span className="kind">
-                {report.kind.title}
-                {report.faulty_bikes_count !== null && `, about ${report.faulty_bikes_count} bikes`}
-              </span>
+              <span className="kind">{report.heading}</span>
               {report.reason.length > 0 && (
                 <p className="report-reason" data-long={longReport[index]}>
                   <Passages passages={report.reason} runId={runId} />
                 </p>
-              )}
-              {report.kind.what_to_do && (
-                <p className="todo">What to do: {report.kind.what_to_do}</p>
               )}
             </li>
           ))}

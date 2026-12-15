@@ -3,9 +3,11 @@
 import pathlib
 import re
 
+import pytest
+
 from velib.agent.review.station import prompt
 from velib.agent.review.station.task import ANOMALY_REPORT_KINDS, REPORT_KINDS
-from velib.web.kinds import KINDS
+from velib.web.kinds import KINDS, heading, kind_of
 
 
 def _prompt_text() -> str:
@@ -33,16 +35,37 @@ def test_only_the_anomaly_kinds_need_nothing_from_the_operator() -> None:
 def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
     todo = {kind.kind: kind.what_to_do for kind in KINDS.values()}
     assert todo == {
-        "station_fault": "Send a technician.",
-        "faulty_bikes": "Send a repair crew for these bikes.",
-        "access_blocked": "Keep trucks away until it reopens.",
+        "station_fault": "Send a technician",
+        "faulty_bikes": "Send a repair crew",
+        "access_blocked": "Keep trucks away until it reopens",
         # The reason itself says what to do; a line that only says "read it" is filler.
         "other": None,
-        # Nothing to do: no "What to do" line at all.
+        # Nothing to do: the heading is the kind alone.
         "unusual_demand": None,
         "ordinary": None,
         "unexplained": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("kind", "count", "expected"),
+    [
+        ("station_fault", None, "Station fault \u2014 Send a technician"),
+        ("faulty_bikes", 4, "Faulty bikes \u2014 Send a repair crew for about 4 bikes"),
+        ("faulty_bikes", 1, "Faulty bikes \u2014 Send a repair crew for about 1 bike"),
+        ("faulty_bikes", None, "Faulty bikes \u2014 Send a repair crew"),
+        ("access_blocked", None, "Access blocked \u2014 Keep trucks away until it reopens"),
+        ("other", None, "Needs a look"),
+        ("unusual_demand", None, "Unusual demand"),
+        ("ordinary", None, "Ordinary demand"),
+        ("unexplained", None, "Unexplained demand"),
+        ("made_up", None, "made_up"),
+    ],
+)
+def test_a_reports_heading_names_the_kind_then_what_the_operator_does(
+    kind: str, count: int | None, expected: str
+) -> None:
+    assert heading(kind_of(kind), count) == expected
 
 
 def test_a_what_to_do_line_only_ever_names_an_action() -> None:

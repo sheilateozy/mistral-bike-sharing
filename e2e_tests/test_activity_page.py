@@ -184,12 +184,13 @@ def test_each_station_with_a_run_has_a_card_in_the_operators_words(
         for report in station["decision"]["reports"]:
             if report["reason"]:
                 expect(card).to_contain_text(report["reason"][0]["text"].strip()[:30])
-            if report["kind"]["what_to_do"]:
-                expect(card).to_contain_text(f"What to do: {report['kind']['what_to_do']}")
-        # A "What to do" line only ever names an action, never "Nothing".
-        expect(card.get_by_text(re.compile("^What to do: Nothing"))).to_have_count(0)
-        top = (station["proposal"] or {}).get("rank") == 1
-        expect(card.get_by_text("Most urgent")).to_have_count(1 if top else 0)
+            # One heading per report: the kind, then what to do, in code's words.
+            heading = card.get_by_role("listitem").get_by_text(report["heading"], exact=True)
+            expect(heading.first).to_be_visible()
+        # No separate "What to do" line, and nothing code wrote describes the problem.
+        expect(card).not_to_contain_text("What to do")
+        expect(card).not_to_contain_text("than forecast")
+        expect(card).not_to_contain_text("Most urgent")
 
 
 def test_reports_and_checked_anomalies_can_be_found_without_opening_anything(
@@ -400,9 +401,26 @@ def test_a_station_only_an_anomaly_brought_wears_a_mark_on_card_and_map(
     page.goto(f"{base_url}/?source=scratch&label={label}&hour={clock}")
     card = page.get_by_role("article", name=name, exact=True)
     expect(card.get_by_text("!", exact=True)).to_be_visible()
-    dot = page.get_by_role("figure").get_by_text("!", exact=True)
+    dot = page.get_by_role("img", name="Map of the ten stations in Paris").get_by_text(
+        "!", exact=True
+    )
     expect(dot).to_have_count(1)
-    expect(page.get_by_text("! = unusual trips")).to_be_visible()
+    # The "!" sits in a red circle, whatever the move's direction.
+    rim = dot.evaluate("mark => getComputedStyle(mark.previousElementSibling).fill")
+    assert rim == "rgb(240, 96, 93)"
+
+
+def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    _open_hour(page, base_url)
+    key = page.get_by_role("list", name="Map key")
+    expect(key.get_by_role("listitem")).to_have_text(
+        ["Add bikes", "Remove bikes", "No move needed", "1Most urgent", "!Unusual trips"]
+    )
+    # Where the map data comes from is only the small credit on the map, never in the key.
+    expect(key).not_to_contain_text("Map data")
+    expect(page.get_by_role("figure").get_by_text("Ville de Paris, ODbL")).to_be_visible()
 
 
 def overview_name(overview: dict[str, Any], station_id: int) -> str:
