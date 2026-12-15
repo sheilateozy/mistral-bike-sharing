@@ -97,7 +97,7 @@ def _paired_by_day(pairs: Iterable[tuple[str, float]]) -> dict[str, Any]:
     by_day: dict[datetime.date, list[float]] = collections.defaultdict(list)
     for day, difference in pairs:
         by_day[datetime.date.fromisoformat(day)].append(difference)
-    day_signs = collections.Counter(_sign(sum(values)) for values in by_day.values())
+    day_signs = collections.Counter(sign(sum(values)) for values in by_day.values())
     return dataclasses.asdict(stats.paired(by_day)) | {
         "days_better": day_signs[-1],
         "days_worse": day_signs[1],
@@ -223,9 +223,9 @@ def _split(differences: Iterable[tuple[str, float]]) -> dict[str, dict[str, Any]
         group: {
             "decisions": len(values),
             "mean": statistics.fmean(values),
-            "better": sum(_sign(value) < 0 for value in values),
-            "worse": sum(_sign(value) > 0 for value in values),
-            "same": sum(_sign(value) == 0 for value in values),
+            "better": sum(sign(value) < 0 for value in values),
+            "worse": sum(sign(value) > 0 for value in values),
+            "same": sum(sign(value) == 0 for value in values),
         }
         for group, values in sorted(groups.items(), key=lambda item: int(item[0]))
     }
@@ -276,7 +276,7 @@ _PAIRS: Final = {
 }
 
 
-def _sign(value: float) -> int:
+def sign(value: float) -> int:
     """-1, 0 or 1; differences this close to 0 are 0."""
     return 0 if abs(value) < 1e-9 else (1 if value > 0 else -1)
 
@@ -286,7 +286,7 @@ def _total_order(totals: dict[str, float]) -> str:
     ranked = sorted(totals, key=lambda rung: (round(totals[rung], 6), _COMPARED.index(rung)))
     text = ranked[0]
     for before, rung in itertools.pairwise(ranked):
-        text += (" = " if _sign(totals[rung] - totals[before]) == 0 else " < ") + rung
+        text += (" = " if sign(totals[rung] - totals[before]) == 0 else " < ") + rung
     return text
 
 
@@ -316,8 +316,8 @@ def _order(decisions: Sequence[Row], fills: Sequence[str]) -> dict[str, Any]:
         pairs = {}
         for name, (first, second) in _PAIRS.items():
             same = sum(
-                _sign(rungs[first]["turned_away"] - rungs[second]["turned_away"])
-                == _sign(there[first]["turned_away"] - there[second]["turned_away"])
+                sign(rungs[first]["turned_away"] - rungs[second]["turned_away"])
+                == sign(there[first]["turned_away"] - there[second]["turned_away"])
                 for rungs, there in both
             )
             pairs[name] = {"same_sign": same, "other_sign": len(both) - same}
