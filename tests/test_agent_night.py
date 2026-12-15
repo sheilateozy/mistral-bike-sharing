@@ -398,13 +398,22 @@ def _timestral_run(number: int, kind: RunKind, label: str | None, started_days: 
     }
 
 
+@pytest.mark.parametrize(
+    "replay_label",
+    [
+        "backfill-nov",
+        # No CHECK ties a forecast run's label to its kind, so a replay may have none:
+        # then only the run-kind filter keeps it out.
+        None,
+    ],
+)
 async def test_a_live_night_never_takes_an_ok_replay_run_made_at_its_clock(
-    session_factory: SessionFactory,
+    session_factory: SessionFactory, replay_label: str | None
 ) -> None:
     # The live database holds back-filled replay runs beside the live ones. A replay at the
     # same clock that started later is still never the live night's forecast.
     live = _timestral_run(1, RunKind.LIVE, None, started_days=0)
-    replay = _timestral_run(2, RunKind.REPLAY, "backfill-nov", started_days=4)
+    replay = _timestral_run(2, RunKind.REPLAY, replay_label, started_days=4)
     await save(session_factory, ForecastRun, [live, replay])
     key = night._NightKey(MONDAY, AS_OF, RunKind.LIVE, None)
 
@@ -415,6 +424,24 @@ async def test_a_live_night_never_takes_an_ok_replay_run_made_at_its_clock(
         await session.execute(
             sqlalchemy.delete(ForecastRun).where(
                 ForecastRun.forecast_run_id == live["forecast_run_id"]
+            )
+        )
+        assert await night._ok_forecast_run(session, key, Source.TIMESTRAL) is None
+
+
+async def test_a_replay_night_takes_only_its_own_set_s_run(session_factory: SessionFactory) -> None:
+    # Two replay sets at one clock: each night reads its own label's run, never the other's.
+    november = _timestral_run(1, RunKind.REPLAY, "backfill-nov", started_days=0)
+    december = _timestral_run(2, RunKind.REPLAY, "backfill-dec", started_days=4)
+    await save(session_factory, ForecastRun, [november, december])
+    key = night._NightKey(MONDAY, AS_OF, RunKind.REPLAY, "backfill-nov")
+
+    async with session_factory() as session:
+        found = await night._ok_forecast_run(session, key, Source.TIMESTRAL)
+        assert found == november["forecast_run_id"]
+        await session.execute(
+            sqlalchemy.delete(ForecastRun).where(
+                ForecastRun.forecast_run_id == november["forecast_run_id"]
             )
         )
         assert await night._ok_forecast_run(session, key, Source.TIMESTRAL) is None

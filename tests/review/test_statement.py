@@ -554,6 +554,12 @@ NOT_IN_MAP = "isn't available in query_data. A query may only read the tables in
         "select 'agent'::regnamespace",
         # A field-form call, which the tree shows as a column: the plain text still catches it.
         "select ('velib.as_of'::text).current_setting",
+        "select (n).pg_stat_get_backend_activity_start from generate_series(1, 9) n",
+        "select (1259).pg_relation_filepath",
+        "select (true).current_schemas",
+        "select ('plans'::text).to_regclass",
+        "select (16384).obj_description",
+        "select (n).txid_status from generate_series(1, 9) n",
         # The XML functions read a relation, a schema or the database named in a text.
         "select table_to_xml('pg_views', true, false, '')",
         "select table_to_xmlschema('pg_views', true, false, '')",
@@ -601,7 +607,7 @@ def test_the_refusal_names_what_was_asked_for_and_no_more() -> None:
         "with listed as (select * from needs) select * from listed join decisions using (station_id)",
         "select * from asof.needs",
         # Words that only look like catalog names stay allowed.
-        "select count(*) as pg_count, 'pg' as note from needs",
+        "select count(*) as count_pg, 'pg' as note from needs",
         "select pages_seen from flows_15min",
         "select upper(name), coalesce(x, 0), date_trunc('hour', ts) from stations",
     ],
@@ -643,7 +649,22 @@ XML_FAMILY = (
 )
 
 
-@pytest.mark.parametrize("name", [*XML_FAMILY, "current_setting"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        *XML_FAMILY,
+        "current_setting",
+        "current_schemas",
+        "obj_description",
+        "row_security_active",
+        "pg_stat_get_backend_activity_start",
+        "pg_relation_filepath",
+        "to_regclass",
+        "txid_status",
+        "has_table_privilege",
+        "acldefault",
+    ],
+)
 def test_each_layer_alone_refuses_the_functions_that_read_a_named_relation_or_the_cut(
     name: str,
 ) -> None:

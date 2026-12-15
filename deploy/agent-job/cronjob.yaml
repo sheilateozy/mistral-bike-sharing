@@ -19,7 +19,8 @@
 #   1. the migrations up to c71e4d9a2b58 on live (it makes the role
 #      llm_asof_station_ro, which the login must join);
 #   2. the Terraform apply that makes the llm_station login and its Secret Manager
-#      secret (infra/logins.tf), then scripts/check_logins.sh;
+#      secret (infra/logins.tf), then scripts/check_logins.sh, then
+#      scripts/limit_login_connections.py (caps llm_station at 5 connections);
 #   3. scripts/agent_job_secrets.sh, which makes the Kubernetes Secrets;
 #   4. this CronJob.
 # If this CronJob runs with a wider query login by mistake (an older copy of this

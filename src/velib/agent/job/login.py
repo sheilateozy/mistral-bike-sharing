@@ -8,6 +8,7 @@ old cronjob's `llm_replay`, or the live `llm`), it stops before any agent runs,
 rather than quietly giving the LLM more than it may see.
 """
 
+import asyncio
 from typing import Final
 
 import sqlalchemy
@@ -19,6 +20,8 @@ from velib.agent.review import sql
 REFUSED: Final = ("asof.plans", "asof.plan_curves", "asof.plan_scores")
 # A view it must read: without it the login is not the station agent's at all.
 NEEDED: Final = "asof.needs"
+# How long the check may take, the connection included.
+CHECK_SECONDS: Final = 60
 # Schemas holding the raw, uncut tables.
 REFUSED_SCHEMAS: Final = ("agent",)
 
@@ -60,7 +63,8 @@ async def check_query_login(engine: sqlalchemy.ext.asyncio.AsyncEngine) -> None:
 
     Asks the database about the login's own rights; reads no rows.
     """
-    async with engine.connect() as connection:
+    # A hung database fails the hour here, at once, not at the CronJob's deadline.
+    async with asyncio.timeout(CHECK_SECONDS), engine.connect() as connection:
         refused = [name for name in REFUSED if await connection.scalar(_can_read(name))]
         refused += [name for name in REFUSED_SCHEMAS if await connection.scalar(_uses(name))]
         needed = await connection.scalar(_uses("asof")) and await connection.scalar(

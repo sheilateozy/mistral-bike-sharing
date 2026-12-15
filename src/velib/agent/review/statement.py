@@ -228,13 +228,40 @@ _CATALOG_TYPES: Final = frozenset(
         "oid",
     }
 )
+# Names in _HIDDEN_FUNCTIONS that take no argument (or are keywords): a field-form call,
+# `(x).f`, passes one, so they can't be reached that way, and as plain words they are
+# too common (`user`, `version`) to refuse in the text.
+_NO_ARGUMENT: Final = frozenset(
+    {
+        "current_database",
+        "current_catalog",
+        "current_schema",
+        "current_user",
+        "current_role",
+        "session_user",
+        "user",
+        "version",
+        "inet_server_addr",
+        "inet_server_port",
+        "inet_client_addr",
+        "inet_client_port",
+        "getpgusername",
+        "system_user",
+    }
+)
 # The same names as whole words in the plain text, a check apart from the tree: it
-# catches a field-form call, `('x'::text).current_setting`, which the tree shows as a
-# column. No table or column of the maps has such a name; a quoted text holding one is
-# refused too, which costs nothing real.
+# catches a field-form call, `('x'::text).current_setting`, which PostgreSQL runs as
+# current_setting('x') but the tree shows as a column. Built from the lists above, so
+# the two checks refuse one family. No table or column of the maps has such a name; a
+# column alias or a quoted text holding one is refused too, which costs nothing real.
 _HIDDEN_WORD: Final = re.compile(
-    r"(?<![a-z0-9_$])(current_setting|information_schema|pg_get_[a-z0-9_]*|"
-    r"has_[a-z0-9_]*_privilege|(?:table|schema|database|cursor)_to_xml[a-z0-9_]*)(?![a-z0-9_$])"
+    r"(?<![a-z0-9_$])(information_schema|"
+    + "|".join(sorted(_HIDDEN_FUNCTIONS - _NO_ARGUMENT))
+    + "|"
+    + "|".join(f"{prefix}[a-z0-9_]*" for prefix in _HIDDEN_PREFIXES)
+    # Not the schema name itself: pg_catalog.now() is a clock word replaced above, and a
+    # relation of pg_catalog is refused by the tree check wherever it is named.
+    + r")(?![a-z0-9_$])(?<!(?<![a-z0-9_$])pg_catalog)"
 )
 _STATISTICS_PREFIX: Final = "pg_stat"
 # The text inputs PostgreSQL reads as the current time (table 8.13 of its manual, and
