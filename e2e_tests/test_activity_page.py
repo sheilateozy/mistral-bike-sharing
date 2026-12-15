@@ -338,7 +338,7 @@ def test_nothing_says_the_agent_changed_codes_proposal(
     _open_hour(page, base_url)
     card = page.get_by_role("article", name=names[changed["station_id"]], exact=True)
     expect(card).not_to_contain_text("Changed")
-    card.get_by_role("button", name=re.compile("^View the trace")).click()
+    card.get_by_role("button", name=re.compile("^View trace of ")).click()
     panel = page.get_by_role("dialog")
     expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
     steps = panel.get_by_role("navigation", name="Steps of the run")

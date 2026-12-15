@@ -181,7 +181,7 @@ export function StationCard({
             className="open-trace"
             onClick={() => setView({ run: runId, step: null, cite: null })}
           >
-            View<span className="visually-hidden"> the trace of {place.name}</span>
+            View trace<span className="visually-hidden"> of {place.name}</span>
           </button>
         )}
       </div>

@@ -657,7 +657,7 @@ a {
 }
 
 /* A card with no score is one column: the text gets equal space left and right, and
-   "View" sits in the bottom-right corner, on the "Show more" line when there is one. */
+   "View trace" sits in the bottom-right corner, on the "Show more" line when there is one. */
 .card:has(> .score-col[data-empty="true"]) {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -725,6 +725,7 @@ a {
   color: var(--ink-faint);
 }
 
+/* "View trace" reads like "Show more": faint, small, always underlined. */
 .open-trace {
   margin-top: auto;
   align-self: flex-end;
@@ -732,14 +733,15 @@ a {
   border: 0;
   padding: 0;
   color: var(--ink-faint);
-  font-size: 0.8rem;
+  font-size: 0.82rem;
+  white-space: nowrap;
   cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .card:hover .open-trace {
   color: var(--ink-soft);
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 /* Narrower laptops: a smaller move line and score column, so a card keeps one line per part. */
