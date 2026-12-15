@@ -150,3 +150,46 @@ def test_day_resampling_is_seeded_and_needs_5_days() -> None:
     low, high = stats.resampled_range(values, mean) or (0, 0)
     assert 1.0 < low < 3.5 < high < 6.0
     assert stats.resampled_range(values[:4], mean) is None
+
+
+def test_the_5_minute_boundary_holds_on_both_sides() -> None:
+    hours = _quiet(A, B)
+    # A: 4 minutes then exactly 5 is a trouble. B: exactly 5 then 6 is not.
+    hours[A, utc(12, 2, 10)] = Hour(empty=4, full=0, truck_in=0, truck_out=0)
+    hours[A, utc(12, 2, 11)] = Hour(empty=5, full=0, truck_in=0, truck_out=0)
+    hours[B, utc(12, 2, 10)] = Hour(empty=5, full=0, truck_in=0, truck_out=0)
+    hours[B, utc(12, 2, 11)] = Hour(empty=6, full=0, truck_in=0, truck_out=0)
+    hours[B, utc(12, 2, 9)] = Hour(empty=5, full=0, truck_in=0, truck_out=0)
+    hours[B, utc(12, 2, 8)] = Hour(empty=5, full=0, truck_in=0, truck_out=0)
+    hours[B, utc(12, 2, 7)] = Hour(empty=5, full=0, truck_in=0, truck_out=0)
+    assert observed.troubles(hours, [A, B], CLOCKS) == [Trouble(A, "add_bikes", utc(12, 2, 10))]
+
+
+def test_a_trouble_needs_each_of_its_2_clocks_before_in_the_run() -> None:
+    hours, _ = _world()
+    gap = [clock for clock in CLOCKS if clock != utc(12, 2, 9)]  # no run at 09:00
+    assert observed.troubles(hours, [A, B], gap) == []
+
+
+def test_caught_ahead_goes_by_the_earliest_flag() -> None:
+    hours, found = _world()
+    flagged = {
+        utc(12, 2, 8): [Listed(A, "add_bikes", 2)],
+        utc(12, 2, 10): [Listed(A, "add_bikes", 2)],
+    }
+    day = observed.count(flagged, hours, [A, B], CLOCKS, found)[DAY]
+    assert (day.leads, day.caught_ahead) == ([2], 1)
+
+
+def test_a_van_moving_bikes_the_other_way_leaves_the_flag_false() -> None:
+    hours = _quiet(A, B)
+    hours[A, utc(12, 2, 8)] = Hour(empty=0, full=0, truck_in=0, truck_out=6)
+    flagged = {CLOCKS[0]: [Listed(A, "add_bikes", 3)]}
+    day = observed.count(flagged, hours, [A, B], CLOCKS, [])[DAY]
+    assert (day.flags_false, day.flags_van) == (1, 0)
+
+
+def test_day_resampling_draws_2000_full_resamples_from_a_fixed_seed() -> None:
+    values = [0.31, 1.72, 2.25, 3.94, 4.13, 5.68, 6.07, 7.5]
+    mean = lambda picked: sum(picked) / len(picked)
+    assert stats.resampled_range(values, mean) == pytest.approx((2.42375, 5.5375))

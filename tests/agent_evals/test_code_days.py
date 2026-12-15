@@ -708,3 +708,37 @@ async def test_code_days_write_the_observed_score_of_codes_list_and_averages(
     )
     assert {"averages", "code_minus_averages", "matched"} <= middle.keys()
     assert {"code", "averages", "code_minus_averages"} <= middle["matched"].keys()
+
+
+@pytest.mark.parametrize(
+    "unfit", [{"flow_marks": 3}, {"marks_out_of_service": 1}, {"is_dead": True}]
+)
+async def test_an_hour_not_fit_to_score_leaves_the_observed_flag_out(
+    session_factory: SessionFactory, tmp_path: pathlib.Path, unfit: dict[str, object]
+) -> None:
+    """SKEW's flag (add 13, on mean flows) looks at its 3 hours after T: with one of them
+    not fit to score, the flag isn't scored at all."""
+    await _build_skew(session_factory)
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            sqlalchemy.update(StationHour)
+            .where(StationHour.station_id == SKEW, StationHour.ts > T)
+            .values(readings_empty=60, readings_got=60)
+        )
+        await session.execute(
+            sqlalchemy.update(StationHour)
+            .where(StationHour.station_id == SKEW, StationHour.ts == T + 2 * HOUR)
+            .values(unfit)
+        )
+    summary = await score_code_days(
+        session_factory,
+        first_day=DAY,
+        last_day=DAY,
+        out_dir=tmp_path,
+        stations=[SKEW, *ZERO],
+        order="chance",
+        sizing="mean_flows",
+        drop_zero=True,
+    )
+    code = summary["observed"]["code"]
+    assert (code["flags"], code["flags_unscored"]) == (0, 1)
