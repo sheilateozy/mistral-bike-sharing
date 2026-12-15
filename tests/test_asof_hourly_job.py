@@ -433,7 +433,7 @@ async def test_the_floor_example_returns_the_rows_at_the_minimum_with_their_pari
     )
 
     got = [(row[0], row[1], row[3]) for row in result.rows]
-    # 09:45 and 10:00 UTC end slots of the hour ending 10:00 UTC (11:00 Paris start 10);
-    # 10:15 UTC belongs to the next hour (Paris hour 11).
+    # 09:45 and 10:00 UTC end slots of the hour 09:00-10:00 UTC, which starts at 10:00 in
+    # Paris, so Paris hour 10; 10:15 UTC ends the first slot of the next hour (Paris hour 11).
     assert [(bikes, hour) for _, bikes, hour in got] == [(2, 10), (2, 10), (2, 11)]
     assert [datetime.datetime.fromisoformat(ts) for ts, _, _ in got] == sorted(floor)

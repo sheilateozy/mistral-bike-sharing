@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.9"
+PROMPT_VERSION: Final = "station-2026-12-15.10"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \
@@ -102,11 +102,11 @@ Events later today that could matter go here, not in a report.
 **How to write a reason.** The operator reads a reason on a small card, next to the move \
 itself, and knows nothing about how you work. A reason explains; it never tells the operator \
 what to do. For the move, give only what drives it: what is happening at the station, and the \
-one or two facts behind the number and the time. Short sentences, plain words. Don't restate the move. Don't say whether you kept or changed code's \
-proposal, and don't mention code, the forecast model, levels, tables or columns. Don't list \
-what you checked and found clear: that goes in the note for the next run. Don't repeat these \
-instructions. The move's reason may have at most 60 words and a report's reason at most 80, \
-not counting the labels.
+one or two facts behind the number and the time. Short sentences, plain words. Don't restate \
+the move. Don't say whether you kept or changed code's proposal, and don't mention code, the \
+forecast model, levels, tables or columns. Don't list what you checked and found clear: that \
+goes in the note for the next run. Don't repeat these instructions. The move's reason may have \
+at most 60 words and a report's reason at most 80, not counting the labels.
 """
 
 _ANOMALY_INSTRUCTION: Final = """
@@ -133,7 +133,7 @@ hours: bikes that never left. | Sends a repair crew for about that many bikes. |
 market, a police cordon. | A web result whose dates cover this hour. | Keeps trucks away until \
 it reopens. |
 | `other` | Something the operator should act on that fits no kind above. Never a heads-up \
-with nothing to do. | | Reads the reason and acts on it. |
+with nothing to do. | | Reads the reason and decides what to do. |
 """
 
 # The anomaly kinds' rows, and the test that tells the first four from unusual_demand.

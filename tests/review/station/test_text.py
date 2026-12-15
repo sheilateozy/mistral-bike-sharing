@@ -84,7 +84,7 @@ def test_the_kinds_of_report_carry_what_to_check_and_what_the_operator_does() ->
         ("station_fault", "Sends a technician"),
         ("faulty_bikes", "Sends a repair crew"),
         ("access_blocked", "Keeps trucks away"),
-        ("other", "Reads the reason and acts on it"),
+        ("other", "Reads the reason and decides what to do."),
     ):
         assert f"| `{kind}` |" in prompt
         assert does in prompt
