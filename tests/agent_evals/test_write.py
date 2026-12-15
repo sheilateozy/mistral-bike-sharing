@@ -14,6 +14,7 @@ from tests.test_agent_tables import agent_run
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
 from velib.agent.evals import write
+from velib.agent.evals.eval_rows import EvalRow
 from velib.agent.evals.table import Eval
 from velib.agent.evals.write import write_scores
 from velib.agent.job.run import RunSet
@@ -153,6 +154,80 @@ async def test_every_saved_run_gets_its_card_and_every_hour_its_running_total(
     assert {clock: value for clock, value in so_far.items() if value} == {
         clock: decimal.Decimal(1) for clock in so_far if clock is not None and clock >= T + HOUR
     }
+
+
+GAP_STATION = 23
+
+
+async def test_a_running_total_once_written_never_changes_when_later_hours_come_in(
+    session_factory: SessionFactory,
+) -> None:
+    """The reviewer's case. The station sits at 8 of 10; the hour starting at T+1h has 4
+    returns. Move A, advised at T, removes 3 with a deadline of T+2h; move B, advised at
+    T+1h, removes 3 by T+1h. B lands first, so it is applied, and A, landing 1 hour later,
+    is blocked. With data only up to T+2h, A's hour isn't in, so B is applied too: the
+    total at T+1h is 2 (no move turns 2 away, B none) at both cut-offs. Taken in clock
+    order, A would block B once its hour came in, and that total would drop to 0.
+    """
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    first = utc(12, 1, 23)
+    cut = T + 2 * HOUR
+    hours = {
+        ts: station_hour(GAP_STATION, ts, bikes=8, docks=2)
+        | ({"returns": 4} if ts == T + 2 * HOUR else {})
+        for ts in (first + step * HOUR for step in range(25))
+    }
+    await _save_hours(session_factory, [hour for ts, hour in hours.items() if ts <= cut])
+    moves = {T: (uuid.UUID(int=201), T + 2 * HOUR), T + HOUR: (uuid.UUID(int=202), T + HOUR)}
+    agent_hours, needs, decisions = [], [], []
+    for clock, (run_id, deadline) in moves.items():
+        hour_id = uuid.uuid4()
+        agent_hours.append(_hour({"hour_id": hour_id, "clock": clock}))
+        move = {"direction": "remove_bikes", "deadline_ts": deadline}
+        needs.append(_need(hour_id, GAP_STATION, 1, clock=clock, bikes_needed=3, **move))
+        decisions.append(
+            _decision(
+                hour_id,
+                GAP_STATION,
+                clock=clock,
+                agent_run_id=run_id,
+                source=tables.DecisionSource.AGENT,
+                decision=tables.Decision.CHANGE,
+                bikes_needed=3,
+                **move,
+            )
+        )
+    await save(
+        session_factory,
+        tables.AgentRun,
+        [
+            agent_run(
+                agent_run_id=run_id,
+                task="station",
+                clock=clock,
+                station_id=GAP_STATION,
+                run_kind=RUN_SET.run_kind,
+                label=RUN_SET.label,
+            )
+            for clock, (run_id, _) in moves.items()
+        ],
+    )
+    await save(session_factory, tables.AgentHour, agent_hours)
+    await save(session_factory, tables.Need, needs)
+    await save(session_factory, tables.StationDecision, decisions)
+
+    def at_b(written: list[EvalRow]) -> float | None:
+        return next(
+            row.value
+            for row in written
+            if row.metric == "day_saves_so_far" and row.clock == T + HOUR
+        )
+
+    before = at_b(await write_scores(session_factory, RUN_SET, []))
+    await _save_hours(session_factory, [hour for ts, hour in hours.items() if ts > cut])
+    after = at_b(await write_scores(session_factory, RUN_SET, []))
+
+    assert before == after == 2
 
 
 async def test_nothing_is_written_before_its_hours_are_in(

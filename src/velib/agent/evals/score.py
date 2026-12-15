@@ -23,7 +23,7 @@ import pathlib
 import re
 import uuid
 import zoneinfo
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Final, Literal
 
 import sqlalchemy
@@ -993,7 +993,9 @@ def _day_play(
     good = {index for index, slices in enumerate(found) if not isinstance(slices, str)}
     hour_of = lambda clock, move: int((clock - day_start) / HOUR) + move.at_hour
     applied = {
-        rung: _applied([(clock, move) for clock, move in moves if hour_of(clock, move) in good])
+        rung: _applied(
+            [(clock, move) for clock, move in moves if hour_of(clock, move) in good], hour_of
+        )
         for rung, moves in proposals.items()
     }
     played: dict[int, dict[str, float]] = collections.defaultdict(dict)
@@ -1370,15 +1372,27 @@ def _whole_day_rows(
 
 def _applied(
     moves: Sequence[tuple[datetime.datetime, Move]],
+    landing: Callable[[datetime.datetime, Move], int],
 ) -> list[tuple[datetime.datetime, Move]]:
-    """The moves applied in a whole day: real moves with no applied move in the clocks just before."""
-    applied: list[tuple[datetime.datetime, Move]] = []
+    """The moves applied in a whole day at one station, in the order they land.
+
+    A move lands in its deadline's hour (`landing`). Of the real moves landing in one
+    hour, the one advised last is the newest advice and the only one applied. A move is
+    applied only if no other was applied in the `GAP_HOURS` hours before its own: a van
+    doesn't serve one station twice in 2 hours. Whether a move applies then depends only
+    on the hours up to its own, so a running total, once written, never changes.
+    """
+    newest: dict[int, tuple[datetime.datetime, Move]] = {}
     for clock, move in sorted(moves, key=lambda pair: pair[0]):
-        if move.direction is None or move.bikes == 0:
+        if move.direction is not None and move.bikes > 0:
+            newest[landing(clock, move)] = (clock, move)
+    applied: list[tuple[datetime.datetime, Move]] = []
+    landed: list[int] = []
+    for hour in sorted(newest):
+        if any(hour - GAP_HOURS <= earlier < hour for earlier in landed):
             continue
-        if any(clock - GAP_HOURS * HOUR <= earlier < clock for earlier, _ in applied):
-            continue
-        applied.append((clock, move))
+        applied.append(newest[hour])
+        landed.append(hour)
     return applied
 
 

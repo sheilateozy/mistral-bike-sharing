@@ -48,7 +48,8 @@ from tests.agent_rows import (
 )
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
-from velib.agent.evals.score import World, score_label, trouble
+from velib.agent.evals.replay import Move
+from velib.agent.evals.score import World, _applied, score_label, trouble
 from velib.models import Base, Flow, Station, StationHour, StationStatus
 
 T = utc(12, 2, 8)
@@ -466,6 +467,31 @@ async def test_the_command_reads_database_url_and_writes_the_files(
 
 
 DAY_STATION = 21
+
+
+def _landing(clock: datetime.datetime, move: Move) -> int:
+    """The hour of the day a move lands in: its clock's hour plus its deadline's offset."""
+    return clock.hour + move.at_hour
+
+
+def test_moves_are_applied_in_the_order_they_land_and_the_gap_runs_between_landings() -> None:
+    """A, advised at 08:00 for 10:00, lands after B, advised at 09:00 for 09:00: B goes
+    first and A lands 1 hour after it, so A is blocked. D lands 2 hours after B, still
+    within the gap: blocked. C lands 3 hours after B: applied."""
+    a = (utc(12, 2, 8), Move("remove_bikes", 3, 2))
+    b = (utc(12, 2, 9), Move("remove_bikes", 3, 0))
+    c = (utc(12, 2, 12), Move("remove_bikes", 1, 0))
+    d = (utc(12, 2, 10), Move("add_bikes", 1, 1))
+    assert _applied([a, b, c, d], _landing) == [b, c]
+
+
+def test_of_two_moves_landing_in_one_hour_the_one_advised_later_is_applied() -> None:
+    older = (utc(12, 2, 8), Move("add_bikes", 2, 1))
+    newer = (utc(12, 2, 9), Move("remove_bikes", 1, 0))
+    nothing = (utc(12, 2, 9), Move(None, 0, 0))
+    assert _applied([newer, older], _landing) == [newer]
+    # Only real moves compete: a later "no move" doesn't cancel the earlier advice.
+    assert _applied([older, nothing], _landing) == [older]
 
 
 async def test_the_whole_day_carries_the_count_and_skips_a_move_too_soon_after_another(
