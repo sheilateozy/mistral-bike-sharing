@@ -47,10 +47,17 @@ repos:
         pass_filenames: false
       - id: tests
         name: "tests pass, with no internet"
-        entry: "bash -c 'cd . && uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost'"
+        entry: "bash -c 'cd . && { [ -n \"$CODING_STOP_HOOK\" ] || [ -z \"$(git ls-files --others --exclude-standard -- \"*.py\")\" ] || { echo \"Untracked Python files that pytest would collect:\"; git ls-files --others --exclude-standard -- \"*.py\"; echo \"Commit them, move them out, or git-ignore them, then commit again.\"; exit 1; }; } && uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost'"
         language: system
         types_or: [python, toml]
         pass_filenames: false
+      - id: merge-full
+        name: "a merge finished with git commit gets the full tests and ty"
+        entry: "bash -c 'g=$(git rev-parse --git-dir); [ -f \"$g/MERGE_HEAD\" ] && [ -f \"$g/MERGE_MSG\" ] || exit 0; cd . && uv run python -m ty check && uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost'"
+        language: system
+        files: "^.*"
+        pass_filenames: false
+        always_run: true
       - id: rules
         name: "Python code follows the coding skill's rules"
         entry: "python3 scripts/check_rules.py"

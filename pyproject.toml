@@ -27,6 +27,9 @@ requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]
+# Collect only the repo's own tests. Without this, pytest also walks git-ignored private
+# folders in the checkout, and one stray *_test.py there fails every commit and merge.
+testpaths = ["tests"]
 strict_config = true
 strict_markers = true
 strict_xfail = true
@@ -89,6 +92,9 @@ ignore = [
 "**/tests/**" = ["S101", "S105", "S106"]
 "**/test_*.py" = ["S101", "S105", "S106", "D101", "D102", "D103"]
 "**/conftest.py" = ["S101", "S105", "S106"]
+# A command-line script's output is what it's for, so print() is right there.
+"scripts/**" = ["T201"]
+"**/scripts/**" = ["T201"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"  # only matters if a docstring has sections (Args:, Raises:)
