@@ -43,6 +43,19 @@ STATION = 213688169
 
 # The contract the forecaster and the review code are written against.
 COLUMNS = {
+    "evals": [
+        "eval_id",
+        "metric",
+        "agent_run_id",
+        "run_kind",
+        "label",
+        "paris_day",
+        "clock",
+        "value",
+        "details",
+        "judged_by",
+        "created_at",
+    ],
     "forecast_runs": [
         "forecast_run_id",
         "source",
@@ -517,7 +530,7 @@ async def save_parents_of(session_factory: SessionFactory, model: type[Base]) ->
         await save(session_factory, parent, [row])
 
 
-def test_upgrade_head_creates_the_twelve_agent_tables_with_the_contract_columns(
+def test_upgrade_head_creates_every_agent_table_with_the_contract_columns(
     database_url: str,
 ) -> None:
     assert agent_columns(database_url) == COLUMNS
@@ -941,7 +954,14 @@ def test_the_hourly_job_revision_can_be_undone_and_applied_again(database_url: s
     alembic.command.downgrade(config, BEFORE_HOURLY_JOB)
     try:
         found = agent_columns(database_url)
-        assert set(found) == set(COLUMNS) - {"agent_hours", "needs", "anomalies", "decisions"}
+        # The eval's score rows come after the hourly job, so they go back too.
+        assert set(found) == set(COLUMNS) - {
+            "agent_hours",
+            "needs",
+            "anomalies",
+            "decisions",
+            "evals",
+        }
         assert found["tool_calls"] == [
             "explanation" if name == "objective" else name for name in COLUMNS["tool_calls"]
         ]
@@ -992,7 +1012,7 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
     for sql in (upgrade, downgrade):
         # Each revision's SQL starts with a "-- Running upgrade A -> B" line.
         revisions = sql.split("-- Running ")[1:]
-        assert len(revisions) == 5
+        assert len(revisions) == 6  # the hourly job's 5, then the eval's score rows
         for revision in revisions:
             first_statement = revision.split("\n", 1)[1].strip().split(";")[0]
             assert first_statement == "SET LOCAL lock_timeout = '5s'", revision

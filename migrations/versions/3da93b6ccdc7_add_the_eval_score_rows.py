@@ -1,0 +1,114 @@
+"""add the eval's score rows: agent.evals, which no LLM role may read
+
+The eval job writes one row per score and the activity page reads only these. A row
+about one run is keyed by (metric, agent_run_id); every other row by (metric,
+run_kind, label, paris_day, clock), where NULL counts as a value (NULLS NOT DISTINCT),
+so a live run set's row (label NULL) or a run set's own row (no day) has one key too.
+The two keys are partial unique indexes, which the writer's upsert names.
+
+Revision 5d48d6a6f74e set a default privilege that gives `llm_ro` SELECT on every
+new table in schema agent. The agent must never see how its moves scored, so this
+revision takes that right back on this table by name. No other LLM role has a right
+on schema agent. There is no asof view of this table.
+
+Every statement can run again over itself. Going back drops the table.
+
+Revision ID: 3da93b6ccdc7
+Revises: c71e4d9a2b58
+Create Date: 2026-12-16 12:00:00.000000
+"""
+
+from collections.abc import Sequence
+
+import alembic.op as op
+import sqlalchemy
+import sqlalchemy.dialects.postgresql
+
+# Revision identifiers, used by Alembic.
+revision: str = "3da93b6ccdc7"
+down_revision: str | Sequence[str] | None = "c71e4d9a2b58"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+SCHEMA = "agent"
+METRICS = (
+    "move_saves",
+    "code_saves",
+    "day_saves_so_far",
+    "day_saves",
+    "period_saves",
+    "per_decision",
+    "flags_in_time",
+    "forecast_accuracy",
+    "forecast_chances",
+    "grounding",
+    "trace_judge",
+)
+RUN_KINDS = ("live", "replay")
+
+
+def _known(column: str, values: tuple[str, ...], name: str) -> sqlalchemy.CheckConstraint:
+    """A CHECK that `column` holds one of `values`."""
+    listed = ", ".join(f"'{value}'" for value in values)
+    return sqlalchemy.CheckConstraint(f"{column} IN ({listed})", name=name)
+
+
+def upgrade() -> None:
+    """Create the table and its two keys, and take the LLM role's default read back."""
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.create_table(
+        "evals",
+        sqlalchemy.Column(
+            "eval_id", sqlalchemy.BigInteger(), sqlalchemy.Identity(always=True), nullable=False
+        ),
+        sqlalchemy.Column("metric", sqlalchemy.String(), nullable=False),
+        sqlalchemy.Column("agent_run_id", sqlalchemy.Uuid(), nullable=True),
+        sqlalchemy.Column("run_kind", sqlalchemy.String(), nullable=False),
+        sqlalchemy.Column("label", sqlalchemy.String(), nullable=True),
+        sqlalchemy.Column("paris_day", sqlalchemy.Date(), nullable=True),
+        sqlalchemy.Column("clock", sqlalchemy.DateTime(timezone=True), nullable=True),
+        sqlalchemy.Column("value", sqlalchemy.Numeric(), nullable=True),
+        sqlalchemy.Column(
+            "details", sqlalchemy.dialects.postgresql.JSONB(none_as_null=True), nullable=True
+        ),
+        sqlalchemy.Column("judged_by", sqlalchemy.String(), nullable=True),
+        sqlalchemy.Column(
+            "created_at",
+            sqlalchemy.DateTime(timezone=True),
+            server_default=sqlalchemy.func.now(),
+            nullable=False,
+        ),
+        _known("metric", METRICS, "metric_known"),
+        _known("run_kind", RUN_KINDS, "run_kind_known"),
+        sqlalchemy.ForeignKeyConstraint(["agent_run_id"], [f"{SCHEMA}.agent_runs.agent_run_id"]),
+        sqlalchemy.PrimaryKeyConstraint("eval_id"),
+        schema=SCHEMA,
+        if_not_exists=True,
+    )
+    op.create_index(
+        "evals_run_key",
+        "evals",
+        ["metric", "agent_run_id"],
+        unique=True,
+        schema=SCHEMA,
+        if_not_exists=True,
+        postgresql_where=sqlalchemy.text("agent_run_id IS NOT NULL"),
+    )
+    op.create_index(
+        "evals_set_key",
+        "evals",
+        ["metric", "run_kind", "label", "paris_day", "clock"],
+        unique=True,
+        schema=SCHEMA,
+        if_not_exists=True,
+        postgresql_where=sqlalchemy.text("agent_run_id IS NULL"),
+        postgresql_nulls_not_distinct=True,
+    )
+    # 5d48d6a6f74e's default privilege gave llm_ro SELECT on this new table: take it back.
+    op.execute(f"REVOKE ALL ON {SCHEMA}.evals FROM llm_ro")
+
+
+def downgrade() -> None:
+    """Drop the table, its keys and its rights."""
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.drop_table("evals", schema=SCHEMA, if_exists=True)
