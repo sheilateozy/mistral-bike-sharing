@@ -150,6 +150,7 @@ def test_day_resampling_is_seeded_and_needs_5_days() -> None:
     low, high = stats.resampled_range(values, mean) or (0, 0)
     assert 1.0 < low < 3.5 < high < 6.0
     assert stats.resampled_range(values[:4], mean) is None
+    assert stats.resampled_range(values[:5], mean) is not None  # exactly 5 days give a range
 
 
 def test_the_5_minute_boundary_holds_on_both_sides() -> None:
@@ -193,3 +194,9 @@ def test_day_resampling_draws_2000_full_resamples_from_a_fixed_seed() -> None:
     values = [0.31, 1.72, 2.25, 3.94, 4.13, 5.68, 6.07, 7.5]
     mean = lambda picked: sum(picked) / len(picked)
     assert stats.resampled_range(values, mean) == pytest.approx((2.42375, 5.5375))
+
+
+def test_a_trouble_at_the_third_clock_of_a_run_counts() -> None:
+    hours, _ = _world()  # the trouble starts at 10:00
+    run = [utc(12, 2, hour) for hour in range(8, 13)]  # the run starts at 08:00
+    assert observed.troubles(hours, [A, B], run) == [Trouble(A, "add_bikes", utc(12, 2, 10))]

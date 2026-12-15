@@ -32,6 +32,7 @@ from velib.models import StationHour
 T = utc(12, 2, 8)
 DAY = datetime.date(2026, 12, 2)
 STATION = 71
+OTHER = 72
 
 
 def _levels(low: float, high: float, cut: float) -> dict:
@@ -40,13 +41,18 @@ def _levels(low: float, high: float, cut: float) -> dict:
 
 
 def _forecast() -> needs.Forecast:
-    """Bike count: step 1 is 5 below the 0.30 level and 12 from it (middle 12, chance of
-    full 0.70); step 2 is 2 everywhere; step 3 is 0 everywhere (chance of empty 0.99).
-    Middle pick-ups 1, 2, 3 and returns 4, 0, 1, below the middle 0 and above it 9."""
+    """Bike count: step 1 is 5 below the 0.30 level, 12 from it to the middle and 14 above
+    (middle 12, chance of full 0.70); step 2 is 2 everywhere; step 3 is 0 everywhere
+    (chance of empty 0.99). Middle pick-ups 1, 2, 3 and returns 4, 0, 1, below the
+    middle 0 and above it 9."""
     return needs.Forecast(
-        bikes=[_levels(5, 12, 0.30), _levels(2, 2, 0), _levels(0, 0, 0)],
-        pickups=[_levels(0, value, 0.5) | {needs.MIDDLE: value} for value in (1, 2, 3)],
-        returns=[_levels(0, value, 0.5) | {needs.MIDDLE: value} for value in (4, 0, 1)],
+        bikes=[
+            _levels(5, 12, 0.30) | {level: 14 for level in tables.KNOTS if level >= 0.55},
+            _levels(2, 2, 0),
+            _levels(0, 0, 0),
+        ],
+        pickups=[_levels(0, 9, 0.5) | {needs.MIDDLE: value} for value in (1, 2, 3)],
+        returns=[_levels(0, 9, 0.5) | {needs.MIDDLE: value} for value in (4, 0, 1)],
     )
 
 
@@ -59,7 +65,7 @@ def test_one_station_hour_gives_each_series_miss_and_each_stated_chance() -> Non
     usual = [HourRiders(2, 1), HourRiders(0, 5), HourRiders(1, 1)]  # averages: 2, 7, 7 bikes
     real = [
         _row(T + HOUR, bikes=10, docks=0, pickups=1, returns=5, readings_full=6),
-        _row(T + 2 * HOUR, bikes=2, docks=8, pickups=3, returns=0),
+        _row(T + 2 * HOUR, bikes=2, docks=8, pickups=3, returns=0, readings_empty=4),
         _row(T + 3 * HOUR, bikes=0, docks=10, flow_marks=3),  # its flows can't be trusted
     ]
     misses, chances = forecast_scores.station_cases(T, now, _forecast(), usual, real)
@@ -155,30 +161,48 @@ def test_honesty_of_the_lists_own_chance_leaves_already_stuck_hours_out() -> Non
     assert found["full_with_already_stuck"]["cases"] == 2
 
 
-async def _build(session_factory: SessionFactory) -> None:
-    """The station above at T, with a usual history (1 Dec, same hours) of 2 pick-ups an
-    hour and 1 return, and a Timestral run whose middle says 4 bikes at every step."""
-    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+async def _build(
+    session_factory: SessionFactory,
+    clocks: list[datetime.datetime] | None = None,
+    station_id: int = STATION,
+) -> None:
+    """The station above at each clock (default T), with a usual history (the day before,
+    same hours) of 2 pick-ups an hour and 1 return, and a Timestral run per clock whose
+    middle says 4 bikes at every step."""
+    if station_id == STATION:
+        await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    for clock in clocks or [T]:
+        await _build_clock(session_factory, clock, station_id)
+
+
+async def _build_clock(
+    session_factory: SessionFactory, clock: datetime.datetime, station_id: int
+) -> None:
+    """One clock's hours, usual history and saved Timestral run."""
+    day_before = datetime.timedelta(days=1)
     await _save_hours(
         session_factory,
         [
-            station_hour(STATION, T, bikes=3, docks=7),
+            station_hour(station_id, clock, bikes=3, docks=7),
             *(
-                station_hour(STATION, utc(12, 1, hour), pickups=2, returns=1)
-                for hour in (9, 10, 11)
+                station_hour(station_id, clock - day_before + step * HOUR, pickups=2, returns=1)
+                for step in (1, 2, 3)
             ),
-            *(station_hour(STATION, T + step * HOUR, bikes=2, docks=8) for step in (1, 2, 3)),
+            *(
+                station_hour(station_id, clock + step * HOUR, bikes=2, docks=8)
+                for step in (1, 2, 3)
+            ),
         ],
     )
     run = forecast_run(
-        uuid.uuid4(), T, source=tables.Source.TIMESTRAL, run_kind=tables.RunKind.REPLAY
+        uuid.uuid4(), clock, source=tables.Source.TIMESTRAL, run_kind=tables.RunKind.REPLAY
     )
     await save(session_factory, tables.ForecastRun, [run])
     rows = [
         {
-            "forecast_run_id": run["forecast_run_id"], "source": run["source"], "as_of": T,
-            "run_kind": run["run_kind"], "station_id": STATION, "target": target,
-            "target_ts": T + step * HOUR, "hours_ahead": step, "level": level, "value": value,
+            "forecast_run_id": run["forecast_run_id"], "source": run["source"], "as_of": clock,
+            "run_kind": run["run_kind"], "station_id": station_id, "target": target,
+            "target_ts": clock + step * HOUR, "hours_ahead": step, "level": level, "value": value,
         }
         for target, value in ((tables.Target.BIKES_AVAILABLE, 4.0), (tables.Target.PICKUPS, 0.0),
                               (tables.Target.RETURNS, 0.0))
@@ -243,3 +267,48 @@ def test_hours_out_of_service_or_dead_give_no_miss_and_5_minutes_is_stuck() -> N
     misses, chances = forecast_scores.station_cases(T, now, _forecast(), usual, real)
     assert {(miss.step, miss.stuck) for miss in misses} == {(3, True)}
     assert {one.step for one in chances} == {1, 3}  # a dead station's count says nothing
+
+
+def test_averages_bike_count_is_clipped_to_the_docks() -> None:
+    now = _row(T, bikes=3, docks=7)
+    usual = [HourRiders(5, 0), HourRiders(0, 0), HourRiders(0, 0)]  # averages: 3 - 5 = -2
+    real = [_row(T + step * HOUR, bikes=1, docks=9) for step in (1, 2, 3)]
+    misses, _ = forecast_scores.station_cases(T, now, _forecast(), usual, real)
+    averages = {miss.series: miss.averages for miss in misses if miss.step == 1}
+    assert (averages["bikes"], averages["bikes_unclipped"]) == (1, 3)  # 0 against -2
+
+
+def test_a_tied_or_lost_day_is_not_won() -> None:
+    misses = [_miss(20, 1, 1.0, 2.0), _miss(21, 1, 1.0, 1.0), _miss(22, 1, 3.0, 1.0)]
+    assert forecast_scores.accuracy(misses)["pickups"][1]["days_won"] == 1
+
+
+async def test_daytime_keeps_clocks_06_to_19_paris_and_a_clock_past_the_last_day_is_skipped(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """Runs at 05:00, 09:00, 19:00 and 20:00 Paris (and 06:00 at a second station, so the
+    hours don't overlap) are scored; daytime keeps 06:00, 09:00 and 19:00. A run at 22:00
+    Paris needs hours past midnight, past the last day: skipped."""
+    late = utc(12, 2, 21)
+    await _build(session_factory, clocks=[utc(12, 2, hour) for hour in (4, 8, 18, 19)] + [late])
+    await _build(session_factory, clocks=[utc(12, 2, 5)], station_id=OTHER)
+    summary = await forecast_scores.score_forecast_days(
+        session_factory, first_day=DAY, last_day=DAY, stations=[STATION, OTHER], out_dir=tmp_path
+    )
+    assert summary["clocks"] == 5
+    accuracy = summary["accuracy"]
+    assert accuracy["all_clocks"]["with_stuck"]["bikes"]["1"]["cases"] == 5
+    assert accuracy["daytime"]["with_stuck"]["bikes"]["1"]["cases"] == 3
+
+
+async def test_the_first_day_after_the_last_is_refused(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    with pytest.raises(ValueError, match="comes after"):
+        await forecast_scores.score_forecast_days(
+            session_factory,
+            first_day=DAY,
+            last_day=DAY - datetime.timedelta(days=1),
+            stations=[STATION],
+            out_dir=tmp_path,
+        )

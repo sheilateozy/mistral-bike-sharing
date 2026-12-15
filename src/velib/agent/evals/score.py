@@ -278,7 +278,7 @@ async def score_code_days(
                 continue
             levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
             rows = await inputs.hourly_rows(session, stations, [clock])
-            usual = await _usual_ahead(session, stations, clock) if sizing == "usual_floor" else {}
+            usual = await usual_ahead(session, stations, clock) if sizing == "usual_floor" else {}
             read.append((clock, levels, rows, usual))
     # Sizing can be CPU-heavy (441 pairs per candidate), so it runs off the event loop.
     listed = await asyncio.to_thread(
@@ -560,7 +560,7 @@ def _sized(
     return need.model_copy(update={"bikes_needed": bikes})
 
 
-async def _usual_ahead(
+async def usual_ahead(
     session: sqlalchemy.ext.asyncio.AsyncSession, stations: Sequence[int], clock: datetime.datetime
 ) -> dict[int, list[HourRiders] | None]:
     """Each station's usual riders of the 3 hours after `clock`, as of `clock`.

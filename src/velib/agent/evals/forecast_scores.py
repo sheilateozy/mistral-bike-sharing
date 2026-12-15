@@ -36,7 +36,7 @@ from typing import Any, Final, Literal
 from velib.agent import readers
 from velib.agent.evals import stats
 from velib.agent.evals.replay import HourRiders
-from velib.agent.evals.score import HELD_OUT, PARIS, SessionFactory, _usual_ahead, day_hour_ends
+from velib.agent.evals.score import HELD_OUT, PARIS, SessionFactory, day_hour_ends, usual_ahead
 from velib.agent.job import inputs, needs
 from velib.agent.job.needs import STEPS
 from velib.models import StationHour
@@ -129,7 +129,7 @@ def station_cases(
             Chance(day, step, "empty", chance.chance_empty, row.bikes <= 0),
         ]
         if usual is None or not _fit(row) or row.pickups is None or row.returns is None:
-            continue  # no averages forecast, or flows that can't be trusted: no miss
+            continue  # no averages forecast, or flows that can't be trusted (the None checks narrow types)
         stuck = max(row.readings_empty, row.readings_full) >= STUCK_MINUTES
         middle = levels[needs.MIDDLE]
         pairs = {
@@ -263,6 +263,8 @@ async def score_forecast_days(
 
     A clock whose 3 hours run past the last day is skipped. Refuses the held-out week.
     """
+    if first_day > last_day:
+        raise ValueError(f"the first day {first_day} comes after the last {last_day}")
     if last_day >= HELD_OUT[0]:
         raise ValueError(f"{first_day} to {last_day}: days from {HELD_OUT[0]} on are held out")
     days = [first_day + datetime.timedelta(days=n) for n in range((last_day - first_day).days + 1)]
@@ -281,7 +283,7 @@ async def score_forecast_days(
             levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
             ends = [clock + step * HOUR for step in range(STEPS + 1)]
             hours = await readers.real_hours(session, stations, ends)
-            usual = await _usual_ahead(session, stations, clock)
+            usual = await usual_ahead(session, stations, clock)
             for station_id in stations:
                 now = hours.get((station_id, clock))
                 forecast = inputs.station_now(station_id, now, levels).forecast

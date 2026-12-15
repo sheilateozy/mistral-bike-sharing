@@ -625,10 +625,10 @@ async def test_the_usual_hours_ahead_match_the_kind_of_day_and_need_all_3_hours(
                 .values({side: 60, **seen_all_hour})
             )
     async with session_factory() as session:
-        found = await score._usual_ahead(
+        found = await score.usual_ahead(
             session, [SKEW, gap, no_pickups, no_returns], utc(11, 28, 8)
         )
-        past_the_calendar = await score._usual_ahead(session, [SKEW], utc(11, 28, 23))
+        past_the_calendar = await score.usual_ahead(session, [SKEW], utc(11, 28, 23))
     assert found == {
         SKEW: [HourRiders(20.0, 0.0)] * 3,
         gap: None,
