@@ -36,6 +36,19 @@ PRODUCT_DIGITS: Final = 6
 
 STEPS: Final = 3
 MIDDLE: Final = decimal.Decimal("0.50")
+# The share of outcomes each of Timestral's 21 levels stands for, from the spec: 0.03 for
+# levels 0.01 and 0.99, 0.045 for 0.05 and 0.95, 0.05 for each of the 17 between. They add
+# up to 1; sizing plays each step's pick-ups and returns averaged with these weights.
+LEVEL_WEIGHTS: Final = {
+    level: decimal.Decimal(
+        "0.03"
+        if level in (decimal.Decimal("0.01"), decimal.Decimal("0.99"))
+        else "0.045"
+        if level in (decimal.Decimal("0.05"), decimal.Decimal("0.95"))
+        else "0.05"
+    )
+    for level in tables.KNOTS
+}
 # The thresholds the spec allows: each is a pair of Timestral's levels (p and 1 - p).
 ALLOWED_THRESHOLDS: Final = tuple(
     decimal.Decimal(value)
@@ -43,7 +56,12 @@ ALLOWED_THRESHOLDS: Final = tuple(
 )
 # Two sums of riders this close are the same number, so the smaller x wins.
 SAME_RIDERS: Final = 1e-9
-SIZING_RULE: Final = "middle_flows"
+SIZING_RULE: Final = "weighted_mean_flows"
+
+
+def weighted_mean(levels: Levels) -> float:
+    """One step's 21 levels averaged with each level's share of outcomes (`LEVEL_WEIGHTS`)."""
+    return sum(float(LEVEL_WEIGHTS[level]) * value for level, value in levels.items())
 
 
 def whole(value: float) -> int:
@@ -101,6 +119,8 @@ class Need(pydantic.BaseModel):
     are set and the move fields are None. `by_when_step` is 0 for "now", else
     the step whose hour starts at the deadline (1 for t, 2 for t+1, 3 for t+2).
     `chance` is the chosen direction's chance; with `riders_expected` it sets the order.
+    `pickups_average` and `returns_average` are each step's weighted average of the 21
+    levels, which the sizing plays; set for every station with a forecast.
     """
 
     model_config = pydantic.ConfigDict(frozen=True)
@@ -120,6 +140,8 @@ class Need(pydantic.BaseModel):
     bikes_needed: int | None = None
     chance: float = 0.0
     riders_expected: float = 0.0
+    pickups_average: list[float] = pydantic.Field(default_factory=list)
+    returns_average: list[float] = pydantic.Field(default_factory=list)
 
     @property
     def candidate(self) -> bool:
@@ -156,35 +178,51 @@ def _first_passing(
 
 
 def _turned_away(
-    bikes: int, docks: int, direction: Direction, x: int, at_step: int, forecast: Forecast
+    bikes: int,
+    docks: int,
+    direction: Direction,
+    x: int,
+    at_step: int,
+    flows: tuple[Sequence[float], Sequence[float]],
 ) -> float:
     """Riders turned away over the three steps if `x` bikes move at the start of `at_step`.
 
-    `at_step` 0 ("now") and 1 both change the count before step 1. Each step adds
-    the middle returns and takes away the middle pick-ups; what goes above the
-    docks is riders with no dock, below 0 riders with no bike, and the count is
-    then brought back inside 0 to docks.
+    `flows` is each step's pick-ups and each step's returns. `at_step` 0 ("now") and 1
+    both change the count before step 1. Each step adds the returns and takes away the
+    pick-ups; what goes above the docks is riders with no dock, below 0 riders with no
+    bike, and the count is then brought back inside 0 to docks.
     """
+    pickups, returns = flows
     count = float(bikes)
     lost = 0.0
     change = x if direction == "add_bikes" else -x
     for step in range(1, STEPS + 1):
         if step == max(at_step, 1):
             count += change
-        count += forecast.returns[step - 1][MIDDLE] - forecast.pickups[step - 1][MIDDLE]
+        count += returns[step - 1] - pickups[step - 1]
         lost += max(0.0, count - docks) + max(0.0, -count)
         count = min(max(count, 0.0), float(docks))
     return lost
 
 
 def bikes_needed(
-    bikes: int, docks: int, direction: Direction, at_step: int, forecast: Forecast
+    bikes: int,
+    docks: int,
+    direction: Direction,
+    at_step: int,
+    *,
+    pickups: Sequence[float],
+    returns: Sequence[float],
 ) -> int:
-    """The smallest whole number of bikes that turns away the fewest riders; can be 0."""
+    """The smallest whole number of bikes that turns away the fewest riders; can be 0.
+
+    `pickups` and `returns` are the flows played in each of the three steps: the job
+    passes the weighted averages (`weighted_mean`).
+    """
     room = bikes if direction == "remove_bikes" else docks - bikes
     best_x, best = 0, math.inf
     for x in range(room + 1):
-        lost = _turned_away(bikes, docks, direction, x, at_step, forecast)
+        lost = _turned_away(bikes, docks, direction, x, at_step, (pickups, returns))
         if lost < best - SAME_RIDERS:
             best_x, best = x, lost
     return best_x
@@ -201,6 +239,8 @@ def work_out(station: StationNow, *, threshold: decimal.Decimal) -> Need:
     bikes, forecast = station.bikes, station.forecast
     docks = bikes + station.free_docks
     steps = [step_chance(levels, docks) for levels in forecast.bikes]
+    pickups_average = [weighted_mean(levels) for levels in forecast.pickups]
+    returns_average = [weighted_mean(levels) for levels in forecast.returns]
     chance_full = max(step.chance_full for step in steps)
     chance_empty = max(step.chance_empty for step in steps)
     fill_step = _first_passing(forecast.bikes, 1 - threshold, lambda v: _is_full(v, docks))
@@ -214,6 +254,8 @@ def work_out(station: StationNow, *, threshold: decimal.Decimal) -> Need:
         chance_empty=chance_empty,
         could_fill=fill_step is not None,
         could_empty=empty_step is not None,
+        pickups_average=pickups_average,
+        returns_average=returns_average,
     )
     if fill_step is None and empty_step is None:
         return base
@@ -235,21 +277,28 @@ def work_out(station: StationNow, *, threshold: decimal.Decimal) -> Need:
             "direction": direction,
             "first_step": first_step,
             "by_when_step": by_when_step,
-            "bikes_needed": bikes_needed(bikes, docks, direction, by_when_step, forecast),
+            "bikes_needed": bikes_needed(
+                bikes,
+                docks,
+                direction,
+                by_when_step,
+                pickups=pickups_average,
+                returns=returns_average,
+            ),
             "chance": chance_full if direction == "remove_bikes" else chance_empty,
             "riders_expected": sum(step[MIDDLE] for step in middle),
         }
     )
 
 
-def need_list(worked_out: Sequence[Need], *, length: int, order: Order) -> list[Need]:
-    """The first `length` candidates in `order`.
+def need_list(worked_out: Sequence[Need], *, order: Order) -> list[Need]:
+    """Every candidate whose bikes needed is above 0, in `order`, with no limit on length.
 
-    chance_times_riders: chance times riders expected, highest first; ties go to the
+    The order only sets each listed station's rank. chance_times_riders: chance times riders expected, highest first; ties go to the
     higher chance, then the lower id. chance: chance, then riders expected, then the
     lower id. The first is the spec's; the second is kept so the old order can be run.
     """
-    candidates = [need for need in worked_out if need.candidate]
+    candidates = [need for need in worked_out if need.candidate and (need.bikes_needed or 0) > 0]
     if order == "chance_times_riders":
         # Rounded so that equal products tie despite float error (0.15 x 12 vs 0.10 x 18).
         candidates.sort(
@@ -261,4 +310,4 @@ def need_list(worked_out: Sequence[Need], *, length: int, order: Order) -> list[
         )
     else:
         candidates.sort(key=lambda need: (-need.chance, -need.riders_expected, need.station_id))
-    return candidates[:length]
+    return candidates

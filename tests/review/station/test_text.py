@@ -217,9 +217,23 @@ def test_the_brief_gives_chances_and_the_forecast_per_hour_with_paris_hour_label
         assert label in brief
     # Step 2: 35% chance full, bikes 17.2 / 19.4 / 19.6, pick-ups 1.0 / 4.5 / 6.2.
     assert "| 15:00-16:00 | 35% | 1% | 17.2 | 19.4 | 19.6 |" in brief
-    assert "| 15:00-16:00 | 1.0 | 4.5 | 6.2 | 3.0 | 7.8 | 14.5 | 2.9 | 9.2 |" in brief
+    # Each target's weighted average over the 21 levels follows its three levels.
+    assert "| 15:00-16:00 | 1.0 | 4.5 | 6.2 | 5.0 | 3.0 | 7.8 | 14.5 | 10.2 | 2.9 | 9.2 |" in brief
     # Step 3 has no usual riders on record.
-    assert "| 16:00-17:00 | 1.0 | 5.5 | 6.2 | 3.0 | 7.8 | 15.5 | not known | not known |" in brief
+    assert (
+        "| 16:00-17:00 | 1.0 | 5.5 | 6.2 | 6.0 | 3.0 | 7.8 | 15.5 | 11.2 | not known | not known |"
+        in brief
+    )
+    assert "| Pick-ups high | Pick-ups average | Returns low |" in brief
+    assert "and the average over all 21 levels that code sized the move on" in brief
+
+
+def test_an_anomaly_only_brief_has_no_averages_since_code_sized_no_move() -> None:
+    brief = ANOMALY_ONLY.brief
+    assert "average" not in brief.split("## The next 3 hours")[1].split("##")[0].replace(
+        "the averages approach", ""
+    )
+    assert "| 15:00-16:00 | 1.0 | 4.5 | 6.2 | 3.0 | 7.8 | 14.5 | 2.9 | 9.2 |" in brief
 
 
 def test_the_brief_gives_the_state_and_the_weather() -> None:

@@ -378,9 +378,9 @@ async def test_the_need_list_is_made_in_the_order_the_settings_file_names(
     asked: list[str] = []
     real = needs.need_list
 
-    def records(worked: Any, *, length: int, order: needs.Order) -> list[needs.Need]:
+    def records(worked: Any, *, order: needs.Order) -> list[needs.Need]:
         asked.append(order)
-        return real(worked, length=length, order=order)
+        return real(worked, order=order)
 
     monkeypatch.setattr(run.needs, "need_list", records)
     chosen = settings.job_settings()
@@ -393,3 +393,50 @@ async def test_the_need_list_is_made_in_the_order_the_settings_file_names(
     await _hour(session_factory, engine, StationModels())
 
     assert asked == ["chance_times_riders", "chance"]
+
+
+async def test_an_hour_with_no_listed_station_and_no_anomaly_runs_nothing_and_is_ok(
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await scene.build(session_factory)
+    monkeypatch.setattr(run.needs, "need_list", lambda worked, *, order: [])
+    monkeypatch.setattr(run.anomaly, "outcome", lambda now, *, before: None)
+    models = StationModels()
+
+    summary = await _hour(session_factory, engine, models)
+
+    assert summary.status == tables.HourStatus.OK
+    assert (summary.listed, summary.anomalies_sent, summary.runs) == ([], [], {})
+    assert models.briefs == []
+    (hour,) = await _rows(session_factory, tables.AgentHour)
+    assert hour.status == tables.HourStatus.OK
+    assert [row.status for row in await _rows(session_factory, tables.Need)] == []
+    assert await _rows(session_factory, tables.StationDecision) == []
+    assert await _rows(session_factory, tables.AgentRun) == []
+
+
+async def test_a_listed_station_s_steps_keep_the_averages_its_move_was_sized_on(
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await scene.build(session_factory)
+    worked: dict[int, needs.Need] = {}
+    real_work_out = needs.work_out
+
+    def records(station: needs.StationNow, **settings_given: Any) -> needs.Need:
+        worked[station.station_id] = real_work_out(station, **settings_given)
+        return worked[station.station_id]
+
+    monkeypatch.setattr(run.needs, "work_out", records)
+
+    await _hour(session_factory, engine, StationModels())
+
+    saved = {row.station_id: row for row in await _rows(session_factory, tables.Need)}
+    for station in (scene.FILLS, scene.BOTH):
+        steps = saved[station].steps
+        assert steps is not None
+        assert [step["pickups_average"] for step in steps] == worked[station].pickups_average
+        assert [step["returns_average"] for step in steps] == worked[station].returns_average

@@ -97,15 +97,19 @@ def _steps(facts: StationFacts) -> str:
             for step in facts.steps
         ],
     )
+    # The averages are what code sized its move on: shown only when it proposed one.
+    sized = facts.on_need_list
     riders = _table(
         [
             "Hour",
             "Pick-ups low",
             "Pick-ups middle",
             "Pick-ups high",
+            *(["Pick-ups average"] if sized else []),
             "Returns low",
             "Returns middle",
             "Returns high",
+            *(["Returns average"] if sized else []),
             "Usual pick-ups",
             "Usual returns",
         ],
@@ -115,24 +119,27 @@ def _steps(facts: StationFacts) -> str:
                 _number(step.pickups.low),
                 _number(step.pickups.middle),
                 _number(step.pickups.high),
+                *([_number(step.pickups_average)] if sized else []),
                 _number(step.returns.low),
                 _number(step.returns.middle),
                 _number(step.returns.high),
+                *([_number(step.returns_average)] if sized else []),
                 _number(step.usual_pickups),
                 _number(step.usual_returns),
             ]
             for step in facts.steps
         ],
     )
+    average = ", and the average over all 21 levels that code sized the move on" if sized else ""
     return (
         "## The next 3 hours\n\n"
         "Timestral's chance that the station is full, and that it is empty, at the end of each "
         "hour, and its forecast of the bike count then, at three levels: low (0.10), middle "
         "(0.50) and high (0.90). A wide gap between low and high means Timestral is unsure.\n\n"
         f"{chances}\n\n"
-        "Timestral's forecast of pick-ups and returns in each hour, at the same three levels, "
-        "and the usual pick-ups and returns for that hour and kind of day, from the averages "
-        "approach.\n\n"
+        f"Timestral's forecast of pick-ups and returns in each hour, at the same three "
+        f"levels{average}, and the usual pick-ups and returns for that hour and kind of day, "
+        "from the averages approach.\n\n"
         f"{riders}"
     )
 

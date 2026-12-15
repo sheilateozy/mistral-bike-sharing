@@ -630,8 +630,9 @@ sqlalchemy.Index(
 class Need(Base):
     """One station of an hour's need list: it may fill or empty in the next 3 hours.
 
-    `rank` is the station's place on the list, 1 to 5, by `chance`: the chance
-    it fills or empties within the 3 hours. A station the job could not judge
+    `rank` is the station's place on the list, from 1, by `chance` (the chance it
+    fills or empties within the 3 hours) times `riders_expected`, highest first. The
+    list is every candidate whose bikes needed is above 0. A station the job could not judge
     (no fresh count, no forecast) has a row with no rank and no move.
     `direction` and `bikes_needed` are code's proposed move, sized by
     `sizing_rule`; `threshold` is the chance a station needed to be listed.
@@ -646,7 +647,7 @@ class Need(Base):
     __table_args__ = (
         _one_of("status", NeedStatus, "status_known"),
         _one_of("direction", Direction, "direction_known"),
-        sqlalchemy.CheckConstraint("rank BETWEEN 1 AND 5", name="rank_range"),
+        sqlalchemy.CheckConstraint("rank >= 1", name="rank_from_one"),
         sqlalchemy.CheckConstraint(
             f"(status = '{NeedStatus.LISTED}') = (rank IS NOT NULL)", name="rank_only_when_listed"
         ),

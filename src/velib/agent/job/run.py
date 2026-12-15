@@ -644,9 +644,7 @@ def _work_out_lists(
         )
         for station in ids
     }
-    listed = needs.need_list(
-        list(worked.values()), length=chosen.need_list.length, order=chosen.need_list.order
-    )
+    listed = needs.need_list(list(worked.values()), order=chosen.need_list.order)
     readings: dict[int, tuple[anomaly.Reading, anomaly.Outcome]] = {}
     for station in ids:
         now_reading = anomaly.read(inputs.trigger_window(station, clock, read.rows, read.levels_3h))
