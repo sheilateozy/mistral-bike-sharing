@@ -8,11 +8,12 @@ LLM may read. Every row after the clock carries a poison value: a number of
 we could think of. No poison may come back, and the rows at the clock must.
 """
 
+import contextlib
 import datetime
 import importlib.resources
 import re
 import secrets
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Generator, Iterator
 from typing import Any
 
 import alembic.command
@@ -244,9 +245,9 @@ def poison(value: Any) -> bool:
             return poison(str(value))
 
 
-@pytest.fixture(scope="module")
-def migrator_url() -> Iterator[str]:
-    """A database set up like live, migrated to head and seeded, as its migration login.
+@contextlib.contextmanager
+def live_like_database() -> Generator[str]:
+    """A database set up like live and migrated to head, as its migration login's URL.
 
     On live no login is a superuser: a role that can't log in owns the database, and
     the login that runs the migrations is a member of it. That login owns the
@@ -269,6 +270,13 @@ def migrator_url() -> Iterator[str]:
         superuser.dispose()
         rendered = url.render_as_string(hide_password=False)
         alembic.command.upgrade(alembic_config(rendered), "head")
+        yield rendered
+
+
+@pytest.fixture(scope="module")
+def migrator_url() -> Iterator[str]:
+    """A live-like database (`live_like_database`), seeded, as its migration login."""
+    with live_like_database() as rendered:
         migrator = sqlalchemy.create_engine(rendered)
         with migrator.begin() as connection:
             connection.exec_driver_sql(SEED)

@@ -200,6 +200,19 @@ def test_the_move_s_reason_is_refused_only_above_70_words_without_its_labels() -
     assert "at most 60" in found
 
 
+def test_with_a_report_the_move_s_reason_is_refused_only_above_32_words() -> None:
+    # The agent is told 25; code refuses only above 32, counted without the labels.
+    assert problems([report("other")], reason=_words(32)) == []
+    (found,) = problems([report("other")], reason=_words(33))
+    assert "move.reason has 33 words" in found
+    assert "at most 25" in found
+
+
+def test_with_no_report_the_move_s_reason_keeps_its_own_limit() -> None:
+    assert problems(reason=_words(33)) == []
+    assert problems(reason=_words(70)) == []
+
+
 def test_a_report_s_reason_is_refused_only_above_92_words_without_its_labels() -> None:
     long = report("other") | {"reason": _words(93)}
     assert problems([report("other") | {"reason": _words(92)}]) == []

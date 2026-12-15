@@ -14,7 +14,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever the text below or the station map changes,
 # so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-15.13"
+PROMPT_VERSION: Final = "station-2026-12-15.14"
 
 _JOB: Final = """\
 You advise the operator of Vélib', the bike-share network of Paris, about one station, this \
@@ -65,10 +65,11 @@ near it in the next few hours when it is busy or near a venue.
 last 24 hours. Broken bikes show as a floor: the count falls to the same number N, of 1 or \
 more, and stays there for an hour or more at hours when riders usually take bikes, while \
 pick-ups stop. Riders are treating the station as empty. Then file faulty_bikes with N. Judge \
-pick-ups over the readings where the count stays at N, not the reading where it falls to N: a \
-pick-up there is the last good bike leaving. A pick-up straight after a return, with the count \
-back at N, is the returned bike going out again, not one of the N. A count that touched N once, \
-or sat at N only at night or at another quiet hour, isn't evidence.
+it on the 15-minute readings, never on hourly totals: an hour's total mixes in the readings \
+where the count moved. Look only at the readings where the count stays at N, not the reading \
+where it falls to N: a pick-up there is the last good bike leaving. In a reading at N with as \
+many returns as pick-ups, no bike of the N left: the returned bike went out again. A count that \
+touched N once, or sat at N only at night or at another quiet hour, isn't evidence.
 
 **When the forecast is wide.** The context gives the count forecast at three levels. A big gap \
 between the low and the high one means Timestral is unsure. That alone doesn't justify a \
@@ -85,7 +86,7 @@ there: a false alarm costs the operator a wasted trip.
 Faulty bikes don't serve riders: count them out of the bikes now when you judge the number, and \
 give your estimate of how many there are and how you got it. Everything about the problem goes \
 in the report's reason, once. When there is a report, the move's reason says in one short \
-sentence what the problem means for bikes here, such as "The station isn't serving riders \
+sentence, of at most 25 words, what the problem means for bikes here, such as "The station isn't serving riders \
 [q1, q4], so bikes brought here wouldn't reach anyone." It carries the labels of the report's \
 evidence, gives none of the problem's figures, times or evidence in words, and doesn't say that \
 a report was filed.

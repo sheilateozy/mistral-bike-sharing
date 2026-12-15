@@ -11,6 +11,7 @@ from tests.review.station.factories import EARLIER, QUIET, anomaly_facts, statio
 from velib.agent.review import statement
 from velib.agent.review.station.task import (
     MOVE_REASON_REFUSED_ABOVE,
+    MOVE_REASON_WITH_A_REPORT_REFUSED_ABOVE,
     NOTE_REFUSED_ABOVE,
     PROMPT_VERSION,
     REPORT_REASON_REFUSED_ABOVE,
@@ -375,9 +376,14 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
 def test_the_agent_never_reads_the_counts_code_refuses_above(task: StationTask) -> None:
-    # Told 60, 80 and 150; refused only above 70, 92 and 170. The second set stays in code.
+    # Told 60, 25, 80 and 150; refused only above 70, 32, 92 and 170. The second set stays in code.
     read = " ".join((task.system_prompt, task.brief, json.dumps(task.final_tool)))
-    for hidden in (MOVE_REASON_REFUSED_ABOVE, REPORT_REASON_REFUSED_ABOVE, NOTE_REFUSED_ABOVE):
+    for hidden in (
+        MOVE_REASON_REFUSED_ABOVE,
+        MOVE_REASON_WITH_A_REPORT_REFUSED_ABOVE,
+        REPORT_REASON_REFUSED_ABOVE,
+        NOTE_REFUSED_ABOVE,
+    ):
         assert not re.search(rf"\b{hidden}\b", read)
 
 
@@ -393,7 +399,8 @@ def test_the_reason_and_report_rows_follow_the_owner_s_changes() -> None:
         "bikes. Faulty bikes don't serve riders: count them out of the bikes now when you judge "
         "the number, and give your estimate of how many there are and how you got it. "
         "Everything about the problem goes in the report's reason, once. When there is a report, "
-        "the move's reason says in one short sentence what the problem means for bikes here, "
+        "the move's reason says in one short sentence, of at most 25 words, what the problem "
+        "means for bikes here, "
         "such as \"The station isn't serving riders [q1, q4], so bikes brought here wouldn't "
         "reach anyone.\" It carries the labels of the report's evidence, gives none of the "
         "problem's figures, times or evidence in words, and doesn't say that a report was filed."
@@ -415,11 +422,12 @@ def test_bikes_that_never_leave_comes_right_after_what_to_look_up() -> None:
         "of the last 24 hours. Broken bikes show as a floor: the count falls to the same number "
         "N, of 1 or more, and stays there for an hour or more at hours when riders usually take "
         "bikes, while pick-ups stop. Riders are treating the station as empty. Then file "
-        "faulty_bikes with N. Judge pick-ups over the readings where the count stays at N, not "
-        "the reading where it falls to N: a pick-up there is the last good bike leaving. A "
-        "pick-up straight after a return, with the count back at N, is the returned bike going "
-        "out again, not one of the N. A count that touched N once, or sat at N only at night or "
-        "at another quiet hour, isn't evidence."
+        "faulty_bikes with N. Judge it on the 15-minute readings, never on hourly totals: an "
+        "hour's total mixes in the readings where the count moved. Look only at the readings "
+        "where the count stays at N, not the reading where it falls to N: a pick-up there is the "
+        "last good bike leaving. In a reading at N with as many returns as pick-ups, no bike of "
+        "the N left: the returned bike went out again. A count that touched N once, or sat at N "
+        "only at night or at another quiet hour, isn't evidence."
     )
     assert row in flat
     look_up = flat.index("**What to look up.**")

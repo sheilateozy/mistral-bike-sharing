@@ -3,6 +3,7 @@
 import asyncio
 import datetime
 import sys
+import uuid
 from collections.abc import AsyncIterator
 
 import pytest
@@ -378,3 +379,42 @@ def test_only_a_fine_night_exits_zero() -> None:
     assert night.exit_code(night.NightStatus.OK) == 0
     assert night.exit_code(night.NightStatus.DEGRADED) == 3
     assert night.exit_code(night.NightStatus.FAILED) == 1
+
+
+def _timestral_run(number: int, kind: RunKind, label: str | None, started_days: int) -> dict:
+    """A finished Timestral run at the Monday's clock, started `started_days` after it."""
+    started = AS_OF + datetime.timedelta(days=started_days, minutes=5)
+    return {
+        "forecast_run_id": uuid.UUID(int=number),
+        "source": Source.TIMESTRAL,
+        "model": "timestral",
+        "settings": {},
+        "as_of": AS_OF,
+        "run_kind": kind,
+        "label": label,
+        "started_at": started,
+        "finished_at": started + datetime.timedelta(minutes=1),
+        "status": "ok",
+    }
+
+
+async def test_a_live_night_never_takes_an_ok_replay_run_made_at_its_clock(
+    session_factory: SessionFactory,
+) -> None:
+    # The live database holds back-filled replay runs beside the live ones. A replay at the
+    # same clock that started later is still never the live night's forecast.
+    live = _timestral_run(1, RunKind.LIVE, None, started_days=0)
+    replay = _timestral_run(2, RunKind.REPLAY, "backfill-nov", started_days=4)
+    await save(session_factory, ForecastRun, [live, replay])
+    key = night._NightKey(MONDAY, AS_OF, RunKind.LIVE, None)
+
+    async with session_factory() as session:
+        assert (
+            await night._ok_forecast_run(session, key, Source.TIMESTRAL) == live["forecast_run_id"]
+        )
+        await session.execute(
+            sqlalchemy.delete(ForecastRun).where(
+                ForecastRun.forecast_run_id == live["forecast_run_id"]
+            )
+        )
+        assert await night._ok_forecast_run(session, key, Source.TIMESTRAL) is None

@@ -33,6 +33,9 @@ MOVE_REASON_MAX_WORDS: Final = 60
 REPORT_REASON_MAX_WORDS: Final = 80
 NOTE_REFUSED_ABOVE: Final = 170
 MOVE_REASON_REFUSED_ABOVE: Final = 70
+# With a report, the move's reason is one short sentence: told 25 words, refused above 32.
+MOVE_REASON_WITH_A_REPORT_MAX_WORDS: Final = 25
+MOVE_REASON_WITH_A_REPORT_REFUSED_ABOVE: Final = 32
 REPORT_REASON_REFUSED_ABOVE: Final = 92
 
 # The kinds of report every run may give, and those only a run where an anomaly fired may.
@@ -176,7 +179,13 @@ class StationTask:
         """
         problems = []
         said = words(answer.move.reason)
-        if said > MOVE_REASON_REFUSED_ABOVE:
+        if answer.reports and said > MOVE_REASON_WITH_A_REPORT_REFUSED_ABOVE:
+            problems.append(
+                f"move.reason has {said} words without its labels; with a report it may have at "
+                f"most {MOVE_REASON_WITH_A_REPORT_MAX_WORDS}. Shorten it to one sentence on what "
+                "the problem means for bikes here; the evidence belongs in the report."
+            )
+        elif said > MOVE_REASON_REFUSED_ABOVE:
             problems.append(
                 f"move.reason has {said} words without its labels; it may have at most "
                 f"{MOVE_REASON_MAX_WORDS}. Shorten it to what is happening at the station and "
