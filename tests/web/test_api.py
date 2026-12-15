@@ -193,6 +193,9 @@ def test_a_trace_knows_codes_proposal_and_the_stations_runs_either_side(
     assert (a["previous_run"], a["next_run"]) == (None, str(scene.RUN_A_LATER))
     later = _get(client, f"/api/sources/scratch/runs/{scene.RUN_A_LATER}")
     assert (later["previous_run"], later["next_run"]) == (str(scene.RUN_A), None)
+    # Each arrow can name the hour it goes to.
+    assert (a["previous_run_clock"], a["next_run_clock"]) == (None, "2026-12-04T11:00:00Z")
+    assert later["previous_run_clock"] == a["clock"]
     # B ran for an anomaly, not from code's list, so it has no proposal.
     assert _get(client, f"/api/sources/scratch/runs/{scene.RUN_B}")["proposal"] is None
 

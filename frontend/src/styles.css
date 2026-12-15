@@ -645,9 +645,10 @@ a {
 }
 
 /* Citations stay quiet on the operator's screen: the sentence reads first. */
+/* A word space before a chip, none after, so "cuts [w1];" sets as "cuts w1;". */
 .cite {
   display: inline-block;
-  margin: 0 1px;
+  margin: 0 0 0 0.3em;
   padding: 0 4px;
   border-radius: 4px;
   color: var(--ink-soft);
@@ -1049,8 +1050,11 @@ a.cite:hover {
   margin-top: 10px;
 }
 
+/* The decision is the run's answer: set apart, and the first thing the eye finds. */
 .steps li[data-kind="answer"] {
-  margin-top: 14px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
 .step {
@@ -1069,13 +1073,41 @@ a.cite:hover {
   color: var(--ink-soft);
 }
 
-.step[data-kind="call"] .step-name > span:first-child {
-  font-family: var(--mono);
-  font-size: 0.84rem;
+.step-title {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
 }
 
-.step[data-kind="answer"] .step-name {
-  font-weight: 650;
+.step[data-kind="call"] .step-title > span:first-child {
+  font-weight: 550;
+  font-size: 0.88rem;
+}
+
+/* A call's labels, as the chip that cites them in a reason. */
+.label-chip {
+  font-size: 0.72rem;
+}
+
+.step[data-kind="answer"] .step-title > span:first-child {
+  font-family: var(--serif);
+  font-size: 1.3rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.step-move {
+  font-family: var(--serif);
+  font-size: 1.02rem;
+  color: var(--ink-soft);
+}
+
+.step-move[data-tone="add"] {
+  color: var(--add);
+}
+
+.step-move[data-tone="remove"] {
+  color: var(--remove);
 }
 
 /* A failed call: rose, so it stands out in the list. */
@@ -1158,13 +1190,22 @@ a.cite:hover {
 .detail .call-title {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 0;
   margin: 0 0 6px;
-  font-family: var(--mono);
-  font-size: 1.05rem;
-  font-weight: 500;
+  font-family: var(--sans);
+  font-size: 1.1rem;
+  font-weight: 550;
   color: var(--ink);
+}
+
+.detail .call-title .label-chip {
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.detail .call-title .call-figures {
+  margin-left: auto;
+  padding-left: 16px;
 }
 
 .call-figures {
@@ -1277,6 +1318,16 @@ table.rows td {
   max-width: 28rem;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Numbers line up on the right; an empty value is a quiet dash, not a gap. */
+table.rows [data-number="true"] {
+  text-align: right;
+  padding-left: 14px;
+}
+
+table.rows td[data-empty="true"] {
+  color: var(--ink-faint);
 }
 
 .results {
@@ -1462,12 +1513,19 @@ table.rows td {
   font-size: 0.8rem;
 }
 
-/* The note the run leaves is a section of its own, headed like the decision, after
-   the cited calls. */
+/* The note the run leaves is a section of its own, level with the decision: a full
+   rule, space, and a heading in the decision's style. */
 section.next-note {
-  margin-top: 40px;
+  margin: 36px 0 0;
   padding: 0;
   border: 0;
+}
+
+section.next-note hr {
+  height: 1px;
+  margin: 0 0 28px;
+  border: 0;
+  background: var(--line);
 }
 
 .next-note .prose {
@@ -1480,10 +1538,16 @@ section.next-note {
   margin: 0 0 18px;
 }
 
-.run-arrows-label {
-  color: var(--ink-faint);
-  font-size: 0.78rem;
-  margin-right: 4px;
+/* The station's other runs: each arrow names the hour it goes to, "‹ 08:00". */
+.run-arrows .arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .run-arrows .arrow:disabled {

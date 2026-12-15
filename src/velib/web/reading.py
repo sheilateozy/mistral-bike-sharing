@@ -348,10 +348,12 @@ def _same_label(
     return column.is_(None) if label is None else column == label
 
 
-async def _neighbour(session: Session, found: AgentRun, *, later: bool) -> uuid.UUID | None:
-    """The station's nearest run before (or after) this one, in the same run set."""
+async def _neighbour(
+    session: Session, found: AgentRun, *, later: bool
+) -> tuple[uuid.UUID, datetime.datetime] | tuple[None, None]:
+    """The station's nearest run before (or after) this one in the same run set, and its hour."""
     if found.clock is None:
-        return None
+        return None, None
     order = (
         (AgentRun.clock, AgentRun.started_at)
         if later
@@ -360,17 +362,21 @@ async def _neighbour(session: Session, found: AgentRun, *, later: bool) -> uuid.
             AgentRun.started_at.desc(),
         )
     )
-    return await session.scalar(
-        sqlalchemy.select(AgentRun.agent_run_id)
-        .where(
-            AgentRun.station_id == found.station_id,
-            AgentRun.run_kind == found.run_kind,
-            _same_label(AgentRun.label, found.label),
-            AgentRun.clock > found.clock if later else AgentRun.clock < found.clock,
+    row = (
+        await session.execute(
+            sqlalchemy.select(AgentRun.agent_run_id, AgentRun.clock)
+            .where(
+                AgentRun.station_id == found.station_id,
+                AgentRun.run_kind == found.run_kind,
+                _same_label(AgentRun.label, found.label),
+                AgentRun.clock > found.clock if later else AgentRun.clock < found.clock,
+            )
+            .order_by(*order)
+            .limit(1)
         )
-        .order_by(*order)
-        .limit(1)
-    )
+    ).first()
+    # The query keeps clock > or < a set clock, so a row found always has one.
+    return (row.agent_run_id, row.clock) if row and row.clock else (None, None)
 
 
 async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schemas.Trace | None:
@@ -395,6 +401,8 @@ async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schem
         """The content of one of the first two messages: the instructions, the context."""
         return str(messages[index].get("content", "")) if len(messages) > index else ""
 
+    previous_run, previous_clock = await _neighbour(session, found, later=False)
+    next_run, next_clock = await _neighbour(session, found, later=True)
     return schemas.Trace(
         agent_run_id=found.agent_run_id,
         station_id=found.station_id,
@@ -423,6 +431,8 @@ async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schem
         ),
         given_note=trace.given_note(opening(1)),
         proposal=await _proposal(session, found),
-        previous_run=await _neighbour(session, found, later=False),
-        next_run=await _neighbour(session, found, later=True),
+        previous_run=previous_run,
+        previous_run_clock=previous_clock,
+        next_run=next_run,
+        next_run_clock=next_clock,
     )

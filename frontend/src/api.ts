@@ -242,6 +242,9 @@ export interface Trace {
   /** The station's nearest runs before and after this one, in the same run set. */
   previous_run: string | null;
   next_run: string | null;
+  /** The clock hours of those runs, so the arrows can name where they go. */
+  previous_run_clock: string | null;
+  next_run_clock: string | null;
   evals: null;
 }
 

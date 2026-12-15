@@ -6,7 +6,10 @@ The tests read the replay set `dev-job-check` (4 Dec 2026), and take what they
 expect from the API, so a rerun of that replay doesn't break them.
 """
 
+import datetime
+import math
 import re
+import zoneinfo
 from typing import Any
 
 import playwright.sync_api
@@ -260,14 +263,17 @@ def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     box.click()
     # The expanded citation reads as the call's own step: one view for both. Its label
     # is the box's title alone, so inside it the tool's name stands without one.
-    cited = _call_view(detail.get_by_role("region", name="Cited tool calls"))
-    assert cited.pop("name") == "query_data"
+    region = detail.get_by_role("region", name="Cited tool calls")
+    cited = _call_view(region)
+    assert cited["name"] == "query_data"
+    expect(region.get_by_role("heading", level=4).get_by_text(label, exact=True)).to_have_count(0)
     detail.get_by_role("button", name="Go to this call in the steps").click()
     expect(page).to_have_url(re.compile("step=call-"))
-    expect(detail.get_by_role("heading", level=3).first).to_contain_text(f"query_data [{label}")
-    step = _call_view(detail)
-    assert step.pop("name") == f"query_data [{label}]"
-    assert step == cited
+    title = detail.get_by_role("heading", level=3).first
+    expect(title.get_by_text("query_data", exact=True)).to_be_visible()
+    # In its own step the call wears its label as a chip.
+    expect(title.get_by_text(label, exact=True)).to_be_visible()
+    assert _call_view(detail) == cited
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
 
@@ -596,3 +602,230 @@ def test_a_running_set_is_marked_and_never_opened_first(
     expect(marked).to_have_count(1)
     expect(marked).not_to_have_attribute("aria-current", "true")
     expect(choices.filter(has_text="Built example")).not_to_have_attribute("aria-current", "true")
+
+
+PARIS = zoneinfo.ZoneInfo("Europe/Paris")
+
+
+def _paris_hour(clock: str) -> str:
+    """A UTC clock from the API as the hour in Paris, "09:00"."""
+    return datetime.datetime.fromisoformat(clock).astimezone(PARIS).strftime("%H:%M")
+
+
+def _trace_where(page: playwright.sync_api.Page, base_url: str, found: Any) -> Any:
+    """The first run of any set for which `found(trace)` gives a value: (url, trace, value)."""
+    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    for run_set in overview["run_sets"]:
+        for clock, _, trace in _runs(page, base_url, run_set["label"]):
+            value = found(trace)
+            if value is not None:
+                url = (
+                    f"{base_url}/?source=scratch&label={run_set['label']}&hour={clock}"
+                    f"&run={trace['agent_run_id']}"
+                )
+                return url, trace, value
+    pytest.fail("no run in the scratch data has what this test needs")
+
+
+def _calls(trace: dict[str, Any]) -> list[dict[str, Any]]:
+    return [call for step in trace["steps"] for call in step.get("tools", [])]
+
+
+def test_step_labels_are_chips_and_tool_names_are_not_monospace(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    def search(trace: dict[str, Any]) -> Any:
+        return next(
+            (c for c in _calls(trace) if c["tool"] == "web_search" and len(c["result_ids"]) > 1),
+            None,
+        )
+
+    url, _, call = _trace_where(page, base_url, search)
+    page.goto(url)
+    steps = page.get_by_role("navigation", name="Steps of the run")
+    expect(steps).not_to_contain_text("[")
+    chip = f"{call['result_ids'][0]}\u2013{call['result_ids'][-1]}"
+    row = steps.get_by_role("button").filter(has_text=call["objective"]).first
+    expect(row.get_by_text(chip, exact=True)).to_be_visible()
+    name = row.get_by_text("web_search", exact=True)
+    font = name.evaluate("e => getComputedStyle(e).fontFamily")
+    assert "mono" not in font.lower()
+    assert "menlo" not in font.lower()
+    row.click()
+    title = page.get_by_role("region", name="Step detail").get_by_role("heading", level=3).first
+    font = title.get_by_text("web_search", exact=True).evaluate(
+        "e => getComputedStyle(e).fontFamily"
+    )
+    assert "mono" not in font.lower()
+
+
+def test_timings_read_in_seconds_and_never_zero(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    def quick(trace: dict[str, Any]) -> Any:
+        return next((c for c in _calls(trace) if c["duration_ms"] and c["duration_ms"] < 100), None)
+
+    url, _, call = _trace_where(page, base_url, quick)
+    page.goto(url)
+    steps = page.get_by_role("navigation", name="Steps of the run")
+    expect(steps).not_to_contain_text(re.compile(r"\d ms\b"))
+    expect(steps).not_to_contain_text("0.0 s")
+    seconds = math.ceil(call["duration_ms"] / 100) / 10
+    row = steps.get_by_role("button").filter(has_text=call["objective"]).first
+    expect(row).to_contain_text(f"{seconds:.1f} s")
+
+
+def test_result_tables_round_align_and_mark_empty_cells(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    def table(trace: dict[str, Any]) -> Any:
+        for c in _calls(trace):
+            rows = (c["result"] or {}).get("rows") if isinstance(c["result"], dict) else None
+            cells = [v for row in rows or [] for v in row]
+            long = any(isinstance(v, float) and len(repr(v).split(".")[-1]) > 2 for v in cells)
+            if long and None in cells and c["row_count"] <= 25:
+                return c
+        return None
+
+    url, _, call = _trace_where(page, base_url, table)
+    page.goto(f"{url}&step=call-{call['seq']}")
+    grid = page.get_by_role("region", name="Step detail").get_by_role("table")
+    expect(grid.get_by_role("cell").first).to_be_visible()
+    texts = grid.get_by_role("cell").all_inner_texts()
+    assert not [t for t in texts if re.fullmatch(r"-?\d+\.\d{3,}", t)]
+    # An empty value is a quiet dash, never a blank gap.
+    assert "" not in texts
+    assert "\u2014" in texts
+    column = next(
+        i
+        for i, _ in enumerate(call["result"]["columns"])
+        if all(isinstance(row[i], (int, float)) for row in call["result"]["rows"])
+    )
+    cell = grid.get_by_role("row").nth(1).get_by_role("cell").nth(column)
+    assert cell.evaluate("e => getComputedStyle(e).textAlign") == "right"
+
+
+def test_a_chip_sits_tight_against_the_punctuation_after_it(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    def tight(trace: dict[str, Any]) -> Any:
+        passages = trace["note_for_next_run"] + ((trace["decision"] or {}).get("reason") or [])
+        return next(
+            (
+                i
+                for i, p in enumerate(passages[:-1])
+                if p["citations"] and passages[i + 1]["text"][:1] in ";.,"
+            ),
+            None,
+        )
+
+    url, _, _ = _trace_where(page, base_url, tight)
+    page.goto(f"{url}&step=answer")
+    expect(page.get_by_role("region", name="Step detail")).to_be_visible()
+    gaps = page.get_by_role("region", name="Step detail").evaluate(
+        """detail => [...detail.querySelectorAll("a")].flatMap(chip => {
+            // A passage's only chip: text before it, punctuation in the next passage.
+            const next = chip.parentElement.nextElementSibling?.firstChild;
+            const prev = chip.previousSibling;
+            if (chip.nextElementSibling || !next || !prev || prev.nodeType !== 3
+                || !";.,".includes(next.textContent[0]))
+                return [];
+            const r = chip.getBoundingClientRect();
+            const after = document.createRange();
+            after.setStart(next, 0); after.setEnd(next, 1);
+            const before = document.createRange();
+            before.setStart(prev, prev.length - 1); before.setEnd(prev, prev.length);
+            return [[r.left - before.getBoundingClientRect().right,
+                     after.getBoundingClientRect().left - r.right]];
+        })"""
+    )
+    assert gaps
+    for before, after in gaps:
+        # A word space before the chip; the punctuation after it sits tight.
+        assert before >= 3
+        assert after <= 1
+
+
+def test_the_trace_header_names_the_hours_the_arrows_go_to(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    def both(trace: dict[str, Any]) -> Any:
+        return (
+            (trace["previous_run"], trace["next_run"])
+            if trace["previous_run"] and trace["next_run"]
+            else None
+        )
+
+    url, _, (before, after) = _trace_where(page, base_url, both)
+    page.goto(url)
+    panel = page.get_by_role("dialog")
+    expect(panel.get_by_role("heading", level=2)).to_be_visible()
+    expect(panel.get_by_role("banner")).not_to_contain_text("in Paris")
+    expect(panel.get_by_text("Same station", exact=True)).to_have_count(0)
+    for run, arrow in ((before, "previous"), (after, "next")):
+        clock = page.request.get(f"{base_url}/api/sources/scratch/runs/{run}").json()["clock"]
+        button = panel.get_by_role("button", name=re.compile(f"{arrow} hour", re.IGNORECASE))
+        expect(button).to_contain_text(_paris_hour(clock))
+
+
+def test_the_decision_stands_out_in_the_step_list_with_its_move(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    def moved(trace: dict[str, Any]) -> Any:
+        move = (trace["decision"] or {}).get("move") or {}
+        return move if move.get("bikes_needed") and move.get("direction") else None
+
+    url, _, move = _trace_where(page, base_url, moved)
+    page.goto(url)
+    steps = page.get_by_role("navigation", name="Steps of the run")
+    decision = steps.get_by_role("button", name=re.compile("^Decision"))
+    verb = "Add" if move["direction"] == "add_bikes" else "Remove"
+    expect(decision).to_contain_text(re.compile(f"{verb} {move['bikes_needed']} bikes?"))
+    title = decision.get_by_text("Decision", exact=True)
+    font = title.evaluate("e => getComputedStyle(e).fontFamily")
+    assert "Fraunces" in font
+
+
+def test_the_note_for_the_next_run_is_a_section_level_with_the_decision(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    url, _, _ = _trace_where(page, base_url, lambda t: t["note_for_next_run"] or None)
+    page.goto(f"{url}&step=answer")
+    detail = page.get_by_role("region", name="Step detail")
+    note = detail.get_by_role("region", name="Note to itself for the next run")
+    heading = note.get_by_role("heading", level=3)
+    decision = detail.get_by_role("heading", level=3).first
+    expect(heading).to_be_visible()
+    # Same place and size as the decision's heading: no indent, no rule beside it.
+    # Measured in one frame, since the panel slides in.
+    left = detail.evaluate(
+        """detail => [...detail.querySelectorAll("h3")]
+            .filter(h => /^(Decision|Note to itself for the next run)/.test(h.textContent))
+            .map(h => h.getBoundingClientRect().left)"""
+    )
+    assert len(left) == 2
+    assert left[0] == left[1]
+    sizes = [h.evaluate("e => getComputedStyle(e).fontSize") for h in (decision, heading)]
+    assert sizes[0] == sizes[1]
+    assert note.evaluate("e => getComputedStyle(e).borderLeftWidth") == "0px"
+    expect(detail.get_by_role("separator")).to_have_count(1)
+
+
+def test_a_tool_the_page_does_not_know_shows_no_empty_input_or_output(
+    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any]
+) -> None:
+    run = next(s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"])
+    run_id = run["decision"]["agent_run_id"]
+
+    def unknown(route: playwright.sync_api.Route) -> None:
+        body = route.fetch().json()
+        call = next(c for step in body["steps"] for c in step.get("tools", []))
+        call.update(tool="read_map", ok=False, error="No such tool.", answer=None)
+        route.fulfill(json=body)
+
+    page.route(f"**/api/sources/scratch/runs/{run_id}", unknown)
+    page.goto(f"{base_url}/{PAGE}&hour={HOUR}&run={run_id}&step=call-1")
+    detail = page.get_by_role("region", name="Step detail")
+    expect(detail.get_by_text("No such tool.")).to_be_visible()
+    for gone in ("Input", "Output"):
+        expect(detail.get_by_role("heading", name=gone)).to_have_count(0)

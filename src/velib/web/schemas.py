@@ -362,4 +362,7 @@ class Trace(pydantic.BaseModel):
     # The station's nearest runs before and after this one in the same run set.
     previous_run: uuid.UUID | None
     next_run: uuid.UUID | None
+    # The clock hours of those runs, so the arrows can name where they go.
+    previous_run_clock: datetime.datetime | None
+    next_run_clock: datetime.datetime | None
     evals: None = None

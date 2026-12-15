@@ -72,8 +72,8 @@ export function dateInParis(clock: string): string {
 
 /** A duration in plain words: "850 ms", "4.2 s", "1 min 05 s". */
 export function duration(ms: number): string {
-  if (ms < 1000) return `${ms} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  // Tenths of a second, rounded up, so a quick call reads "0.1 s", never "0.0 s".
+  if (ms < 60_000) return `${(Math.max(1, Math.ceil(ms / 100)) / 10).toFixed(1)} s`;
   const minutes = Math.floor(ms / 60_000);
   const seconds = Math.round((ms % 60_000) / 1000);
   return `${minutes} min ${String(seconds).padStart(2, "0")} s`;

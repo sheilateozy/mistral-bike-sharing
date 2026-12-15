@@ -2,17 +2,37 @@ import { useEffect, useRef, useState } from "react";
 import type { ToolStep, Trace } from "../api.ts";
 import { AnswerParts, NextNote } from "./AnswerParts.tsx";
 import { FoldText } from "./bits.tsx";
-import { callMeta, callName, callTitle } from "./steps.ts";
+import { callMeta, callName, labelsOf } from "./steps.ts";
 import { isRecord, text } from "./values.ts";
 
 type Row = unknown[];
 
 const FIRST_ROWS = 25;
 
+/** A number with long decimals cut to at most 2 places: 3.107142857 reads 3.11. */
+function rounded(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
+}
+
+/** A cell as it reads: numbers (or numbers sent as text) rounded, and empty as null. */
+function cellText(cell: unknown): string | null {
+  if (cell === null || cell === undefined || cell === "") return null;
+  if (typeof cell === "number") return rounded(cell);
+  if (typeof cell === "string" && /^-?\d+\.\d{3,}$/.test(cell)) return rounded(Number(cell));
+  return text(cell);
+}
+
+/** True when every value in the column that isn't empty is a number. */
+function isNumberColumn(rows: Row[], column: number): boolean {
+  const values = rows.map((row) => row[column]).filter((v) => v !== null && v !== undefined);
+  return values.length > 0 && values.every((v) => typeof v === "number");
+}
+
 /** A query's rows as a quiet table; the first rows show, the rest one click away. */
 function RowsTable({ columns, rows }: { columns: string[]; rows: Row[] }) {
   const [all, setAll] = useState(false);
   const shown = all ? rows : rows.slice(0, FIRST_ROWS);
+  const numeric = columns.map((_, column) => isNumberColumn(rows, column));
   if (rows.length === 0) return <p className="quiet">No rows.</p>;
   return (
     <>
@@ -20,8 +40,8 @@ function RowsTable({ columns, rows }: { columns: string[]; rows: Row[] }) {
         <table className="rows">
           <thead>
             <tr>
-              {columns.map((column) => (
-                <th key={column} scope="col">
+              {columns.map((column, index) => (
+                <th key={column} scope="col" data-number={numeric[index]}>
                   {column}
                 </th>
               ))}
@@ -31,12 +51,20 @@ function RowsTable({ columns, rows }: { columns: string[]; rows: Row[] }) {
             {shown.map((row, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: rows are fixed and never reorder
               <tr key={index}>
-                {row.map((cell, column) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: columns are fixed
-                  <td key={column} title={text(cell)}>
-                    {text(cell)}
-                  </td>
-                ))}
+                {row.map((cell, column) => {
+                  const shownText = cellText(cell);
+                  return (
+                    <td
+                      // biome-ignore lint/suspicious/noArrayIndexKey: columns are fixed
+                      key={column}
+                      title={text(cell)}
+                      data-number={numeric[column]}
+                      data-empty={shownText === null}
+                    >
+                      {shownText ?? "\u2014"}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
@@ -196,11 +224,15 @@ export function CallDetail({
   nested?: boolean;
 }) {
   const meta = callMeta(call);
+  // In its own step a call wears its labels as a chip, like the citations that point
+  // at it; in a cited box the box's title already shows them.
+  const labels = call.ok ? labelsOf(call) : "";
   const Title = nested ? "h4" : "h3";
   return (
     <>
       <Title className="call-title" data-bad={!call.ok}>
-        <span className="call-name">{nested ? callName(call) : callTitle(call)}</span>
+        <span className="call-name">{callName(call)}</span>
+        {!nested && labels && <span className="cite label-chip">{labels}</span>}
         {meta && <span className="call-figures">{meta}</span>}
       </Title>
       {call.objective && <p className="objective">{call.objective}</p>}

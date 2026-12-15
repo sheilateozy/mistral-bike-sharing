@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { getTrace, type SourceName, type Station, type Trace } from "../api.ts";
+import { moveText, moveTone } from "../components/moves.ts";
 import { Failure, Loading } from "../components/States.tsx";
 import { dayInParis, duration, timeInParis } from "../time.ts";
 import { setView } from "../url.ts";
 import { Decision } from "./Answer.tsx";
 import { FoldText, Markdown } from "./bits.tsx";
 import { CallDetail } from "./CallDetail.tsx";
-import { callMeta, type StepItem, stepsOf } from "./steps.ts";
+import { callMeta, labelsOf, type StepItem, stepsOf } from "./steps.ts";
 
 function close() {
   setView({ run: null, step: null, cite: null });
@@ -153,6 +154,8 @@ export function TracePanel({
   const name =
     data?.station_name ?? stations.find((s) => s.station_id === data?.station_id)?.name ?? "";
   const changed = data?.decision?.decision === "change";
+  // The run's answer, shown under "Decision" in the list: the move that was saved.
+  const decided = data?.decision?.move ?? null;
   return (
     <>
       <div className="scrim" onClick={close} aria-hidden="true" />
@@ -167,7 +170,7 @@ export function TracePanel({
             <h2>{name || "Agent run"}</h2>
             {data?.clock && (
               <span className="panel-hour">
-                {dayInParis(data.clock)}, {timeInParis(data.clock)} in Paris
+                {dayInParis(data.clock)}, {timeInParis(data.clock)}
               </span>
             )}
             {data && data.status !== "ok" && (
@@ -175,8 +178,8 @@ export function TracePanel({
                 {data.status === "failed" ? "Run failed" : "Out of turns"}
               </span>
             )}
+            {/* Each arrow names the hour of this station's run it goes to. */}
             <span className="run-arrows">
-              <span className="run-arrows-label">Same station</span>
               <button
                 type="button"
                 className="arrow"
@@ -188,6 +191,7 @@ export function TracePanel({
                 <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
                   <path d="M9 2 4 7l5 5" fill="none" stroke="currentColor" strokeWidth="1.8" />
                 </svg>
+                {data?.previous_run_clock && timeInParis(data.previous_run_clock)}
               </button>
               <button
                 type="button"
@@ -197,6 +201,7 @@ export function TracePanel({
                 disabled={!data?.next_run}
                 onClick={() => goRun(data?.next_run ?? null)}
               >
+                {data?.next_run_clock && timeInParis(data.next_run_clock)}
                 <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
                   <path d="m5 2 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" />
                 </svg>
@@ -234,7 +239,12 @@ export function TracePanel({
                       onClick={() => setView({ step: item.id, cite: null }, false)}
                     >
                       <span className="step-name">
-                        <span>{item.title}</span>
+                        <span className="step-title">
+                          <span>{item.title}</span>
+                          {item.kind === "call" && item.call.ok && labelsOf(item.call) && (
+                            <span className="cite label-chip">{labelsOf(item.call)}</span>
+                          )}
+                        </span>
                         {item.kind === "call" && (
                           <span className="step-meta">{callMeta(item.call)}</span>
                         )}
@@ -242,6 +252,11 @@ export function TracePanel({
                           <span className="tag-change">Changed</span>
                         )}
                       </span>
+                      {item.kind === "answer" && decided && (
+                        <span className="step-move" data-tone={moveTone(decided)}>
+                          {moveText(decided, data.clock ?? "")}
+                        </span>
+                      )}
                       {item.preview && <span className="step-preview">{item.preview}</span>}
                     </button>
                   </li>,
