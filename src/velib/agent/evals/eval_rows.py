@@ -149,15 +149,15 @@ def _more_accurate(timestral: float | None, averages: float | None) -> float | N
 
 
 def trace_judge(run: SavedRun, found: Judgement) -> EvalRow:
-    """One run's trace_judge row: 1 for sound, 0 for not sound; the verdict, reasons and prompt version."""
+    """One run's trace_judge row: 1 when move and reports are both sound, else 0; each verdict."""
     return EvalRow(
         "trace_judge",
         run.run_kind,
         run.label,
-        1 if found.verdict.verdict == "sound" else 0,
+        1 if found.verdict.sound else 0,
         {
-            "verdict": found.verdict.verdict,
-            "reasons": found.verdict.reasons,
+            "move": found.verdict.move.model_dump(),
+            "reports": found.verdict.reports.model_dump(),
             "judge_prompt_version": JUDGE_PROMPT_VERSION,
         },
         agent_run_id=run.agent_run_id,

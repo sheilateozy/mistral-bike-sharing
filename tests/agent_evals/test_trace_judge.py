@@ -7,9 +7,13 @@ import pytest
 
 from tests.agent_evals.test_grounding import ANSWER, CLOCK, MESSAGES, RUN, _call, _run, _tool
 from velib.agent.evals import claude, eval_rows, trace_judge
-from velib.agent.evals.trace_judge import SoundVerdict
+from velib.agent.evals.trace_judge import SoundVerdict, Verdict
 
-SOUND = SoundVerdict(verdict="sound", reasons="The concert [w1] is new and near.")
+SOUND = SoundVerdict(
+    move=Verdict(verdict="sound", reasons="The concert [w1] is new and near."),
+    reports=Verdict(verdict="sound", reasons="Nothing points to a problem [q1]."),
+)
+BAD = Verdict(verdict="not_sound", reasons="Check 6 fails: a quiet hour [q2].")
 LONG = "x" * 20_000
 
 
@@ -50,7 +54,15 @@ def test_the_instructions_are_the_specs_word_for_word() -> None:
         "# Your answer",
     ):
         assert f"\n\n{heading}\n\n" in trace_judge.INSTRUCTIONS
-    assert trace_judge.PROMPT_VERSION.startswith("judge-")
+    told = trace_judge.INSTRUCTIONS
+    # Two verdicts, apart; filing no report is a decision too.
+    assert "Give one verdict for the move and one for the reports. They are apart" in told
+    assert "Filing no report is a decision too." in told
+    assert "- move: checks 1 to 5. reports: checks 6 and 7." in told
+    assert "in at most 3 short sentences" in told
+    # The example of the count stuck at 3 is gone.
+    assert "stuck at 3" not in told
+    assert trace_judge.PROMPT_VERSION == "judge-2026-12-16.4"
 
 
 async def test_one_call_sends_the_instructions_then_the_runs_own_saved_instructions() -> None:
@@ -124,9 +136,17 @@ async def test_the_judge_is_not_told_what_happened_after_or_whether_the_run_was_
 
 
 @pytest.mark.parametrize(
-    ("verdict", "value"), [(SOUND, 1), (SoundVerdict(verdict="not_sound", reasons="x"), 0)]
+    ("verdict", "value"),
+    [
+        (SOUND, 1),
+        (SOUND.model_copy(update={"move": BAD}), 0),
+        (SOUND.model_copy(update={"reports": BAD}), 0),
+    ],
+    ids=["both-sound", "move-not-sound", "reports-not-sound"],
 )
-async def test_one_trace_judge_row_per_run(verdict: SoundVerdict, value: int) -> None:
+async def test_one_trace_judge_row_per_run_1_only_when_both_are_sound(
+    verdict: SoundVerdict, value: int
+) -> None:
     found = await trace_judge.judge(_run(), _Judge(verdict))
 
     assert eval_rows.trace_judge(_run(), found) == eval_rows.EvalRow(
@@ -135,8 +155,8 @@ async def test_one_trace_judge_row_per_run(verdict: SoundVerdict, value: int) ->
         "trace-read-a",
         value,
         {
-            "verdict": verdict.verdict,
-            "reasons": verdict.reasons,
+            "move": {"verdict": verdict.move.verdict, "reasons": verdict.move.reasons},
+            "reports": {"verdict": verdict.reports.verdict, "reasons": verdict.reports.reasons},
             "judge_prompt_version": trace_judge.PROMPT_VERSION,
         },
         agent_run_id=RUN,
@@ -154,12 +174,15 @@ async def test_a_cut_off_answer_is_asked_once_more_and_a_refusal_means_no_verdic
         await trace_judge.judge(_run(), _Judge(claude.Refused("cyber")))
 
 
-def test_the_verdict_comes_before_the_reasons_and_both_are_required() -> None:
+def test_move_then_reports_each_with_the_verdict_before_the_reasons_all_required() -> None:
     schema = SoundVerdict.model_json_schema()
+    one = Verdict.model_json_schema()
 
-    assert list(schema["properties"]) == ["verdict", "reasons"]
-    assert schema["required"] == ["verdict", "reasons"]
-    assert schema["properties"]["verdict"]["enum"] == ["sound", "not_sound"]
+    assert list(schema["properties"]) == ["move", "reports"]
+    assert schema["required"] == ["move", "reports"]
+    assert list(one["properties"]) == ["verdict", "reasons"]
+    assert one["required"] == ["verdict", "reasons"]
+    assert one["properties"]["verdict"]["enum"] == ["sound", "not_sound"]
 
 
 def test_check_3_asks_for_the_facts_direction_first_then_compares_it_with_the_change() -> None:
@@ -172,4 +195,3 @@ def test_check_3_asks_for_the_facts_direction_first_then_compares_it_with_the_ch
     # Worked out from where riders start and end, not taken from the agent's own words.
     assert "people leaving a place near the station take bikes from it" in check
     assert "not from the agent's own account" in check
-    assert trace_judge.PROMPT_VERSION == "judge-2026-12-16.3"

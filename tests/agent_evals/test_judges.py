@@ -22,7 +22,7 @@ from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
 from velib.agent.evals import claude, judges
 from velib.agent.evals.table import Eval
-from velib.agent.evals.trace_judge import SoundVerdict
+from velib.agent.evals.trace_judge import SoundVerdict, Verdict
 from velib.agent.job.run import RunSet
 from velib.agent.review.loop import RunRecord
 from velib.models import Station
@@ -31,7 +31,11 @@ STATION = 77
 T = utc(12, 4, 8)
 NOW = T + datetime.timedelta(minutes=30)
 LABEL = "judge-test"
-SOUND = SoundVerdict(verdict="sound", reasons="The concert [w1] is new and near.")
+SOUND = SoundVerdict(
+    move=Verdict(verdict="sound", reasons="The concert [w1] is new and near."),
+    reports=Verdict(verdict="sound", reasons="Nothing points to a problem."),
+)
+NOT_SOUND = SOUND.model_copy(update={"move": Verdict(verdict="not_sound", reasons="x")})
 
 
 class _Judges(_Fake):
@@ -224,7 +228,7 @@ async def test_a_set_skips_what_is_judged_and_runs_without_the_agents_own_answer
     }
     assert set(found) == {fresh, half}
     await judges.judge_saved(session_factory, _Judges(), found[half].run, ("grounding",))
-    fake = _Judges(SoundVerdict(verdict="not_sound", reasons="x"))
+    fake = _Judges(NOT_SOUND)
 
     judged = await judges.judge_set(session_factory, lambda: fake, run_kind="replay", label=LABEL)
 
@@ -244,7 +248,7 @@ async def test_a_set_skips_what_is_judged_and_runs_without_the_agents_own_answer
 async def test_redo_judges_every_run_of_the_set_again(session_factory: SessionFactory) -> None:
     run_id = await _saved_run(session_factory, 1)
     await judges.judge_set(session_factory, _Judges, run_kind="replay", label=LABEL)
-    fake = _Judges(SoundVerdict(verdict="not_sound", reasons="x"))
+    fake = _Judges(NOT_SOUND)
 
     assert (
         await judges.judge_set(session_factory, lambda: fake, run_kind="replay", label=LABEL) == 0
@@ -331,7 +335,7 @@ async def test_the_command_judges_a_replay_label_and_redoes_only_when_told(
 ) -> None:
     run_id = await _saved_run(session_factory, 1)
     monkeypatch.setenv("DATABASE_URL", database_url)
-    fake = _Judges(SoundVerdict(verdict="not_sound", reasons="x"))
+    fake = _Judges(NOT_SOUND)
     monkeypatch.setattr(evals_command, "make_asker", lambda: fake)
 
     await asyncio.to_thread(evals_command.main, ["--judge", "--label", LABEL])
