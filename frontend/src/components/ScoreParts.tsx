@@ -1,11 +1,11 @@
 /**
- * The parts of the Scores view. The agent's marks are in ink and code alone's in
- * Timestral's blue on every chart; rose marks a run that wasn't sound, a fact that
- * wasn't backed and a report that was wrong, always with a word or a shape too.
- * More is better everywhere.
+ * The parts of the Scores view. The agent's marks are in its cream and the forecast
+ * alone's in Timestral's blue on every chart; rose marks a run that wasn't sound or a
+ * fact that wasn't backed, always with a word or a shape too. More is better everywhere.
+ * The comparison is always named "Forecast alone" and "Forecast + agent".
  */
 import { type ReactNode, useState } from "react";
-import type { DaySaves, ForecastAccuracy, Grounded, Judged, ReportCheck, Saves } from "../api.ts";
+import type { DaySaves, ForecastAccuracy, Grounded, Judged, Saves } from "../api.ts";
 import { dateInParis, dayMonthInParis, timeInParis } from "../time.ts";
 import { setView, viewHref } from "../url.ts";
 import { wholeRiders } from "./scores.ts";
@@ -98,63 +98,131 @@ function at(value: number, scale: Scale): number {
   return ((value - scale.lo) / (scale.hi - scale.lo)) * 100;
 }
 
-/** One bar on a track, from zero to `value`. */
-function Track({ value, scale, who }: { value: number; scale: Scale; who: "agent" | "code" }) {
-  const start = at(Math.min(0, value), scale);
-  const end = at(Math.max(0, value), scale);
-  return (
-    <span className="track" aria-hidden="true">
-      {scale.lo < 0 && <i className="zero" style={{ left: `${at(0, scale)}%` }} />}
-      <i className="bar" data-who={who} style={{ left: `${start}%`, width: `${end - start}%` }} />
-    </span>
-  );
-}
-
 /** What each colour means, for the charts that draw both. */
 function Key() {
   return (
     <p className="chart-key">
       <span>
         <i data-who="agent" />
-        With the agent
+        Forecast + agent
       </span>
       <span>
         <i data-who="code" />
-        Code alone
+        Forecast alone
       </span>
     </p>
   );
 }
 
-// ---------- Riders saved ----------
+// ---------- What the agent adds ----------
 
-/** The view's one big figure: the agent's riders saved, and two long bars against code alone. */
-export function RidersPart({ saves }: { saves: Saves }) {
+/** The box's sentence, its percentage set large. */
+function Result({ sentence }: { sentence: string }) {
+  const parts = sentence.split(/(\d+%)/);
+  return (
+    <p className="result-box">
+      {parts.map((part, index) =>
+        /^\d+%$/.test(part) ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed sentence
+          <b key={index}>{part}</b>
+        ) : (
+          part
+        ),
+      )}
+    </p>
+  );
+}
+
+/** One long bar from zero, its figure inside at its end, or just after it when too short. */
+function LongBar({ value, scale, who }: { value: number; scale: Scale; who: "agent" | "code" }) {
+  const start = at(Math.min(0, value), scale);
+  const end = at(Math.max(0, value), scale);
+  // About the room "55 riders" needs inside a bar on the narrowest column.
+  const inside = value > 0 && end - start >= 16;
+  const figure = (
+    <b className="long-figure">
+      {riders(value)} {wholeRiders(value) === 1 ? "rider" : "riders"}
+    </b>
+  );
+  return (
+    <span className="long-track">
+      {scale.lo < 0 && <i className="zero" style={{ left: `${at(0, scale)}%` }} />}
+      <span
+        className="long-bar"
+        data-who={who}
+        style={{ left: `${start}%`, width: `${end - start}%` }}
+      >
+        {inside && figure}
+      </span>
+      {!inside && (
+        <span className="long-after" style={{ left: `${value < 0 ? 0 : end}%` }}>
+          {figure}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The view's opening: what the agent adds to the forecast's own proposal, what it can
+ * look at, then the result in a small cream box and two bars, forecast alone against
+ * forecast and agent, on one scale.
+ */
+export function AddsPart({ saves }: { saves: Saves }) {
   const days = saves.days.length;
-  const total = wholeRiders(saves.agent);
-  // The title above already names the day or days.
-  const when = Math.abs(total) === 1 ? "rider" : "riders";
   const scale = scaleOf([saves.agent, saves.code]);
   return (
-    <section className="part riders" aria-label="Riders saved">
-      <p className="lede">
-        <span className="lede-pre">{total < 0 ? "Costs" : "Saves"}</span>
-        <b className="big">{Math.abs(total).toLocaleString("en-GB")}</b>
-        <span className="lede-lbl">{when}</span>
-      </p>
-      <dl className="pair">
+    <section className="part adds" aria-label="What the agent adds">
+      <h2>What the agent adds</h2>
+      <div className="adds-text">
+        <p>
+          Every hour, Timestral forecasts each station's bikes, pick-ups and returns for the next 3
+          hours.
+        </p>
+        <p>
+          From those, we propose how many bikes the operator should add or take away, and by when,
+          to save the most riders. For example, <em>add 2 bikes now</em>.
+        </p>
+        <p>
+          But a forecast only learns from history, and some hours bring a one-off event, such as a
+          concert ending next door. So the agent starts from that proposal, checks fresh data, and
+          changes it when it finds something that matters.
+        </p>
+      </div>
+      <div className="sources">
         <div>
-          <dt>With the agent</dt>
+          <h3>The web, live</h3>
+          <ul>
+            <li>Concerts and matches</li>
+            <li>Strikes and marches</li>
+            <li>Metro closures</li>
+            <li>Closed streets</li>
+          </ul>
+        </div>
+        <div>
+          <h3>A bike-share database, updated every hour</h3>
+          <ul>
+            <li>Bikes and free docks</li>
+            <li>Recent trips</li>
+            <li>Truck moves</li>
+            <li>Nearby stations</li>
+            <li>Weather</li>
+            <li>Holidays</li>
+          </ul>
+        </div>
+      </div>
+      {saves.result && <Result sentence={saves.result} />}
+      <dl className="long-pair">
+        <div data-who="code">
+          <dt>Forecast alone</dt>
           <dd>
-            <Track value={saves.agent} scale={scale} who="agent" />
-            <b>{riders(saves.agent)}</b>
+            <LongBar value={saves.code} scale={scale} who="code" />
           </dd>
         </div>
-        <div data-who="code">
-          <dt>Code alone</dt>
+        <div>
+          <dt>Forecast + agent</dt>
           <dd>
-            <Track value={saves.code} scale={scale} who="code" />
-            <b>{riders(saves.code)}</b>
+            <LongBar value={saves.agent} scale={scale} who="agent" />
           </dd>
         </div>
       </dl>
@@ -178,14 +246,15 @@ export function DaysPart({ days }: { days: DaySaves[] }) {
   return (
     <section className="part" aria-label="Day by day">
       <h2>
-        The agent saved more than code alone on {more} of {count(days.length, "day", "days")}
+        The agent saved more than the forecast alone on {more} of{" "}
+        {count(days.length, "day", "days")}
       </h2>
       <Key />
       <ol className="day-bars">
         {days.map((day) => {
           const top = y(Math.max(0, day.agent));
           const bottom = y(Math.min(0, day.agent));
-          const said = `${dayText(day.paris_day)}: ${riders(day.agent)} with the agent, ${riders(day.code)} with code alone`;
+          const said = `${dayText(day.paris_day)}: forecast + agent ${riders(day.agent)}, forecast alone ${riders(day.code)}`;
           return (
             // biome-ignore lint/a11y/noNoninteractiveTabindex: focus shows the day's two figures, as hover does
             <li key={day.paris_day} tabIndex={0} aria-label={said}>
@@ -198,9 +267,9 @@ export function DaysPart({ days }: { days: DaySaves[] }) {
                 {shortDay(day.paris_day)}
               </span>
               <span className="tip" aria-hidden="true">
-                <b>{riders(day.agent)}</b> with the agent
+                Forecast + agent <b>{riders(day.agent)}</b>
                 <br />
-                <b data-who="code">{riders(day.code)}</b> with code alone
+                Forecast alone <b data-who="code">{riders(day.code)}</b>
               </span>
             </li>
           );
@@ -311,7 +380,7 @@ export function SoundPart({ judged, names }: { judged: Judged[]; names: Names })
       <h2>Sound</h2>
       <DotKey />
       <h3 className="dots-heading">
-        {moves} of {count(judged.length, "move", "moves")} {was(moves)} sound
+        {moves} of {count(judged.length, "bike move", "bike moves")} {was(moves)} sound
       </h3>
       <Dots
         runs={judged}
@@ -366,85 +435,6 @@ export function GroundedPart({ grounded, names }: { grounded: Grounded; names: N
           ))}
         </ul>
       )}
-    </section>
-  );
-}
-
-// ---------- Reports ----------
-
-const VERDICTS: Record<ReportCheck["verdict"], { mark: string; word: string }> = {
-  right: { mark: "✓", word: "Right" },
-  wrong: { mark: "✗", word: "Wrong" },
-  unsure: { mark: "?", word: "Unsure" },
-  missed: { mark: "○", word: "Missed" },
-};
-
-/** A report's time: a Paris "HH:MM" as written, or a full time in Paris. */
-function reportTime(time: string): string {
-  if (/^\d{1,2}:\d{2}$/.test(time)) return time;
-  const ms = Date.parse(time);
-  return Number.isNaN(ms) ? time : timeInParis(time);
-}
-
-function hoursOf(report: ReportCheck): string {
-  if (!report.from) return "";
-  const from = reportTime(report.from);
-  const until = report.until ? reportTime(report.until) : null;
-  if (until === null) return `from ${from}`;
-  return until === from ? from : `${from}–${until}`;
-}
-
-function kindText(kind: string): string {
-  const words = kind.replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-export function ReportsPart({ reports }: { reports: ReportCheck[] }) {
-  const tally = (verdict: ReportCheck["verdict"]) =>
-    reports.filter((r) => r.verdict === verdict).length;
-  const missed = tally("missed");
-  const heading = [
-    `${tally("right")} right`,
-    `${tally("wrong")} wrong`,
-    `${tally("unsure")} unsure`,
-    ...(missed > 0 ? [`${missed} missed`] : []),
-  ].join(", ");
-  const manyDays = new Set(reports.map((r) => r.paris_day)).size > 1;
-  return (
-    <section className="part" aria-label="Reports">
-      <h2>Reports: {heading}</h2>
-      <table className="plain report-checks">
-        <thead>
-          <tr>
-            <th>Station</th>
-            <th>Hours</th>
-            <th>Kind</th>
-            <th>Verdict</th>
-            <th>Why</th>
-          </tr>
-        </thead>
-        <tbody>
-          {reports.map((report, index) => {
-            const verdict = VERDICTS[report.verdict];
-            return (
-              // Two reports may share every field, so the index keeps their keys apart.
-              // biome-ignore lint/suspicious/noArrayIndexKey: the list is fixed for the view
-              <tr key={index}>
-                <td>{report.name}</td>
-                <td className="when">
-                  {manyDays && `${shortDay(report.paris_day)}, `}
-                  {hoursOf(report)}
-                </td>
-                <td>{kindText(report.kind)}</td>
-                <td className="verdict" data-verdict={report.verdict}>
-                  <span aria-hidden="true">{verdict.mark}</span> {verdict.word}
-                </td>
-                <td className="why">{report.why}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
     </section>
   );
 }

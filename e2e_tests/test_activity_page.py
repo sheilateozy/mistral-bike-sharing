@@ -1169,6 +1169,7 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
             "agent": 55.3,
             "code": 52.3,
             "days": [{"paris_day": "2026-12-04", "agent": 55.3, "code": 52.3}],
+            "result": "The agent saved 6% more riders than the forecast alone.",
         },
         "sound": [
             {
@@ -1181,7 +1182,6 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
             for n in range(2)
         ],
         "grounded": {"claims": 100, "supported": 70, "failed": failed},
-        "reports": None,
         "forecast": {
             "days": 22,
             "first_day": "2026-11-20",
@@ -1196,9 +1196,14 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     page.get_by_role("link", name="Scores").click()
 
     expect(page.get_by_role("link", name="Scores")).to_have_attribute("aria-current", "page")
-    riders = page.get_by_role("region", name="Riders saved")
-    expect(riders).to_contain_text("55riders")
-    expect(riders).not_to_contain_text("December")
+    adds = page.get_by_role("region", name="What the agent adds")
+    expect(
+        adds.get_by_text("The agent saved 6% more riders than the forecast alone.")
+    ).to_be_visible()
+    # Each bar names its side and holds its figure; never "code" for this comparison.
+    expect(adds.get_by_role("term")).to_have_text(["Forecast alone", "Forecast + agent"])
+    expect(adds.get_by_role("definition")).to_have_text(["52 riders", "55 riders"])
+    expect(page.get_by_text(re.compile(r"\bcode\b", re.IGNORECASE))).to_have_count(0)
     expect(page.get_by_text("One day is too few to say which is better.")).to_be_visible()
     # The failed facts scroll inside a box of their own, which the keyboard can reach.
     box = page.get_by_role("list", name="Facts not backed by their source")
@@ -1216,7 +1221,7 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     expect(page.get_by_role("navigation", name="Days")).to_have_count(0)
     # The move and the reports judged apart: two rows of dots, each with its own count.
     sound = page.get_by_role("region", name="Sound")
-    expect(sound.get_by_role("heading", name="1 of 2 moves was sound")).to_be_visible()
+    expect(sound.get_by_role("heading", name="1 of 2 bike moves was sound")).to_be_visible()
     expect(sound.get_by_role("heading", name="2 of 2 report decisions were sound")).to_be_visible()
     expect(sound.get_by_role("list", name="Report decisions").get_by_role("button")).to_have_count(
         2
@@ -1247,10 +1252,10 @@ def test_picking_a_day_narrows_the_scores_to_it(
                     "agent": sum(d["agent"] for d in shown),
                     "code": sum(d["code"] for d in shown),
                     "days": shown,
+                    "result": None,
                 },
                 "sound": None,
                 "grounded": None,
-                "reports": None,
                 "forecast": None,
             }
         )
@@ -1260,12 +1265,12 @@ def test_picking_a_day_narrows_the_scores_to_it(
     choices = page.get_by_role("navigation", name="Days")
     expect(choices.get_by_role("link")).to_have_text(["All days", "Fri 4 Dec", "Sat 5 Dec"])
     expect(choices.get_by_role("link", name="All days")).to_have_attribute("aria-current", "page")
-    expect(page.get_by_role("region", name="Riders saved")).to_contain_text("55")
+    expect(page.get_by_role("region", name="What the agent adds")).to_contain_text("55 riders")
     expect(page.get_by_role("region", name="Day by day")).to_be_visible()
 
     choices.get_by_role("link", name="Sat 5 Dec").click()
     expect(page).to_have_url(re.compile(r"day=2026-12-05"))
     expect(page.get_by_role("heading", level=1)).to_have_text("Saturday 5 December")
-    expect(page.get_by_role("region", name="Riders saved")).to_contain_text("15")
+    expect(page.get_by_role("region", name="What the agent adds")).to_contain_text("15 riders")
     expect(page.get_by_text("One day is too few to say which is better.")).to_be_visible()
     expect(page.get_by_role("region", name="Day by day")).to_have_count(0)

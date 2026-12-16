@@ -313,7 +313,7 @@ export function getTrace(source: SourceName, runId: string): Promise<Trace> {
 
 // --- The Scores view: one run set's score rows and the agent's changes ---
 
-/** One day's riders saved, with the agent's advice and with code alone. */
+/** One day's riders saved, with the forecast and agent, and with the forecast alone. */
 export interface DaySaves {
   paris_day: string;
   agent: number;
@@ -325,6 +325,8 @@ export interface Saves {
   agent: number;
   code: number;
   days: DaySaves[];
+  /** The box's sentence; null when either total is zero or below, and only the bars show. */
+  result: string | null;
 }
 
 /** The trace judge on one part of a run. */
@@ -357,18 +359,6 @@ export interface Grounded {
   failed: FailedClaim[];
 }
 
-/** One report checked against the rows after it, or a problem no report named. */
-export interface ReportCheck {
-  paris_day: string;
-  station_id: number;
-  name: string;
-  kind: string;
-  from: string | null;
-  until: string | null;
-  verdict: "right" | "wrong" | "unsure" | "missed";
-  why: string | null;
-}
-
 /** How much more accurate Timestral is than the baseline, 1 to 3 hours ahead, in percent. */
 export interface AccuracyRow {
   series: "bikes" | "pickups" | "returns";
@@ -393,7 +383,6 @@ export interface Scores {
   saves: Saves | null;
   sound: Judged[] | null;
   grounded: Grounded | null;
-  reports: ReportCheck[] | null;
   forecast: ForecastAccuracy | null;
 }
 

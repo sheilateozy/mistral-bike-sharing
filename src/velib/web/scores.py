@@ -31,7 +31,6 @@ METRICS: Final = (
     "period_saves",
     "trace_judge",
     "grounding",
-    "report_key",
     "forecast_accuracy",
 )
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
@@ -160,7 +159,30 @@ def saves(rows: list[_Row]) -> schemas.Saves | None:
     if not days and not periods:
         return None
     agent, code = periods[0] if periods else (sum(d.agent for d in days), sum(d.code for d in days))
-    return schemas.Saves(agent=agent, code=code, days=sorted(days, key=lambda day: day.paris_day))
+    return schemas.Saves(
+        agent=agent,
+        code=code,
+        days=sorted(days, key=lambda day: day.paris_day),
+        result=result(agent, code),
+    )
+
+
+def result(agent: float, forecast: float) -> str | None:
+    """The sentence in the box above the two bars, from the unrounded totals.
+
+    The percentage is the gap over the lower total, rounded half up. With either total
+    at zero or below, a share means nothing: None, and the page shows the bars alone.
+    """
+    if agent <= 0 or forecast <= 0:
+        return None
+    share = math.floor(
+        (max(agent, forecast) - min(agent, forecast)) / min(agent, forecast) * 100 + 0.5
+    )
+    if share == 0:
+        return "The agent saved as many riders as the forecast alone."
+    if agent > forecast:
+        return f"The agent saved {share}% more riders than the forecast alone."
+    return f"The forecast alone saved {share}% more riders than the agent."
 
 
 def _judged(row: _Row) -> schemas.Judged:
@@ -216,35 +238,6 @@ def grounded(rows: list[_Row]) -> schemas.Grounded | None:
         supported=sum(supported for supported, _ in claims),
         failed=[claim for supported, claim in claims if not supported],
     )
-
-
-def _reports(row: _Row) -> list[schemas.ReportCheck]:
-    """A report_key row: its checked reports, then its missed problems."""
-    if row.paris_day is None:
-        raise _Odd("a report_key row needs its day")
-    details = _mapping(row.details)
-    found = [(report, report["verdict"]) for report in map(_mapping, _list(details["reports"]))] + [
-        (report, "missed") for report in map(_mapping, _list(details.get("missed", [])))
-    ]
-    return [
-        schemas.ReportCheck(
-            paris_day=row.paris_day,
-            station_id=int(_number(report["station_id"])),
-            name=_text(report["name"]),
-            kind=_text(report["kind"]),
-            from_=report.get("from"),
-            until=report.get("until"),
-            verdict=verdict,
-            why=report.get("why"),
-        )
-        for report, verdict in found
-    ]
-
-
-def reports(rows: list[_Row]) -> list[schemas.ReportCheck] | None:
-    """Each day's checked reports, then the problems no report named."""
-    days = _kept((r for r in rows if r.metric == "report_key"), _reports)
-    return [report for day in days for report in day] if days else None
 
 
 def _forecast(row: _Row) -> schemas.ForecastAccuracy:
@@ -310,6 +303,5 @@ async def scores(
         saves=saves(rows),
         sound=sound or None,
         grounded=grounded(rows),
-        reports=reports(rows),
         forecast=forecast[0] if forecast else None,
     )

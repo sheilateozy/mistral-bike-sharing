@@ -26,7 +26,7 @@
   --sans: "Figtree Variable", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --radius: 10px;
-  /* The Scores view's marks: the agent in the page's ink, code alone in Timestral's blue. */
+  /* The Scores view's marks: the agent in the page's ink, the forecast alone in Timestral's blue. */
   --s-agent: #ece7db;
   --s-code: #8ab4ff;
   color-scheme: dark;
@@ -1885,33 +1885,6 @@ section.next-note hr {
   max-width: 64ch;
 }
 
-/* A bar on a track, from zero; code alone's tick sits across it. */
-.track {
-  position: relative;
-  display: block;
-  height: 14px;
-}
-
-.track .bar {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  border-radius: 2px;
-  background: var(--s-agent);
-}
-
-.track .bar[data-who="code"] {
-  background: var(--s-code);
-}
-
-.track .zero {
-  position: absolute;
-  top: -6px;
-  bottom: -6px;
-  width: 1px;
-  background: var(--ink-faint);
-}
-
 .chart-key {
   display: flex;
   gap: 22px;
@@ -1940,89 +1913,12 @@ section.next-note hr {
   background: var(--s-code);
 }
 
-/* Riders saved: the one big figure, and its two long bars. */
-.riders .lede {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 22px;
-  margin: 0;
-  font-family: var(--serif);
-}
-
-.riders .lede-pre {
-  flex-basis: 100%;
-  margin-bottom: 2px;
-}
-
-.riders .big {
-  font-weight: 500;
-  font-size: clamp(5rem, 9vw, 7.5rem);
-  line-height: 0.9;
-  letter-spacing: -0.03em;
-  font-variation-settings:
-    "SOFT" 80,
-    "WONK" 1,
-    "opsz" 144;
-  font-variant-numeric: lining-nums;
-}
-
-.riders .lede-lbl,
-.riders .lede-pre {
-  font-family: var(--sans);
-  font-size: 1.35rem;
-  color: var(--ink-soft);
-}
-
-.pair {
-  display: grid;
-  gap: 18px;
-  margin: 36px 0 0;
-}
-
-.pair > div {
-  display: grid;
-  grid-template-columns: 9rem minmax(0, 1fr);
-  align-items: center;
-  gap: 18px;
-}
-
-.pair dt {
-  color: var(--ink-soft);
-}
-
-.pair dd {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 5rem;
-  align-items: center;
-  gap: 18px;
-  margin: 0;
-}
-
-.pair .track {
-  height: 22px;
-}
-
-.pair b {
-  font-family: var(--serif);
-  font-weight: 500;
-  font-size: 1.7rem;
-  line-height: 1;
-  text-align: right;
-  font-variant-numeric: lining-nums tabular-nums;
-}
-
-.pair [data-who="code"] dt,
-.pair [data-who="code"] b {
-  color: var(--s-code);
-}
-
 .too-few {
   margin: 22px 0 0;
   color: var(--ink-faint);
 }
 
-/* Day by day: one column a day, code alone's tick across it. */
+/* Day by day: one column a day, the forecast alone's tick across it. */
 .day-bars {
   display: flex;
   align-items: stretch;
@@ -2142,11 +2038,6 @@ table.plain .num {
   text-align: right;
 }
 
-.report-checks .when {
-  color: var(--ink-soft);
-  white-space: nowrap;
-}
-
 /* Sound: a filled dot for a sound run, a rose ring for one that wasn't. */
 .judge-dots {
   display: flex;
@@ -2221,25 +2112,6 @@ button.judge-dot:hover {
 
 .split-key [data-bad="true"] {
   color: var(--alert);
-}
-
-/* Reports: a mark and a word for each verdict. */
-.report-checks .verdict {
-  white-space: nowrap;
-}
-
-.report-checks .verdict[data-verdict="wrong"],
-.report-checks .verdict[data-verdict="missed"] {
-  color: var(--alert);
-}
-
-.report-checks .verdict[data-verdict="unsure"] {
-  color: var(--ink-faint);
-}
-
-.report-checks .why {
-  color: var(--ink-soft);
-  max-width: 44ch;
 }
 
 /* Timestral's forecast accuracy, as in the mock-up. */
@@ -2591,4 +2463,140 @@ span.cite[data-facts] {
   display: block;
   margin-top: 2px;
   color: var(--ink-soft);
+}
+
+/* What the agent adds: the explanation, what it can look at, then the result. */
+.adds-text {
+  max-width: 64ch;
+}
+
+.adds-text p {
+  margin: 0 0 14px;
+  font-size: 1.08rem;
+  line-height: 1.6;
+}
+
+.adds-text em {
+  font-family: var(--serif);
+  font-style: italic;
+}
+
+.sources {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  gap: 48px;
+  margin: 26px 0 0;
+}
+
+.sources h3 {
+  margin: 0 0 8px;
+  font-family: var(--sans);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sources ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-soft);
+  line-height: 1.75;
+}
+
+/* The result: the agent's cream, smaller than Timestral's blue block, only as wide as its words. */
+.result-box {
+  width: fit-content;
+  max-width: 100%;
+  margin: 36px 0 0;
+  padding: 16px 24px 18px;
+  border-radius: 14px;
+  background: var(--s-agent);
+  color: var(--ground-deep);
+  font-family: var(--serif);
+  font-size: 1.3rem;
+  line-height: 1.3;
+}
+
+.result-box b {
+  font-weight: 500;
+  font-size: 2.1rem;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: lining-nums;
+}
+
+/* Two bars on one scale, each figure inside its bar at the end. */
+.long-pair {
+  display: grid;
+  gap: 14px;
+  margin: 28px 0 0;
+}
+
+.long-pair > div {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+}
+
+.long-pair dt {
+  color: var(--ink-soft);
+}
+
+.long-pair [data-who="code"] dt {
+  color: var(--s-code);
+}
+
+.long-pair dd {
+  margin: 0;
+}
+
+.long-track {
+  position: relative;
+  display: block;
+  height: 34px;
+}
+
+.long-track .zero {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--ink-faint);
+}
+
+.long-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  border-radius: 4px;
+  background: var(--s-agent);
+}
+
+.long-bar[data-who="code"] {
+  background: var(--s-code);
+}
+
+.long-figure {
+  padding: 0 12px;
+  color: var(--ground-deep);
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.long-after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+}
+
+.long-after .long-figure {
+  color: var(--ink);
 }

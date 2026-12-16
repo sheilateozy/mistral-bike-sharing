@@ -424,6 +424,9 @@ class Saves(pydantic.BaseModel):
     agent: float
     code: float
     days: list[DaySaves]
+    # The box's sentence, such as "The agent saved 6% more riders than the forecast
+    # alone."; None when either total is zero or below, and only the bars show.
+    result: str | None
 
 
 class Judged(pydantic.BaseModel):
@@ -452,21 +455,6 @@ class Grounded(pydantic.BaseModel):
     claims: int
     supported: int
     failed: list[FailedClaim]
-
-
-class ReportCheck(pydantic.BaseModel):
-    """One report checked against the rows after it, or one problem no report named ("missed")."""
-
-    model_config = pydantic.ConfigDict(validate_by_name=True, serialize_by_alias=True)
-
-    paris_day: datetime.date
-    station_id: int
-    name: str
-    kind: str
-    from_: str | None = pydantic.Field(alias="from")
-    until: str | None
-    verdict: Literal["right", "wrong", "unsure", "missed"]
-    why: str | None
 
 
 class AccuracyRow(pydantic.BaseModel):
@@ -501,5 +489,4 @@ class Scores(pydantic.BaseModel):
     saves: Saves | None
     sound: list[Judged] | None
     grounded: Grounded | None
-    reports: list[ReportCheck] | None
     forecast: ForecastAccuracy | None

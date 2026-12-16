@@ -15,6 +15,7 @@ from tests.agent_rows import SessionFactory, utc
 from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client
 from velib.agent.evals.table import Eval
+from velib.web import scores as scores_read
 from velib.web.config import WebSettings
 
 PATH = f"/api/sources/development/scores?label={scene.LABEL}"
@@ -103,8 +104,11 @@ def test_a_set_with_no_score_rows_shows_no_part(
     client: fastapi.testclient.TestClient,
 ) -> None:
     scores = _scores(client)
-    for part in ("saves", "sound", "grounded", "reports", "forecast"):
+    for part in ("saves", "sound", "grounded", "forecast"):
+        assert part in scores
         assert scores[part] is None
+    # Reports are judged on Sound alone now: nothing reads report_key.
+    assert "reports" not in scores
 
 
 async def test_riders_saved_come_from_the_day_rows_of_this_set_alone(
@@ -214,30 +218,6 @@ async def test_sound_and_grounded_read_one_row_a_run_with_its_station_and_hour(
             "why": "w2 says 11:00",
         }
     ]
-
-
-async def test_reports_list_each_checked_report_and_each_missed_problem(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    report = {
-        "station_id": A,
-        "name": "Station A",
-        "kind": "station_fault",
-        "from": "2026-12-04T08:00:00+00:00",
-        "until": "2026-12-04T11:00:00+00:00",
-        "verdict": "right",
-        "why": "Returns stopped for three hours.",
-    }
-    missed = report | {"station_id": B, "name": "Station B", "kind": "ordinary", "why": "A rush."}
-    del missed["verdict"]
-    await _save(
-        evals,
-        [_row("report_key", "1", {"reports": [report], "missed": [missed]}, paris_day=DAY_ONE)],
-    )
-    reports = _scores(client)["reports"]
-    assert [(r["station_id"], r["verdict"]) for r in reports] == [(A, "right"), (B, "missed")]
-    assert reports[0]["from"] == "2026-12-04T08:00:00+00:00"
-    assert reports[1]["why"] == "A rush."
 
 
 def _accuracy(bikes: float, days: int, first: str, last: str) -> dict:
@@ -365,15 +345,6 @@ async def test_a_day_keeps_only_its_own_rows_and_the_finished_days_are_listed(
         details = {"verdict": "sound", "reasons": "Fine.", "judge_prompt_version": "1"}
         return _row("trace_judge", "1", details, agent_run_id=run, clock=clock)
 
-    report = {
-        "station_id": A,
-        "name": "Station A",
-        "kind": "station_fault",
-        "from": "09:00",
-        "until": "11:00",
-        "verdict": "right",
-        "why": "Returns stopped.",
-    }
     await _save(
         evals,
         [
@@ -383,7 +354,6 @@ async def test_a_day_keeps_only_its_own_rows_and_the_finished_days_are_listed(
             # 23:00 UTC on 3 December is midnight in Paris: 4 December, as the hour view says.
             judge(scene.RUN_A, utc(12, 3, 23)),
             judge(scene.RUN_B, utc(12, 5, 8)),
-            _row("report_key", "1", {"reports": [report], "missed": []}, paris_day=DAY_TWO),
             _row("forecast_accuracy", None, _accuracy(5.2, 2, "2026-12-04", "2026-12-05")),
         ],
     )
@@ -396,11 +366,14 @@ async def test_a_day_keeps_only_its_own_rows_and_the_finished_days_are_listed(
     assert one["finished_days"] == ["2026-12-04", "2026-12-05"]
     assert (one["saves"]["agent"], one["saves"]["code"]) == (10, 6)
     assert [s["agent_run_id"] for s in one["sound"]] == [str(scene.RUN_A)]
-    assert one["reports"] is None
+    # The box's sentence uses the day's own totals: 10 against 6.
+    assert one["saves"]["result"] == "The agent saved 67% more riders than the forecast alone."
+    assert whole["saves"]["result"] == "The forecast alone saved 25% more riders than the agent."
     # The forecast is the set's one figure: it shows whichever day is picked.
     assert one["forecast"] == whole["forecast"]
 
-    assert _scores(client, f"{PATH}&day=2026-12-05")["reports"][0]["verdict"] == "right"
+    # A day the agent saved fewer than none: no percentage, the bars alone.
+    assert _scores(client, f"{PATH}&day=2026-12-05")["saves"]["result"] is None
     assert client.get(f"{PATH}&day=tomorrow").status_code == 422
 
 
@@ -490,3 +463,26 @@ async def test_an_unjudged_run_and_an_odd_row_show_no_marks(
     decision = run["decision"]
     assert (decision["move_verdict"], decision["reports_verdict"]) == (None, None)
     assert all(p["facts"] is None for p in decision["reason"])
+
+
+@pytest.mark.parametrize(
+    ("agent", "forecast", "expected"),
+    [
+        (55.35, 52.35, "The agent saved 6% more riders than the forecast alone."),
+        (52.35, 55.35, "The forecast alone saved 6% more riders than the agent."),
+        # From the unrounded totals: 10.4 against 10.0 is 4%, though both round to 10.
+        (10.4, 10.0, "The agent saved 4% more riders than the forecast alone."),
+        # A gap that rounds to 0%, and an exact tie, read as a tie.
+        (52.2, 52.0, "The agent saved as many riders as the forecast alone."),
+        (52.0, 52.0, "The agent saved as many riders as the forecast alone."),
+        # Half a percent rounds up.
+        (100.5, 100.0, "The agent saved 1% more riders than the forecast alone."),
+        # A total at zero or below: no share, the bars alone.
+        (0.0, 5.0, None),
+        (5.0, -1.0, None),
+    ],
+)
+def test_the_box_says_who_saved_more_and_by_how_much(
+    agent: float, forecast: float, expected: str | None
+) -> None:
+    assert scores_read.result(agent, forecast) == expected

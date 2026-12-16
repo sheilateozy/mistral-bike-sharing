@@ -2,14 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getScores, type RunSet, type Scores, type Source, type Station } from "../api.ts";
 import { dateInParis, dayInParis } from "../time.ts";
 import { setView, useView, viewHref } from "../url.ts";
-import {
-  DaysPart,
-  ForecastPart,
-  GroundedPart,
-  ReportsPart,
-  RidersPart,
-  SoundPart,
-} from "./ScoreParts.tsx";
+import { AddsPart, DaysPart, ForecastPart, GroundedPart, SoundPart } from "./ScoreParts.tsx";
 import { Failure, Loading } from "./States.tsx";
 import { DevControls, ViewLinks } from "./TopBar.tsx";
 
@@ -74,15 +67,15 @@ function setDays(runSet: RunSet): string {
 }
 
 function hasAny(scores: Scores): boolean {
-  return [scores.saves, scores.sound, scores.grounded, scores.reports, scores.forecast].some(
+  return [scores.saves, scores.sound, scores.grounded, scores.forecast].some(
     (part) => part !== null,
   );
 }
 
 /**
- * The run set's scores, top to bottom: riders saved, then each day and station, what the
- * agent changed, how sound and grounded its runs were, its reports, Timestral's forecast
- * accuracy and how riders are counted. A part whose rows aren't there yet isn't shown.
+ * The run set's scores, top to bottom: what the agent adds and the riders it saved, each
+ * day, how sound and grounded its runs were, and Timestral's forecast accuracy. A part
+ * whose rows aren't there yet isn't shown.
  */
 export function ScoresView({
   sources,
@@ -134,13 +127,12 @@ export function ScoresView({
           <div className="scores">
             {data.saves && (
               <>
-                <RidersPart saves={data.saves} />
+                <AddsPart saves={data.saves} />
                 {data.saves.days.length >= 2 && <DaysPart days={data.saves.days} />}
               </>
             )}
             {data.sound && <SoundPart judged={data.sound} names={names} />}
             {data.grounded && <GroundedPart grounded={data.grounded} names={names} />}
-            {data.reports && <ReportsPart reports={data.reports} />}
             {data.forecast && (
               <ForecastPart
                 forecast={data.forecast}
