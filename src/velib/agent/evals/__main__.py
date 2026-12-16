@@ -4,9 +4,7 @@ Or, with no agent at all, code's own need list on whole Paris days from the save
 Timestral runs: `--code-days FIRST LAST` (dates, 2026-11-20).
 
 Or the forecast accuracy (against averages) of the saved Timestral runs on those days:
-`--forecast-days FIRST LAST`, which writes summary.json; with `--write` instead of
-`--out`, one forecast_accuracy row to `agent.evals`, labelled "forecast-days FIRST to
-LAST".
+`--forecast-days FIRST LAST`, which writes summary.json.
 
 Or score every run set's saved runs and days and write the score rows the activity
 page reads to `agent.evals`: `--write-scores` (day_saves_so_far, day_saves,
@@ -27,8 +25,8 @@ Or grade the right report's 4 cases: `--report-cases` grades every saved run of 
 case's labels (report_cases.toml), writes one report_case row each, and logs how many
 cases passed on the current instructions.
 
-Reads the database named by DATABASE_URL. Only `--write-scores`, `--judge`,
-`--report-cases` and `--write` write to it, and only to `agent.evals`. The other results go to DIR: whole_day.csv, day_hours.csv,
+Reads the database named by DATABASE_URL. Only `--write-scores`, `--judge` and
+`--report-cases` write to it, and only to `agent.evals`. The other results go to DIR: whole_day.csv, day_hours.csv,
 summary.json and report.md.
 """
 
@@ -43,12 +41,10 @@ import structlog
 from velib import db
 from velib.agent import tables
 from velib.agent.evals import (
-    eval_rows,
     forecast_scores,
     held_up,
     judges,
     report_cases,
-    store,
     write,
 )
 from velib.agent.evals.claude import make_asker
@@ -197,41 +193,16 @@ async def _forecast_main(days: Sequence[datetime.date], out_dir: pathlib.Path) -
     log.info("forecast_scores_written", out_dir=str(out_dir), clocks=summary["clocks"])
 
 
-async def _forecast_row_main(days: Sequence[datetime.date]) -> None:
-    """Write the forecast accuracy row of the Paris days, on the database the settings name."""
-    first, last = days
-    run_set = RunSet(tables.RunKind.REPLAY, f"forecast-days {first} to {last}")
-    engine = db.make_engine(DatabaseSettings().database_url)
-    try:
-        sessions = db.make_session_factory(engine)
-        clocks, accuracy = await forecast_scores.accuracy_at(
-            sessions,
-            forecast_scores.day_clocks(first, last),
-            development_stations(),
-            live_only=False,
-        )
-        await store.save_rows(
-            sessions, [eval_rows.forecast_accuracy(accuracy, run_set, first, last)]
-        )
-    finally:
-        await engine.dispose()
-    log.info("forecast_accuracy_written", label=run_set.label, clocks=clocks)
-
-
 def _check(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     """Stop with a usage error when the arguments don't go together."""
     if arguments.judge and arguments.label is None:
         parser.error("--judge goes with --label only")
     if arguments.redo and not arguments.judge:
         parser.error("--redo goes with --judge only")
-    if arguments.write and arguments.forecast_days is None:
-        parser.error("--write goes with --forecast-days only")
-    writes_no_file = (
-        arguments.write_scores or arguments.judge or arguments.report_cases or arguments.write
-    )
+    writes_no_file = arguments.write_scores or arguments.judge or arguments.report_cases
     if (arguments.out is None) != writes_no_file:
         parser.error(
-            "--out is needed, except with --write-scores, --judge, --report-cases or --write, "
+            "--out is needed, except with --write-scores, --judge or --report-cases, "
             "which write no file"
         )
     if arguments.live and not arguments.write_scores:
@@ -299,11 +270,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--redo", action="store_true", help="with --judge: judge runs already judged again"
     )
-    parser.add_argument(
-        "--write",
-        action="store_true",
-        help="with --forecast-days: write the accuracy row to agent.evals instead of a file",
-    )
     parser.add_argument("--out", type=pathlib.Path, help="folder for the results")
     arguments = parser.parse_args(argv)
     _check(parser, arguments)
@@ -322,9 +288,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     if arguments.report_cases:
         asyncio.run(_cases_main())
-        return
-    if arguments.forecast_days and arguments.write:
-        asyncio.run(_forecast_row_main(arguments.forecast_days))
         return
     if arguments.forecast_days:
         asyncio.run(_forecast_main(arguments.forecast_days, arguments.out))

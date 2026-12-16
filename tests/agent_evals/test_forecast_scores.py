@@ -27,7 +27,6 @@ from velib.agent.evals import __main__ as evals_command
 from velib.agent.evals import forecast_scores
 from velib.agent.evals.forecast_scores import Miss
 from velib.agent.evals.replay import HourRiders
-from velib.agent.evals.table import Eval
 from velib.agent.job import needs
 from velib.models import StationHour
 
@@ -218,28 +217,10 @@ async def test_the_command_scores_the_forecast_days(
         evals_command.main(["--forecast-days", day, day, "--drop-zero", "--out", str(tmp_path)])
 
 
-async def test_the_command_writes_the_forecast_days_accuracy_row(
-    session_factory: SessionFactory, database_url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    await _build(session_factory)
-    monkeypatch.setenv("DATABASE_URL", database_url)
-    monkeypatch.setattr(evals_command, "development_stations", lambda: [STATION])
-    day = DAY.isoformat()
-    await asyncio.to_thread(evals_command.main, ["--forecast-days", day, day, "--write"])
-    async with session_factory() as session:
-        (row,) = list(await session.scalars(sqlalchemy.select(Eval)))
-    assert (row.metric, row.run_kind, row.label) == (
-        "forecast_accuracy",
-        "replay",
-        f"forecast-days {day} to {day}",
-    )
-    assert row.details is not None
-    assert row.details["bikes"]["1"] == {"timestral": 2, "averages": 0, "more_accurate": None}
-    assert (row.details["first_day"], row.details["last_day"]) == (day, day)
+def test_the_forecast_days_have_no_database_write() -> None:
+    """The accuracy row comes from each run set's own write; the days go to a file only."""
     with pytest.raises(SystemExit):
-        evals_command.main(["--forecast-days", day, day, "--write", "--out", "x"])
-    with pytest.raises(SystemExit):
-        evals_command.main(["--label", "a", "--write", "--out", "x"])
+        evals_command.main(["--forecast-days", "2026-12-02", "2026-12-02", "--write"])
 
 
 def test_hours_out_of_service_or_dead_give_no_miss_and_5_minutes_is_stuck() -> None:
