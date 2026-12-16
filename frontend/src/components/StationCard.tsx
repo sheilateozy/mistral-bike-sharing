@@ -37,7 +37,7 @@ export function StationCard({
   hot,
   onHot,
   open,
-  onOpen,
+  onPress,
 }: {
   station: StationHour;
   place: Station;
@@ -46,7 +46,8 @@ export function StationCard({
   hot: boolean;
   onHot: (id: number | null) => void;
   open: boolean;
-  onOpen: (open: boolean) => void;
+  /** A press on the card or its "Show more" button, saying whether it has more to show. */
+  onPress: (canOpen: boolean) => void;
 }) {
   const [cut, setCut] = useState(false);
   const card = useRef<HTMLElement>(null);
@@ -58,18 +59,17 @@ export function StationCard({
   const more = cut || open || Boolean(decision?.reports.some((report) => report.reason.length));
 
   /**
-   * A click anywhere on a card does what "Show more" or "Show less" does. A link or
-   * button keeps its own action, a click that ends a text selection selects, and a
-   * card with nothing more to show does nothing. Keyboard readers use "Show more".
+   * A click anywhere on a card is a press: "Show more" or "Show less", or bringing a
+   * covered card to the front. A link or button keeps its own action and a click that
+   * ends a text selection selects. Keyboard readers use "Show more".
    */
   const toggle = (event: MouseEvent<HTMLElement>) => {
-    if (!more) return;
     const target = event.target;
     if (target instanceof Element && target.closest("a, button, input, select, textarea")) {
       return;
     }
     if (window.getSelection()?.toString()) return;
-    onOpen(!open);
+    onPress(more);
   };
 
   // Whether the closed reason is cut short: measured after each render of a closed card.
@@ -146,7 +146,7 @@ export function StationCard({
       </div>
       <footer className="card-foot">
         {more && (
-          <button type="button" className="more" onClick={() => onOpen(!open)}>
+          <button type="button" className="more" onClick={() => onPress(true)}>
             {open ? "Show less" : "Show more"}
           </button>
         )}

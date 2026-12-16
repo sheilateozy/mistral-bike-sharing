@@ -124,7 +124,7 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """The busiest hour: no card covers another, a dot or the page's labels, nothing scrolls,
-    a station's card keeps its place all day, and an opened card pushes the rest aside."""
+    a station's card keeps its place all day, and a card opens where it sits."""
     # The smaller of the two laptop screens the page is made for.
     page.set_viewport_size({"width": 1280, "height": 800})
     _open_hour(page, base_url)
@@ -146,13 +146,43 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
     page.get_by_role("button", name="Previous hour").click()
     expect(page.get_by_role("heading", level=1)).to_contain_text("09:00")
     assert _layout(page)["places"] == first["places"]
-    # Opened, a long card still covers no other card, and the page still doesn't scroll.
-    card = page.get_by_role("article", name="Danton - Serpente", exact=True)
-    card.get_by_role("button", name="Show more").click()
-    expect(card.get_by_role("button", name="Show less")).to_be_visible()
+    # Opened, a card grows downward where it sits, may cover its neighbours, and moves
+    # no other card; the page still doesn't scroll.
+    danton = page.get_by_role("article", name="Danton - Serpente", exact=True)
+    danton.get_by_role("button", name="Show more").click()
+    expect(danton.get_by_role("button", name="Show less")).to_be_visible()
     opened = _layout(page)
-    assert not [p for p in opened["problems"] if "covers a card" in p]
     assert not opened["scrolls"]
+    x, top, bottom = opened["places"].pop("Danton - Serpente")
+    assert x == pytest.approx(first["places"]["Danton - Serpente"][0], abs=1)
+    assert top <= first["places"]["Danton - Serpente"][1] + 1
+    assert bottom <= 800 - 10 + 1
+    assert opened["places"] == {k: v for k, v in first["places"].items() if k in opened["places"]}
+    assert "Danton - Serpente covers a card" in opened["problems"]
+    # A press on a covered card brings it to the front and opens it; the card that was in
+    # front stays open behind it.
+    below = page.get_by_role("article", name="Marché Saint-Germain", exact=True)
+    below.click(position={"x": 240, "y": 30})
+    expect(below.get_by_role("button", name="Show less")).to_be_visible()
+    expect(danton.get_by_role("button", name="Show less")).to_be_visible()
+    front = """(name) => {
+        const [a, b] = [...document.querySelectorAll(".float")]
+            .filter((f) => ["Danton - Serpente", "Marché Saint-Germain"]
+                .includes(f.querySelector("h3").textContent))
+            .map((f) => f.getBoundingClientRect());
+        const x = (Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2;
+        const y = (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2;
+        return document.elementFromPoint(x, y).closest("article").ariaLabel === name;
+    }"""
+    assert page.evaluate(front, "Marché Saint-Germain")
+    # Pressed again, the covered open card only comes forward; a front card nothing
+    # covers closes.
+    danton.get_by_role("heading", level=3).click()
+    assert page.evaluate(front, "Danton - Serpente")
+    expect(danton.get_by_role("button", name="Show less")).to_be_visible()
+    danton.get_by_role("heading", level=3).click()
+    expect(danton.get_by_role("button", name="Show more")).to_be_visible()
+    assert _layout(page)["places"]["Danton - Serpente"] == first["places"]["Danton - Serpente"]
 
 
 def test_the_run_list_puts_the_latest_run_first_with_its_hours(

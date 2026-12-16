@@ -42,10 +42,26 @@ function useSize(element: React.RefObject<HTMLElement | null>): { width: number;
  * A card's home: one slot per station, kept all day, as wide as a card and as tall as the
  * station's tallest closed card that day. A closed card measures 131 pixels with no
  * report and 177 to 217 with one or two (a report's chip row is about 45). A card taller
- * than its slot makes the others step aside, as an open card does.
+ * than its slot while closed makes the others step aside.
  */
 const SLOT_WIDTH = 268;
 const slotHeight = (reports: number) => 140 + 45 * reports;
+
+/** The room an open card keeps from the map's top and bottom edges. */
+const EDGE = 10;
+
+/**
+ * The cards pressed this hour: each open card with the place it had closed, and each
+ * pressed card's place in front (a higher number is nearer the reader). `front` is the
+ * highest given so far.
+ */
+type Pressed = {
+  key: string;
+  open: Map<number, Rect>;
+  z: Map<number, number>;
+  front: number;
+};
+const unpressed = (key: string): Pressed => ({ key, open: new Map(), z: new Map(), front: 10 });
 
 /** Each day's homes, by day and screen size. Homes already given never move. */
 const homesByDay = new Map<string, Map<number, Rect>>();
@@ -103,7 +119,9 @@ function keepClear(stage: HTMLElement, width: number): Rect[] {
  * page's own labels, with no crossing lines. Every hour, a card sits in its home, keeping
  * the edge that faces its dot, so the eye can follow a station through the day. On a day
  * still running, a station's first card gets a home around the homes already given.
- * Only an opened card moves anything: the others step aside and come back when it closes.
+ *
+ * A card opens where it sits: it grows downward, shifting up only to stay on screen, and
+ * may cover its neighbours. No other card moves. The card pressed last is in front.
  */
 export function ParisMap({
   stations,
@@ -146,12 +164,11 @@ export function ParisMap({
     .filter((s) => byId.get(s.station_id)?.display === "card")
     .sort((a, b) => b.latitude - a.latitude);
 
-  // The open card, if any: one at a time. An hour change or a new screen size closes it.
+  // The open cards, each with the place it had closed, and the order cards were pressed
+  // in (a higher number is in front). An hour change or a new screen size closes them.
   const openKey = `${hour.clock}|${width}x${height}`;
-  const [opened, setOpened] = useState({ key: "", id: null as number | null });
-  const openId = opened.key === openKey ? opened.id : null;
-  const setOpen = (id: number, isOpen: boolean) =>
-    setOpened({ key: openKey, id: isOpen ? id : null });
+  const [pressed, setPressed] = useState<Pressed>(unpressed(""));
+  const current = pressed.key === openKey ? pressed : unpressed(openKey);
 
   // Each card's place, worked out after the cards are drawn and measured. A card that
   // moves while on screen glides; one placed for the first time fades in.
@@ -164,12 +181,16 @@ export function ParisMap({
     if (!element || width === 0 || dayCards === null) return;
     const keep = keepClear(element, width);
     const ground = { width, height, dots, keep };
-    const items: Item[] = [...element.querySelectorAll<HTMLElement>(".float")].map((float) => ({
-      id: Number(float.dataset.station),
-      w: float.offsetWidth,
-      h: float.offsetHeight,
-      open: float.dataset.open === "true",
-    }));
+    const floats = [...element.querySelectorAll<HTMLElement>(".float")];
+    // Every card as it is closed: an open card counts with the size it had closed, so
+    // opening or closing it changes no other card's place.
+    const items: Item[] = floats.map((float) => {
+      const id = Number(float.dataset.station);
+      const closed = float.dataset.open === "true" ? current.open.get(id) : undefined;
+      return closed
+        ? { id, w: closed.w, h: closed.h }
+        : { id, w: float.offsetWidth, h: float.offsetHeight };
+    });
     // The day's homes: the stations still without one get one, around those given.
     const homesKey = `${day}|${width}x${height}`;
     const given = homesByDay.get(homesKey) ?? new Map<number, Rect>();
@@ -198,17 +219,27 @@ export function ParisMap({
         h: item.h,
       });
     }
-    // An open card, or one taller than its slot, finds a place among the others left at
-    // home. Only when none is clear do the others step aside, each staying as near its
-    // home as it can.
-    const movers = items.filter((item) => item.open || item.h > (homes.get(item.id)?.h ?? 0));
-    const next = movers.length
+    // A closed card taller than its slot finds a place among the others left at home.
+    // Only when none is clear do the others step aside, each staying near its home.
+    const movers = items.filter((item) => item.h > (homes.get(item.id)?.h ?? 0));
+    const closed = movers.length
       ? placeOnce(`${homesKey}|${keyOf(width, height, keep, items)}`, () => {
           const still = new Map([...atHome].filter(([id]) => !movers.some((m) => m.id === id)));
           const alone = place(movers, ground, { stay: atHome, fixed: still });
           return isClear(alone, keep) ? alone : place(items, ground, { stay: atHome });
         })
       : atHome;
+    // An open card keeps the left and top it had closed and grows downward, shifting up
+    // only as far as it must to stay on screen.
+    const next = new Map(closed);
+    for (const float of floats) {
+      const id = Number(float.dataset.station);
+      const was = current.open.get(id);
+      if (float.dataset.open !== "true" || !was) continue;
+      const h = float.offsetHeight;
+      const y = Math.max(EDGE, Math.min(was.y, height - EDGE - h));
+      next.set(id, { x: was.x, y, w: float.offsetWidth, h });
+    }
     const { places } = layout;
     const same =
       next.size === places.size &&
@@ -219,6 +250,42 @@ export function ParisMap({
     if (!same) setLayout({ places: next, glides: new Set(places.keys()) });
   });
   const { places, glides } = layout;
+
+  /**
+   * A press on a card. A card covered by one in front of it comes to the front, and opens
+   * if it was closed and can. Pressing a card nothing covers opens or closes it; closed,
+   * it goes back among the others.
+   */
+  const press = (id: number, canOpen: boolean) => {
+    const floats = [...(stage.current?.querySelectorAll<HTMLElement>(".float") ?? [])];
+    const mine = floats.find((float) => Number(float.dataset.station) === id);
+    if (!mine) return;
+    const box = mine.getBoundingClientRect();
+    const zOf = (station: number) => current.z.get(station) ?? 0;
+    const covered = floats.some((float) => {
+      const other = Number(float.dataset.station);
+      if (other === id || zOf(other) <= zOf(id)) return false;
+      const q = float.getBoundingClientRect();
+      return q.left < box.right && q.right > box.left && q.top < box.bottom && q.bottom > box.top;
+    });
+    const isOpen = current.open.has(id);
+    const open = new Map(current.open);
+    const z = new Map(current.z);
+    let front = current.front;
+    if (covered) z.set(id, ++front);
+    if (canOpen && !(covered && isOpen)) {
+      if (isOpen) {
+        open.delete(id);
+        z.delete(id);
+      } else {
+        const was = places.get(id);
+        if (!was) return;
+        open.set(id, was);
+        z.set(id, ++front);
+      }
+    }
+    setPressed({ key: openKey, open, z, front });
+  };
 
   const lines = cards.flatMap((station) => {
     const at = places.get(station.station_id);
@@ -288,7 +355,7 @@ export function ParisMap({
         {cards.map((placeOf) => {
           const station = byId.get(placeOf.station_id) as StationHour;
           const at = places.get(placeOf.station_id);
-          const isOpen = openId === placeOf.station_id;
+          const isOpen = current.open.has(placeOf.station_id);
           return (
             <li
               key={placeOf.station_id}
@@ -297,12 +364,12 @@ export function ParisMap({
               data-open={isOpen}
               data-placed={at !== undefined}
               data-glide={glides.has(placeOf.station_id)}
-              // An open card stays well short of the map's height, so it can sit clear of
-              // the dots; a longer one scrolls inside itself.
+              // An open card taller than the map scrolls inside itself.
               style={{
                 left: at?.x ?? 0,
                 top: at?.y ?? 0,
-                maxHeight: isOpen ? Math.round(height * 0.66) : undefined,
+                zIndex: current.z.get(placeOf.station_id),
+                maxHeight: isOpen ? height - 2 * EDGE : undefined,
               }}
             >
               <StationCard
@@ -313,7 +380,7 @@ export function ParisMap({
                 hot={hot === placeOf.station_id}
                 onHot={onHot}
                 open={isOpen}
-                onOpen={(value) => setOpen(placeOf.station_id, value)}
+                onPress={(canOpen) => press(placeOf.station_id, canOpen)}
               />
             </li>
           );

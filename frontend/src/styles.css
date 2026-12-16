@@ -1012,11 +1012,9 @@ a.cite:hover {
     top 300ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-/* An open card is wider, so long text takes fewer lines, and capped in height (set in
-   ParisMap): past that, it scrolls inside itself. */
+/* An open card grows downward where it sits, capped at the map's height (set in
+   ParisMap, with its place in front): past that, it scrolls inside itself. */
 .float[data-open="true"] {
-  z-index: 3;
-  width: 360px;
   overflow: auto;
   box-shadow: 0 22px 54px rgb(6 11 28 / 60%);
 }
