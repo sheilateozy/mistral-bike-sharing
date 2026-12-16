@@ -2,6 +2,7 @@
 
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import textwrap
@@ -36,11 +37,11 @@ if [[ "$*" == *"info --format"* ]]; then echo "$FAKE_SDK"; fi
 
 FAKE_KUBECTL = """\
 #!/usr/bin/env bash
-# Logs each call; the migrate Job reports Complete; nothing else prints.
+# Logs each call; the migrate Job reports FAKE_JOB (Complete by default); nothing else prints.
 echo "kubectl $*" >>"$FAKE_LOG"
 case " $* " in
   *" config current-context "*) echo fake-context ;;
-  *" get job "*) echo "Complete " ;;
+  *" get job "*) echo "${FAKE_JOB:-Complete} " ;;
   *" get namespace "*) echo namespace/velib ;;
 esac
 """
@@ -51,8 +52,15 @@ cat >/dev/null
 """
 
 
-def deploy(tmp_path: pathlib.Path, *args: str) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Run a copy of deploy.sh in a fresh clean Git repo with fake cloud tools; its result and calls."""
+def deploy(
+    tmp_path: pathlib.Path, *args: str, **env: str
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run a copy of deploy.sh in a fresh clean Git repo with fake cloud tools.
+
+    Returns its result and every call it made to a cloud tool, one per item, with
+    the commit tag and the temporary file's path made the same on every run.
+    """
+    tmp_path.mkdir(parents=True, exist_ok=True)
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
     shutil.copy(REPO / "scripts/deploy.sh", repo / "scripts/deploy.sh")
@@ -87,9 +95,26 @@ def deploy(tmp_path: pathlib.Path, *args: str) -> tuple[subprocess.CompletedProc
             "HOME": str(tmp_path),
             "FAKE_LOG": str(log),
             "FAKE_SDK": str(bin_dir),
+            **env,
         },
     )
-    return result, log.read_text() if log.exists() else ""
+    tag = subprocess.run(
+        [*git, "rev-parse", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=clean,
+    ).stdout.strip()
+    calls = log.read_text().splitlines() if log.exists() else []
+    return result, [
+        re.sub(r"--metadata-file \S+", "--metadata-file F", call.replace(tag, "TAG"))
+        for call in calls
+    ]
+
+
+def collector_section(calls: list[str]) -> int:
+    """Where the full deploy's collector step starts: its first call naming that step."""
+    return next(number for number, call in enumerate(calls) if "velib/step=run" in call)
 
 
 def test_a_full_deploy_builds_migrates_and_rolls_out_the_collector(
@@ -98,29 +123,46 @@ def test_a_full_deploy_builds_migrates_and_rolls_out_the_collector(
     result, calls = deploy(tmp_path)
 
     assert result.returncode == 0, result.stderr
-    assert "docker buildx build" in calls
-    assert "apply -k deploy/overlays/live -l velib/step=migrate" in calls
-    assert "apply -k deploy/overlays/live -l velib/step=run" in calls
-    assert "rollout status deployment/collector" in calls
+    assert any(call.startswith("docker buildx build") for call in calls)
+    migrate = calls.index(
+        "kubectl --context fake-context apply -k deploy/overlays/live -l velib/step=migrate"
+    )
+    collector = collector_section(calls)
+    assert migrate < collector
+    assert calls[collector:] == [
+        "kubectl --context fake-context apply -k deploy/overlays/live -l velib/step=run --dry-run=server",
+        "kubectl --context fake-context diff -k deploy/overlays/live -l velib/step=run",
+        "kubectl --context fake-context apply -k deploy/overlays/live -l velib/step=run",
+        "kubectl --context fake-context -n velib rollout status deployment/collector --timeout=900s",
+        "kubectl --context fake-context -n velib get pods -l app.kubernetes.io/name=collector -o wide",
+    ]
 
 
-def test_skip_collector_builds_and_migrates_but_never_touches_the_collector(
+def test_skip_collector_makes_exactly_the_full_deploy_s_calls_up_to_the_collector(
     tmp_path: pathlib.Path,
 ) -> None:
-    result, calls = deploy(tmp_path, "--skip-collector")
+    _, full = deploy(tmp_path / "full")
+    result, skipped = deploy(tmp_path / "skip", "--skip-collector")
 
     assert result.returncode == 0, result.stderr
-    assert "docker buildx build" in calls
-    assert "apply -k deploy/overlays/live -l velib/step=migrate" in calls
-    # Neither a dry run, a diff nor an apply of the collector's step, and no wait on it.
-    assert "velib/step=run" not in calls
-    assert "deployment/collector" not in calls
+    # The same build, setup, old-job delete, migrate and wait, in the same order, and
+    # then nothing: no restart, scale, apply or wait that could touch a collector.
+    assert skipped == full[: collector_section(full)]
     assert "Collector left as it is" in result.stdout
 
 
-def test_an_unknown_argument_changes_nothing(tmp_path: pathlib.Path) -> None:
-    result, calls = deploy(tmp_path, "--skip-colector")
+def test_skip_collector_still_fails_when_the_migration_fails(tmp_path: pathlib.Path) -> None:
+    result, calls = deploy(tmp_path, "--skip-collector", FAKE_JOB="Failed")
 
-    assert result.returncode == 2
-    assert calls == ""
-    assert os.path.exists(tmp_path / "repo/deploy/overlays/live") is False
+    assert result.returncode == 1
+    assert calls[-1].startswith("kubectl --context fake-context -n velib logs job/migrate-TAG")
+    assert not any("velib/step=run" in call for call in calls)
+
+
+def test_an_unknown_or_empty_argument_changes_nothing(tmp_path: pathlib.Path) -> None:
+    for number, args in enumerate((["--skip-colector"], [""], ["--skip-collector", "x"])):
+        result, calls = deploy(tmp_path / str(number), *args)
+
+        assert result.returncode == 2, args
+        assert calls == [], args
+        assert not (tmp_path / str(number) / "repo/deploy/overlays/live").exists()

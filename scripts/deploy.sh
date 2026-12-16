@@ -7,8 +7,10 @@
 # changes, but never previews, applies or waits on the collector's step: the
 # running collectors keep their image and are not restarted (nor started again
 # if they were stopped). Use it when only other code changed, such as the hourly
-# agent job's, which runs this same image. deploy/overlays/live/ still names the
-# new image afterwards, so a later full deploy rolls the collector onto it.
+# agent job's, which runs this same image. Afterwards deploy/overlays/live/ names
+# the new image: a hand-run `kubectl apply -k deploy/overlays/live` without a
+# `-l velib/step=...` selector would then roll the collector onto it, and start
+# it again if it was stopped. Apply that folder only through this script.
 #
 # Needs: the cloud setup applied (`terraform -chdir=infra apply`), Docker running,
 # jq, kubeconform, and gcloud signed in with the gke-gcloud-auth-plugin installed.
@@ -22,14 +24,12 @@
 set -euo pipefail
 
 skip_collector=false
-case "$*" in
-  "") ;;
-  --skip-collector) skip_collector=true ;;
-  *)
-    echo "Usage: scripts/deploy.sh [--skip-collector]" >&2
-    exit 2
-    ;;
-esac
+if (($# == 1)) && [[ "$1" == --skip-collector ]]; then
+  skip_collector=true
+elif (($# > 0)); then
+  echo "Usage: scripts/deploy.sh [--skip-collector]" >&2
+  exit 2
+fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
