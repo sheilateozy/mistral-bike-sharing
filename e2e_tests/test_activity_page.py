@@ -946,3 +946,32 @@ def test_cards_show_no_score_and_the_day_total_sits_above_the_map_in_whole_rider
     expect(page.get_by_text("riders so far")).to_be_visible()
     expect(page.get_by_text("38", exact=True)).to_be_visible()
     expect(page.get_by_text("37.6")).to_have_count(0)
+
+
+def test_a_click_on_a_card_shows_more_and_less_but_never_on_its_links(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    _open_hour(page, base_url)
+    more = page.get_by_role("button", name="Show more")
+    expect(more.first).to_be_visible()
+    name = page.get_by_role("article").filter(has=more).first.get_attribute("aria-label")
+    assert name
+    card = page.get_by_role("article", name=name, exact=True)
+    # A click on the card's text does what "Show more" does, and again for "Show less".
+    card.get_by_role("heading", level=3).click()
+    expect(card.get_by_role("button", name="Show less")).to_be_visible()
+    card.get_by_role("heading", level=3).click()
+    expect(card.get_by_role("button", name="Show more")).to_be_visible()
+    # A click that ends a text selection selects; it doesn't toggle.
+    box = card.get_by_role("heading", level=3).bounding_box()
+    assert box
+    middle = box["y"] + box["height"] / 2
+    page.mouse.move(box["x"] + 2, middle)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] - 2, middle, steps=5)
+    page.mouse.up()
+    assert page.evaluate("window.getSelection().toString()")
+    expect(card.get_by_role("button", name="Show more")).to_be_visible()
+    # "View trace" keeps its own action.
+    card.get_by_role("button", name=re.compile("^View trace of ")).click()
+    expect(page.get_by_role("dialog")).to_be_visible()

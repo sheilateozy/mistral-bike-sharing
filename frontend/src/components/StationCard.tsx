@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 import type { HourState, Station, StationHour } from "../api.ts";
 import { setView } from "../url.ts";
 import { markOf, moveOf, moveText, moveTone } from "./moves.ts";
@@ -87,6 +87,22 @@ export function StationCard({
   const decision = station.decision;
   const runId = decision?.agent_run_id ?? null;
   const move = moveOf(station);
+  const more = cut || open;
+
+  /**
+   * A click anywhere on a card does what "Show more" or "Show less" does. A link or
+   * button keeps its own action, a click that ends a text selection selects, and a
+   * card with nothing more to show does nothing. Keyboard readers use "Show more".
+   */
+  const toggle = (event: MouseEvent<HTMLElement>) => {
+    if (!more) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest("a, button, input, select, textarea")) {
+      return;
+    }
+    if (window.getSelection()?.toString()) return;
+    setOpen(!open);
+  };
 
   // Measure after every render and on resize: what fits depends on the window's width.
   // The "Show more" line itself counts against the cap, so it's on screen while measuring.
@@ -106,12 +122,16 @@ export function StationCard({
   });
 
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: a shortcut for mice; "Show more" is the keyboard's way
+    // biome-ignore lint/a11y/noStaticElementInteractions: the click only repeats the "Show more" button
     <article
       className="card"
       aria-label={place.name}
       data-station={station.station_id}
       data-hot={hot}
       data-open={open}
+      data-more={more}
+      onClick={toggle}
       onMouseEnter={() => onHot(station.station_id)}
       onMouseLeave={() => onHot(null)}
       onFocus={() => onHot(station.station_id)}
@@ -164,7 +184,7 @@ export function StationCard({
             ))}
           </ul>
         )}
-        {(cut || open) && (
+        {more && (
           <button type="button" className="more" onClick={() => setOpen(!open)}>
             {open ? "Show less" : "Show more"}
           </button>

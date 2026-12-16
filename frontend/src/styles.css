@@ -459,18 +459,9 @@ a {
   overflow: visible;
 }
 
-/* The whole card opens the trace; citations and "Show more" sit above it. */
-.card .open-trace::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius);
-}
-
-.card .cite,
-.card .more {
-  position: relative;
-  z-index: 1;
+/* A click on a card with more to show opens or closes it, like "Show more". */
+.card[data-more="true"] {
+  cursor: pointer;
 }
 
 .card p {
