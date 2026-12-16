@@ -15,8 +15,9 @@ from typing import Any, Final
 from velib.agent.review.checks import LABEL
 from velib.web import schemas
 
-# A bracket of labels alone, with the space before it: "[w1, w5, w13]", "[q2]", "[context]".
-_LABELS: Final = re.compile(rf"\s*\[\s*{LABEL}(?:\s*,\s*{LABEL})*\s*\]")
+# A bracket of labels alone, with the space before it on its own line (a line break
+# stays): "[w1, w5, w13]", "[q2]", "[context]".
+_LABELS: Final = re.compile(rf"[ \t]*\[\s*{LABEL}(?:\s*,\s*{LABEL})*\s*\]")
 
 VERDICTS = {"sound": True, "not_sound": False}
 
@@ -32,7 +33,7 @@ def _verdict(part: object) -> schemas.Verdict:
     verdict, reasons = part.get("verdict"), part.get("reasons")
     if verdict not in VERDICTS or not isinstance(reasons, str):
         raise OddVerdict(f"not a verdict with reasons: {part!r}")
-    return schemas.Verdict(sound=VERDICTS[verdict], reasons=_LABELS.sub("", reasons))
+    return schemas.Verdict(sound=VERDICTS[verdict], reasons=_LABELS.sub("", reasons).lstrip())
 
 
 def judgement(details: Any) -> tuple[schemas.Verdict, schemas.Verdict | None]:

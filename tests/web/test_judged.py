@@ -17,6 +17,9 @@ from velib.web import judged
         # Brackets that hold anything else, and the rest of the text, stay as written.
         ("A range [2, 4] and [see above] stay.", "A range [2, 4] and [see above] stay."),
         ("No labels at all.", "No labels at all."),
+        # Line breaks stay, and a reason never opens with a stray space.
+        ("Line one\n[w1] Line two.", "Line one\n Line two."),
+        ("[q1] Opens with one.", "Opens with one."),
     ],
 )
 def test_the_reasons_lose_brackets_of_labels_alone(written: str, shown: str) -> None:
