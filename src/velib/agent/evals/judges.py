@@ -32,7 +32,7 @@ import structlog
 from velib.agent import tables
 from velib.agent.evals import claude, eval_rows, grounding, store, trace_judge
 from velib.agent.evals.eval_rows import EvalRow
-from velib.agent.evals.saved_runs import SavedRun
+from velib.agent.evals.saved_runs import SavedRun, station_place
 from velib.agent.evals.score import SessionFactory
 from velib.agent.evals.table import Eval
 from velib.agent.job.run import JudgeRun, RunSet
@@ -127,7 +127,9 @@ async def unjudged(
     """
     run, decision = tables.AgentRun, tables.StationDecision
     query = (
-        sqlalchemy.select(run, decision, Station.name)
+        sqlalchemy.select(
+            run, decision, Station.name, Station.station_code, Station.latitude, Station.longitude
+        )
         .join(decision, decision.agent_run_id == run.agent_run_id)
         .join(Station, Station.station_id == decision.station_id)
         .where(
@@ -142,14 +144,18 @@ async def unjudged(
         query = query.where(run.finished_at >= since)
     async with session_factory() as session:
         found = (await session.execute(query)).all()
-        done = await _judged(session, [saved.agent_run_id for saved, _, _ in found])
+        done = await _judged(session, [saved.agent_run_id for saved, *_ in found])
     runs = []
-    for saved, made, station_name in found:
+    for saved, made, name, code, latitude, longitude in found:
         missing = (
             METRICS if redo else tuple(m for m in METRICS if (m, saved.agent_run_id) not in done)
         )
         if missing:
-            runs.append(Unjudged(_saved(saved, made, station_name), missing))
+            runs.append(
+                Unjudged(
+                    _saved(saved, made, station_place(name, code, latitude, longitude)), missing
+                )
+            )
     return runs
 
 
@@ -165,11 +171,11 @@ async def _judged(
     return {(metric, run) for metric, run in found if run is not None}
 
 
-def _saved(run: tables.AgentRun, made: tables.StationDecision, station_name: str) -> SavedRun:
+def _saved(run: tables.AgentRun, made: tables.StationDecision, place: str) -> SavedRun:
     """A saved run with the answer its decision holds, at its station."""
     return SavedRun(
         agent_run_id=run.agent_run_id,
-        station_name=station_name,
+        station_place=place,
         run_kind=run.run_kind,
         label=run.label,
         clock=run.clock,
@@ -229,6 +235,19 @@ async def judge_set(
     return whole
 
 
+async def _place(session_factory: SessionFactory, station_id: int) -> str:
+    """The station as the judges are told it, from public.stations."""
+    async with session_factory() as session:
+        found = (
+            await session.execute(
+                sqlalchemy.select(
+                    Station.name, Station.station_code, Station.latitude, Station.longitude
+                ).where(Station.station_id == station_id)
+            )
+        ).one()
+    return station_place(*found)
+
+
 def live_hook(session_factory: SessionFactory, make: Callable[[], claude.Asker]) -> JudgeRun:
     """The agent job's hook: judge a run whose own answer was just committed.
 
@@ -242,7 +261,7 @@ def live_hook(session_factory: SessionFactory, make: Callable[[], claude.Asker])
             run_kind=run_set.run_kind,
             label=run_set.label,
             clock=station.clock,
-            station_name=station.name,
+            station_place=await _place(session_factory, station.station_id),
             prompt_version=record.prompt_version,
             messages=record.messages,
             answer=record.answer or {},

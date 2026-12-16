@@ -315,14 +315,19 @@ async def test_the_live_hook_judges_the_record_it_is_handed(
         messages=MESSAGES,
         tool_calls=[],
     )
-    hook = judges.live_hook(session_factory, _Judges)
+    hook_judges = _Judges()
+    hook = judges.live_hook(session_factory, lambda: hook_judges)
 
-    station = types.SimpleNamespace(clock=T, name="Station 78")
+    station = types.SimpleNamespace(clock=T, name="S301", station_id=STATION + 1)
     await hook(
         record,
         RunSet(tables.RunKind.LIVE, None),
-        station,  # ty: ignore[invalid-argument-type] # the hook reads its clock and name only
+        station,  # ty: ignore[invalid-argument-type] # the hook reads its clock and id only
     )
+    # Grounding is told the station's place from public.stations.
+    shown = [request.user for request in hook_judges.requests if "<station>" in request.user]
+    assert shown
+    assert all(f"<station>S{STATION + 1}, at 48.8500, 2.3500</station>" in user for user in shown)
 
     assert await _stored(session_factory) == {
         ("grounding", run_id): (1, "claude-haiku-5-5", "live", None, T),

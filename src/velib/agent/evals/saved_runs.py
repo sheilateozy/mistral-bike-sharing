@@ -33,11 +33,29 @@ class SavedRun:
     prompt_version: str
     messages: Sequence[dict[str, Any]]
     answer: dict[str, Any]
-    station_name: str
+    # The station as the judges are told it: see `station_place`.
+    station_place: str
 
     def reasons(self) -> list[str]:
         """The move's reason, then each report's reason; never the note for the next run."""
         return [self.answer["move"]["reason"], *(r["reason"] for r in self.answer["reports"])]
+
+
+def station_place(name: str, code: str, latitude: float, longitude: float) -> str:
+    """The station's name, its Paris district and its coordinates, for the judges.
+
+    Such as "Haies - Réunion, in the 20e arrondissement of Paris, at 48.8539, 2.4024".
+    The district is the station code without its last three digits; it is left out
+    when that isn't 1 to 20.
+    """
+    head = code[:-3]
+    district = int(head) if head.isdigit() and not head.startswith("0") else None
+    parts = [name]
+    if district is not None and 1 <= district <= 20:
+        ordinal = "1er" if district == 1 else f"{district}e"
+        parts.append(f"in the {ordinal} arrondissement of Paris")
+    parts.append(f"at {latitude:.4f}, {longitude:.4f}")
+    return ", ".join(parts)
 
 
 def label_contents(messages: Sequence[dict[str, Any]]) -> dict[str, str]:

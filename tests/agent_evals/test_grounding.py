@@ -16,6 +16,7 @@ from velib.agent.review.station.prompt import system_prompt
 
 RUN = uuid.UUID(int=7)
 STATION_NAME = "Danton - Serpente"
+STATION_PLACE = "Danton - Serpente, in the 6e arrondissement of Paris, at 48.8526, 2.3406"
 CLOCK = datetime.datetime(2026, 12, 4, 8, tzinfo=datetime.UTC)
 BRIEF = "# Context\n\nThe station holds 4 bikes of 20."
 MOVE = "12 pick-ups in the last hour [q1]. A concert starts at 20:00 [w1]. Add bikes now."
@@ -91,7 +92,7 @@ def _run(
         prompt_version="station-1",
         messages=messages,
         answer=answer,
-        station_name=STATION_NAME,
+        station_place=STATION_PLACE,
     )
 
 
@@ -261,6 +262,7 @@ async def test_step_2_gets_the_claim_its_reason_station_time_and_labels_content_
     (concert,) = [
         r for r in fake.asked(Support) if "<claim>\nA concert starts at 20:00\n" in r.user
     ]
+    assert f"<station>{STATION_PLACE}</station>" in concert.user
     for shown in ("Doors open at 20:00.", MOVE, STATION_NAME, "Friday 4 December 2026, 09:00"):
         assert shown in concert.user
     for elsewhere in ("Metro strike", '"rows": [[12]]', "holds 4 bikes of 20", REPORT):
@@ -352,8 +354,6 @@ def test_step_2_quotes_the_agents_own_words_for_readings_and_its_earlier_note() 
         assert quoted in checker
     for rule in (
         "END of that hour",
-        "after rounding",
-        "every hour",
         "showed none",
         "the brief's current facts win",
         "through those hours",
@@ -372,4 +372,51 @@ def test_step_1_lists_only_whole_facts_not_causes_meanings_or_scene_words() -> N
         "set the scene",
     ):
         assert rule in lister
-    assert grounding.PROMPT_VERSION == "grounding-2026-12-16.5"
+
+
+def test_step_2_is_lenient_it_fails_only_a_claim_that_would_mislead() -> None:
+    """The owner's rule, word for word: plainly wrong or made up fails; the rest passes."""
+    checker = " ".join(grounding.CHECK_INSTRUCTIONS.split())
+
+    assert "Answer one question: would this claim mislead the operator who reads it?" in checker
+    assert "If you are unsure, answer true." in checker
+    assert "<station> gives the district this station is in." in checker
+    assert "does the content support this claim?" not in checker
+    # What comes after the question stays.
+    assert checker.endswith(
+        "Give why, in one sentence of plain English, then supported, true or false."
+    )
+    assert grounding.PROMPT_VERSION == "grounding-2026-12-16.6"
+
+
+@pytest.mark.parametrize(
+    ("code", "latitude", "longitude", "place"),
+    [
+        (
+            "20123",
+            48.85391,
+            2.40237,
+            "Haies - Réunion, in the 20e arrondissement of Paris, at 48.8539, 2.4024",
+        ),
+        (
+            "1001",
+            48.86,
+            2.34,
+            "Haies - Réunion, in the 1er arrondissement of Paris, at 48.8600, 2.3400",
+        ),
+        (
+            "9038",
+            48.8832,
+            2.3308,
+            "Haies - Réunion, in the 9e arrondissement of Paris, at 48.8832, 2.3308",
+        ),
+        # Outside Paris's 20 districts, or no district in the code: left out.
+        ("92004", 48.82, 2.27, "Haies - Réunion, at 48.8200, 2.2700"),
+        ("301", 48.82, 2.27, "Haies - Réunion, at 48.8200, 2.2700"),
+        ("0123", 48.82, 2.27, "Haies - Réunion, at 48.8200, 2.2700"),
+    ],
+)
+def test_the_station_is_named_with_its_district_and_coordinates(
+    code: str, latitude: float, longitude: float, place: str
+) -> None:
+    assert saved_runs.station_place("Haies - Réunion", code, latitude, longitude) == place
