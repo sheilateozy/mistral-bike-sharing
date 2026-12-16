@@ -128,7 +128,7 @@ def test_the_run_list_puts_the_latest_run_first_with_its_hours(
     opened = next(
         i
         for i, s in enumerate(sets)
-        if s["hours"] and not running[i] and not s["label"].startswith("built-examples")
+        if s["hours"] and not running[i] and not (s["label"] or "").startswith("built-examples")
     )
     expect(choices.nth(opened)).to_have_attribute("aria-current", "true")
     # Every set of built examples says so, whatever its number; no other set does.
@@ -151,6 +151,24 @@ def test_the_run_list_puts_the_latest_run_first_with_its_hours(
             assert re.search(r"rules of \d+ \w+, v\d+", text), text
         else:
             assert "0 station runs" in text, text
+
+
+PLANTED = "One fault was planted in this hour's data, and the forecast was not recomputed."
+
+
+def test_every_built_examples_hour_says_a_fault_was_planted_and_no_real_hour_does(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    sets = page.request.get(f"{base_url}/api/sources/scratch/overview").json()["run_sets"]
+    built = [s for s in sets if (s["label"] or "").startswith("built-examples") and s["last_clock"]]
+    assert any(s["label"] != "built-examples" for s in built), "no numbered built set to check"
+    for run_set in [*built, next(s for s in sets if s["label"] == SET)]:
+        page.goto(
+            f"{base_url}/?source=scratch&label={run_set['label']}&hour={run_set['last_clock']}"
+        )
+        expect(page.get_by_role("heading", level=1)).to_be_visible()
+        notice = page.get_by_text(PLANTED)
+        expect(notice).to_have_count(int(run_set["label"] != SET))
 
 
 def test_a_set_switch_never_shows_the_old_sets_hour_under_the_new_one(
