@@ -1,6 +1,8 @@
 """What the page needs to be hosted: its health path, its headers, its database parts and
 its connection cap."""
 
+import importlib.util
+import pathlib
 import secrets
 
 import pydantic
@@ -13,9 +15,27 @@ from tests.agent_rows import SessionFactory, utc
 from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client, _get
 from velib.web.config import WebSettings
-from velib.web.main import SECURITY_HEADERS
 from velib.web.schemas import SourceName
-from velib.web.sources import MAX_CONNECTIONS, Sources
+from velib.web.sources import Sources
+
+# Written out, not read from the code under test, so that weakening either fails here.
+CONNECTIONS_PER_COPY = 4
+COPIES = 2  # max_instance_count in infra/web.tf
+HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+        "form-action 'none'; frame-ancestors 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Robots-Tag": "noindex, nofollow",
+}
+REPO = pathlib.Path(__file__).resolve().parents[2]
 
 BOTH: list[SourceName] = ["development", "live"]
 
@@ -89,7 +109,7 @@ def test_every_response_carries_the_security_headers_and_noindex(path: str) -> N
     settings = WebSettings(_env_file=None, sources=["live"], live_database_url=UNREACHABLE)
     with _client(settings, utc(12, 4, 12)) as client:
         response = client.get(path)
-    for name, value in SECURITY_HEADERS.items():
+    for name, value in HEADERS.items():
         assert response.headers[name] == value, (path, name)
     assert "noindex" in response.headers["X-Robots-Tag"]
     assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
@@ -143,7 +163,9 @@ def test_a_password_with_signs_survives_the_url() -> None:
 async def test_two_weeks_on_one_database_share_one_engine_of_four_connections(
     database_url: str,
 ) -> None:
-    assert await _engines_after_reading_both(_from_parts(database_url, BOTH)) == [MAX_CONNECTIONS]
+    assert await _engines_after_reading_both(_from_parts(database_url, BOTH)) == [
+        CONNECTIONS_PER_COPY
+    ]
 
 
 async def test_two_weeks_on_two_databases_split_the_four_connections(database_url: str) -> None:
@@ -157,7 +179,33 @@ async def test_two_weeks_on_two_databases_split_the_four_connections(database_ur
     )
     held = await _engines_after_reading_both(settings)
     assert len(held) == 2
-    assert sum(held) == MAX_CONNECTIONS
+    assert sum(held) == CONNECTIONS_PER_COPY
+
+
+async def test_one_week_offered_keeps_all_four_though_the_other_names_a_database(
+    database_url: str,
+) -> None:
+    other = sqlalchemy.make_url(database_url).update_query_dict({"application_name": "other"})
+    settings = WebSettings(
+        _env_file=None,
+        sources=["live"],
+        development_database_url=pydantic.SecretStr(database_url),
+        live_database_url=pydantic.SecretStr(other.render_as_string(hide_password=False)),
+    )
+    assert await _engines_after_reading_both(settings) == [CONNECTIONS_PER_COPY]
+
+
+def test_the_database_lets_the_web_login_hold_every_copy_s_connections() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "limit_login_connections", REPO / "scripts/limit_login_connections.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.LIMITS["web"] == COPIES * CONNECTIONS_PER_COPY
+    service = (REPO / "infra/web.tf").read_text()
+    assert f"max_instance_count = {COPIES}" in service
 
 
 def test_a_url_of_its_own_wins_over_the_parts(database_url: str) -> None:

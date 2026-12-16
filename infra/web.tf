@@ -48,8 +48,9 @@ variable "web_public" {
 }
 
 locals {
-  # The proxy's image, pinned by digest like every other image here.
-  cloud_sql_proxy_image = "gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.3@sha256:6724206fa45cbbec64ac729745d1e30c6ab4fd881c273afa869aece35f11b239"
+  # The proxy's image: the very one the cluster's jobs run (deploy/), so there is
+  # one version to look after. Move them together.
+  cloud_sql_proxy_image = "gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0"
 }
 
 # The page's own Google identity: it may read its one password and connect through
@@ -67,12 +68,21 @@ resource "google_secret_manager_secret_iam_member" "web_password" {
   member    = google_service_account.web.member
 }
 
-# What the proxy needs to open a connection (cloudsql.instances.connect and .get).
-# Cloud SQL grants it for the project only; the proxy names the one instance.
+# What the proxy needs to reach the database (cloudsql.instances.connect), for this
+# one instance only: Cloud SQL grants roles at project level, and the condition limits
+# it to the instance. It only opens the path: the page still logs in with the `web`
+# login's password, and the database checks it.
+# https://cloud.google.com/sql/docs/postgres/iam-conditions
 resource "google_project_iam_member" "web_sql_client" {
   project = var.project_id
   role    = "roles/cloudsql.client"
   member  = google_service_account.web.member
+
+  condition {
+    title       = "velib-db only"
+    description = "The activity page's proxy may reach the one database instance."
+    expression  = "resource.name == 'projects/${var.project_id}/instances/${google_sql_database_instance.main.name}' && resource.type == 'sqladmin.googleapis.com/Instance'"
+  }
 }
 
 # Direct VPC egress gives each instance addresses from this subnet: 2 per instance,
@@ -85,7 +95,9 @@ resource "google_compute_subnetwork" "web" {
   region        = var.region
   ip_cidr_range = "10.250.0.0/26"
 
-  # The proxy calls Google's APIs (Cloud SQL Admin) by their private routes.
+  # Only private addresses go through this subnet (egress PRIVATE_RANGES_ONLY below),
+  # so the proxy reaches Google's APIs the normal way. This keeps them reachable
+  # should anything for Google come this way too.
   private_ip_google_access = true
 }
 
