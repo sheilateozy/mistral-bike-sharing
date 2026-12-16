@@ -17,6 +17,8 @@ from velib.agent.evals import claude, report, score, stats
 from velib.agent.evals.grounding import PROMPT_VERSION, Grounding
 from velib.agent.evals.report import Row
 from velib.agent.evals.saved_runs import SavedRun
+from velib.agent.evals.trace_judge import PROMPT_VERSION as JUDGE_PROMPT_VERSION
+from velib.agent.evals.trace_judge import Judgement
 from velib.agent.job.run import RunSet
 
 type Metric = Literal[
@@ -83,6 +85,24 @@ def forecast_accuracy(accuracy: Mapping[str, Any], run_set: RunSet) -> EvalRow:
         (cell["days"] for steps in cells.values() for cell in steps.values()), default=0
     )
     return EvalRow("forecast_accuracy", run_set.run_kind, run_set.label, None, details)
+
+
+def trace_judge(run: SavedRun, found: Judgement) -> EvalRow:
+    """One run's trace_judge row: 1 for sound, 0 for not sound; the verdict, reasons and prompt version."""
+    return EvalRow(
+        "trace_judge",
+        run.run_kind,
+        run.label,
+        1 if found.verdict.verdict == "sound" else 0,
+        {
+            "verdict": found.verdict.verdict,
+            "reasons": found.verdict.reasons,
+            "judge_prompt_version": JUDGE_PROMPT_VERSION,
+        },
+        agent_run_id=run.agent_run_id,
+        clock=run.clock,
+        judged_by=claude.SONNET,
+    )
 
 
 # The whole-day replay at the main estimate, and at half and one and a half times it.
