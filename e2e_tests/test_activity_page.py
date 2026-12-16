@@ -1033,7 +1033,9 @@ def test_a_click_on_a_card_shows_more_and_less_but_never_on_its_links(
     expect(card.get_by_role("button", name="Show less")).to_be_visible()
     card.get_by_role("heading", level=3).click()
     expect(card.get_by_role("button", name="Show more")).to_be_visible()
-    # A click that ends a text selection selects; it doesn't toggle.
+    # A click that ends a text selection selects; it doesn't toggle. The card first glides
+    # back to its place.
+    _layout(page)
     box = card.get_by_role("heading", level=3).bounding_box()
     assert box
     middle = box["y"] + box["height"] / 2
