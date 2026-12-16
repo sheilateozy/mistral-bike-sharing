@@ -89,7 +89,7 @@ def flow(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
     proof.chapter("A card with a report is marked by its name")
     expect(
         page.get_by_role("article", name="Marché Saint-Germain").get_by_text(
-            "Unusual trips: nothing special +1", exact=True
+            "Unusual trips: Nothing found +1", exact=True
         )
     ).to_be_visible()
     proof.hold(3)

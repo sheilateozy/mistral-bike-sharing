@@ -50,7 +50,7 @@ KINDS: Final = {
         ),
         ReportKind(
             kind="unusual_demand",
-            title="Unusual trips: event found",
+            title="Unusual trips: Event found",
             meaning="An outside event sent far more or fewer riders than usual.",
             operator_does="Nothing to fix. The move covers it.",
             what_to_do=None,
@@ -58,7 +58,7 @@ KINDS: Final = {
         ),
         ReportKind(
             kind="ordinary",
-            title="Unusual trips: nothing special",
+            title="Unusual trips: Nothing found",
             meaning="Nothing special caused the anomaly.",
             operator_does="Nothing.",
             what_to_do=None,
@@ -66,7 +66,7 @@ KINDS: Final = {
         ),
         ReportKind(
             kind="unexplained",
-            title="Unusual trips: no cause found",
+            title="Unusual trips: No cause found",
             meaning="The agent looked and couldn't find the cause.",
             operator_does="Nothing yet.",
             what_to_do=None,

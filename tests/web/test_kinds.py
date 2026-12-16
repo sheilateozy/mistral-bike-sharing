@@ -56,9 +56,9 @@ def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
         ("faulty_bikes", None, "Faulty bikes \u2014 Send a repair crew"),
         ("access_blocked", None, "Access blocked \u2014 Keep trucks away until it reopens"),
         ("other", None, "Needs a look"),
-        ("unusual_demand", None, "Unusual trips: event found"),
-        ("ordinary", None, "Unusual trips: nothing special"),
-        ("unexplained", None, "Unusual trips: no cause found"),
+        ("unusual_demand", None, "Unusual trips: Event found"),
+        ("ordinary", None, "Unusual trips: Nothing found"),
+        ("unexplained", None, "Unusual trips: No cause found"),
         ("made_up", None, "made_up"),
     ],
 )
