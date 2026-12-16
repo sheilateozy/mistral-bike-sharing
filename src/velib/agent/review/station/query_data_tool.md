@@ -35,7 +35,7 @@ Same key. Use it for what riders wanted, the stations nearby, the whole network 
 | Column | Meaning |
 |---|---|
 | `pickups`, `returns`, `bikes`, `docks`, `marks_out_of_service` | As in `station_hourly`. |
-| `pickups_model` | Pick-ups scaled up to the whole hour, for the minutes the station had no bike. NULL when it had a bike for under 45 minutes, or was closed for half the hour or more: what riders wanted can't be known then. |
+| `pickups_model` | Pick-ups scaled up to the whole hour, for the minutes the station had no bike. NULL when it had a bike for under 45 minutes, when one of the hour's four 15-minute trip counts is missing, or when it was closed for half the hour or more: what riders wanted can't be known then. |
 | `returns_model` | The same for returns, with free docks. |
 | `neighbours` | Stations within 300 metres that reported in the hour. 0 if none. |
 | `neighbour_readings_got`, `neighbour_readings_empty`, `neighbour_readings_full` | Their minute readings added together. `neighbour_readings_empty / neighbour_readings_got` is the share of the time they were empty. |
@@ -78,6 +78,7 @@ Key: `(point, ts)`. The weather is kept for 9 points over Paris. `station_weathe
 |---|---|
 | `temperature_c`, `wind_speed_kmh` | The mean over the hour. |
 | `precipitation_mm` | What fell in the hour, in mm. |
+| `steps` | How many of the hour's four 15-minute steps the row holds. The newest hour is often not complete, so its rain reads low: keep `steps = 4`. |
 
 # Example
 
