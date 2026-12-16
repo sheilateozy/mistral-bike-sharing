@@ -484,7 +484,7 @@ class AccuracyRow(pydantic.BaseModel):
 
 
 class ForecastAccuracy(pydantic.BaseModel):
-    """Timestral against the baseline: every replay set shows the development days' row."""
+    """Timestral against the baseline over the set's own days."""
 
     days: int
     # The Paris days the row covers, when it names them.

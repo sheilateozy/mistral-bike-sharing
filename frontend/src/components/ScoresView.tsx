@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getScores, type RunSet, type Scores, type Source, type Station } from "../api.ts";
-import { dayInParis } from "../time.ts";
+import { dateInParis, dayInParis } from "../time.ts";
 import {
   ChangesPart,
   DaysPart,
@@ -73,35 +73,43 @@ export function ScoresView({
         <ViewLinks page="scores" />
         <DevControls sources={sources} current={current} sets={sets} runSet={runSet} />
       </div>
-      <header className="headline">
-        <h1>{setDays(runSet)}</h1>
-      </header>
-      {scores.isPending && <Loading what="Reading the scores" />}
-      {scores.isError && <Failure error={scores.error} />}
-      {data && !hasAny(data) && (
-        <div className="state-box" role="status">
-          <p>No scores for these runs yet.</p>
-        </div>
-      )}
-      {data && (
-        <div className="scores">
-          {data.saves && (
-            <>
-              <RidersPart saves={data.saves} />
-              {data.saves.days.length >= 2 && <DaysPart days={data.saves.days} />}
-              {data.saves.stations.length > 0 && (
-                <StationsPart stations={data.saves.stations} names={names} />
-              )}
-            </>
-          )}
-          {data.changes && <ChangesPart changes={data.changes} names={names} />}
-          {data.sound && <SoundPart judged={data.sound} names={names} />}
-          {data.grounded && <GroundedPart grounded={data.grounded} names={names} />}
-          {data.reports && <ReportsPart reports={data.reports} />}
-          {data.forecast && <ForecastPart forecast={data.forecast} stations={stations.length} />}
-          {data.saves && <MethodPart />}
-        </div>
-      )}
+      <div className="scores-column">
+        <header className="headline">
+          <h1>{setDays(runSet)}</h1>
+        </header>
+        {scores.isPending && <Loading what="Reading the scores" />}
+        {scores.isError && <Failure error={scores.error} />}
+        {data && !hasAny(data) && (
+          <div className="state-box" role="status">
+            <p>No scores for these runs yet.</p>
+          </div>
+        )}
+        {data && (
+          <div className="scores">
+            {data.saves && (
+              <>
+                <RidersPart saves={data.saves} />
+                {data.saves.days.length >= 2 && <DaysPart days={data.saves.days} />}
+                {data.saves.stations.length > 0 && (
+                  <StationsPart stations={data.saves.stations} names={names} />
+                )}
+              </>
+            )}
+            {data.changes && <ChangesPart changes={data.changes} names={names} />}
+            {data.sound && <SoundPart judged={data.sound} names={names} />}
+            {data.grounded && <GroundedPart grounded={data.grounded} names={names} />}
+            {data.reports && <ReportsPart reports={data.reports} />}
+            {data.forecast && (
+              <ForecastPart
+                forecast={data.forecast}
+                stations={stations.length}
+                setDay={runSet.first_clock ? dateInParis(runSet.first_clock) : null}
+              />
+            )}
+            {data.saves && <MethodPart />}
+          </div>
+        )}
+      </div>
     </main>
   );
 }

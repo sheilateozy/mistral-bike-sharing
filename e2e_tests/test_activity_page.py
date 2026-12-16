@@ -1188,7 +1188,9 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     page.get_by_role("link", name="Scores").click()
 
     expect(page.get_by_role("link", name="Scores")).to_have_attribute("aria-current", "page")
-    expect(page.get_by_role("region", name="Riders saved")).to_contain_text("riders on 4 December")
+    riders = page.get_by_role("region", name="Riders saved")
+    expect(riders).to_contain_text("55riders")
+    expect(riders).not_to_contain_text("December")
     expect(page.get_by_text("One day is too few to say which is better.")).to_be_visible()
     expect(page.get_by_role("heading", name="The agent changed 1 of 1 move")).to_be_visible()
     expect(page.get_by_role("cell", name="Add 5 bikes now")).to_be_visible()

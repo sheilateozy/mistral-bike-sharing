@@ -288,7 +288,49 @@ def _accuracy(bikes: float, days: int, first: str, last: str) -> dict:
     }
 
 
-async def test_every_replay_set_shows_the_newest_development_days_forecast_accuracy(
+async def test_a_set_shows_its_own_forecast_accuracy_and_no_other(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save(
+        evals,
+        [
+            _row("forecast_accuracy", None, _accuracy(5.2, 1, "2026-12-04", "2026-12-04")),
+            # The development days' row, another set's and live's: never this set's figure.
+            _row(
+                "forecast_accuracy",
+                None,
+                _accuracy(97.0, 22, "2026-11-20", "2026-12-11"),
+                label="forecast-days 2026-11-20 to 2026-12-11",
+                created_at=utc(12, 6, 13),
+            ),
+            _row(
+                "forecast_accuracy",
+                None,
+                _accuracy(99.0, 1, "2026-12-03", "2026-12-03"),
+                label=scene.OLDER_LABEL,
+            ),
+            _row(
+                "forecast_accuracy",
+                None,
+                _accuracy(98.0, 7, "2026-12-12", "2026-12-18"),
+                run_kind="live",
+                label=None,
+            ),
+        ],
+    )
+    assert _scores(client)["forecast"] == {
+        "days": 1,
+        "first_day": "2026-12-04",
+        "last_day": "2026-12-04",
+        "rows": [
+            {"series": "bikes", "more_accurate": [5.2, 7.0, 9.4]},
+            {"series": "pickups", "more_accurate": [11.0, None, 11.0]},
+            {"series": "returns", "more_accurate": [-3.0, 12.1, 11.0]},
+        ],
+    }
+
+
+async def test_a_set_with_no_forecast_row_of_its_own_shows_none(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await _save(
@@ -297,43 +339,29 @@ async def test_every_replay_set_shows_the_newest_development_days_forecast_accur
             _row(
                 "forecast_accuracy",
                 None,
-                _accuracy(4.0, 20, "2026-11-20", "2026-12-09"),
-                label="forecast-days 2026-11-20 to 2026-12-09",
-                created_at=utc(12, 6, 9),
-            ),
-            _row(
-                "forecast_accuracy",
-                None,
-                _accuracy(5.2, 22, "2026-11-20", "2026-12-11"),
+                _accuracy(97.0, 22, "2026-11-20", "2026-12-11"),
                 label="forecast-days 2026-11-20 to 2026-12-11",
             ),
-            # The set's own row and live's row are not the development days' figure.
-            _row("forecast_accuracy", None, _accuracy(99.0, 1, "2026-12-04", "2026-12-04")),
             _row(
                 "forecast_accuracy",
                 None,
                 _accuracy(98.0, 7, "2026-12-12", "2026-12-18"),
                 run_kind="live",
                 label=None,
-                created_at=utc(12, 6, 13),
             ),
         ],
     )
-    expected = {
-        "days": 22,
-        "first_day": "2026-11-20",
-        "last_day": "2026-12-11",
-        "rows": [
-            {"series": "bikes", "more_accurate": [5.2, 7.0, 9.4]},
-            {"series": "pickups", "more_accurate": [11.0, None, 11.0]},
-            {"series": "returns", "more_accurate": [-3.0, 12.1, 11.0]},
-        ],
-    }
-    assert _scores(client)["forecast"] == expected
-    assert (
-        _scores(client, f"/api/sources/development/scores?label={scene.OLDER_LABEL}")["forecast"]
-        == expected
-    )
+    assert _scores(client)["forecast"] is None
+
+
+async def test_a_forecast_row_without_its_days_still_shows(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    details = _accuracy(5.2, 1, "", "")
+    del details["first_day"], details["last_day"]
+    await _save(evals, [_row("forecast_accuracy", None, details)])
+    forecast = _scores(client)["forecast"]
+    assert (forecast["first_day"], forecast["last_day"], forecast["days"]) == (None, None, 1)
 
 
 async def test_a_row_with_another_shape_is_left_out_not_a_failure(

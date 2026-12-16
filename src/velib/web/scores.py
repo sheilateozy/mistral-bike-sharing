@@ -32,10 +32,8 @@ METRICS: Final = (
     "trace_judge",
     "grounding",
     "report_key",
+    "forecast_accuracy",
 )
-# Every replay set shows the development days' forecast accuracy, one row written with
-# this label prefix ("forecast-days 2026-11-20 to 2026-12-11"); live has its own row.
-FORECAST_DAYS: Final = "forecast-days "
 SERIES: Final = ("bikes", "pickups", "returns")
 STEPS: Final = ("1", "2", "3")
 
@@ -349,45 +347,12 @@ async def _changes(session: Session, kind: RunKind, label: str | None) -> schema
     )
 
 
-async def _forecast_row(session: Session, kind: RunKind) -> list[_Row]:
-    """The newest forecast_accuracy row a set of `kind` shows: live's own, or the development days'."""
-    table = evals.EVALS
-    found = (
-        await session.execute(
-            sqlalchemy.select(table.c.details)
-            .where(
-                table.c.metric == "forecast_accuracy",
-                table.c.run_kind == kind,
-                table.c.label.is_(None)
-                if kind == RunKind.LIVE
-                else table.c.label.startswith(FORECAST_DAYS, autoescape=True),
-            )
-            .order_by(table.c.created_at.desc())
-            .limit(1)
-        )
-    ).first()
-    if found is None:
-        return []
-    return [
-        _Row(
-            metric="forecast_accuracy",
-            agent_run_id=None,
-            paris_day=None,
-            clock=None,
-            value=None,
-            details=found.details,
-            station_id=None,
-        )
-    ]
-
-
 async def scores(session: Session, kind: RunKind, label: str | None) -> schemas.Scores:
     """Everything the Scores view shows for run set (`kind`, `label`)."""
-    present = await evals.present(session)
-    rows = await _rows(session, kind, label) if present else []
+    rows = await _rows(session, kind, label) if await evals.present(session) else []
     sound = _kept((r for r in rows if r.metric == "trace_judge"), _judged)
-    forecast_rows = await _forecast_row(session, kind) if present else []
-    forecast = _kept(forecast_rows, _forecast)
+    # The set's own row: every figure on the view is for the set's own days.
+    forecast = _kept((r for r in rows if r.metric == "forecast_accuracy"), _forecast)
     return schemas.Scores(
         run_kind=kind,
         label=label,

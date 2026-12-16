@@ -159,11 +159,8 @@ function Key() {
 export function RidersPart({ saves }: { saves: Saves }) {
   const days = saves.days.length;
   const total = wholeRiders(saves.agent);
-  const noun = Math.abs(total) === 1 ? "rider" : "riders";
-  let when = `${noun} in all`;
-  const first = saves.days[0];
-  if (days === 1 && first) when = `${noun} on ${dayText(first.paris_day)}`;
-  if (days > 1) when = `${noun} over ${days} days`;
+  // The title above already names the day or days.
+  const when = Math.abs(total) === 1 ? "rider" : "riders";
   const scale = scaleOf([saves.agent, saves.code]);
   return (
     <section className="part riders" aria-label="Riders saved">
@@ -301,8 +298,8 @@ function ChangeRow({
       <td data-tone={change.code_move ? moveTone(change.code_move) : "still"}>
         {change.code_move ? moveText(change.code_move, change.clock) : "Not on code's list"}
       </td>
-      <td className="change-arrow" aria-label="changed to">
-        →
+      <td className="change-arrow">
+        <span aria-hidden="true">→</span>
       </td>
       <td data-tone={moveTone(change.agent_move)}>{moveText(change.agent_move, change.clock)}</td>
     </tr>
@@ -422,9 +419,7 @@ export function GroundedPart({ grounded, names }: { grounded: Grounded; names: N
       </p>
       {grounded.failed.length > 0 && (
         <details className="failed">
-          <summary>
-            {count(grounded.failed.length, "fact that failed", "facts that failed")}
-          </summary>
+          <summary>See them</summary>
           <ul>
             {grounded.failed.map((fact) => (
               <li key={`${fact.agent_run_id}-${fact.text}`}>
@@ -472,17 +467,19 @@ function kindText(kind: string): string {
 }
 
 export function ReportsPart({ reports }: { reports: ReportCheck[] }) {
-  const sent = reports.filter((r) => r.verdict !== "missed");
-  const right = sent.filter((r) => r.verdict === "right").length;
-  const missed = reports.length - sent.length;
+  const tally = (verdict: ReportCheck["verdict"]) =>
+    reports.filter((r) => r.verdict === verdict).length;
+  const missed = tally("missed");
+  const heading = [
+    `${tally("right")} right`,
+    `${tally("wrong")} wrong`,
+    `${tally("unsure")} unsure`,
+    ...(missed > 0 ? [`${missed} missed`] : []),
+  ].join(", ");
   const manyDays = new Set(reports.map((r) => r.paris_day)).size > 1;
   return (
     <section className="part" aria-label="Reports">
-      <h2>
-        {sent.length > 0
-          ? `${right} of ${count(sent.length, "report", "reports")} ${was(right)} right`
-          : `No reports, and ${count(missed, "problem", "problems")} missed`}
-      </h2>
+      <h2>Reports: {heading}</h2>
       <table className="plain report-checks">
         <thead>
           <tr>
@@ -554,18 +551,23 @@ function claimOf(cells: number[]): [string, string, string] {
 export function ForecastPart({
   forecast,
   stations,
+  setDay,
 }: {
   forecast: ForecastAccuracy;
   stations: number;
+  /** The run set's first Paris day, for a row that doesn't name its own. */
+  setDay: string | null;
 }) {
   const cells = forecast.rows.flatMap((row) =>
     row.more_accurate.filter((v): v is number => v !== null),
   );
   const most = Math.max(0, ...cells);
-  const span =
-    forecast.first_day && forecast.last_day
-      ? `${dayText(forecast.first_day)} to ${dayText(forecast.last_day)}`
-      : count(forecast.days, "day", "days");
+  const first = forecast.first_day ?? setDay;
+  const last = forecast.last_day ?? first;
+  let span = count(forecast.days, "day", "days");
+  if (first && last) {
+    span = first === last ? dayText(first) : `${dayText(first)} to ${dayText(last)}`;
+  }
   const claim = cells.length > 0 ? claimOf(cells) : null;
   return (
     <section className="part" aria-label="Timestral's forecast accuracy">
