@@ -727,8 +727,12 @@ def test_the_context_shows_the_note_the_run_was_given(
     )
     detail = page.get_by_role("region", name="Step detail")
     note = trace["given_note"]
-    expect(detail.get_by_text(f"Note to itself from its run at {note['written']}")).to_be_visible()
+    # It comes last, under its own heading, and no longer inside "Earlier answers".
+    last = detail.get_by_role("heading", level=2).last
+    expect(last).to_have_text(re.compile(r"^Your note to yourself from your previous run, at "))
+    expect(last).to_contain_text(note["written"].split(" ")[-1])
     expect(detail).to_contain_text(note["text"].split("\n")[0][:60])
+    expect(detail).not_to_contain_text(f"Your note from {note['written']}")
 
 
 def test_a_running_set_is_marked_and_never_opened_first(

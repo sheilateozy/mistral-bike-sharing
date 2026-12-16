@@ -8,6 +8,7 @@ import { setView } from "../url.ts";
 import { Decision } from "./Answer.tsx";
 import { FoldText, Markdown } from "./bits.tsx";
 import { CallDetail } from "./CallDetail.tsx";
+import { noteAtEnd } from "./givenNote.ts";
 import { callMeta, labelsOf, type StepItem, stepsOf } from "./steps.ts";
 
 function close() {
@@ -59,19 +60,22 @@ function StepDetail({ item, trace, cite }: { item: StepItem; trace: Trace; cite:
           <Markdown text={trace.system_prompt} />
         </>
       );
-    case "context":
+    case "context": {
+      // An old brief's note moves to the end, where new briefs carry it themselves.
+      const note = noteAtEnd(trace.context, trace.given_note, trace.clock);
       return (
         <>
           <h3>Context</h3>
-          {trace.given_note && (
-            <div className="next-note given-note">
-              <span className="who">Note to itself from its run at {trace.given_note.written}</span>
-              <p className="prose">{trace.given_note.text}</p>
+          <Markdown text={note ? note.brief : trace.context} />
+          {note && (
+            <div className="markdown">
+              <h2>{note.heading}</h2>
+              <p className="given-note">{note.text}</p>
             </div>
           )}
-          <Markdown text={trace.context} />
         </>
       );
+    }
     case "turn":
       return (
         <>

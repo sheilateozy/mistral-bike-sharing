@@ -1832,9 +1832,9 @@ section.next-note hr {
   color: var(--ink-soft);
 }
 
-/* The note a run was given sits above its context, set apart like the one it leaves. */
+/* The note a run was given, at the end of its context: plain text, its lines kept. */
 .given-note {
-  margin: 0 0 18px;
+  white-space: pre-line;
 }
 
 /* The station's other runs: each arrow names the hour it goes to, "‹ 08:00". */

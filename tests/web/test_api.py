@@ -513,6 +513,15 @@ def test_a_given_note_that_ends_the_context_is_read_whole() -> None:
     )
 
 
+def test_a_brief_that_ends_with_its_own_note_section_gives_no_note_to_lift() -> None:
+    """New briefs carry the note as their last section: the page shows them as sent."""
+    context = (
+        "## Earlier answers for this station\n\n### Fri 4 Dec 08:00\n\n- Move: keep\n\n"
+        "## Your note to yourself from your previous run, at 08:00\n\nFirst line [w2].\n"
+    )
+    assert trace.given_note(context) is None
+
+
 # agent.evals comes from the eval build's migration, so these tests write into the real
 # table, under its real keys: a re-run replaces a row, never adds a second.
 
