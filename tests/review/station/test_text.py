@@ -172,7 +172,7 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
     # Moved on whenever the prompt, the tools or the station map changes.
-    assert PROMPT_VERSION == "station-2026-12-16.24"
+    assert PROMPT_VERSION == "station-2026-12-16.25"
     assert NEED.name == "station"
 
 
@@ -763,3 +763,27 @@ def test_the_submit_checks_are_a_list_and_nothing_says_room(task: StationTask) -
     tools = json.dumps([*task.lookup_tools, task.final_tool], ensure_ascii=False)
     read = f"{prompt}\n{task.brief}\n{tools}\n{_strings_the_agent_can_read()}".lower()
     assert re.findall(r"\broom\b", read) == []
+
+
+ANOMALY_CHECK = "    - `reports` has at least one item, because an anomaly fired.\n"
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_the_checks_are_one_unbroken_list_with_the_anomaly_line_only_when_it_fired(
+    task: StationTask,
+) -> None:
+    prompt = task.system_prompt
+    start = prompt.index("The checks are:\n")
+    listed = prompt[start:].splitlines()[1:]
+    assert all(line.startswith("    - ") for line in listed), listed
+    expected = 7 if task.facts.anomaly_fired else 6
+    assert len(listed) == expected
+    assert (ANOMALY_CHECK in prompt) is task.facts.anomaly_fired
+    assert (
+        "    - Every reason is filled.\n"
+        + (ANOMALY_CHECK if task.facts.anomaly_fired else "")
+        + "    - The note for the next run has at most 150 words."
+        in prompt
+    )
+    assert "0 means no bikes move.\n" in prompt
+    assert "leave both null" not in prompt

@@ -98,7 +98,10 @@ After the run, every fact in your reasons is checked against the sources in the 
 - `submit_decision` ends the run. Call it on its own. Your answer is then checked. If a check fails, you get the problems back and can fix them and submit again. The checks are:
     - Every label in your reasons exists in this run.
     - If you keep the proposed move, `direction`, `bikes_needed` and `by_when` are null. The proposed move is filled in for you.
-    - If you change it, `bikes_needed` has a number. If that number is above 0, give `direction` and `by_when` too. If it is 0, no bikes move, so leave both null.
+    - If you change it, `bikes_needed` has a number. If that number is above 0, give `direction` and `by_when` too. 0 means no bikes move.
     - `bikes_needed` fits the station's capacity: no more than the bikes there now when you remove, and no more than the free docks when you add.
     - Every reason is filled.
+<!-- anomaly -->
+    - `reports` has at least one item, because an anomaly fired.
+<!-- /anomaly -->
     - The note for the next run has at most 150 words.
