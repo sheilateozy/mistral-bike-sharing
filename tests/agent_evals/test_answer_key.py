@@ -94,8 +94,10 @@ def _plain(value: Any) -> Any:
 class _Tools:
     """Fake look-ups: every query gives one row, every search one page; or fail when told."""
 
-    def __init__(self, *, fail: bool = False) -> None:
+    def __init__(self, *, fail: bool = False, row: Any = 0, published: str | None = None) -> None:
         self.fail = fail
+        self.row = row
+        self.published = published
         self.queries: list[str] = []
         self.searches: list[str] = []
 
@@ -104,14 +106,19 @@ class _Tools:
         self.queries.append(sql)
         if self.fail:
             raise QueryFailed('relation "decisions" does not exist')
-        return QueryResult(columns=["pickups"], rows=[[0]])
+        return QueryResult(columns=["value"], rows=[[1, self.row]])
 
     async def search(self, query: str, objective: str) -> SearchResponse:
         """Record the search; one page, or a failure."""
         self.searches.append(query)
         if self.fail:
             raise SearchFailed("The search service answered 500: no reason given")
-        page = WebResult(url="https://example.org/travaux", title="Travaux", highlights=["x"])
+        page = WebResult(
+            url="https://example.org/travaux",
+            title="Travaux",
+            highlights=["x"],
+            publishedDate=self.published,
+        )
         return SearchResponse(results=[page], cost_usd=0.005)
 
 
@@ -340,3 +347,48 @@ async def test_turns_are_capped_too_so_calls_to_no_tool_cannot_loop_for_ever() -
 
     assert len(messages.created) == answer_key.MAX_TURNS
     assert len(messages.parsed) == 1
+
+
+HELD = answer_key.StationDay(
+    station_id=129025451,
+    name="Douai - Bruxelles",
+    day=DAY,
+    held_out_from=datetime.date(2026, 12, 12),
+)
+
+
+@pytest.mark.parametrize(
+    ("tools", "station", "read"),
+    [
+        # 00:30 UTC on the 12th is 01:30 Paris: held out.
+        (_Tools(row="2026-12-12T00:30:00+00:00"), HELD, "look-up 2 (query_data)"),
+        # A Paris date in the week.
+        (_Tools(row=["2026-12-13", 4]), HELD, "look-up 2 (query_data)"),
+        (_Tools(published="2026-12-14T08:00:00.000Z"), HELD, "look-up 1 (web_search)"),
+        # 23:00 Paris on the 11th, and the day before: not held out.
+        (_Tools(row="2026-12-11T22:00:00+00:00", published="2026-12-11"), HELD, None),
+        # No held-out date (the live week): no check.
+        (_Tools(row="2026-12-14T00:00:00+00:00"), STATION, None),
+    ],
+    ids=["utc-time", "paris-date", "page", "just-before", "no-held-out-date"],
+)
+async def test_a_run_that_read_the_held_out_week_is_not_judged(
+    tools: _Tools, station: answer_key.StationDay, read: str | None
+) -> None:
+    turns = [
+        _turn(_use(1, "web_search", query="travaux", objective="o")),
+        _turn(_use(2, "query_data", query="SELECT 1", objective="o")),
+        _turn(_text("Done."), stop_reason="end_turn"),
+    ]
+    client, _ = _client(turns, _key())
+
+    if read is None:
+        await answer_key.judge(client, tools, station)
+        return
+    with pytest.raises(
+        answer_key.HeldOutRead, match=read.replace("(", r"\(").replace(")", r"\)")
+    ) as raised:
+        await answer_key.judge(client, tools, station)
+    # Its look-ups and cost are kept for the record.
+    assert len(raised.value.result.lookups) == 2
+    assert isinstance(raised.value, claude.CallFailed)

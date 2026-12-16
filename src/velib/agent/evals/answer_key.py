@@ -24,11 +24,12 @@ import importlib.resources
 import json
 import re
 import zoneinfo
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, Final, Literal, Protocol, get_args
 
 import anthropic
 import pydantic
+import structlog
 
 from velib.agent.evals import claude
 from velib.agent.review import statement
@@ -52,6 +53,7 @@ EFFORT: Final = "high"
 ROWS_SHOWN: Final = 200
 _HOUR: Final = re.compile(r"^([01]\d|2[0-3]):00$")
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
+log = structlog.get_logger()
 PROMPT_VERSION: Final = "answer-key-2026-12-16.3"
 
 
@@ -473,7 +475,62 @@ async def judge(
     _stop_if_failed(final)
     if final.parsed_output is None:
         raise claude.CallFailed("no key in the reply")
-    return KeyResult(final.parsed_output, run.lookups, spent, run.search_cost_usd)
+    found = KeyResult(final.parsed_output, run.lookups, spent, run.search_cost_usd)
+    if station.held_out_from is not None:
+        _stop_if_held_out_read(found, station.held_out_from)
+    return found
+
+
+class HeldOutRead(claude.CallFailed):
+    """The judge read a row or a page from the held-out week: its key is not judged.
+
+    `result` keeps the key, its look-ups and its cost for the record.
+    """
+
+    def __init__(self, message: str, result: KeyResult) -> None:
+        super().__init__(message)
+        self.result = result
+
+
+def _stop_if_held_out_read(found: KeyResult, held_out_from: datetime.date) -> None:
+    """Raise `HeldOutRead` naming the first look-up with a time at or after `held_out_from`.
+
+    Rows: every value that reads as an ISO time or date. Pages: `publishedDate`. A time
+    with a zone is compared with Paris midnight starting the held-out day; a date, or a
+    time with no zone, by its date.
+    """
+    start = datetime.datetime.combine(held_out_from, datetime.time(), PARIS)
+    for number, lookup in enumerate(found.lookups, start=1):
+        if lookup.tool == QUERY_DATA:
+            values = list(_flat(lookup.result.get("rows", [])))
+        else:
+            values = [page.get("publishedDate") for page in lookup.result.get("results", [])]
+        if any(_on_or_after(value, start) for value in values):
+            where = f"look-up {number} ({lookup.tool})"
+            log.warning("answer_key_read_held_out", lookup=number, tool=lookup.tool)
+            raise HeldOutRead(f"{where} read data from the held-out week", found)
+
+
+def _flat(value: Any) -> Iterator[Any]:
+    """Every value inside nested lists."""
+    if isinstance(value, list):
+        for item in value:
+            yield from _flat(item)
+    else:
+        yield value
+
+
+def _on_or_after(value: Any, start: datetime.datetime) -> bool:
+    """Whether `value` is an ISO time or date at or after `start`; False for anything else."""
+    if not isinstance(value, str):
+        return False
+    try:
+        moment = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    if moment.tzinfo is None:
+        return moment.date() >= start.date()
+    return moment >= start
 
 
 def _stop_if_failed(reply: Any) -> None:
