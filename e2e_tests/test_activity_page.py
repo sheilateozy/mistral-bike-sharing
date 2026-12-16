@@ -1385,33 +1385,40 @@ def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, st
     raise AssertionError("no hour has both a sound and a weak card")
 
 
-def test_on_a_wide_screen_each_verdict_badge_sits_just_after_its_move_on_one_line(
-    page: playwright.sync_api.Page, base_url: str
+@pytest.mark.parametrize(("width", "height"), [(1440, 900), (1280, 800)])
+def test_each_verdict_badge_sits_just_after_its_move_on_one_line_in_the_busiest_hours(
+    page: playwright.sync_api.Page, base_url: str, width: int, height: int
 ) -> None:
-    """The busiest judged hour, 8 cards, on the wider laptop screen: each card is wide
-    enough for its move and verdict badge on one line, and still no card covers another."""
-    page.set_viewport_size({"width": 1440, "height": 900})
-    page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour=2026-12-10T09:00:00Z")
-    expect(page.get_by_role("heading", level=1)).to_contain_text("Thursday 10 December, 10:00")
-    expect(page.get_by_role("button", name=re.compile("^Move: "))).to_have_count(8)
-    layout = _layout(page)
-    assert len(layout["places"]) == 8
-    assert layout["problems"] == []
-    lines = page.evaluate(
-        """() => [...document.querySelectorAll(".float")].map((f) => {
-            const move = f.querySelector(".move").getBoundingClientRect();
-            const text = f.querySelector(".move-text").getBoundingClientRect();
-            const badge = f.querySelector(".move .sound-mark").getBoundingClientRect();
-            return {
-                name: f.querySelector("h3").textContent,
-                sameLine: badge.top < text.bottom && badge.bottom > text.top,
-                gap: badge.left - text.right,
-            };
-        })"""
-    )
-    for line in lines:
-        assert line["sameLine"], line["name"]
-        assert 0 <= line["gap"] <= 12, line["name"]
+    """The busiest judged hours, 8 and 7 cards, on both laptop screens: each card is wide
+    enough for its move and verdict badge on one line, and no card covers another or a
+    station's dot."""
+    page.set_viewport_size({"width": width, "height": height})
+    for clock, shown, count in (
+        ("2026-12-10T09:00:00Z", "10:00", 8),
+        ("2026-12-10T10:00:00Z", "11:00", 7),
+    ):
+        page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour={clock}")
+        expect(page.get_by_role("heading", level=1)).to_contain_text(
+            f"Thursday 10 December, {shown}"
+        )
+        expect(page.get_by_role("button", name=re.compile("^Move: "))).to_have_count(count)
+        layout = _layout(page)
+        assert len(layout["places"]) == count
+        assert layout["problems"] == [], shown
+        lines = page.evaluate(
+            """() => [...document.querySelectorAll(".float")].map((f) => {
+                const text = f.querySelector(".move-text").getBoundingClientRect();
+                const badge = f.querySelector(".move .sound-mark").getBoundingClientRect();
+                return {
+                    name: f.querySelector("h3").textContent,
+                    sameLine: badge.top < text.bottom && badge.bottom > text.top,
+                    gap: badge.left - text.right,
+                };
+            })"""
+        )
+        for line in lines:
+            assert line["sameLine"], (shown, line["name"])
+            assert 0 <= line["gap"] <= 12, (shown, line["name"])
 
 
 def test_a_click_on_a_judged_source_badge_pins_the_judges_evaluation_with_a_way_to_the_trace(

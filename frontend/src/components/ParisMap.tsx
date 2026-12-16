@@ -42,14 +42,16 @@ function useSize(element: React.RefObject<HTMLElement | null>): { width: number;
 /**
  * A card's home: one slot per station, kept all day, as wide as a card with a short move
  * and as tall as the station's tallest closed card that day. A card is as wide as its move
- * and verdict badge on one line: 298 to 312 pixels for a short move like "Add 3 bikes
- * now", 346 for "Remove 4 bikes now", about 376 for one due by a set time. On a narrower
- * map styles.css caps a card's width, and the slots are no wider than that cap. A closed card measures 131 pixels with no report and 177 to
- * 217 with one or two (a report's chip row is about 45). A card wider or taller than its
- * slot while closed makes the others step aside.
+ * and verdict badge on one line: at 1440, 296 to 310 pixels for a short move like "Add 3
+ * bikes now", 344 for "Remove 4 bikes now", about 376 for one due by a set time; a little
+ * less on a narrower map, where styles.css shrinks the text. A closed card with no report
+ * is 131 pixels tall (shorter on a narrower map), and each report's chip row adds about
+ * 45. A card wider or taller than its slot while closed makes the others step aside.
  */
 const SLOT_WIDTH = 312;
-const slotHeight = (reports: number) => 140 + 45 * reports;
+/** A slot's height: `--card-slot` (styles.css: a closed card with no report, plus air),
+ * and about 45 for each report's chip row. */
+const slotHeight = (base: number, reports: number) => base + 45 * reports;
 
 /** The room an open card keeps from the map's top and bottom edges. */
 const EDGE = 10;
@@ -188,8 +190,8 @@ export function ParisMap({
     const keep = keepClear(element, width);
     const ground = { width, height, dots, keep };
     const floats = [...element.querySelectorAll<HTMLElement>(".float")];
-    const most = floats[0] ? Number.parseFloat(getComputedStyle(floats[0]).maxWidth) : Number.NaN;
-    const slotWidth = Number.isNaN(most) ? SLOT_WIDTH : Math.min(SLOT_WIDTH, most);
+    const base =
+      Number.parseFloat(getComputedStyle(element).getPropertyValue("--card-slot")) || 140;
     // Every card as it is closed: an open card counts with the size it had closed, so
     // opening or closing it changes no other card's place.
     const items: Item[] = floats.map((float) => {
@@ -201,14 +203,14 @@ export function ParisMap({
     });
     // The day's homes: the stations still without one get one, around those given.
     // A judged hour's key is taller, so judged and unjudged hours each get their homes.
-    const homesKey = `${day}|${width}x${height}|${judged}`;
+    const homesKey = `${day}|${width}x${height}|${judged}|${base}`;
     const given = homesByDay.get(homesKey) ?? new Map<number, Rect>();
     const missing = [...new Set([...dayCards.keys(), ...items.map((item) => item.id)])]
       .filter((id) => !given.has(id))
       .sort((a, b) => a - b);
     const homes = missing.length
       ? place(
-          missing.map((id) => ({ id, w: slotWidth, h: slotHeight(dayCards.get(id) ?? 0) })),
+          missing.map((id) => ({ id, w: SLOT_WIDTH, h: slotHeight(base, dayCards.get(id) ?? 0) })),
           ground,
           { fixed: given },
         )
@@ -239,12 +241,12 @@ export function ParisMap({
       ? placeOnce(`${homesKey}|${keyOf(width, height, keep, items)}`, () => {
           const still = new Map([...atHome].filter(([id]) => !movers.some((m) => m.id === id)));
           const alone = place(movers, ground, { stay: atHome, fixed: still });
-          if (isClear(alone, keep)) return alone;
+          if (isClear(alone, keep, dots)) return alone;
           const near = place(items, ground, { stay: atHome });
-          if (isClear(near, keep)) return near;
+          if (isClear(near, keep, dots)) return near;
           // Nothing clear near home: lay the hour out afresh, if that is clear.
           const fresh = place(items, ground);
-          return isClear(fresh, keep) ? fresh : near;
+          return isClear(fresh, keep, dots) ? fresh : near;
         })
       : atHome;
     // An open card keeps the left and top it had closed and grows downward, shifting up

@@ -228,11 +228,23 @@ export function place(
   return winner?.at ?? new Map<number, Rect>(fixed);
 }
 
-/** Whether no two placed cards overlap and none covers anything in `keep`. */
-export function isClear(at: Map<number, Rect>, keep: Rect[]): boolean {
-  const rects = [...at.values()];
-  return !rects.some(
-    (a, i) =>
-      rects.slice(i + 1).some((b) => overlaps(a, b)) || keep.some((kept) => overlaps(a, kept)),
+/**
+ * Whether no two placed cards overlap, none covers anything in `keep`, and none covers
+ * another station's dot (when `dots` are given).
+ */
+export function isClear(
+  at: Map<number, Rect>,
+  keep: Rect[],
+  dots: Map<number, Point> = new Map(),
+): boolean {
+  const placed = [...at];
+  return !placed.some(
+    ([id, a], i) =>
+      placed.slice(i + 1).some(([, b]) => overlaps(a, b)) ||
+      keep.some((kept) => overlaps(a, kept)) ||
+      [...dots].some(
+        ([station, q]) =>
+          station !== id && overlaps(a, { x: q.x - DOT, y: q.y - DOT, w: 2 * DOT, h: 2 * DOT }),
+      ),
   );
 }

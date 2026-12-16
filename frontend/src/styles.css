@@ -948,6 +948,8 @@ a.cite-part:hover {
 }
 
 .mapstage {
+  /* The height a card's day slot keeps for a closed card with no report (ParisMap). */
+  --card-slot: 140px;
   position: relative;
   /* Cards stack among themselves (the one pressed last in front), never over the page's
      controls or the note on the two weeks. */
@@ -1131,8 +1133,9 @@ a.cite-part:hover {
   white-space: nowrap;
 }
 
-/* On a narrower map the move's text, the card's sides and the gap give a little, so the
-   busiest hour's cards still clear each other with every badge on its move's line. */
+/* On a narrower map the move's text, the card's sides, the gap and the excerpt give a
+   little, so the busiest hour's cards still clear each other and every station's dot,
+   with every badge on its move's line. */
 @media (width < 1400px) {
   .float .card .move {
     font-size: 1.15rem;
@@ -1144,6 +1147,15 @@ a.cite-part:hover {
 
   .float .move:has(.sound-mark) {
     column-gap: 8px;
+  }
+
+  /* A closed card's excerpt keeps one line, so the cards are shorter too. */
+  .float[data-open="false"] .card .reason {
+    -webkit-line-clamp: 1;
+  }
+
+  .mapstage {
+    --card-slot: 120px;
   }
 }
 
