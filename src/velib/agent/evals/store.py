@@ -74,7 +74,12 @@ async def _warn_of_live_changes(
     key: tuple[str, ...],
     where: sqlalchemy.ColumnElement[bool],
 ) -> None:
-    """Warn of each live row whose stored value the write is about to change."""
+    """Warn of each live row whose stored value the write is about to change.
+
+    The collector's rebuild of the newest hour can change one on purpose (none of
+    108,275 station-hours over 71 live hours to 16 Dec 2026); any other change breaks
+    one of `write`'s two live assumptions.
+    """
     live = {_key(row, key): _values(row)["value"] for row in rows if row.run_kind == "live"}
     if not live:
         return

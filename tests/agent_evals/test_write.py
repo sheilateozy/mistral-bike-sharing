@@ -238,41 +238,125 @@ async def test_a_running_total_once_written_never_changes_when_later_hours_come_
     assert before[T + HOUR] == after[T + HOUR] == 2
 
 
-async def test_the_newest_hour_is_not_written_while_the_collector_can_still_rebuild_it(
+async def _rebuild(session_factory: SessionFactory, hours: list[dict[str, object]]) -> None:
+    """The collector's second build: GAP_STATION's rows of each hour given are replaced."""
+    async with session_factory() as session, session.begin():
+        for hour in hours:
+            ts = hour["ts"]
+            assert isinstance(ts, datetime.datetime)
+            for model in (StationHour, StationStatus, Flow):
+                await session.execute(
+                    sqlalchemy.delete(model).where(
+                        model.station_id == GAP_STATION, model.ts > ts - HOUR, model.ts <= ts
+                    )
+                )
+    await _save_hours(session_factory, hours)
+
+
+async def _stored(session_factory: SessionFactory) -> list[Eval]:
+    async with session_factory() as session:
+        return list(await session.scalars(sqlalchemy.select(Eval)))
+
+
+def _cards(stored: list[Eval]) -> dict[uuid.UUID | None, decimal.Decimal | None]:
+    return {row.agent_run_id: row.value for row in stored if row.metric == "move_saves"}
+
+
+async def test_the_newest_hour_is_written_at_its_first_build_and_replaced_after_the_rebuild(
     session_factory: SessionFactory,
 ) -> None:
-    """The collector rebuilds the newest hour once more (a raw file can land late). Here it
-    is first built with no returns, then rebuilt with its real 4, and the day goes on.
-    Every total written the first time is the same the second time, and the newest
-    hour's isn't written until a later hour is built."""
+    """The collector builds the newest hour, then rebuilds it once (a raw file can land
+    late). Here it is first built with no returns, then rebuilt with its real 4. Its
+    running total is written at the first build (0), and the write after the rebuild
+    replaces it (2) in the same row. No earlier total changes."""
     await _save_gap_moves(session_factory)
     newest = T + 2 * HOUR
     await _save_hours(session_factory, [hour for ts, hour in _gap_hours(0).items() if ts <= newest])
     before = _so_far(await write_scores(session_factory, RUN_SET, []))
 
-    async with session_factory() as session, session.begin():
-        for model in (StationHour, StationStatus, Flow):
-            await session.execute(
-                sqlalchemy.delete(model).where(
-                    model.station_id == GAP_STATION, model.ts > newest - HOUR, model.ts <= newest
-                )
-            )
-    await _save_hours(session_factory, [hour for ts, hour in _gap_hours().items() if ts >= newest])
+    await _rebuild(session_factory, [_gap_hours()[newest]])
     after = _so_far(await write_scores(session_factory, RUN_SET, []))
 
-    assert max(clock for clock in before if clock is not None) == newest - 2 * HOUR
-    assert {clock: after[clock] for clock in before} == before
-    assert after[T + HOUR] == 2
+    assert max(clock for clock in before if clock is not None) == newest - HOUR
+    assert before[newest - HOUR] == 0
+    assert after[newest - HOUR] == 2
+    assert {clock: after[clock] for clock in before if clock != newest - HOUR} == {
+        clock: value for clock, value in before.items() if clock != newest - HOUR
+    }
+    stored = [
+        row
+        for row in await _stored(session_factory)
+        if row.metric == "day_saves_so_far" and row.clock == newest - HOUR
+    ]
+    assert [row.value for row in stored] == [2]
+
+
+async def test_an_hour_unfit_at_its_first_build_writes_nothing_until_the_rebuild(
+    session_factory: SessionFactory,
+) -> None:
+    """Move A's card (advised at T) needs the hours to T+3h. The newest hour, ending T+3h,
+    first comes in with a flow mark missing: unfit. Neither A's card nor that hour's
+    running total is written then (no null, no total over a skipped hour). The rebuild
+    brings the missing mark, and the write after it is the first one for both."""
+    await _save_gap_moves(session_factory)
+    newest = T + 3 * HOUR
+    hours = _gap_hours()
+    await _save_hours(
+        session_factory,
+        [
+            hour | ({"flow_marks": 3} if ts == newest else {})
+            for ts, hour in hours.items()
+            if ts <= newest
+        ],
+    )
+    first = await write_scores(session_factory, RUN_SET, [])
+
+    assert uuid.UUID(int=201) not in _cards(await _stored(session_factory))
+    assert max(clock for clock in _so_far(first) if clock is not None) == newest - 2 * HOUR
+
+    await _rebuild(session_factory, [hours[newest]])
+    second = await write_scores(session_factory, RUN_SET, [])
+
+    cards = _cards(await _stored(session_factory))
+    assert cards.get(uuid.UUID(int=201)) is not None
+    assert newest - HOUR in _so_far(second)
+
+
+async def test_an_hour_still_unfit_after_the_rebuild_is_written_once_a_later_hour_is_built(
+    session_factory: SessionFactory,
+) -> None:
+    """An hour that stays unfit is final once a later hour is built: A's card is then
+    written, unscored, and the hour's running total too."""
+    await _save_gap_moves(session_factory)
+    newest = T + 3 * HOUR
+    hours = _gap_hours()
+    await _save_hours(
+        session_factory,
+        [
+            hour | ({"flow_marks": 3} if ts == newest else {})
+            for ts, hour in hours.items()
+            if ts <= newest
+        ],
+    )
+    await write_scores(session_factory, RUN_SET, [])
+    await _save_hours(session_factory, [hours[newest + HOUR]])
+    written = await write_scores(session_factory, RUN_SET, [])
+
+    cards = _cards(await _stored(session_factory))
+    assert uuid.UUID(int=201) in cards
+    assert cards[uuid.UUID(int=201)] is None
+    assert newest - HOUR in _so_far(written)
 
 
 async def test_nothing_is_written_before_its_hours_are_in(
     session_factory: SessionFactory,
 ) -> None:
-    """With data up to T+4h, the hour ending T+3h is final (the collector rebuilds only the
-    newest), so the run at T has its 3 hours, just: it gets its card. The run at T+1h
-    doesn't yet. The running totals stop at the last final hour."""
+    """With data up to T+3h, the run at T has its 3 hours, just: it gets its card at the
+    hour's first build. The run at T+1h doesn't yet. The running totals stop one hour
+    short of the newest: the station with no saved run has no hourly rows, so its
+    newest hour is unfit and that hour's total waits for the rebuild."""
     runs = await _build(session_factory)
-    known_until = T + 4 * HOUR
+    known_until = T + 3 * HOUR
     async with session_factory() as session, session.begin():
         for model, ts in ((StationHour, StationHour.ts), (StationStatus, StationStatus.ts)):
             await session.execute(sqlalchemy.delete(model).where(ts > known_until))

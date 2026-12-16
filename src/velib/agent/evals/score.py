@@ -379,11 +379,14 @@ async def score_run_set(
     Every finished hour of the set is read, whatever its label: a set the files command
     refuses (`NEVER_SCORED`) is still scored here against the database it ran on. Only
     decisions with a saved run (`agent_run_id`) get a score; the hours cover `stations`.
-    Nothing is given before its hours are final. The collector rebuilds the newest
-    hourly row once more (a raw file can land late), so an hour is final once a later
-    hour is built: a run gets its card once its clock + 3 hours is final, and an hour of
-    a day its running total once that hour is. A station with no row for a final hour
-    never gets one, so no total written here changes when more data comes in.
+    Nothing is given before its hours are built: a run gets its card once its clock + 3
+    hours is built, and an hour of a day its running total once that hour is. The
+    collector rebuilds the newest hour once more (a raw file can land late), so a
+    score that reaches the newest hour can change once: the next write replaces it,
+    and an hour is final once a later one is built. An hour unfit at its first build
+    (`_unfit`) gives nothing until it is final or rebuilt fit: no card ending in it at
+    that station, and no running total for it while any station's copy is unfit, so a
+    page never shows a null or a total over a skipped hour that the rebuild then fills.
     """
     async with session_factory() as session:
         hours = list(
@@ -403,7 +406,6 @@ async def score_run_set(
         newest = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
     if newest is None:
         return RunSetScores([], [])
-    final_until = newest - HOUR
     # The set's own stations are always replayed, even if the list given leaves one out.
     stations = sorted({*stations, *(one.station_id for one in decided)})
     clocks = sorted({hour.clock for hour in hours})
@@ -414,14 +416,31 @@ async def score_run_set(
     scored = await asyncio.to_thread(
         _run_set_scores, label or run_kind, decided, needs, clocks, days, stations, world
     )
+    unfit = {station_id for station_id in stations if _unfit(station_id, newest, world)}
     return RunSetScores(
-        [run for run in scored.runs if run.decided.clock + STEPS * HOUR <= final_until],
+        [
+            run
+            for run in scored.runs
+            if (end := run.decided.clock + STEPS * HOUR) < newest
+            or (end == newest and run.decided.station_id not in unfit)
+        ],
         [
             row
             for row in scored.hours
-            if datetime.datetime.fromisoformat(row["clock"]) + HOUR <= final_until
+            if (end := datetime.datetime.fromisoformat(row["clock"]) + HOUR) < newest
+            or (end == newest and not unfit)
         ],
     )
+
+
+def _unfit(station_id: int, end: datetime.datetime, world: World) -> bool:
+    """Whether the station's rows for the hour ending at `end` can't be played (main estimate).
+
+    Only the rows the collector builds count: the calendar is never rebuilt, so an
+    hour it lacks is already final. Only asked of an hour some row ends in, so its
+    rows were read into `world`.
+    """
+    return isinstance(_slices(station_id, end, FILLS[0], world), str)
 
 
 def _run_set_scores(
