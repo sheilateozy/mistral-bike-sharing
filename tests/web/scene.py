@@ -5,7 +5,8 @@ Two replay hours and one live hour, on the job's ten stations:
 - Replay `trial`, 4 Dec 08:00 UTC (09:00 in Paris), state ok:
   - station A: on the need list, the agent kept code's move; its run made a
     query (q1), a web search (w1, w2), a refused answer, then an accepted one,
-    with a code nudge between; one `faulty_bikes` report.
+    with a code nudge between; one report of a kind the agent no longer offers
+    (`faulty_bikes`, with its count), as an old run holds.
   - station B: only an anomaly fired; the agent found it ordinary and moved nothing.
   - station C: on the need list, the agent failed, code's move was saved as a fallback.
   - station D: an anomaly held back as a repeat, so no run.

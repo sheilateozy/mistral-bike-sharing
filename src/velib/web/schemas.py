@@ -170,7 +170,6 @@ class Report(pydantic.BaseModel):
     """One thing the agent told the operator about a station."""
 
     kind: ReportKind
-    faulty_bikes_count: int | None
     # The kind and what the operator does, such as "Station fault — Send technician".
     heading: str
     # What the operator does, on its own, such as "Send technician"; None for a kind

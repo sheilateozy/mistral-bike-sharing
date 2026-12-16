@@ -80,7 +80,6 @@ export interface ReportKind {
 /** One thing the agent told the operator. */
 export interface Report {
   kind: ReportKind;
-  faulty_bikes_count: number | null;
   /** The kind, then what the operator does, such as "Station fault — Send technician". */
   heading: string;
   /** What the operator does on its own, "Send technician"; null when the reason says it. */

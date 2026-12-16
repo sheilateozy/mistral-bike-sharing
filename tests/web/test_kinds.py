@@ -15,8 +15,14 @@ def _prompt_text() -> str:
     return re.sub(r"\\\n", "", pathlib.Path(prompt.__file__).read_text())
 
 
+# Kinds the agent no longer offers. Old saved runs still hold them; the page shows them
+# as plain text, like any kind it doesn't know.
+RETIRED = {"faulty_bikes"}
+
+
 def test_the_page_knows_every_kind_the_agent_can_report() -> None:
-    assert set(KINDS) == {*REPORT_KINDS, *ANOMALY_REPORT_KINDS}
+    assert set(KINDS) == {*REPORT_KINDS, *ANOMALY_REPORT_KINDS} - RETIRED
+    assert not RETIRED & set(KINDS)
 
 
 def test_what_the_operator_does_matches_the_agents_instructions() -> None:
@@ -36,7 +42,6 @@ def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
     todo = {kind.kind: kind.what_to_do for kind in KINDS.values()}
     assert todo == {
         "station_fault": "Send technician",
-        "faulty_bikes": "Send repair crew",
         "access_blocked": "Keep trucks away until it reopens",
         # The reason itself says what to do; a line that only says "read it" is filler.
         "other": None,
@@ -48,24 +53,23 @@ def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "count", "expected"),
+    ("kind", "expected"),
     [
-        ("station_fault", None, "Station fault \u2014 Send technician"),
-        ("faulty_bikes", 4, "Faulty bikes \u2014 Send repair crew for 4 bikes"),
-        ("faulty_bikes", 1, "Faulty bikes \u2014 Send repair crew for 1 bike"),
-        ("faulty_bikes", None, "Faulty bikes \u2014 Send repair crew"),
-        ("access_blocked", None, "Access blocked \u2014 Keep trucks away until it reopens"),
-        ("other", None, "Needs a look"),
-        ("unusual_demand", None, "Unusual trips: Event found"),
-        ("ordinary", None, "Unusual trips: Nothing found"),
-        ("unexplained", None, "Unusual trips: Cause unknown"),
-        ("made_up", None, "made_up"),
+        ("station_fault", "Station fault \u2014 Send technician"),
+        ("access_blocked", "Access blocked \u2014 Keep trucks away until it reopens"),
+        ("other", "Needs a look"),
+        ("unusual_demand", "Unusual trips: Event found"),
+        ("ordinary", "Unusual trips: Nothing found"),
+        ("unexplained", "Unusual trips: Cause unknown"),
+        # A kind the page doesn't know, such as one an old run holds, is plain text.
+        ("faulty_bikes", "Faulty bikes"),
+        ("made_up", "Made up"),
     ],
 )
 def test_a_reports_heading_names_the_kind_then_what_the_operator_does(
-    kind: str, count: int | None, expected: str
+    kind: str, expected: str
 ) -> None:
-    assert heading(kind_of(kind), count) == expected
+    assert heading(kind_of(kind)) == expected
 
 
 def test_a_what_to_do_line_only_ever_names_an_action() -> None:

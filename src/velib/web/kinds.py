@@ -25,14 +25,6 @@ KINDS: Final = {
             needs_action=True,
         ),
         ReportKind(
-            kind="faulty_bikes",
-            title="Faulty bikes",
-            meaning="The station shows bikes, but riders don't take them. Likely broken bikes.",
-            operator_does="Sends a repair crew for about that many bikes.",
-            what_to_do="Send repair crew",
-            needs_action=True,
-        ),
-        ReportKind(
             kind="access_blocked",
             title="Access blocked",
             meaning="The station works, but people can't get to it.",
@@ -77,10 +69,12 @@ KINDS: Final = {
 
 
 def kind_of(name: str) -> ReportKind:
-    """The kind called `name`; a kind the page doesn't know is shown as itself, for a person."""
+    """The kind called `name`. One the page doesn't know, such as a kind the agent no longer
+    offers that an old run still holds, shows as plain text: "faulty_bikes" as "Faulty bikes".
+    """
     return KINDS.get(name) or ReportKind(
         kind=name,
-        title=name,
+        title=name.replace("_", " ").capitalize(),
         meaning="",
         operator_does="Reads the reason.",
         what_to_do=None,
@@ -88,24 +82,9 @@ def kind_of(name: str) -> ReportKind:
     )
 
 
-def to_do(kind: ReportKind, faulty_bikes_count: int | None) -> str | None:
-    """What the operator does about one report, or None when the reason says it all.
-
-    A faulty-bikes report names how many bikes the crew is for, when the agent counted
-    them: "Send repair crew for 3 bikes".
-    """
-    if kind.what_to_do is None:
-        return None
-    if kind.kind == "faulty_bikes" and faulty_bikes_count is not None:
-        bikes = "bike" if faulty_bikes_count == 1 else "bikes"
-        return f"{kind.what_to_do} for {faulty_bikes_count} {bikes}"
-    return kind.what_to_do
-
-
-def heading(kind: ReportKind, faulty_bikes_count: int | None) -> str:
+def heading(kind: ReportKind) -> str:
     """A report's heading: the kind, then what the operator does, or the kind alone.
 
     Such as "Station fault — Send technician".
     """
-    todo = to_do(kind, faulty_bikes_count)
-    return kind.title if todo is None else f"{kind.title} — {todo}"
+    return kind.title if kind.what_to_do is None else f"{kind.title} — {kind.what_to_do}"

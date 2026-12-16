@@ -152,14 +152,10 @@ def answer(arguments: Mapping[str, Any], labels: Mapping[str, int]) -> Submitted
 def report(sent: Mapping[str, Any], labels: Mapping[str, int]) -> Report:
     """One report as the agent sent or saved it, with its kind's heading for the card."""
     kind = kinds.kind_of(str(sent.get("kind", "")))
-    count = sent.get("faulty_bikes_count")
-    # The schema asks for an integer or nothing; anything else (a bool too) reads as no count.
-    count = count if isinstance(count, int) and not isinstance(count, bool) else None
     return Report(
         kind=kind,
-        faulty_bikes_count=count,
-        heading=kinds.heading(kind, count),
-        to_do=kinds.to_do(kind, count),
+        heading=kinds.heading(kind),
+        to_do=kind.what_to_do,
         reason=passages(_text(sent.get("reason")), labels),
     )
 
