@@ -22,6 +22,7 @@ opinion of another.
 
 import dataclasses
 import json
+import re
 from collections.abc import Iterator
 from typing import Any, Final, Literal
 
@@ -30,7 +31,7 @@ import pydantic
 from velib.agent.evals import claude
 from velib.agent.evals.saved_runs import SavedRun
 
-PROMPT_VERSION: Final = "judge-2026-12-16.5"
+PROMPT_VERSION: Final = "judge-2026-12-16.6"
 EFFORT: Final[claude.Effort] = "high"
 MAX_TOKENS: Final = 16_000
 
@@ -88,7 +89,7 @@ Sound. The station is full in a busy hour. The agent makes two queries and one s
 
 - move: checks 1 to 5. reports: checks 6 and 7. Checks 8 and 9 count for the one they touched. For each, give a verdict and reasons.
 - verdict: "sound" or "not_sound".
-- reasons: the evidence in the run that decides the verdict, in at most 3 short sentences of plain English. Cite labels such as [q2] or [w1]. The reader has never seen these checks: say what went wrong in plain words, and never write a check number, a turn number or the word "code". Call the number the agent was given "the proposed move". If the verdict is "not_sound", start with the mistake that decides it."""
+- reasons: the evidence in the run that decides the verdict, in at most 3 short sentences of plain English. Never write a source label such as [q2] or [w1]: name the evidence in words, such as 'the station's trips since 14:00' or 'a news page about the march'. The reader has never seen these checks: say what went wrong in plain words, and never write a check number, a turn number or the word "code". Call the number the agent was given "the proposed move". If the verdict is "not_sound", start with the mistake that decides it. If the verdict is "sound", say what makes the decision right, in the same plain words."""
 
 
 class Verdict(pydantic.BaseModel):
@@ -97,9 +98,10 @@ class Verdict(pydantic.BaseModel):
     verdict: Literal["sound", "not_sound"]
     reasons: str = pydantic.Field(
         description=(
-            "The evidence in the run that decides the verdict, with its labels, in at most 3 "
-            "short sentences of plain English. Never write a check number, a turn number or "
-            'the word "code"; call the number the agent was given "the proposed move".'
+            "The evidence in the run that decides the verdict, in at most 3 short sentences of "
+            "plain English. Never write a source label such as [q2] or [w1]: name the evidence "
+            'in words. Never write a check number, a turn number or the word "code"; call the '
+            'number the agent was given "the proposed move".'
         )
     )
 
@@ -114,6 +116,17 @@ class SoundVerdict(pydantic.BaseModel):
     def sound(self) -> bool:
         """Whether both are sound."""
         return self.move.verdict == "sound" and self.reports.verdict == "sound"
+
+
+# A bracket that holds only source labels ([q2], [w1, w5], [w1-w3], [context]), with the
+# space before it. A bracket that holds words is left alone.
+_LABEL = r"(?:[qw]\d+(?:\s*[-\u2013]\s*[qw]?\d+)?|context)"
+_LABELS_ONLY = re.compile(rf"\s*\[\s*{_LABEL}(?:\s*[,;]\s*{_LABEL})*\s*\]")
+
+
+def without_labels(verdict: Verdict) -> dict[str, str]:
+    """The verdict as saved: any bracket of labels only taken out of its reasons."""
+    return {"verdict": verdict.verdict, "reasons": _LABELS_ONLY.sub("", verdict.reasons)}
 
 
 @dataclasses.dataclass(frozen=True)

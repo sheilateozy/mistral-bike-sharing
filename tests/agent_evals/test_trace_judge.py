@@ -46,7 +46,8 @@ def test_the_instructions_are_the_specs_word_for_word() -> None:
         "The reader has never seen these checks: say what went wrong in plain words, and never "
         'write a check number, a turn number or the word "code". Call the number the agent was '
         'given "the proposed move". If the verdict is "not_sound", start with the mistake that '
-        "decides it."
+        'decides it. If the verdict is "sound", say what makes the decision right, in the same '
+        "plain words."
     )
     assert "in at most 3 short sentences" in trace_judge.INSTRUCTIONS
     for heading in (
@@ -67,7 +68,7 @@ def test_the_instructions_are_the_specs_word_for_word() -> None:
     assert "in at most 3 short sentences" in told
     # The example of the count stuck at 3 is gone.
     assert "stuck at 3" not in told
-    assert trace_judge.PROMPT_VERSION == "judge-2026-12-16.5"
+    assert trace_judge.PROMPT_VERSION == "judge-2026-12-16.6"
 
 
 async def test_one_call_sends_the_instructions_then_the_runs_own_saved_instructions() -> None:
@@ -152,6 +153,11 @@ async def test_the_judge_is_not_told_what_happened_after_or_whether_the_run_was_
 async def test_one_trace_judge_row_per_run_1_only_when_both_are_sound(
     verdict: SoundVerdict, value: int
 ) -> None:
+    saved = {
+        "The concert [w1] is new and near.": "The concert is new and near.",
+        "Nothing points to a problem [q1].": "Nothing points to a problem.",
+        "Check 6 fails: a quiet hour [q2].": "Check 6 fails: a quiet hour.",
+    }
     found = await trace_judge.judge(_run(), _Judge(verdict))
 
     assert eval_rows.trace_judge(_run(), found) == eval_rows.EvalRow(
@@ -160,8 +166,12 @@ async def test_one_trace_judge_row_per_run_1_only_when_both_are_sound(
         "trace-read-a",
         value,
         {
-            "move": {"verdict": verdict.move.verdict, "reasons": verdict.move.reasons},
-            "reports": {"verdict": verdict.reports.verdict, "reasons": verdict.reports.reasons},
+            # Saved without their labels ([w1], [q2]).
+            "move": {"verdict": verdict.move.verdict, "reasons": saved[verdict.move.reasons]},
+            "reports": {
+                "verdict": verdict.reports.verdict,
+                "reasons": saved[verdict.reports.reasons],
+            },
             "judge_prompt_version": trace_judge.PROMPT_VERSION,
         },
         agent_run_id=RUN,
@@ -220,6 +230,7 @@ def test_the_reasons_field_repeats_the_limit_and_the_no_numbers_rule() -> None:
 # change fails here until it gets a new PROMPT_VERSION and its own line.
 WORDING = {
     "judge-2026-12-16.5": "f0169db6c398c34d2162a43bda9d1b1bd34899152565dd363172a978f9e1b9f0",
+    "judge-2026-12-16.6": "5d237468f86f181ead2ac13b31b737781c729008ca7f24e22adca346385cc7e4",
 }
 
 
@@ -229,3 +240,49 @@ def test_any_change_to_the_wording_needs_a_new_prompt_version() -> None:
     )
 
     assert WORDING.get(trace_judge.PROMPT_VERSION) == hashlib.sha256(told.encode()).hexdigest()
+
+
+def test_the_reasons_name_evidence_in_words_never_by_its_label() -> None:
+    """Reasons show on every card, so no source label; a sound verdict says what makes it right."""
+    assert "Cite labels" not in trace_judge.INSTRUCTIONS
+    assert (
+        "Never write a source label such as [q2] or [w1]: name the evidence in words, such as "
+        "'the station's trips since 14:00' or 'a news page about the march'."
+    ) in trace_judge.INSTRUCTIONS
+    assert (
+        'If the verdict is "sound", say what makes the decision right' in trace_judge.INSTRUCTIONS
+    )
+    told = Verdict.model_json_schema()["properties"]["reasons"]["description"]
+    assert "label" not in told.replace("source label", "")
+    assert "never write a source label" in told.lower()
+
+
+@pytest.mark.parametrize(
+    ("written", "saved"),
+    [
+        ("Trips rose since 14:00 [q2].", "Trips rose since 14:00."),
+        ("A march [w1, w5, w13] closes the road.", "A march closes the road."),
+        (
+            "The chance of empty is 10% [context], so it holds.",
+            "The chance of empty is 10%, so it holds.",
+        ),
+        ("Two pages [w2][w4] and a count [q9; q13].", "Two pages and a count."),
+        ("Pages [w1-w3] agree.", "Pages agree."),
+        # A bracket that holds words stays.
+        ("It lasts [about 30 minutes] only.", "It lasts [about 30 minutes] only."),
+        ("Nothing to cut.", "Nothing to cut."),
+    ],
+)
+def test_a_saved_verdict_loses_any_bracket_of_labels_only(written: str, saved: str) -> None:
+    """A safety net: the label goes with the space before it; the verdict is never refused."""
+    verdict = SoundVerdict(
+        move=Verdict(verdict="sound", reasons=written),
+        reports=Verdict(verdict="not_sound", reasons=written),
+    )
+    found = trace_judge.Judgement(verdict, claude.NO_USAGE)
+
+    details = eval_rows.trace_judge(_run(), found).details
+
+    assert details is not None
+    assert (details["move"]["reasons"], details["reports"]["reasons"]) == (saved, saved)
+    assert (details["move"]["verdict"], details["reports"]["verdict"]) == ("sound", "not_sound")

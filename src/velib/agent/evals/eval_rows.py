@@ -18,7 +18,7 @@ from velib.agent.evals.grounding import PROMPT_VERSION, Grounding
 from velib.agent.evals.report import Row
 from velib.agent.evals.saved_runs import SavedRun
 from velib.agent.evals.trace_judge import PROMPT_VERSION as JUDGE_PROMPT_VERSION
-from velib.agent.evals.trace_judge import Judgement
+from velib.agent.evals.trace_judge import Judgement, without_labels
 from velib.agent.job.run import RunSet
 
 type Metric = Literal[
@@ -115,8 +115,8 @@ def trace_judge(run: SavedRun, found: Judgement) -> EvalRow:
         run.label,
         1 if found.verdict.sound else 0,
         {
-            "move": found.verdict.move.model_dump(),
-            "reports": found.verdict.reports.model_dump(),
+            "move": without_labels(found.verdict.move),
+            "reports": without_labels(found.verdict.reports),
             "judge_prompt_version": JUDGE_PROMPT_VERSION,
         },
         agent_run_id=run.agent_run_id,
