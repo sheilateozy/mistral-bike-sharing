@@ -2,8 +2,8 @@
 
 The hourly job's LLM must never be able to tell a live run from a replay, nor read
 past its clock, so its SQL runs as `llm_station`, a member of `llm_asof_station_ro`
-only. That role reads exactly the asof views the station agent's table maps
-describe. The check is an allow-list: the relations the login can read, in every
+only. That role reads exactly the station agent's asof views, which include every
+table its `query_data` text describes. The check is an allow-list: the relations the login can read, in every
 schema but PostgreSQL's own, must be exactly `ALLOWED`, and it must have no access
 to schema `agent`, which holds the raw, uncut tables. Any other login, wider or
 narrower, stops the job before any agent runs.
@@ -17,7 +17,7 @@ import sqlalchemy.ext.asyncio
 
 from velib.agent.review import sql
 
-# The asof views the station agent's two table maps describe, and nothing else:
+# The station agent's asof views, and nothing else:
 # what revision c71e4d9a2b58 granted the role, less `forecast_scores` (4e7b65011bee).
 ALLOWED: Final = frozenset(
     f"asof.{name}"

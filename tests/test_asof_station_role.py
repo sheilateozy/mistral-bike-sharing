@@ -1,4 +1,4 @@
-"""The station agent's role: exactly the asof views its two table maps describe, nothing more.
+"""The station agent's role: exactly its asof views, and every table its `query_data` text names.
 
 The hourly job's LLM must never be able to tell a live run from a replay, nor read
 past its clock. So it reads through its own role, `llm_asof_station_ro`, granted
@@ -21,7 +21,6 @@ import pytest
 import sqlalchemy
 import sqlalchemy.exc
 
-import velib
 from tests.test_agent_tables import agent_run
 from tests.test_asof import live_like_database, make_login
 from tests.test_asof_hourly_job import (
@@ -34,6 +33,7 @@ from tests.test_asof_hourly_job import (
 )
 from velib.agent.job import login
 from velib.agent.review import queries, sql, statement
+from velib.agent.review.station import prompt as station_prompt
 from velib.agent.tables import (
     AgentHour,
     AgentRun,
@@ -69,13 +69,8 @@ TELLS = {
 type Row = dict[str, Any]
 
 
-def _map(*parts: str) -> str:
-    """One of the table maps the station agent's prompt ends with."""
-    return importlib.resources.files(velib).joinpath(*parts).read_text(encoding="utf-8")
-
-
-HOURLY_MAP = _map("table_map.md")
-STATION_MAP = _map("agent", "review", "station", "table_map_station.md")
+# The whole description of the station agent's `query_data`: the tables it is told of.
+TOOL_TEXT = station_prompt.LOOKUP_TOOLS[0]["function"]["description"]
 
 
 def _replay_rows() -> list[tuple[type, list[Row]]]:
@@ -145,26 +140,46 @@ def asof_views(migrator: sqlalchemy.Engine) -> set[str]:
     }
 
 
-def map_views(views: set[str]) -> set[str]:
-    """The asof views the two maps name: as a section heading or in backticks."""
-    text = HOURLY_MAP + STATION_MAP
-    named = set(re.findall(r"`([a-z_0-9]+)", text)) | set(
-        re.findall(r"^## ([a-z_0-9]+)", text, flags=re.MULTILINE)
-    )
-    return named & views
+def described_tables() -> dict[str, set[str]]:
+    """Each table the `query_data` text describes, with every name it gives under it.
+
+    A name is any word in backticks, in the key or in a table's first column; a
+    word like `ts = 2026-12-12 14:00+00` gives `ts` only.
+    """
+    described = {}
+    for section in re.split(r"^## ", TOOL_TEXT, flags=re.MULTILINE)[1:]:
+        name = section.split(":", 1)[0].strip()
+        section = section.split("\n# ", 1)[0]  # the last table ends where the example starts
+        named: set[str] = set()
+        for quoted in re.findall(r"`([^`]*)`", section):
+            named |= set(re.findall(r"\b[a-z_][a-z_0-9]*\b", quoted))
+        described[name] = named
+    return described
 
 
-def test_the_role_reads_exactly_the_views_the_maps_describe(
+def test_the_role_reads_exactly_its_views_and_every_table_the_tool_text_names(
     migrator: sqlalchemy.Engine, station: sqlalchemy.Engine
 ) -> None:
     views = asof_views(migrator)
-    described = map_views(views)
+    described = set(described_tables())
 
-    assert set(readable_views(station)) == described
-    assert described == views
-    assert {f"asof.{view}" for view in described} == login.ALLOWED
-    for view in described:
-        at_clock(station, f"SELECT * FROM {view} LIMIT 1")
+    # The permissions stay as they were: every asof view, and nothing else.
+    assert set(readable_views(station)) == views
+    assert {f"asof.{view}" for view in views} == login.ALLOWED
+    # The text names only tables the role can read, and the weather join's helper too.
+    assert described == {
+        "station_hourly",
+        "station_hourly_model",
+        "flows_15min",
+        "station_status_15min",
+        "stations",
+        "station_neighbours",
+        "calendar_hourly",
+        "weather_actuals_hourly",
+    }
+    for table in described | {"station_weather_point"}:
+        assert table in views, table
+        at_clock(station, f"SELECT * FROM {table} LIMIT 1")
 
 
 @pytest.mark.parametrize("name", ["agent.decisions", "agent.agent_runs", "public.station_hourly"])
@@ -210,41 +225,34 @@ def test_no_value_the_role_reads_names_a_replay_or_its_label(station: sqlalchemy
     assert seen > 0
 
 
-def _station_map_columns() -> dict[str, set[str]]:
-    """Each table the station map describes: the columns its rows and its key name."""
-    described = {}
-    for section in re.split(r"^## ", STATION_MAP, flags=re.MULTILINE)[1:]:
-        rows = [line for line in section.splitlines() if line.startswith("| `")]
-        if not rows:
-            continue
-        name = section.split(":", 1)[0].strip()
-        key = re.search(r"Key: `([^`]*)`", section)
-        columns = set(re.findall(r"[a-z_0-9]+", key.group(1))) if key else set()
-        for row in rows:
-            columns |= set(re.findall(r"`([a-z_0-9]+)`", row.split("|")[1]))
-        described[name] = columns
-    return described
-
-
-def test_the_station_map_lists_exactly_each_view_s_columns(station: sqlalchemy.Engine) -> None:
-    described = _station_map_columns()
-    assert set(described) == {
-        "forecast_runs",
-        "forecasts",
-        "needs",
-        "anomalies",
-        "decisions",
+def test_every_column_the_tool_text_names_is_one_the_role_can_select(
+    station: sqlalchemy.Engine,
+) -> None:
+    columns = {
+        (table, column)
+        for table, column in at_clock(
+            station,
+            "SELECT table_name, column_name FROM information_schema.columns"
+            " WHERE table_schema = 'asof'",
+        )
     }
-    for view, columns in described.items():
-        shown = {
-            name
-            for (name,) in at_clock(
-                station,
-                "SELECT column_name FROM information_schema.columns"
-                f" WHERE table_schema = 'asof' AND table_name = '{view}'",
-            )
-        }
-        assert columns == shown, view
+    tables = {table for table, _ in columns}
+    # Words in backticks that are SQL or values, not names of the table.
+    sql_words = {"using", "on", "and", "or", "null", "true", "false", "working_day", "saturday",
+                 "sunday_or_holiday", "agent", "fallback"}  # fmt: skip
+    wrong = []
+    for table, named in described_tables().items():
+        for name in named - sql_words - tables:
+            if (table, name) not in columns and not any(
+                (t, name) in columns for t in named & tables
+            ):
+                wrong.append(f"{table}.{name}")
+    assert wrong == []
+    # Each column is selectable by the role, as written.
+    for table, named in described_tables().items():
+        own = sorted(name for name in named if (table, name) in columns)
+        assert own, table
+        at_clock(station, f"SELECT {', '.join(own)} FROM {table} LIMIT 1")
 
 
 # Groups that each break one rule of the start-up check, and nothing else.
@@ -410,10 +418,9 @@ def test_check_logins_checks_the_two_retired_logins_by_default() -> None:
     assert _check_logins().RETIRED_LOGINS == ("llm", "llm_replay")
 
 
-def _all_map_examples() -> dict[str, list[str]]:
-    """Every SQL example in the two maps, by map."""
-    maps = {"hourly": HOURLY_MAP, "station": STATION_MAP}
-    return {name: re.findall(r"```sql\n(.*?)```", text, re.DOTALL) for name, text in maps.items()}
+def _tool_text_examples() -> list[str]:
+    """Every SQL example in the `query_data` text."""
+    return re.findall(r"```sql\n(.*?)```", TOOL_TEXT, re.DOTALL)
 
 
 @pytest.fixture
@@ -428,13 +435,12 @@ async def _through_the_gate(gated: queries.ClockedQueries, query: str) -> sql.Qu
     return await gated.run(gated.prepare(query))
 
 
-async def test_every_station_and_hourly_map_example_passes_the_gate_as_the_station_login(
+async def test_every_tool_text_example_runs_through_the_gate_as_the_station_login(
     gated: queries.ClockedQueries,
 ) -> None:
-    examples = _all_map_examples()
-    assert examples["station"]
-    assert examples["hourly"]
-    for example in examples["station"] + examples["hourly"]:
+    examples = _tool_text_examples()
+    assert examples
+    for example in examples:
         await _through_the_gate(gated, example)
 
 

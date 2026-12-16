@@ -11,7 +11,6 @@ back, and the rows at the clock must.
 
 import contextlib
 import datetime
-import importlib.resources
 import re
 import secrets
 from collections.abc import AsyncIterator, Generator, Iterator
@@ -27,9 +26,9 @@ import sqlalchemy.pool
 import testcontainers.community.postgres
 import testcontainers.core.config
 
-import velib
 from tests.conftest import alembic_config
 from velib.agent.review import queries, sql, statement
+from velib.agent.review.station import prompt as station_prompt
 
 # ruff: noqa: S608 - every statement here is built from names in this file or the catalog
 
@@ -42,12 +41,10 @@ ROLE = "llm_asof_station_ro"
 # nightly design was removed.
 BEFORE_HOURLY_JOB = "d4628aaecff8"
 BEFORE_REMOVAL = "c71e4d9a2b58"
-# Agent tables that the station map names but says are not for reading: no view for them.
+# Agent tables with no view: the run's own records, never for reading.
 NOT_FOR_READING = {"agent_runs", "tool_calls"}
-# The station agent's own table map; the hourly one (`velib/table_map.md`) describes schema public.
-STATION_MAP = (
-    importlib.resources.files("velib.agent.review.station") / "table_map_station.md"
-).read_text()
+# The tables the station agent is told of: its `query_data` text.
+TOOL_TEXT = station_prompt.LOOKUP_TOOLS[0]["function"]["description"]
 
 OLD_RUN = "11111111-0000-0000-0000-000000000001"
 NOW_RUN = "11111111-0000-0000-0000-000000000002"
@@ -309,27 +306,15 @@ def asof_views(engine: sqlalchemy.Engine) -> list[str]:
         )
 
 
-def test_the_views_are_the_tables_the_table_maps_let_the_llm_read(
+def test_every_table_the_agent_is_told_of_has_a_view_and_its_records_have_none(
     migrator: sqlalchemy.Engine,
 ) -> None:
-    hourly = (importlib.resources.files(velib) / "table_map.md").read_text()
-    agent = STATION_MAP
-    with migrator.connect() as connection:
-        relations = connection.execute(
-            sqlalchemy.text(
-                "SELECT nspname, relname FROM pg_class JOIN pg_namespace n"
-                " ON n.oid = relnamespace WHERE nspname IN ('public', 'agent')"
-                " AND relkind IN ('r', 'v', 'm', 'p')"
-            )
-        ).all()
-    named = {
-        name
-        for schema, name in relations
-        if re.search(rf"\b{name}\b", hourly if schema == "public" else agent)
-    }
+    told = set(re.findall(r"^## ([a-z_0-9]+)", TOOL_TEXT, flags=re.MULTILINE))
+    views = set(asof_views(migrator))
 
-    assert set(asof_views(migrator)) == named - NOT_FOR_READING
-    assert named >= NOT_FOR_READING
+    assert told
+    assert told <= views
+    assert views.isdisjoint(NOT_FOR_READING)
 
 
 async def test_no_view_gives_a_row_from_after_the_clock_and_none_is_empty(
@@ -700,13 +685,12 @@ def test_the_role_reads_the_views_and_no_table(migrator: sqlalchemy.Engine) -> N
 
 
 def map_examples() -> list[str]:
-    """Every SQL example in the station agent's two table maps."""
-    texts = [(importlib.resources.files(velib) / "table_map.md").read_text(), STATION_MAP]
-    return [block for text in texts for block in re.findall(r"```sql\n(.*?)```", text, re.DOTALL)]
+    """Every SQL example in the station agent's `query_data` text."""
+    return re.findall(r"```sql\n(.*?)```", TOOL_TEXT, re.DOTALL)
 
 
 async def test_the_map_examples_run_at_the_clock_and_show_no_later_row(replay: Any) -> None:
-    assert len(map_examples()) >= 3
+    assert map_examples()
     for example in map_examples():
         result = await ask(replay, example)
         assert [row for row in result.rows if poison(row)] == [], example

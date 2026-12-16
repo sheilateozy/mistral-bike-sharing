@@ -94,8 +94,13 @@ class StationTask:
 
     @property
     def brief(self) -> str:
-        """The "Context": every fact code hands this run."""
+        """The "Context": every fact this run is given."""
         return self._brief
+
+    @property
+    def lookup_tools(self) -> tuple[dict[str, Any], ...]:
+        """`query_data`, told the tables this run may use, and `web_search`."""
+        return prompt.LOOKUP_TOOLS
 
     @property
     def final_tool(self) -> dict[str, Any]:
@@ -200,8 +205,8 @@ class StationTask:
                         "type": "string",
                         "description": "At most 4 sentences and "
                         f"{REPORT_REASON_MAX_WORDS} words: what is wrong and the evidence for it. It "
-                        "never says what the operator should do; the page adds that from the "
-                        f"kind. {_CITE}",
+                        "never says what the operator should do: the report's kind says that. "
+                        f"{_CITE}",
                     },
                 }
             ),
@@ -245,7 +250,7 @@ class StationTask:
                     "type": "string",
                     "description": "At most 3 sentences and "
                     f"{MOVE_REASON_MAX_WORDS} words, always filled, for keep too. The operator "
-                    "reads it on the station's card, under the move. It says what is happening "
+                    "reads it right next to the move. It says what is happening "
                     "at the station and what drives the move. With a report: one sentence of at "
                     f"most {MOVE_REASON_WITH_REPORT_MAX_WORDS} words, on what the problem means "
                     f"for bikes here; the report's reason holds the rest. {_CITE}",

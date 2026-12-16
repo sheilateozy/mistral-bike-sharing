@@ -8,8 +8,8 @@ from tests.review.fakes import ListedSearch, ScriptedModel, call, pages, says
 from tests.review.station.factories import CLOCK, anomaly_facts, station_facts
 from velib.agent.review import loop, queries, sql
 from velib.agent.review.station.answer import final_move
+from velib.agent.review.station.prompt import LOOKUP_TOOLS
 from velib.agent.review.station.task import StationTask
-from velib.agent.review.tools import LOOKUP_TOOLS
 
 RUN_ID = uuid.UUID("00000000-0000-4000-8000-000000000002")
 TRIPS = "select sum(pickups) as total from rides where station_id = 7 limit 1"

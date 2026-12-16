@@ -65,7 +65,8 @@ def _move_words(direction: Direction | None, bikes_needed: int, by_when: str | N
             return "no move"
         return f"no move ({_DIRECTION_WORDS[direction][1]}, but no number of bikes helps)"
     when = "now" if by_when == "now" else f"by {by_when}"
-    return f"{_DIRECTION_WORDS[direction][0]} {bikes_needed} bikes {when}"
+    bikes = "bike" if bikes_needed == 1 else "bikes"
+    return f"{_DIRECTION_WORDS[direction][0]} {bikes_needed} {bikes} {when}"
 
 
 def _steps(facts: StationFacts) -> str:

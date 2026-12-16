@@ -162,7 +162,7 @@ _REFUSED_RELATIONS: Final = frozenset({"pg_cursors", "pg_prepared_statements", "
 # the login, the database and the server, which differ between runs. The refusal says
 # only that the query may read its table map's tables, never why.
 NOT_IN_MAP: Final = (
-    "{what} isn't available in query_data. A query may only read the tables in its table map."
+    "{what} isn't available in query_data. A query may only read the tables its description lists."
 )
 _CATALOG_SCHEMAS: Final = frozenset({"pg_catalog", "information_schema", "pg_toast"})
 # Every relation of the system catalog is named pg_...; a bare one is found there first,

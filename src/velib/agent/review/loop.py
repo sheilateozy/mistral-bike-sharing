@@ -122,7 +122,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
             {"role": "system", "content": task.system_prompt},
             {"role": "user", "content": task.brief},
         ]
-        self.tools = (*tools.LOOKUP_TOOLS, final_tool)
+        self.tools = (*task.lookup_tools, final_tool)
         self.tool_calls: list[ToolCallRecord] = []
         self.answer: AnswerT | None = None
         self.search_cost_usd = 0.0
@@ -271,7 +271,7 @@ def run_settings(task: Task[Any], model: ChatModel, search: SearchBackend) -> di
         "task": task.name,
         "prompt_version": task.prompt_version,
         "max_turns": MAX_TURNS,
-        "tools": [*tools.LOOKUP_TOOLS, task.final_tool],
+        "tools": [*task.lookup_tools, task.final_tool],
     }
     if isinstance(search, LimitedSearch):
         settings["web_search"] = search.settings

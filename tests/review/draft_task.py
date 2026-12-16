@@ -11,7 +11,7 @@ from typing import Any, ClassVar, Final, Literal, Self
 
 import pydantic
 
-from velib.agent.review import checks
+from velib.agent.review import checks, tools
 from velib.agent.review.tools import Arguments, tool
 
 TASK_NAME: Final = "draft_review"
@@ -72,6 +72,13 @@ class StationDraft(pydantic.BaseModel):
     draft_move: int
 
 
+# A test task's look-up tools: any description will do.
+DRAFT_LOOKUP_TOOLS: Final = (
+    tools.query_data_tool("Run one read-only SQL query on the draft's tables."),
+    tools.WEB_SEARCH_TOOL,
+)
+
+
 @dataclasses.dataclass(frozen=True)
 class DraftTask:
     """The review of one station's draft: a `Task` whose answer keeps or changes the move."""
@@ -82,6 +89,7 @@ class DraftTask:
     prompt_version: str
 
     name: ClassVar[str] = TASK_NAME
+    lookup_tools: ClassVar[tuple[dict[str, Any], ...]] = DRAFT_LOOKUP_TOOLS
     final_tool: ClassVar[dict[str, Any]] = SUBMIT_DECISION_TOOL
     answer_type: ClassVar[type[SubmitDecisionArgs]] = SubmitDecisionArgs
 

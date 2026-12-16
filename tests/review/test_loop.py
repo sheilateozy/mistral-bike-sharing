@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from tests.review.draft_task import DRAFT_LOOKUP_TOOLS as LOOKUP_TOOLS
 from tests.review.draft_task import (
     SUBMIT_DECISION_TOOL,
     DraftTask,
@@ -15,7 +16,6 @@ from tests.review.draft_task import (
 )
 from tests.review.fakes import ListedSearch, ScriptedModel, call, pages, says
 from velib.agent.review import loop, model, queries, search, sql
-from velib.agent.review.tools import LOOKUP_TOOLS
 
 RUN_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
 # 24 bikes in 25 docks; the draft takes 4 away.

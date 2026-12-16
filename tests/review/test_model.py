@@ -9,8 +9,8 @@ import mistralai.client.utils
 import pydantic
 import pytest
 
+from tests.review.draft_task import DRAFT_LOOKUP_TOOLS as TOOL_SPECS
 from velib.agent.review import model
-from velib.agent.review.tools import LOOKUP_TOOLS as TOOL_SPECS
 
 # An assistant message in the shape the API sends when the model reasons and calls a tool
 # (https://docs.mistral.ai/inference/conversations/reasoning).

@@ -1,7 +1,8 @@
 """What a task gives the loop: its prompt, its brief, its final tool and that tool's checks.
 
-The loop, the two look-up tools, the citation labels and the citation check are
-the same for every task. A new task is one new object of this shape; the loop
+The loop, the citation labels and the citation check are the same for every task.
+Each task gives its own two look-up tools, so that `query_data` describes only the
+tables that task may use. A new task is one new object of this shape; the loop
 does not change.
 """
 
@@ -39,6 +40,11 @@ class Task[AnswerT: pydantic.BaseModel](Protocol):
     @property
     def brief(self) -> str:
         """What this one run is told before it starts."""
+        ...
+
+    @property
+    def lookup_tools(self) -> tuple[dict[str, Any], ...]:
+        """`query_data` and `web_search`, as the chat API takes them, for this task."""
         ...
 
     @property

@@ -1,5 +1,6 @@
 """What the station run is told: the instructions with both table maps, and the "Context" brief."""
 
+import ast
 import datetime
 import importlib.resources
 import json
@@ -12,14 +13,15 @@ import velib
 from tests.review.station.factories import EARLIER, QUIET, anomaly_facts, station_facts
 from velib.agent.review import statement
 from velib.agent.review.station import prompt as prompt_module
+from velib.agent.review.station.prompt import LOOKUP_TOOLS
 from velib.agent.review.station.task import (
     NOTE_REFUSED_ABOVE,
     PROMPT_VERSION,
     StationTask,
 )
-from velib.agent.review.tools import LOOKUP_TOOLS
 
 NEED = StationTask(station_facts())
+QUERY_DATA_TEXT = LOOKUP_TOOLS[0]["function"]["description"]
 BOTH = StationTask(station_facts(anomaly_fired=True, anomaly=QUIET))
 ANOMALY_ONLY = StationTask(anomaly_facts())
 
@@ -32,16 +34,15 @@ def words(text: str) -> set[str]:
 # --- The instructions ---
 
 
-def test_the_prompt_ends_with_both_table_maps_as_they_are() -> None:
-    velib = importlib.resources.files("velib")
-    hourly = (velib / "table_map.md").read_text(encoding="utf-8")
-    station = (velib / "agent" / "review" / "station" / "table_map_station.md").read_text(
-        encoding="utf-8"
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_the_prompt_is_the_owner_s_instructions_alone(task: StationTask) -> None:
+    prompt = task.system_prompt
+    assert prompt == prompt_module.instructions(task.facts.anomaly_fired)
+    assert prompt.rstrip().endswith(
+        "If a check fails, you get the problems back and can fix them and submit again."
     )
-    assert NEED.system_prompt.endswith(hourly + "\n" + station)
-    for view in ("forecast_runs", "forecasts", "needs", "anomalies"):
-        assert f"## {view}" in station
-    assert "## decisions" in station
+    for gone in ("# Times", "# Which table has what", "# The tables you can query"):
+        assert gone not in prompt
 
 
 @pytest.mark.parametrize("task", [NEED, ANOMALY_ONLY])
@@ -54,9 +55,10 @@ def test_the_prompt_never_hints_at_a_replay_or_a_cut_off(task: StationTask) -> N
         assert hint not in task.system_prompt.lower()
 
 
-def test_the_prompt_says_times_are_utc_and_hours_are_named_by_their_end() -> None:
-    assert "All times in the data are UTC" in NEED.system_prompt
-    assert "named by its end" in NEED.system_prompt
+def test_query_data_says_times_are_utc_and_rows_are_named_by_their_end() -> None:
+    rules = _flat(QUERY_DATA_TEXT)
+    assert "All times are in UTC, and a row is named by its END." in rules
+    assert "is the hour from 13:00 to 14:00 UTC, which is 14:00 to 15:00 in Paris." in rules
 
 
 def test_the_prompt_gives_every_instruction_and_the_anomaly_one_only_when_it_fired() -> None:
@@ -126,22 +128,15 @@ def test_the_instructions_carry_the_rules_learned_from_the_first_traces() -> Non
     assert "leads, not facts" not in prompt
 
 
-def test_the_prompt_says_which_table_has_which_columns_with_a_joined_example() -> None:
-    prompt = NEED.system_prompt
-    assert "# Which table has what" in prompt
-    for said in (
-        "`truck_in`, `truck_out`, `readings_got`, `readings_empty`, `readings_full`",
-        "`flows_15min`: `pickups`, `returns`, `truck_in`, `truck_out`",
-        "JOIN calendar_hourly c USING (ts)",
-        "m.neighbours, m.neighbour_readings_empty, m.neighbour_readings_full",
-        "named `neighbour_readings_got`, `neighbour_readings_empty`, `neighbour_readings_full`",
-        "Prefer `station_hourly_model`; you never need both.",
-        "the model's numbers (`pickups_model`, `returns_model`) are on `station_hourly_model`",
-    ):
-        assert said in " ".join(prompt.split())
-    # The example no longer joins the neighbours view, whose names differ from the model's.
-    assert "station_neighbours_hourly n" not in prompt
-    assert "neighbours_readings_empty" not in prompt
+def test_query_data_is_the_owner_s_text_with_a_joined_example() -> None:
+    text = (
+        importlib.resources.files("velib.agent.review.station") / "query_data_tool.md"
+    ).read_text(encoding="utf-8")
+    assert text.strip() == QUERY_DATA_TEXT
+    assert QUERY_DATA_TEXT.startswith("Run one read-only SQL query (a single SELECT)")
+    assert "JOIN station_hourly_model m USING (station_id, ts)" in QUERY_DATA_TEXT
+    web = LOOKUP_TOOLS[1]["function"]
+    assert web["name"] == "web_search"
 
 
 CITATIONS_CHECKED = (
@@ -179,7 +174,7 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
     # Moved on whenever the prompt, the tools or the station map changes.
-    assert PROMPT_VERSION == "station-2026-12-16.21"
+    assert PROMPT_VERSION == "station-2026-12-16.22"
     assert NEED.name == "station"
 
 
@@ -341,9 +336,10 @@ def test_the_brief_never_names_utc_a_replay_or_a_fixed_clock(task: StationTask) 
         assert hint not in said
 
 
-def test_every_sql_example_in_the_prompt_passes_the_agent_s_own_query_checks() -> None:
-    examples = re.findall(r"```sql\n(.*?)```", ANOMALY_ONLY.system_prompt, re.DOTALL)
-    assert len(examples) >= 3
+def test_every_sql_example_the_agent_reads_passes_its_own_query_checks() -> None:
+    examples = re.findall(r"```sql\n(.*?)```", QUERY_DATA_TEXT, re.DOTALL)
+    assert examples
+    assert re.findall(r"```sql", ANOMALY_ONLY.system_prompt) == []
     for example in examples:
         statement.prepare(example, datetime.datetime(2026, 12, 4, 8, tzinfo=datetime.UTC))
 
@@ -374,7 +370,7 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     assert "copy forward what still holds" in note_row
     assert "operator" not in note_row
     for said in (
-        "reads a reason on a small card",
+        "reads your reason right next to the move",
         "Don't restate the move",
         "Don't say whether you kept or changed the proposed move",
         "don't mention the calculation, the forecast model, levels, tables or columns",
@@ -409,7 +405,7 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     # The default no longer asks for the checks in the reason.
     assert "Say in the reason what you checked" not in prompt
     assert (
-        "The reason then says what is happening at the station that calls for the move. What "
+        "In your reason, say what is happening at the station that calls for the move. What "
         "you checked and found clear goes in the note for the next run."
     ) in " ".join(prompt.split())
 
@@ -438,10 +434,10 @@ def test_the_reason_and_report_rows_follow_the_owner_s_changes() -> None:
         "problem's figures, times or evidence in words, and doesn't say that a report was filed."
     ) in flat
     # No reason tells the operator what to do; the page shows the kind's action.
-    assert "The page shows that action next to the kind, so never write it yourself." in flat
+    assert "Never write that action yourself." in flat
     assert (
-        "**How to write a reason.** The operator reads a reason on a small card, next to the "
-        "move itself, and knows nothing about how you work. A reason explains; it never tells "
+        "**How to write a reason.** The operator reads your reason right next to the move, "
+        "and knows nothing about how you work. A reason explains; it never tells "
         "the operator what to do. For the move, give only what drives it: what is happening at "
         "the station, and the one or two facts behind the number and the time."
     ) in flat
@@ -496,12 +492,18 @@ AGENT_TIMES = (
 )
 
 
-def test_the_times_section_names_hourly_and_15_minute_rows_by_their_end() -> None:
-    # Quoted word for word by the eval checker (AGENT_TIMES on the move-eval branch).
-    prompt = NEED.system_prompt
-    start = prompt.index("# Times\n")
-    section = prompt[start : prompt.index("\n# ", start + 1)]
-    assert _flat(section) == _flat(AGENT_TIMES)
+# The time rules, word for word: the eval checker quotes these lines (AGENT_TIMES).
+AGENT_TIME_RULES = (
+    "- All times are in UTC, and a row is named by its END. An hourly row with `ts = 2026-12-12 "
+    "14:00+00` is the hour from 13:00 to 14:00 UTC, which is 14:00 to 15:00 in Paris. A "
+    "15-minute row with that `ts` is 13:45 to 14:00 UTC.\n"
+    "- For Paris time, don't do the sum by hand: read `paris_date` and `paris_hour`. "
+    "`paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief.\n"
+)
+
+
+def test_query_data_gives_the_time_rules_the_eval_quotes() -> None:
+    assert AGENT_TIME_RULES in QUERY_DATA_TEXT
 
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
@@ -558,7 +560,7 @@ def test_the_two_decisions_come_first_under_what_to_do(task: StationTask) -> Non
         "1. **The bike move.** Keep the proposed move, or change it.\n"
         "2. **Reports.**"
     )
-    headings = re.findall(r"^#{1,2} .+$", prompt[: prompt.index("# Times\n")], re.MULTILINE)
+    headings = re.findall(r"^#{1,2} .+$", prompt, re.MULTILINE)
     assert headings == [
         "# Your job",
         "# What to do",
@@ -594,20 +596,82 @@ def test_the_anomaly_parts_go_in_only_when_an_anomaly_fired() -> None:
         assert part in ANOMALY_ONLY.system_prompt
 
 
+def _strings_the_agent_can_read() -> str:
+    """Every string literal, docstrings left out, of the modules whose texts reach the agent."""
+    review = pathlib.Path(velib.__file__).parent / "agent" / "review"
+    said = []
+    for path in (
+        review / "statement.py",
+        review / "checks.py",
+        review / "loop.py",
+        review / "sql.py",
+        review / "queries.py",
+        review / "search.py",
+        review / "station" / "task.py",
+        review / "station" / "brief.py",
+    ):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings = {
+            id(node.body[0].value)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+        }
+        said += [
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstrings
+            # The chat API's own key for a reply's tool calls, never shown as text.
+            and node.value != "tool_calls"
+        ]
+    return "\n".join(said)
+
+
+# Tables and columns the agent must never use, so never reads of (owner, 16 Dec).
+NEVER_NAMED = (
+    "agent_runs",
+    "tool_calls",
+    "forecast_runs",
+    "network_hourly",
+    "station_neighbours_hourly",
+    "weather_forecasts_hourly",
+    "run_kind",
+    "agent_run_id",
+    "forecast_run_id",
+    "hour_id",
+    "saved_at",
+    "published_at",
+    "fetched_at",
+)
+# The same for tables whose names are also English words: as a name only.
+NEVER_NAMED_WORDS = ("forecasts", "needs", "anomalies", "decisions")
+
+
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
-def test_nothing_the_agent_reads_names_trucks_or_code_as_an_actor(task: StationTask) -> None:
-    prompt = task.system_prompt
-    hourly, station = prompt_module._table_maps()
-    outside_maps = prompt.removesuffix(hourly + "\n" + station)
-    tools = json.dumps([*LOOKUP_TOOLS, task.final_tool])
-    hourly_ours = [line for line in hourly.splitlines() if "truck_in" in line]
-    read = f"{outside_maps} {task.brief} {tools} {' '.join(hourly_ours)}".lower()
-    assert "truck" not in re.sub(r"truck_(in|out)", "", read)
-    assert re.findall(r"\bvans?\b", read) == []
-    everything = f"{prompt} {task.brief} {tools}".lower()
-    assert "code's" not in everything
-    # "Code" as an actor: any "code" but a station's or the weather's.
-    assert re.findall(r"(?<!station )(?<!weather )\bcode\b", everything) == []
+def test_nothing_the_agent_reads_names_a_hidden_table_trucks_code_cards_or_the_page(
+    task: StationTask,
+) -> None:
+    tools = json.dumps([*task.lookup_tools, task.final_tool], ensure_ascii=False)
+    read = f"{task.system_prompt}\n{task.brief}\n{tools}\n{_strings_the_agent_can_read()}"
+    lower = read.lower()
+    assert [name for name in NEVER_NAMED if name in lower] == []
+    for name in NEVER_NAMED_WORDS:
+        as_a_name = (
+            rf"`{name}`|\b(?:from|join)\s+{name}\b|\b{name}\.|## {name}\b"
+            rf"|\b{name}(?: and \w+)? (?:tables?|views?)\b|\b(?:tables?|views?) {name}\b"
+        )
+        assert re.findall(as_a_name, lower) == [], name
+    assert "truck" not in re.sub(r"truck_(in|out)", "", lower)
+    assert re.findall(r"\bvans?\b", lower) == []
+    assert "code's" not in lower
+    # "Code" as an actor: any "code" but a station's or the weather's, or SQL code.
+    assert re.findall(r"(?<!station )(?<!weather )(?<!sql )\bcode\b", lower) == []
+    assert re.findall(r"\bcards?\b", lower) == []
+    assert "the page" not in lower
 
 
 def test_a_keep_with_other_numbers_names_the_proposed_move() -> None:
@@ -662,3 +726,22 @@ def test_the_brief_never_says_keep_or_change_bare() -> None:
     assert "- Move: no move. You kept the proposed move.\n" in brief
     assert "With keep" not in brief
     assert re.findall(r"\b(keep|change)\b", brief.lower()) == []
+
+
+def test_one_bike_is_one_bike_in_the_move_and_the_earlier_answers() -> None:
+    one = EARLIER.model_copy(update={"bikes_needed": 1})
+    task = StationTask(
+        station_facts(
+            proposal={"direction": "add_bikes", "bikes_needed": 1, "by_when": "now"},
+            earlier=[one],
+        )
+    )
+    assert "## The proposed move\n\nAdd 1 bike now.\n" in task.brief
+    assert "- Move: remove 1 bike by 13:00. You changed the proposed move.\n" in task.brief
+    assert "1 bikes" not in task.brief
+    assert (
+        "Add 2 bikes"
+        in StationTask(
+            station_facts(proposal={"direction": "add_bikes", "bikes_needed": 2, "by_when": "now"})
+        ).brief
+    )

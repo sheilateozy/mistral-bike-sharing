@@ -498,7 +498,9 @@ def test_the_text_check_leaves_longer_words_alone(query: str) -> None:
 
 
 # The one refusal the LLM reads for anything outside its table map: it says nothing of why.
-NOT_IN_MAP = "isn't available in query_data. A query may only read the tables in its table map."
+NOT_IN_MAP = (
+    "isn't available in query_data. A query may only read the tables its description lists."
+)
 
 
 @pytest.mark.parametrize(
