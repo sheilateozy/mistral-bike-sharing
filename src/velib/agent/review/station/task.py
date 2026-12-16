@@ -41,7 +41,7 @@ REPORT_KINDS: Final = ("station_fault", "access_blocked", "other")
 ANOMALY_REPORT_KINDS: Final = ("unusual_demand", "ordinary", "unexplained")
 
 _KEEP_NULL: Final = (
-    "With keep, leave direction, bikes_needed and by_when null; code fills in its own proposal."
+    "With keep, leave direction, bikes_needed and by_when null; the proposed move stands."
 )
 _CITE: Final = "Put a label right after each fact, such as [context], [q1] or [q1, w2]."
 
@@ -135,7 +135,7 @@ class StationTask:
             if sent != (None, None, None) and sent not in repeats:
                 problems.append(
                     "You sent keep with move.direction, move.bikes_needed and move.by_when that "
-                    f"differ from code's proposal ({brief.proposal_words(self.facts)}): which do "
+                    f"differ from the proposed move ({brief.proposal_words(self.facts)}): which do "
                     "you mean, keep (leave the three null) or change (send the numbers you want)?"
                 )
         elif move.bikes_needed is None:
@@ -219,9 +219,8 @@ class StationTask:
                 "decision": {
                     "type": "string",
                     "enum": ["keep", "change"],
-                    "description": "keep leaves code's proposal as it is: then direction, "
-                    "bikes_needed and by_when are null, and code fills in its own. change sets "
-                    "your own move.",
+                    "description": "keep leaves the proposed move as it is: then direction, "
+                    "bikes_needed and by_when are null. change sets your own move.",
                 },
                 "direction": {
                     "type": ["string", "null"],
@@ -254,7 +253,7 @@ class StationTask:
                     f"for bikes here; the report's reason holds the rest. {_CITE}",
                 },
             },
-            description="The bikes to move at this station: keep code's proposal or change it.",
+            description="The bikes to move at this station: keep the proposed move or change it.",
         )
         note = {
             "type": ["string", "null"],

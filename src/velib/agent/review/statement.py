@@ -497,7 +497,7 @@ class _Finder(pglast.visitors.Visitor):
     def _note(self, location: int | None, replacement: str, name: str) -> None:
         """Remember a clock word to replace; one the parser gave no place for is refused."""
         if location is None or location < 0:
-            raise self._clock.refusal("A clock word the code could not place")
+            raise self._clock.refusal("A clock word in this place")
         self.at[location] = (replacement, name)
 
     def visit(self, ancestors: pglast.visitors.Ancestor, node: pglast.ast.Node) -> None:
@@ -704,7 +704,7 @@ def _splices(query: str, finder: _Finder, clock: _Clock) -> list[tuple[int, int,
     pieces: list[tuple[int, int, str, str]] = []
     for start, (replacement, name) in finder.at.items():
         if start not in starts:
-            raise clock.refusal("A clock word the code could not place")
+            raise clock.refusal("A clock word in this place")
         last = _last_token(tokens, starts[start], clock)
         written = name or query[start : tokens[last].end + 1].lower()
         pieces.append((start, tokens[last].end + 1, replacement, written))
@@ -743,7 +743,7 @@ def _last_token(tokens: list[pglast.parser.Token], first: int, clock: _Clock) ->
             depth -= 1
             if depth == 0:
                 return index
-    raise clock.refusal("A clock word the code could not place")
+    raise clock.refusal("A clock word in this place")
 
 
 def stamp(clock: datetime.datetime) -> str:
@@ -789,5 +789,5 @@ def _prepare(query: str, fixed: _Clock) -> Prepared:
     # Read the result once more: nothing that asks the time may be left in it.
     left = _find(sql, fixed)
     if left.at or left.cast_specials:
-        raise fixed.refusal("A clock word the code could not replace")
+        raise fixed.refusal("A clock word in this place")
     return Prepared(sql, tuple(name for *_, name in pieces), **named)

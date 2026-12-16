@@ -130,7 +130,9 @@ def _steps(facts: StationFacts) -> str:
             for step in facts.steps
         ],
     )
-    average = ", and the average over all 21 levels that code sized the move on" if sized else ""
+    average = (
+        ", and the average over all 21 levels that the proposed move was sized on" if sized else ""
+    )
     return (
         "## The next 3 hours\n\n"
         "Timestral's chance that the station is full, and that it is empty, at the end of each "
@@ -198,7 +200,7 @@ def _earlier(earlier: Sequence[EarlierAnswer]) -> str:
     return (
         "## Earlier answers for this station\n\n"
         "Every answer saved for this station in the last 6 hours, oldest first, then the note "
-        "you left yourself in the newest one. With keep, the move shown is code's proposal then. You "
+        "you left yourself in the newest one. With keep, the move shown is the proposed move then. You "
         "can't see what the operator did with this advice.\n\n" + "\n\n".join(blocks)
     )
 
@@ -295,7 +297,7 @@ def render_brief(facts: StationFacts) -> str:
         f"It is {facts.paris_time} in Paris on {facts.paris_date}, a {facts.day_kind}.",
         f"Why this station has a run: {_why(facts)}.",
         station,
-        f"## Code's proposal\n\nCode's proposal: {proposal_words(facts)}.",
+        f"## The proposed move\n\nThe proposed move: {proposal_words(facts)}.",
         _steps(facts),
         _state(facts.state),
         _weather(facts.weather),

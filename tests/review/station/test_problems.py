@@ -78,7 +78,7 @@ def test_a_keep_with_numbers_that_differ_from_the_proposal_asks_which_is_meant(
     (found,) = problems(**move)
     assert found == (
         "You sent keep with move.direction, move.bikes_needed and move.by_when that differ "
-        "from code's proposal (remove 6 bikes by 15:00): which do you mean, keep (leave the "
+        "from the proposed move (remove 6 bikes by 15:00): which do you mean, keep (leave the "
         "three null) or change (send the numbers you want)?"
     )
 
