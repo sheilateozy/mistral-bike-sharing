@@ -1026,12 +1026,38 @@ a.cite-part:hover {
   display: none;
 }
 
-.mapstage .legend {
+.mapstage .legend-wrap {
   position: absolute;
   left: var(--side);
   bottom: 18px;
   font-size: 0.8rem;
   color: var(--ink-soft);
+}
+
+/* Under the key, set apart: a picture of each badge, then what a click on one shows. */
+.legend-click {
+  display: grid;
+  gap: 6px;
+  max-width: 170px;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
+  line-height: 1.35;
+}
+
+.legend-samples {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.legend-samples .sound-mark {
+  font-size: 0.72rem;
+}
+
+.legend-samples .cite {
+  font-size: 0.72rem;
 }
 
 /* A card floats beside its station's dot, joined to it by a thin line. */
@@ -1048,17 +1074,8 @@ a.cite-part:hover {
      only the long moves widen their card, so the map keeps room for the rest. */
   width: fit-content;
   min-width: 268px;
-  max-width: var(--float-most, none);
   border-radius: var(--radius);
   box-shadow: 0 10px 28px rgb(6 11 28 / 42%);
-}
-
-/* On a narrower map the busiest hours (8 cards) only stay clear of each other with cards
-   268px wide, too narrow for any move and its badge on one line: the badge goes below. */
-@media (width < 1400px) {
-  .float {
-    --float-most: 268px;
-  }
 }
 
 .float[data-placed="false"] {
@@ -1108,12 +1125,26 @@ a.cite-part:hover {
   min-width: 100%;
 }
 
-.float .move-text {
+/* The move and its badge always share one line: the card grows to fit them. */
+.float .move:has(.sound-mark) {
+  flex-wrap: nowrap;
   white-space: nowrap;
 }
 
-.float .move .sound-mark-wrap {
-  margin-left: auto;
+/* On a narrower map the move's text, the card's sides and the gap give a little, so the
+   busiest hour's cards still clear each other with every badge on its move's line. */
+@media (width < 1400px) {
+  .float .card .move {
+    font-size: 1.15rem;
+  }
+
+  .float .card-main {
+    padding-inline: 12px;
+  }
+
+  .float .move:has(.sound-mark) {
+    column-gap: 8px;
+  }
 }
 
 .float .card-head {
@@ -1939,9 +1970,10 @@ section.next-note hr {
 
 /* ---------- The judges' marks on a card and in the trace ---------- */
 
-/* The judge's verdict: a badge at the right of the move's line and of each report's.
-   Sound is quiet (an outline, soft ink, a filled cream dot); weak is pink (a tint, pink
-   words, a ring). Both are the same size and shape. */
+/* The judge's verdict: a small button just after the move's text and at the right of
+   each report's line, its words then a chevron. It reads as a button: a fill a little
+   lighter than the card, a 1px border and a darker 2px bottom edge; hover lightens the
+   fill. Sound is quiet in soft ink; weak is pink. Both are the same size and shape. */
 .sound-mark-wrap {
   display: inline-flex;
 }
@@ -1949,11 +1981,12 @@ section.next-note hr {
 .sound-mark {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 9px 2px 7px;
-  border: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
-  border-radius: 999px;
-  background: none;
+  gap: 5px;
+  padding: 2px 7px 2px 9px;
+  border: 1px solid color-mix(in oklab, var(--ink) 24%, transparent);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 7%);
+  box-shadow: inset 0 -2px 0 rgb(4 8 22 / 45%);
   color: var(--ink-soft);
   font-family: var(--sans);
   font-size: 0.78rem;
@@ -1972,6 +2005,8 @@ section.next-note hr {
 .sound-mark:hover,
 .sound-mark:focus-visible {
   border-color: color-mix(in oklab, var(--ink) 40%, transparent);
+  background: rgb(255 255 255 / 14%);
+  color: var(--ink);
 }
 
 .sound-mark[data-sound="false"]:hover,
@@ -1980,18 +2015,23 @@ section.next-note hr {
   border-color: color-mix(in oklab, var(--alert) 50%, transparent);
 }
 
-/* A move's line: its text takes the room, so the badge sits at the right edge, and a
-   badge with no room drops under the move, at its left. */
+/* The chevron points down, and up while its box is open. */
+.chevron {
+  flex: none;
+  transition: transform 150ms;
+}
+
+[aria-expanded="true"] > .chevron {
+  transform: rotate(180deg);
+}
+
+/* A move's line: the badge just after the move's text, with a small gap. */
 .move:has(.sound-mark),
 .decision-move:has(.sound-mark) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
-}
-
-.move-text {
-  flex: 1 1 auto;
+  gap: 6px 10px;
 }
 
 .report-head:has(.sound-mark) {
@@ -2008,14 +2048,11 @@ section.next-note hr {
   margin-left: auto;
 }
 
-.sound-mark .judge-dot,
 .mark-pop .judge-dot {
   width: 9px;
   height: 9px;
-  cursor: inherit;
 }
 
-.sound-mark .judge-dot[data-sound="false"],
 .mark-pop .judge-dot[data-sound="false"] {
   box-shadow: inset 0 0 0 1.75px var(--alert);
 }
@@ -2025,8 +2062,7 @@ section.next-note hr {
 }
 
 /* The pop-ups sit in the browser's top layer; script places them by their button. */
-.mark-pop,
-.fact-tip {
+.mark-pop {
   position: fixed;
   inset: auto;
   margin: 0;
@@ -2050,8 +2086,7 @@ section.next-note hr {
   padding: 14px 40px 16px 16px;
 }
 
-.mark-pop:popover-open,
-.fact-tip:popover-open {
+.mark-pop:popover-open {
   display: block;
 }
 
@@ -2099,26 +2134,60 @@ section.next-note hr {
   background: var(--alert);
 }
 
-.cite[data-facts] a.cite-part:hover {
-  color: var(--ground-deep);
-  background: rgb(255 255 255 / 22%);
+/* A source badge reads as a button too: a darker 2px bottom edge, a lighter fill on
+   hover. A judged one is one button that opens the judge's evaluation. */
+.cite:has(> a.cite-part),
+.cite-button {
+  box-shadow: inset 0 -2px 0 rgb(4 8 22 / 38%);
 }
 
-.cite[data-facts] span.cite-part {
-  cursor: default;
+.cite-button {
+  padding: 0;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
 }
 
-.cite[data-facts] .cite-part:focus-visible {
-  outline-color: var(--ink);
+.cite-button:hover,
+.cite-button[aria-expanded="true"] {
+  background-image: linear-gradient(rgb(255 255 255 / 28%), rgb(255 255 255 / 28%));
+}
+
+.cite-button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
 }
 
 .cite-missing[data-facts] .missing {
   color: var(--ground-deep);
 }
 
-.fact-tip {
+.fact-pop {
   width: min(380px, calc(100vw - 16px));
-  padding: 6px 14px;
+}
+
+.fact-pop .mark-pop-head {
+  margin-bottom: 0;
+}
+
+/* The way into the trace, one link per source, at the box's foot. */
+.fact-pop-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in oklab, var(--line) 60%, transparent);
+}
+
+.fact-pop-links a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--ink) 40%, transparent);
+  text-underline-offset: 3px;
+}
+
+.fact-pop-links a:hover {
+  text-decoration-color: var(--ink);
 }
 
 .fact-tip-row {

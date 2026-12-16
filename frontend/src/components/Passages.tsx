@@ -1,6 +1,6 @@
 import type { Citation, Fact, Passage } from "../api.ts";
 import { setView, viewHref } from "../url.ts";
-import { FactTip, type TipWire } from "./Marks.tsx";
+import { FactBox } from "./Marks.tsx";
 
 /** Punctuation that belongs to the chip before it: it stays on the chip's line. */
 const TRAILING = /^[.,;:)]+/;
@@ -20,8 +20,9 @@ function lastWord(text: string): [string, string] {
  * address.
  *
  * Once the grounding judge has read the run, a chip is cream when every fact resting on
- * it was backed and pink when one wasn't; hovering or focusing it lists those facts. A
- * failed fact that cites nothing gets a pink "no source" badge after it.
+ * it was backed and pink when one wasn't, and a click (or hover) opens the judge's
+ * evaluation of those facts, with the way into the trace inside it. A failed fact that
+ * cites nothing gets a pink "no source" badge after it.
  */
 export function Passages({
   passages,
@@ -80,41 +81,41 @@ export function Passages({
   );
 }
 
-/** Whether every fact resting on a badge was backed by its source. */
-function backed(facts: Fact[]): boolean {
-  return facts.every((fact) => fact.supported);
-}
-
-/** A failed fact that cites no source: a pink badge whose hover box says why it failed. */
+/** A failed fact that cites no source: a pink badge that opens why it failed. */
 function NoSource({ facts }: { facts: Fact[] }) {
   return (
-    <FactTip facts={facts}>
-      {({ group: { ref, ...group }, describedBy }) => (
-        <span
-          ref={ref as React.RefObject<HTMLSpanElement | null>}
-          className="cite"
-          data-facts="unbacked"
-          {...group}
-        >
-          <span
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: the keyboard must reach its hover box
-            tabIndex={0}
-            className="cite-part"
-            aria-describedby={describedBy}
-          >
-            no source
-          </span>
-        </span>
-      )}
-    </FactTip>
+    <FactBox facts={facts} name="No source">
+      <span className="cite-part">no source</span>
+    </FactBox>
   );
+}
+
+/** Where a label leads in the trace, or null when the run has no such call. */
+function targetOf(citation: Citation, runId: string | null) {
+  if (citation.label === "context" || citation.seq === null || runId === null) return null;
+  return { run: runId, step: "answer", cite: citation.label };
+}
+
+/** Open a label's tool call: in place in the trace (`onCite`), or by the address. */
+function go(
+  event: React.MouseEvent,
+  citation: Citation,
+  runId: string | null,
+  onCite?: (label: string) => void,
+) {
+  const target = targetOf(citation, runId);
+  event.preventDefault();
+  event.stopPropagation();
+  if (!target) return;
+  if (onCite) onCite(citation.label);
+  else setView(target);
 }
 
 /**
  * One bracket's labels as one joined badge, such as w1 | w5 | w13: the judge checks a
- * fact against all its sources together. Each label is still its own link to its tool
- * call. With judged facts the badge wears their colour, and hover or focus anywhere on
- * it opens one box for the whole badge.
+ * fact against all its sources together. With judged facts the badge wears their colour
+ * and a click opens the judge's evaluation, which holds one link into the trace for each
+ * source. Without, each label is its own link to its tool call.
  */
 function Badge({
   citations,
@@ -127,77 +128,83 @@ function Badge({
   runId: string | null;
   onCite?: (label: string) => void;
 }) {
-  const parts = (describedBy?: string) =>
-    citations.map((citation) => (
-      <Part
-        key={citation.label}
-        citation={citation}
-        runId={runId}
-        onCite={onCite}
-        describedBy={describedBy}
-      />
-    ));
-  if (!facts?.length) return <span className="cite">{parts()}</span>;
+  if (!facts?.length) {
+    return (
+      <span className="cite">
+        {citations.map((citation) => (
+          <Part key={citation.label} citation={citation} runId={runId} onCite={onCite} />
+        ))}
+      </span>
+    );
+  }
+  const reachable = citations.filter((citation) => targetOf(citation, runId));
   return (
-    <FactTip facts={facts}>
-      {({ group: { ref, ...group }, describedBy }: TipWire) => (
+    <FactBox
+      facts={facts}
+      name={`Source ${citations.map((citation) => citation.label).join(", ")}`}
+      links={
+        reachable.length
+          ? (close) =>
+              reachable.map((citation) => (
+                <a
+                  key={citation.label}
+                  href={viewHref(
+                    targetOf(citation, runId) as NonNullable<ReturnType<typeof targetOf>>,
+                  )}
+                  onClick={(event) => {
+                    close();
+                    go(event, citation, runId, onCite);
+                  }}
+                >
+                  See {citation.label} in the trace
+                </a>
+              ))
+          : undefined
+      }
+    >
+      {citations.map((citation) => (
         <span
-          ref={ref as React.RefObject<HTMLSpanElement | null>}
-          className="cite"
-          data-facts={backed(facts) ? "backed" : "unbacked"}
-          {...group}
+          key={citation.label}
+          className={`cite-part${targetOf(citation, runId) || citation.label === "context" ? "" : " cite-missing"}`}
         >
-          {parts(describedBy)}
+          {citation.label}
+          {!targetOf(citation, runId) && citation.label !== "context" && (
+            <span className="missing"> no such call</span>
+          )}
         </span>
-      )}
-    </FactTip>
+      ))}
+    </FactBox>
   );
 }
 
 /**
- * One label of a badge: a link that opens its tool call in the trace, or plain text when
- * the run has no such call. A judged badge's plain labels take focus too, so the keyboard
- * reaches its box.
+ * One label of an unjudged badge: a link that opens its tool call in the trace, or plain
+ * text when the run has no such call.
  */
 function Part({
   citation,
   runId,
   onCite,
-  describedBy,
 }: {
   citation: Citation;
   runId: string | null;
   onCite?: (label: string) => void;
-  describedBy?: string;
 }) {
-  const focus = describedBy ? { tabIndex: 0, "aria-describedby": describedBy } : {};
-  if (citation.label === "context") {
+  const target = targetOf(citation, runId);
+  if (citation.label === "context") return <span className="cite-part">context</span>;
+  if (!target) {
     return (
-      <span className="cite-part" {...focus}>
-        context
-      </span>
-    );
-  }
-  if (citation.seq === null || runId === null) {
-    return (
-      <span className="cite-part cite-missing" {...focus}>
+      <span className="cite-part cite-missing">
         {citation.label}
         <span className="missing"> no such call</span>
       </span>
     );
   }
-  const target = { run: runId, step: "answer", cite: citation.label };
   return (
     <a
       className="cite-part"
-      aria-describedby={describedBy}
       href={viewHref(target)}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (onCite) onCite(citation.label);
-        else setView(target);
-      }}
+      onClick={(event) => go(event, citation, runId, onCite)}
     >
       {citation.label}
     </a>

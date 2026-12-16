@@ -2,6 +2,7 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "reac
 import type { Hour, Station, StationHour } from "../api.ts";
 import paris from "../map/paris.json";
 import { setView } from "../url.ts";
+import { Chevron } from "./Marks.tsx";
 import { markOf, moveOf, moveTone } from "./moves.ts";
 import { type Item, isClear, leader, type Point, place, type Rect } from "./placement.ts";
 import { DayTotal } from "./Score.tsx";
@@ -153,6 +154,9 @@ export function ParisMap({
   const { width, height } = useSize(stage);
   const fit = fitParis(width, height);
   const byId = new Map(hour.stations.map((s) => [s.station_id, s]));
+  const judged = hour.stations.some(
+    (station) => station.decision?.move_verdict || station.decision?.reports_verdict,
+  );
   const dots = useMemo(() => {
     const at = new Map<number, Point>();
     for (const station of stations) {
@@ -196,7 +200,8 @@ export function ParisMap({
         : { id, w: float.offsetWidth, h: float.offsetHeight };
     });
     // The day's homes: the stations still without one get one, around those given.
-    const homesKey = `${day}|${width}x${height}`;
+    // A judged hour's key is taller, so judged and unjudged hours each get their homes.
+    const homesKey = `${day}|${width}x${height}|${judged}`;
     const given = homesByDay.get(homesKey) ?? new Map<number, Rect>();
     const missing = [...new Set([...dayCards.keys(), ...items.map((item) => item.id)])]
       .filter((id) => !given.has(id))
@@ -361,7 +366,7 @@ export function ParisMap({
         <DayTotal saves={hour.day_saves_so_far} />
       </div>
       {notice}
-      <MapKey />
+      <MapKey judged={judged} />
       <ul className="floats" aria-label="Stations with something to read">
         {cards.map((placeOf) => {
           const station = byId.get(placeOf.station_id) as StationHour;
@@ -467,36 +472,55 @@ function Dot({
   );
 }
 
-/** The key, bottom left: the move's colours, the card's rank, and the red "!". */
-function MapKey() {
+/**
+ * The key, bottom left: the move's colours, the card's rank, and the red "!"; then, when
+ * the hour has a judged card, a picture of each badge and what a click on one shows.
+ */
+function MapKey({ judged }: { judged: boolean }) {
   return (
-    <ul className="legend keep-clear" aria-label="Map key">
-      <li>
-        <span className="sample" aria-hidden="true">
-          <span className="key" data-tone="add" />
-        </span>
-        Add bikes
-      </li>
-      <li>
-        <span className="sample" aria-hidden="true">
-          <span className="key" data-tone="remove" />
-        </span>
-        Remove bikes
-      </li>
-      <li>
-        <span className="sample">
-          <span className="key-mark">1</span>
-        </span>
-        Urgency rank
-      </li>
-      <li>
-        <span className="sample">
-          <span className="key-mark" data-anomaly="true">
-            !
+    <div className="legend-wrap keep-clear">
+      <ul className="legend" aria-label="Map key">
+        <li>
+          <span className="sample" aria-hidden="true">
+            <span className="key" data-tone="add" />
           </span>
-        </span>
-        Unusual trips
-      </li>
-    </ul>
+          Add bikes
+        </li>
+        <li>
+          <span className="sample" aria-hidden="true">
+            <span className="key" data-tone="remove" />
+          </span>
+          Remove bikes
+        </li>
+        <li>
+          <span className="sample">
+            <span className="key-mark">1</span>
+          </span>
+          Urgency rank
+        </li>
+        <li>
+          <span className="sample">
+            <span className="key-mark" data-anomaly="true">
+              !
+            </span>
+          </span>
+          Unusual trips
+        </li>
+      </ul>
+      {judged && (
+        <p className="legend-click">
+          <span className="legend-samples" aria-hidden="true">
+            <span className="sound-mark" data-sound="true">
+              Sound reasoning
+              <Chevron />
+            </span>
+            <span className="cite" data-facts="backed">
+              <span className="cite-part">w1</span>
+            </span>
+          </span>
+          Click to see the LLM judge's evaluation
+        </p>
+      )}
+    </div>
   );
 }

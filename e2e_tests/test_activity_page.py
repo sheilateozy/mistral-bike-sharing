@@ -902,7 +902,8 @@ def test_a_chip_sits_tight_against_the_punctuation_after_it(
     gaps = page.get_by_role("region", name="Step detail").evaluate(
         """detail => [...detail.querySelectorAll(".nb")].flatMap(tie => {
             // A tie holds the word before its chips, the chips, then the punctuation.
-            const chips = tie.querySelectorAll("a");
+            // The badges themselves: a judged one is a button, an unjudged one holds links.
+            const chips = tie.querySelectorAll(".cite");
             const first = tie.firstChild, last = tie.lastChild;
             if (!chips.length || first.nodeType !== 3 || last.nodeType !== 3
                 || !";.,".includes(last.textContent[0]))
@@ -1384,7 +1385,7 @@ def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, st
     raise AssertionError("no hour has both a sound and a weak card")
 
 
-def test_on_a_wide_screen_each_verdict_badge_sits_on_its_move_line_at_the_right_edge(
+def test_on_a_wide_screen_each_verdict_badge_sits_just_after_its_move_on_one_line(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """The busiest judged hour, 8 cards, on the wider laptop screen: each card is wide
@@ -1404,13 +1405,39 @@ def test_on_a_wide_screen_each_verdict_badge_sits_on_its_move_line_at_the_right_
             return {
                 name: f.querySelector("h3").textContent,
                 sameLine: badge.top < text.bottom && badge.bottom > text.top,
-                rightGap: move.right - badge.right,
+                gap: badge.left - text.right,
             };
         })"""
     )
     for line in lines:
         assert line["sameLine"], line["name"]
-        assert line["rightGap"] == pytest.approx(0, abs=1), line["name"]
+        assert 0 <= line["gap"] <= 12, line["name"]
+
+
+def test_a_click_on_a_judged_source_badge_pins_the_judges_evaluation_with_a_way_to_the_trace(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """A click means one thing on every badge: it opens and pins the judge's box. A judged
+    source badge's box holds the way into the trace, one link per source."""
+    page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour=2026-12-10T09:00:00Z")
+    expect(page.get_by_text("Click to see the LLM judge's evaluation")).to_be_visible()
+    card = page.get_by_role("article", name="Beaubourg - Michel-le-Comte", exact=True)
+    badge = card.get_by_role("button", name=re.compile(r"^Source .*Show the judge's evaluation$"))
+    badge.first.click()
+    box = page.get_by_role("dialog", name="The LLM judge's evaluation")
+    expect(box).to_be_visible()
+    expect(badge.first).to_have_attribute("aria-expanded", "true")
+    expect(box).to_contain_text(re.compile("Backed|Not backed"))
+    # Pinned: it stays when the pointer leaves, and the card itself didn't open.
+    page.mouse.move(2, 2)
+    expect(box).to_be_visible()
+    expect(card.get_by_role("button", name="Show more")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(box).to_be_hidden()
+    expect(badge.first).to_be_focused()
+    badge.first.click()
+    box.get_by_role("link", name=re.compile(r"^See \w+ in the trace$")).first.click()
+    expect(page).to_have_url(re.compile(r"step=answer.*cite=|cite=.*step=answer"))
 
 
 def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(

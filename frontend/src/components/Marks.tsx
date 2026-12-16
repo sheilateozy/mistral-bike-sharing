@@ -1,4 +1,12 @@
-import { type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useRef } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { Fact, Verdict } from "../api.ts";
 
 /** Room kept between a pop-up and its button, and between a pop-up and the window's edge. */
@@ -21,14 +29,17 @@ function placeBeside(anchor: HTMLElement, pop: HTMLElement) {
   pop.style.left = `${Math.max(EDGE, left)}px`;
 }
 
-/** While `pop` is open, keep it beside `anchor` as the page or a panel scrolls. */
+/**
+ * While `pop` is open, keep it beside `anchor` as the page or a panel scrolls. `onToggle`
+ * hears each opening and closing.
+ */
 function useFollow(
   anchor: RefObject<HTMLElement | null>,
   pop: RefObject<HTMLElement | null>,
-  onClose?: () => void,
+  onToggle: (open: boolean) => void,
 ) {
-  // The latest `onClose`, read when the pop-up closes, without re-running the effect.
-  const closed = useEffectEvent(() => onClose?.());
+  // The latest `onToggle`, without re-running the effect.
+  const toggled = useEffectEvent((open: boolean) => onToggle(open));
   useEffect(() => {
     const element = pop.current;
     if (!element) return;
@@ -40,10 +51,11 @@ function useFollow(
         follow();
         window.addEventListener("scroll", follow, true);
         window.addEventListener("resize", follow);
+        toggled(true);
       } else {
         window.removeEventListener("scroll", follow, true);
         window.removeEventListener("resize", follow);
-        closed();
+        toggled(false);
       }
     };
     element.addEventListener("toggle", onToggle);
@@ -56,11 +68,112 @@ function useFollow(
 }
 
 /**
- * The trace judge's verdict on a move or a report: "Sound reasoning" (quiet: an outline
- * and a filled cream dot) or "Weak reasoning" (pink, with a ring), or the flag's own
- * words, such as "Missed a report". Hover or focus opens the judge's reasons; a click
- * keeps them open until Escape, the close button or a click elsewhere, and focus then
- * goes back to the badge. The pointer can move onto the open box without closing it.
+ * A badge that opens a box of the judge's findings: hover or focus opens it, a click
+ * pins it open until Escape, the close button or a click elsewhere, and focus then goes
+ * back to the badge. The pointer can move onto the open box without closing it. A click
+ * on the badge never reaches the card it sits on; the box stops its own clicks.
+ */
+function usePinned() {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLSpanElement>(null);
+  const pinned = useRef(false);
+  // Set while focus goes back to the badge, so that focus doesn't open the box again.
+  const returning = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+  const [open, setOpen] = useState(false);
+  useFollow(button, pop, (now) => {
+    setOpen(now);
+    if (now) return;
+    const wasPinned = pinned.current;
+    pinned.current = false;
+    // After a pinned box closes on nothing focusable, focus goes back to the badge;
+    // a box that only followed the pointer leaves focus where it is.
+    const focused = document.activeElement;
+    if (
+      wasPinned &&
+      (focused === null || focused === document.body || pop.current?.contains(focused))
+    ) {
+      returning.current = true;
+      button.current?.focus();
+      returning.current = false;
+    }
+  });
+  const isOpen = () => pop.current?.matches(":popover-open") ?? false;
+  const show = () => {
+    window.clearTimeout(timer.current);
+    if (!isOpen()) pop.current?.showPopover();
+  };
+  const hide = () => {
+    window.clearTimeout(timer.current);
+    if (isOpen()) pop.current?.hidePopover();
+  };
+  // A short wait, so the pointer can cross the gap onto the box; a pinned box stays.
+  const hideSoon = () => {
+    window.clearTimeout(timer.current);
+    if (!pinned.current) timer.current = window.setTimeout(hide, 150);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return {
+    hide,
+    button: {
+      ref: button,
+      type: "button" as const,
+      "aria-haspopup": "dialog" as const,
+      "aria-controls": id,
+      "aria-expanded": open,
+      onMouseEnter: show,
+      onMouseLeave: hideSoon,
+      onFocus: () => {
+        if (!returning.current) show();
+      },
+      onBlur: (event: React.FocusEvent) => {
+        const next = event.relatedTarget;
+        if (pinned.current || (next instanceof Node && pop.current?.contains(next))) return;
+        hide();
+      },
+      onClick: (event: React.MouseEvent) => {
+        event.stopPropagation();
+        if (pinned.current) {
+          hide();
+        } else {
+          pinned.current = true;
+          show();
+        }
+      },
+    },
+    pop: {
+      ref: pop,
+      id,
+      popover: "auto" as const,
+      onMouseEnter: show,
+      onMouseLeave: hideSoon,
+    },
+  };
+}
+
+/** A small down chevron that turns up while its box is open (styles.css). */
+export function Chevron() {
+  return (
+    <svg className="chevron" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+      <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+/** The box's close button, the same in every judge's box. */
+function Close({ onClose }: { onClose: () => void }) {
+  return (
+    <button type="button" className="mark-pop-close" aria-label="Close" onClick={onClose}>
+      ×
+    </button>
+  );
+}
+
+/**
+ * The trace judge's verdict on a move or a report: "Sound reasoning" (quiet) or "Weak
+ * reasoning" (pink), or the flag's own words, such as "Missed a report", then a chevron.
+ * It opens the judge's reasons as `usePinned` says.
  */
 export function SoundMark({
   verdict,
@@ -71,96 +184,34 @@ export function SoundMark({
   what: string;
   label?: string;
 }) {
-  const id = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const pop = useRef<HTMLSpanElement>(null);
-  const pinned = useRef(false);
-  // Set while focus goes back to the badge, so that focus doesn't open the box again.
-  const returning = useRef(false);
-  const timer = useRef<number | undefined>(undefined);
+  const { hide, button, pop } = usePinned();
   const said = label ?? (verdict.sound ? "Sound reasoning" : "Weak reasoning");
   const title = `Why the agent's reasoning is ${verdict.sound ? "sound" : "weak"}`;
-  useFollow(button, pop, () => {
-    const wasPinned = pinned.current;
-    pinned.current = false;
-    // After a pinned box closes on nothing focusable, focus goes back to the badge;
-    // a box that only followed the pointer leaves focus where it is.
-    const now = document.activeElement;
-    if (wasPinned && (now === null || now === document.body || pop.current?.contains(now))) {
-      returning.current = true;
-      button.current?.focus();
-      returning.current = false;
-    }
-  });
-  const open = () => pop.current?.matches(":popover-open") ?? false;
-  const show = () => {
-    window.clearTimeout(timer.current);
-    if (!open()) pop.current?.showPopover();
-  };
-  const hide = () => {
-    window.clearTimeout(timer.current);
-    if (open()) pop.current?.hidePopover();
-  };
-  // A short wait, so the pointer can cross the gap onto the box; a pinned box stays.
-  const hideSoon = () => {
-    window.clearTimeout(timer.current);
-    if (!pinned.current) timer.current = window.setTimeout(hide, 150);
-  };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
     <span className="sound-mark-wrap">
       <button
-        ref={button}
-        type="button"
+        {...button}
         className="sound-mark"
         data-sound={verdict.sound}
-        aria-haspopup="dialog"
-        aria-controls={id}
         aria-label={`${what}: ${said.toLowerCase()}. Show the judge's reasons`}
-        onMouseEnter={show}
-        onMouseLeave={hideSoon}
-        onFocus={() => {
-          if (!returning.current) show();
-        }}
-        onBlur={(event) => {
-          const next = event.relatedTarget;
-          if (pinned.current || (next instanceof Node && pop.current?.contains(next))) return;
-          hide();
-        }}
-        onClick={(event) => {
-          // The badge sits on a card: a click on it must not open or close the card.
-          event.stopPropagation();
-          if (pinned.current) {
-            hide();
-          } else {
-            pinned.current = true;
-            show();
-          }
-        }}
       >
-        <i className="judge-dot" data-sound={verdict.sound} aria-hidden="true" />
         {said}
+        <Chevron />
       </button>
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: only stops the click reaching the card */}
       <span
-        ref={pop}
-        id={id}
-        popover="auto"
+        {...pop}
         role="dialog"
         aria-label={title}
         className="mark-pop"
         onClick={(event) => event.stopPropagation()}
-        onMouseEnter={show}
-        onMouseLeave={hideSoon}
       >
         <span className="mark-pop-head">
           <i className="judge-dot" data-sound={verdict.sound} aria-hidden="true" />
           {title}
         </span>
         <span className="mark-pop-body">{verdict.reasons}</span>
-        <button type="button" className="mark-pop-close" aria-label="Close" onClick={hide}>
-          ×
-        </button>
+        <Close onClose={hide} />
       </span>
     </span>
   );
@@ -211,87 +262,54 @@ function Quote({ text, supported }: { text: string; supported: boolean }) {
   );
 }
 
-/** What wires a badge to its hover box: the props for the whole badge, and the box's id. */
-export interface TipWire {
-  group: {
-    ref: RefObject<HTMLElement | null>;
-    onMouseEnter: () => void;
-    onMouseLeave: () => void;
-    onFocus: () => void;
-    onBlur: (event: { relatedTarget: EventTarget | null }) => void;
-    onKeyDown: (event: { key: string }) => void;
-  };
-  describedBy: string;
-}
-
 /**
- * A badge's hover box: the facts that rest on it, each in the agent's words, then
- * "Backed" or "Not backed", then why. It opens on hover or focus anywhere on the badge
- * and stays, in one place, while the pointer or focus moves between the badge's labels
- * or onto the box; Escape closes it. `children` renders the badge from `TipWire`.
+ * A source badge the grounding judge has read: the labels it shows (`children`), and a
+ * box of the claims that rest on it, each in the agent's words, then "Backed" or "Not
+ * backed", then why. The box opens as `usePinned` says; `links` go at its foot, such as
+ * one link into the trace for each source.
  */
-export function FactTip({
+export function FactBox({
   facts,
+  name,
+  links,
   children,
 }: {
   facts: Fact[];
-  children: (wire: TipWire) => ReactNode;
+  name: string;
+  links?: (close: () => void) => ReactNode;
+  children: ReactNode;
 }) {
-  const id = useId();
-  const anchor = useRef<HTMLElement | null>(null);
-  const pop = useRef<HTMLSpanElement>(null);
-  const timer = useRef<number | undefined>(undefined);
-  useFollow(anchor, pop);
-  const show = () => {
-    window.clearTimeout(timer.current);
-    if (pop.current && !pop.current.matches(":popover-open")) pop.current.showPopover();
-  };
-  const hide = () => {
-    window.clearTimeout(timer.current);
-    if (pop.current?.matches(":popover-open")) pop.current.hidePopover();
-  };
-  // A short wait, so the pointer can cross the gap onto the box and stay there.
-  const hideSoon = () => {
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(hide, 150);
-  };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const { hide, button, pop } = usePinned();
+  const backed = facts.every((fact) => fact.supported);
+  const title = "The LLM judge's evaluation";
   return (
-    <>
-      {children({
-        group: {
-          ref: anchor,
-          onMouseEnter: show,
-          onMouseLeave: hideSoon,
-          onFocus: show,
-          onBlur: (event) => {
-            // Focus moving to the badge's next label keeps the box as it is.
-            const next = event.relatedTarget;
-            if (next instanceof Node && anchor.current?.contains(next)) return;
-            hide();
-          },
-          onKeyDown: (event) => {
-            if (event.key === "Escape") hide();
-          },
-        },
-        describedBy: id,
-      })}
-      <span
-        ref={pop}
-        id={id}
-        popover="manual"
-        role="tooltip"
-        className="fact-tip"
-        onMouseEnter={show}
-        onMouseLeave={hideSoon}
+    <span className="sound-mark-wrap">
+      <button
+        {...button}
+        className="cite cite-button"
+        data-facts={backed ? "backed" : "unbacked"}
+        aria-label={`${name}: ${backed ? "backed" : "not backed"}. Show the judge's evaluation`}
       >
+        {children}
+      </button>
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: only stops the click reaching the card */}
+      <span
+        {...pop}
+        role="dialog"
+        aria-label={title}
+        className="mark-pop fact-pop"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <span className="mark-pop-head">{title}</span>
         {listed(facts).map((fact) => (
           <span key={fact.text} className="fact-tip-row" data-supported={fact.supported}>
             <Quote text={quoted(fact.text)} supported={fact.supported} />
             {fact.why && <span className="fact-tip-why">{fact.why}</span>}
           </span>
         ))}
+        {links && <span className="fact-pop-links">{links(hide)}</span>}
+        <Close onClose={hide} />
       </span>
-    </>
+    </span>
   );
 }
