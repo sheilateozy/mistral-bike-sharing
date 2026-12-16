@@ -314,13 +314,19 @@ export interface Saves {
   days: DaySaves[];
 }
 
-/** One run the trace judge read. */
+/** The trace judge on one part of a run. */
+export interface Verdict {
+  sound: boolean;
+  reasons: string;
+}
+
+/** One run the trace judge read: its move's verdict, and its reports' (null on an older row). */
 export interface Judged {
   agent_run_id: string;
   clock: string;
   station_id: number;
-  sound: boolean;
-  reasons: string;
+  move: Verdict;
+  reports: Verdict | null;
 }
 
 /** One fact a run stated that its source didn't back. */

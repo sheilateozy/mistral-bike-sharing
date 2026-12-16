@@ -217,39 +217,36 @@ function hourText(clock: string, manyDays: boolean): string {
   return manyDays ? `${dayMonthInParis(clock)}, ${timeInParis(clock)}` : timeInParis(clock);
 }
 
-export function SoundPart({ judged, names }: { judged: Judged[]; names: Names }) {
-  const [shown, setShown] = useState<number | null>(null);
-  const sound = judged.filter((j) => j.sound).length;
-  const manyDays = new Set(judged.map((j) => dateInParis(j.clock))).size > 1;
-  const open = shown === null ? undefined : judged[shown];
+/** One row of dots, in hour order: a filled dot for sound, a pink ring for not sound. */
+function Dots({
+  runs,
+  sound,
+  names,
+  manyDays,
+  label,
+}: {
+  runs: Judged[];
+  sound: (run: Judged) => boolean;
+  names: Names;
+  manyDays: boolean;
+  label: string;
+}) {
+  const [shown, setShown] = useState<Judged | null>(null);
   return (
-    <section className="part" aria-label="Sound">
-      <h2>
-        {sound} of {count(judged.length, "run", "runs")} {was(sound)} sound
-      </h2>
-      <p className="chart-key">
-        <span>
-          <i className="judge-dot" data-sound="true" />
-          Sound
-        </span>
-        <span>
-          <i className="judge-dot" data-sound="false" />
-          Not sound
-        </span>
-      </p>
-      <ol className="judge-dots" onMouseLeave={() => setShown(null)}>
-        {judged.map((run, index) => {
+    <>
+      <ol className="judge-dots" aria-label={label} onMouseLeave={() => setShown(null)}>
+        {runs.map((run) => {
           const name = stationName(run.station_id, names);
+          const ok = sound(run);
           return (
             <li key={run.agent_run_id}>
               <button
                 type="button"
                 className="judge-dot"
-                data-sound={run.sound}
-                aria-label={`${name}, ${hourText(run.clock, manyDays)}: ${run.sound ? "sound" : "not sound"}`}
-                aria-describedby={shown === index ? "sound-note" : undefined}
-                onMouseEnter={() => setShown(index)}
-                onFocus={() => setShown(index)}
+                data-sound={ok}
+                aria-label={`${name}, ${hourText(run.clock, manyDays)}: ${ok ? "sound" : "not sound"}`}
+                onMouseEnter={() => setShown(run)}
+                onFocus={() => setShown(run)}
                 onBlur={() => setShown(null)}
                 onClick={() => openRun(run.agent_run_id)}
               />
@@ -257,17 +254,83 @@ export function SoundPart({ judged, names }: { judged: Judged[]; names: Names })
           );
         })}
       </ol>
-      <p className="dot-note" id="sound-note" aria-live="polite">
-        {open && (
+      <p className="dot-note" aria-hidden="true">
+        {shown && (
           <>
-            <b>
-              {stationName(open.station_id, names)}, {hourText(open.clock, manyDays)}
-            </b>
-            <span data-sound={open.sound}>{open.sound ? "Sound" : "Not sound"}</span>
-            <span className="reasons">{open.reasons}</span>
+            {stationName(shown.station_id, names)}, {hourText(shown.clock, manyDays)}
           </>
         )}
       </p>
+    </>
+  );
+}
+
+function DotKey() {
+  return (
+    <p className="chart-key">
+      <span>
+        <i className="judge-dot" data-sound="true" />
+        Sound
+      </span>
+      <span>
+        <i className="judge-dot" data-sound="false" />
+        Not sound
+      </span>
+    </p>
+  );
+}
+
+/**
+ * The trace judge's verdicts: one row for the moves and one for the report decisions.
+ * Older rows judged the whole run at once, so a set with only those has one row of runs.
+ */
+export function SoundPart({ judged, names }: { judged: Judged[]; names: Names }) {
+  const manyDays = new Set(judged.map((j) => dateInParis(j.clock))).size > 1;
+  const withReports = judged.filter((j) => j.reports !== null);
+  const moves = judged.filter((j) => j.move.sound).length;
+  if (withReports.length === 0) {
+    return (
+      <section className="part" aria-label="Sound">
+        <h2>
+          {moves} of {count(judged.length, "run", "runs")} {was(moves)} sound
+        </h2>
+        <DotKey />
+        <Dots
+          runs={judged}
+          sound={(r) => r.move.sound}
+          names={names}
+          manyDays={manyDays}
+          label="Runs"
+        />
+      </section>
+    );
+  }
+  const reports = withReports.filter((j) => j.reports?.sound).length;
+  return (
+    <section className="part" aria-label="Sound">
+      <h2>Sound</h2>
+      <DotKey />
+      <h3 className="dots-heading">
+        {moves} of {count(judged.length, "move", "moves")} {was(moves)} sound
+      </h3>
+      <Dots
+        runs={judged}
+        sound={(r) => r.move.sound}
+        names={names}
+        manyDays={manyDays}
+        label="Moves"
+      />
+      <h3 className="dots-heading">
+        {reports} of {count(withReports.length, "report decision", "report decisions")}{" "}
+        {was(reports)} sound
+      </h3>
+      <Dots
+        runs={withReports}
+        sound={(r) => r.reports?.sound === true}
+        names={names}
+        manyDays={manyDays}
+        label="Report decisions"
+      />
     </section>
   );
 }

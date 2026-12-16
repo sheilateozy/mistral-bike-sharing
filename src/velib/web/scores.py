@@ -18,7 +18,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from velib.agent.tables import AgentRun, RunKind
-from velib.web import evals, schemas
+from velib.web import evals, judged, schemas
 
 type Session = sqlalchemy.ext.asyncio.AsyncSession
 
@@ -162,17 +162,16 @@ def saves(rows: list[_Row]) -> schemas.Saves | None:
 
 
 def _judged(row: _Row) -> schemas.Judged:
-    """A trace_judge row: its run's station and hour, sound or not, and the reasons."""
+    """A trace_judge row: its run's station and hour, and the move's and reports' verdicts."""
     if row.agent_run_id is None or row.clock is None or row.station_id is None:
         raise _Odd("a judged row needs its run")
-    if row.value not in (0.0, 1.0):
-        raise _Odd(f"a verdict is 1 or 0, not {row.value!r}")
+    move, reports = judged.judgement(row.details)
     return schemas.Judged(
         agent_run_id=row.agent_run_id,
         clock=row.clock,
         station_id=row.station_id,
-        sound=row.value == 1.0,
-        reasons=_text(_mapping(row.details)["reasons"]),
+        move=move,
+        reports=reports,
     )
 
 

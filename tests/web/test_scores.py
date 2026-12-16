@@ -157,14 +157,20 @@ async def test_sound_and_grounded_read_one_row_a_run_with_its_station_and_hour(
         [
             _row(
                 "trace_judge",
-                "1",
-                {"verdict": "sound", "reasons": "Checks out [q1].", "judge_prompt_version": "1"},
+                "0",
+                # The newer shape: the move and the reports judged apart.
+                {
+                    "move": {"verdict": "sound", "reasons": "Checks out [q1]."},
+                    "reports": {"verdict": "not_sound", "reasons": "A march went unreported."},
+                    "judge_prompt_version": "2",
+                },
                 agent_run_id=scene.RUN_A,
                 clock=scene.CLOCK,
             ),
             _row(
                 "trace_judge",
                 "0",
+                # The older shape: one verdict for the run, read as the move's.
                 {
                     "verdict": "not_sound",
                     "reasons": "It skipped the forecast.",
@@ -188,9 +194,13 @@ async def test_sound_and_grounded_read_one_row_a_run_with_its_station_and_hour(
     scores = _scores(client)
     # Hour order, then station order within an hour.
     assert sorted((A, B)) == [B, A]
-    assert [(s["station_id"], s["sound"], s["reasons"]) for s in scores["sound"]] == [
-        (B, False, "It skipped the forecast."),
-        (A, True, "Checks out [q1]."),
+    assert [(s["station_id"], s["move"], s["reports"]) for s in scores["sound"]] == [
+        (B, {"sound": False, "reasons": "It skipped the forecast."}, None),
+        (
+            A,
+            {"sound": True, "reasons": "Checks out [q1]."},
+            {"sound": False, "reasons": "A march went unreported."},
+        ),
     ]
     assert scores["sound"][1]["agent_run_id"] == str(scene.RUN_A)
     grounded = scores["grounded"]
@@ -334,6 +344,12 @@ async def test_a_row_with_another_shape_is_left_out_not_a_failure(
             _row("day_saves", "10", {"code": "not a number"}, paris_day=DAY_ONE),
             _row("forecast_accuracy", None, {"bikes": "?"}),
             _row("trace_judge", "1", {}, agent_run_id=scene.RUN_A),
+            _row(
+                "trace_judge",
+                "1",
+                {"move": {"verdict": "maybe", "reasons": "?"}},
+                agent_run_id=scene.RUN_B,
+            ),
         ],
     )
     scores = _scores(client)

@@ -402,14 +402,21 @@ class Saves(pydantic.BaseModel):
     days: list[DaySaves]
 
 
+class Verdict(pydantic.BaseModel):
+    """The trace judge on one part of a run: sound or not, and its reasons."""
+
+    sound: bool
+    reasons: str
+
+
 class Judged(pydantic.BaseModel):
-    """One run the trace judge read: sound or not, and its reasons."""
+    """One run the trace judge read: its move's verdict, and its reports' (None on an older row)."""
 
     agent_run_id: uuid.UUID
     clock: datetime.datetime
     station_id: int
-    sound: bool
-    reasons: str
+    move: Verdict
+    reports: Verdict | None
 
 
 class FailedClaim(pydantic.BaseModel):

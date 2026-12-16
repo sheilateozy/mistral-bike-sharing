@@ -1167,7 +1167,16 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
             "code": 52.3,
             "days": [{"paris_day": "2026-12-04", "agent": 55.3, "code": 52.3}],
         },
-        "sound": None,
+        "sound": [
+            {
+                "agent_run_id": f"00000000-0000-0000-0001-{n:012d}",
+                "clock": clock,
+                "station_id": 1,
+                "move": {"sound": n == 0, "reasons": "Why."},
+                "reports": {"sound": True, "reasons": "Why."},
+            }
+            for n in range(2)
+        ],
         "grounded": {"claims": 100, "supported": 70, "failed": failed},
         "reports": None,
         "forecast": {
@@ -1200,5 +1209,12 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     expect(forecast).to_contain_text(re.compile(r"between\s*3% less and 12% more"))
     expect(page.get_by_text("20 November to 11 December")).to_be_visible()
     # No rows, no part: one day has no day-by-day chart, and nothing was judged.
-    for gone in ("Day by day", "Sound", "Reports", "Station by station", "How riders are counted"):
+    # The move and the reports judged apart: two rows of dots, each with its own count.
+    sound = page.get_by_role("region", name="Sound")
+    expect(sound.get_by_role("heading", name="1 of 2 moves was sound")).to_be_visible()
+    expect(sound.get_by_role("heading", name="2 of 2 report decisions were sound")).to_be_visible()
+    expect(sound.get_by_role("list", name="Report decisions").get_by_role("button")).to_have_count(
+        2
+    )
+    for gone in ("Day by day", "Reports", "Station by station", "How riders are counted"):
         expect(page.get_by_role("region", name=gone, exact=True)).to_have_count(0)
