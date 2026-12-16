@@ -348,7 +348,14 @@ def test_step_2_quotes_the_agents_own_words_for_readings_and_its_earlier_note() 
     for quoted in (grounding.AGENT_READINGS, grounding.AGENT_NOTE):
         assert quoted in agent
         assert quoted in checker
-    for rule in ("END of that hour", "after rounding", "every hour", "showed none"):
+    for rule in (
+        "END of that hour",
+        "after rounding",
+        "every hour",
+        "showed none",
+        "the brief's current facts win",
+        "through those hours",
+    ):
         assert rule in checker
 
 
@@ -363,4 +370,4 @@ def test_step_1_lists_only_whole_facts_not_causes_meanings_or_scene_words() -> N
         "set the scene",
     ):
         assert rule in lister
-    assert grounding.PROMPT_VERSION == "grounding-2026-12-16.4"
+    assert grounding.PROMPT_VERSION == "grounding-2026-12-16.5"
