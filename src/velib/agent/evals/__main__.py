@@ -136,7 +136,7 @@ async def _write_main(
             spent = asyncio.get_running_loop().time() - started
             await judges.judge_set(
                 sessions,
-                make_asker(),
+                make_asker,
                 run_kind=tables.RunKind.LIVE,
                 label=None,
                 since=None if all_runs else _now() - judges.CATCH_UP,
@@ -152,7 +152,7 @@ async def _judge_main(label: str, *, redo: bool) -> None:
     try:
         await judges.judge_set(
             db.make_session_factory(engine),
-            make_asker(),
+            make_asker,
             run_kind=tables.RunKind.REPLAY,
             label=label,
             redo=redo,

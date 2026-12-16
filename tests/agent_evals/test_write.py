@@ -465,12 +465,15 @@ async def test_the_command_writes_only_the_live_set_when_asked(
 
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setattr(evals_command, "development_stations", lambda: [DAY_STATION])
+    # No run waits to be judged, so no client is made and no key is read.
+    made: list[int] = []
+    monkeypatch.setattr(evals_command, "make_asker", lambda: made.append(1))
     refused = None
     try:
         await asyncio.to_thread(evals_command.main, ["--write-scores", "--live"])
     except SystemExit as stopped:
         refused = stopped.code
-    assert refused is None
+    assert (refused, made) == (None, [])
 
     async with session_factory() as session:
         stored = list(await session.scalars(sqlalchemy.select(Eval)))

@@ -226,7 +226,7 @@ async def test_a_set_skips_what_is_judged_and_runs_without_the_agents_own_answer
     await judges.judge_saved(session_factory, _Judges(), found[half].run, ("grounding",))
     fake = _Judges(SoundVerdict(verdict="not_sound", reasons="x"))
 
-    judged = await judges.judge_set(session_factory, fake, run_kind="replay", label=LABEL)
+    judged = await judges.judge_set(session_factory, lambda: fake, run_kind="replay", label=LABEL)
 
     assert judged == 2
     assert fake.judged() == 2
@@ -243,11 +243,13 @@ async def test_a_set_skips_what_is_judged_and_runs_without_the_agents_own_answer
 
 async def test_redo_judges_every_run_of_the_set_again(session_factory: SessionFactory) -> None:
     run_id = await _saved_run(session_factory, 1)
-    await judges.judge_set(session_factory, _Judges(), run_kind="replay", label=LABEL)
+    await judges.judge_set(session_factory, _Judges, run_kind="replay", label=LABEL)
     fake = _Judges(SoundVerdict(verdict="not_sound", reasons="x"))
 
-    assert await judges.judge_set(session_factory, fake, run_kind="replay", label=LABEL) == 0
-    await judges.judge_set(session_factory, fake, run_kind="replay", label=LABEL, redo=True)
+    assert (
+        await judges.judge_set(session_factory, lambda: fake, run_kind="replay", label=LABEL) == 0
+    )
+    await judges.judge_set(session_factory, lambda: fake, run_kind="replay", label=LABEL, redo=True)
 
     assert (await _stored(session_factory))["trace_judge", run_id][0] == 0
 
@@ -265,7 +267,7 @@ async def test_the_live_catch_up_looks_back_24_hours(session_factory: SessionFac
 
     await judges.judge_set(
         session_factory,
-        _Judges(),
+        _Judges,
         run_kind="live",
         label=None,
         since=NOW - judges.CATCH_UP,
@@ -280,7 +282,7 @@ async def test_a_set_stopped_partway_keeps_the_runs_judged_so_far(
     await _saved_run(session_factory, 1)
 
     judged = await judges.judge_set(
-        session_factory, _Judges(hangs=True), run_kind="replay", label=LABEL, seconds=0.2
+        session_factory, lambda: _Judges(hangs=True), run_kind="replay", label=LABEL, seconds=0.2
     )
 
     assert judged == 0
@@ -410,3 +412,54 @@ async def test_the_live_write_scores_first_then_judges_what_is_left(
 def test_the_budget_and_all_runs_go_with_the_live_write_only(argv: list[str]) -> None:
     with pytest.raises(SystemExit):
         evals_command.main(argv)
+
+
+class _BreaksOnce(_Judges):
+    """The trace judge breaks with an error no check expects, on its first call only."""
+
+    async def ask[AnswerT: pydantic.BaseModel](
+        self, request: claude.Request[AnswerT]
+    ) -> claude.Reply[AnswerT]:
+        """Raise on the first trace judge call; answer as `_Judges` after that."""
+        first = request.answer_type is SoundVerdict and self.judged() == 0
+        reply = await super().ask(request)
+        if first:
+            raise RuntimeError("a bug in a check")
+        return reply
+
+
+async def test_an_unexpected_error_in_one_run_leaves_the_other_runs_judged(
+    session_factory: SessionFactory,
+) -> None:
+    """A bug in one run's check is logged as not judged; the set's other runs carry on."""
+    for n in (1, 2, 3):
+        await _saved_run(session_factory, n)
+
+    with structlog.testing.capture_logs() as logs:
+        try:
+            judged = await judges.judge_set(
+                session_factory, _BreaksOnce, run_kind="replay", label=LABEL
+            )
+        except BaseException as stopped:  # noqa: BLE001 - the red step must show as an assertion
+            judged = stopped
+
+    assert judged == 2
+    stored = await _stored(session_factory)
+    assert sum(metric == "trace_judge" for metric, _ in stored) == 2
+    (failed,) = [log for log in logs if log["event"] == "run_not_judged"]
+    assert (failed["metric"], failed["why"]) == ("trace_judge", "failed: RuntimeError")
+
+
+async def test_a_set_with_nothing_to_judge_never_makes_a_client(
+    session_factory: SessionFactory,
+) -> None:
+    """The client, and the key it needs, are made only when a run waits to be judged."""
+    made: list[int] = []
+
+    def make() -> claude.Asker:
+        made.append(1)
+        return _Judges()
+
+    judged = await judges.judge_set(session_factory, make, run_kind="replay", label=LABEL)
+
+    assert (judged, made) == (0, [])

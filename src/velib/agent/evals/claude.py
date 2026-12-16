@@ -20,9 +20,10 @@ because another model's verdicts wouldn't be comparable.
 Nothing here logs a prompt, an answer or the key.
 """
 
+import asyncio
 import dataclasses
 import functools
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Final, Literal, Protocol
 
 import anthropic
@@ -38,6 +39,8 @@ SONNET: Final = "claude-sonnet-5-5"
 # One try's limit. A judge's call thinks and answers in at most 16,000 tokens: at
 # Sonnet's slowest about 2 minutes, the SDK's own estimate is under 8.
 TIMEOUT_SECONDS: Final = 300.0
+# How long to wait after a rate limit when the API names no time.
+RATE_LIMIT_SECONDS: Final = 15.0
 # US dollars per million tokens: input, output, cached read, cache write (5-minute
 # cache, 1.25 times input). From Anthropic's price list on 16 Dec 2026; used for the
 # logs and the cost estimates only.
@@ -118,23 +121,38 @@ class Asker(Protocol):
 class AnthropicAsker:
     """The real `Asker`, on an `anthropic.AsyncAnthropic` client."""
 
-    def __init__(self, client: anthropic.AsyncAnthropic) -> None:
+    def __init__(
+        self,
+        client: anthropic.AsyncAnthropic,
+        wait: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
         self._client = client
+        self._wait = wait
 
     async def ask[AnswerT: pydantic.BaseModel](self, request: Request[AnswerT]) -> Reply[AnswerT]:
-        """One `messages.parse()` call; `stop_reason` is read before the answer."""
+        """One `messages.parse()` call; `stop_reason` is read before the answer.
+
+        A rate limit is no failure: the call waits as long as the API's `retry-after`
+        says (`RATE_LIMIT_SECONDS` when it names no time) and is made again, until the
+        caller's own time limit stops it.
+        """
         *plain, cached = request.system
         system: list[Any] = [{"type": "text", "text": part} for part in plain]
         system.append({"type": "text", "text": cached, "cache_control": {"type": "ephemeral"}})
         try:
-            response = await self._client.messages.parse(
-                model=request.model,
-                max_tokens=request.max_tokens,
-                system=system,
-                messages=[{"role": "user", "content": request.user}],
-                output_format=request.answer_type,
-                output_config={"effort": request.effort},
-            )
+            while True:
+                try:
+                    response = await self._client.messages.parse(
+                        model=request.model,
+                        max_tokens=request.max_tokens,
+                        system=system,
+                        messages=[{"role": "user", "content": request.user}],
+                        output_format=request.answer_type,
+                        output_config={"effort": request.effort},
+                    )
+                    break
+                except anthropic.RateLimitError as limited:
+                    await self._wait(_retry_after(limited))
         except pydantic.ValidationError as error:
             raise CutOff("the answer doesn't fit its model") from error
         except anthropic.APIError as error:
@@ -168,6 +186,15 @@ def make_asker() -> AnthropicAsker:
     key = get_judge_settings().anthropic_api_key.get_secret_value()
     client = anthropic.AsyncAnthropic(api_key=key, timeout=TIMEOUT_SECONDS, max_retries=2)
     return AnthropicAsker(client)
+
+
+def _retry_after(limited: anthropic.RateLimitError) -> float:
+    """The seconds the API asks to wait, or `RATE_LIMIT_SECONDS` when it names none."""
+    try:
+        seconds = float(limited.response.headers.get("retry-after", ""))
+    except ValueError:
+        return RATE_LIMIT_SECONDS
+    return seconds if seconds > 0 else RATE_LIMIT_SECONDS
 
 
 async def ask_twice[AnswerT: pydantic.BaseModel](

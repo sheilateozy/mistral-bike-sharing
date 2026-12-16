@@ -37,11 +37,12 @@ class _Messages:
         self.sent: list[dict[str, Any]] = []
 
     async def parse(self, **sent: Any) -> object:
-        """Record the call; give or raise the outcome."""
+        """Record the call; give or raise the outcome (the next one, if a list)."""
         self.sent.append(sent)
-        if isinstance(self.outcome, BaseException):
-            raise self.outcome
-        return self.outcome
+        outcome = self.outcome.pop(0) if isinstance(self.outcome, list) else self.outcome
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
 
 
 def _asker(outcome: object) -> tuple[claude.AnthropicAsker, _Messages]:
@@ -186,3 +187,39 @@ def test_cost_counts_cached_input_at_its_own_price() -> None:
     assert claude.cost_usd(claude.HAIKU, claude.Usage(1_000_000, 1_000_000, 0, 0)) == (
         pytest.approx(0.60)
     )
+
+
+def _rate_limited(headers: dict[str, str]) -> anthropic.RateLimitError:
+    """The API's 429, with `headers`."""
+    request = httpx2.Request("POST", "https://api.invalid")
+    response = httpx2.Response(429, headers=headers, request=request)
+    return anthropic.RateLimitError("rate limited", response=response, body=None)
+
+
+@pytest.mark.parametrize(
+    ("headers", "waited"),
+    [({"retry-after": "7"}, 7.0), ({}, claude.RATE_LIMIT_SECONDS)],
+    ids=["retry-after", "no-header"],
+)
+async def test_a_rate_limit_waits_as_long_as_the_api_says_then_asks_again(
+    headers: dict[str, str], waited: float
+) -> None:
+    """A rate limit never costs a verdict: the asker waits, then asks again."""
+    answer = Verdict(verdict="sound", reasons="It follows.")
+    messages = _Messages(
+        [_rate_limited(headers), _rate_limited(headers), _response("end_turn", answer)]
+    )
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        waits.append(seconds)
+
+    client = types.SimpleNamespace(messages=messages)
+    asker = claude.AnthropicAsker(client, wait=wait)  # ty: ignore[invalid-argument-type] # a fake client
+
+    try:
+        got = (await asker.ask(_request())).answer
+    except claude.CallFailed as failed:
+        got = failed
+
+    assert (got, waits, len(messages.sent)) == (answer, [waited, waited], 3)

@@ -12,8 +12,8 @@ Both need only the saved run, so they run in three places, all through `judge_sa
 - By command, for a replay label: `python -m velib.agent.evals --judge --label X`,
   which skips runs already judged unless `--redo` is given.
 
-Each check gets `CHECK_SECONDS`. A check that fails, or runs out of time, writes no
-row and is logged: the run counts as not judged, and a later catch-up tries again.
+Each check gets `CHECK_SECONDS`. A check that fails, for any reason, or runs out of
+time, writes no row and is logged: the run counts as not judged, and a later catch-up tries again.
 Only runs that ended with the agent's own answer are judged; a run that failed, where
 code's move stood, has nothing to judge.
 """
@@ -46,8 +46,9 @@ METRICS: Final = ("grounding", "trace_judge")
 CHECK_SECONDS: Final = 180
 # How far back the live catch-up looks for runs with no row.
 CATCH_UP: Final = datetime.timedelta(hours=24)
-# Runs judged at once in a set; each run's two checks go at the same time too.
-AT_ONCE: Final = 4
+# Runs judged at once in a set; each run's two checks go at the same time too. Kept low
+# so a catch-up of many runs stays under the API's rate limit; a limit hit anyway waits.
+AT_ONCE: Final = 3
 
 
 @dataclasses.dataclass(frozen=True)
@@ -91,6 +92,10 @@ async def _check(
         return None
     except TimeoutError:
         _not_judged(metric, run, f"no answer within {CHECK_SECONDS} seconds")
+        return None
+    except Exception as error:  # noqa: BLE001 - one run's bug must not stop the set's other runs
+        # Its type only, as for an API error: its text can quote the run.
+        _not_judged(metric, run, f"failed: {type(error).__name__}")
         return None
     await store.save_rows(session_factory, [row])
     log.info(
@@ -186,7 +191,7 @@ def _saved(run: tables.AgentRun, made: tables.StationDecision, station_name: str
 
 async def judge_set(
     session_factory: SessionFactory,
-    asker: claude.Asker,
+    make: Callable[[], claude.Asker],
     *,
     run_kind: str,
     label: str | None,
@@ -197,9 +202,14 @@ async def judge_set(
     """Judge the set's runs that lack a row, `AT_ONCE` at a time; give how many got every row.
 
     `seconds` caps the whole set: the runs judged by then keep their rows, the rest
-    wait for the next catch-up.
+    wait for the next catch-up. `make` gives the asker only when a run waits, so a
+    write with nothing to judge needs no key.
     """
     runs = await unjudged(session_factory, run_kind=run_kind, label=label, since=since, redo=redo)
+    if not runs:
+        log.info("judges_finished", run_kind=run_kind, label=label, runs=0, done=0)
+        return 0
+    asker = make()
     room = asyncio.Semaphore(AT_ONCE)
     whole = 0
 
