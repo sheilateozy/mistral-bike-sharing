@@ -197,6 +197,23 @@ async def _live_hour_row(
         )
 
 
+@pytest.mark.parametrize("left", [tables.HourStatus.MISSED, tables.HourStatus.RUNNING])
+async def test_a_live_hour_that_did_not_finish_runs_again(
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    left: tables.HourStatus,
+) -> None:
+    """The retry of a job that failed (missed) or was killed (still running) does the hour."""
+    await scene.build(session_factory, live=True)
+    await _live_hour_row(session_factory, scene.CLOCK, left)
+    models = StationModels()
+
+    await _live_hour(session_factory, engine, WallClock(scene.CLOCK + 10 * MINUTE), models)
+
+    assert models.briefs != []
+    assert (await _hours(session_factory))[scene.CLOCK].status == tables.HourStatus.OK
+
+
 async def test_a_live_hour_records_the_earlier_hours_that_never_finished_as_missed(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:

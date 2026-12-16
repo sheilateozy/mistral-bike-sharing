@@ -258,6 +258,23 @@ async def test_redo_judges_every_run_of_the_set_again(session_factory: SessionFa
     assert (await _stored(session_factory))["trace_judge", run_id][0] == 0
 
 
+async def test_a_saved_run_comes_back_with_the_tools_it_was_given(
+    session_factory: SessionFactory,
+) -> None:
+    given = [{"type": "function", "function": {"name": "query_data", "description": "Then."}}]
+    run_id = await _saved_run(session_factory, 1)
+    async with session_factory.begin() as session:
+        await session.execute(
+            sqlalchemy.update(tables.AgentRun)
+            .where(tables.AgentRun.agent_run_id == run_id)
+            .values(settings={"tools": given})
+        )
+
+    (found,) = await judges.unjudged(session_factory, run_kind="replay", label=LABEL)
+
+    assert found.run.tools == given
+
+
 async def test_the_live_catch_up_looks_back_24_hours(session_factory: SessionFactory) -> None:
     recent = await _saved_run(session_factory, 1, run_kind="live", label=None)
     day_ago = await _saved_run(
@@ -338,6 +355,8 @@ async def test_the_live_hook_judges_the_record_it_is_handed(
     await judges.judge_saved(session_factory, by_command, waiting.run)
     async with session_factory.begin() as session:
         await session.execute(sqlalchemy.delete(Eval))
+    # Another station's run waits too: it is its own hook's to judge, not this one's.
+    await _saved_run(session_factory, 2, run_kind="live", label=None)
     await hook(
         record,
         RunSet(tables.RunKind.LIVE, None),
