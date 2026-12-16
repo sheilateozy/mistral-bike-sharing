@@ -9,7 +9,8 @@ the agent is taken out here by deleting its line:
   hours), there were no trips; or the station's state turned to not working within the
   24 hours.
 - faulty_bikes, count N: over the next 24 hours, or up to the first truck move, the
-  count never fell below N.
+  count at every 15-minute mark stayed at N or more (a dip between two hour ends
+  shows bikes that were fine).
 - access_blocked: over the next 3 hours, trips were at most 1 in 5 of the usual trips.
 
 A report can't be checked when the usual trips in its hours come to less than 3, when a
@@ -36,10 +37,11 @@ from velib.agent import readers, tables
 from velib.agent.evals import eval_rows, store
 from velib.agent.evals.score import SessionFactory
 from velib.agent.evals.table import Eval
-from velib.models import StationHour
+from velib.models import StationHour, StationStatus
 
 log = structlog.get_logger()
 
+QUARTER: Final = datetime.timedelta(minutes=15)
 HOUR: Final = datetime.timedelta(hours=1)
 LONGEST: Final = 24  # hours a report is ever looked at for
 ENOUGH_USUAL: Final = 3.0  # usual trips a report's hours must add up to
@@ -55,14 +57,13 @@ class Hour:
 
     `trips` is pick-ups plus returns, None when the hour's rows are incomplete. `usual`
     is the usual trips for that clock hour and kind of day, None when there is no
-    history. `bikes` is the count at the hour's end; `went_empty` says it reached 0 in
-    some minute of the hour.
+    history. `bikes` is the lowest count at the hour's four 15-minute marks (its 15,
+    30 and 45 past and its end), None when one of them is missing.
     """
 
     trips: int | None
     usual: float | None
     bikes: int | None
-    went_empty: bool
     out_of_service: bool
     truck: bool
 
@@ -129,8 +130,6 @@ def _faulty_bikes(count: int | None, hours: Sequence[Hour]) -> Answer | None:
     if usual < ENOUGH_USUAL:
         return _cant(f"the usual trips came to {usual:.1f}, under 3", len(window))
     lowest = min(hour.bikes or 0 for hour in window)
-    if any(hour.went_empty for hour in window) and floor > 0:
-        return Answer(False, f"the station ran out of bikes, below {floor}", len(window))
     if lowest < floor:
         return Answer(False, f"the count fell to {lowest}, below {floor}", len(window))
     return Answer(True, f"the count stayed at {floor} or more, lowest {lowest}", len(window))
@@ -230,6 +229,12 @@ def _row(
     )
 
 
+def _lowest(counts: Sequence[int | None]) -> int | None:
+    """The lowest of the counts, or None when one is missing."""
+    known = [count for count in counts if count is not None]
+    return min(known) if len(known) == len(counts) else None
+
+
 async def _hours_after(
     session: sqlalchemy.ext.asyncio.AsyncSession,
     station: int,
@@ -244,6 +249,14 @@ async def _hours_after(
         )
     )
     rows = {row.ts: row for row in found}
+    counts = await session.execute(
+        sqlalchemy.select(StationStatus.ts, StationStatus.bikes).where(
+            StationStatus.station_id == station,
+            StationStatus.ts > clock,
+            StationStatus.ts <= clock + LONGEST * HOUR,
+        )
+    )
+    marks = {row.ts: row.bikes for row in counts}
     calendar = await readers.calendar_hours(session, ends)
     usual = await readers.usual_hours(session, [station], clock)
     hours = []
@@ -261,8 +274,7 @@ async def _hours_after(
             Hour(
                 trips=(row.pickups or 0) + (row.returns or 0) if complete and row else None,
                 usual=usual_trips,
-                bikes=row.bikes if row else None,
-                went_empty=bool(row and row.readings_empty > 0),
+                bikes=_lowest([marks.get(end - step * QUARTER) for step in range(4)]),
                 out_of_service=bool(row and row.marks_out_of_service > 0),
                 truck=bool(row and (row.truck_in or 0) + (row.truck_out or 0) > 0),
             )

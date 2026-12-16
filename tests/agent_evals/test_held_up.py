@@ -6,11 +6,18 @@ import pytest
 import sqlalchemy
 
 from tests.agent_evals.test_judges import _saved_run
-from tests.agent_rows import SessionFactory, save, save_calendar, station_hour, utc
+from tests.agent_rows import (
+    SessionFactory,
+    save,
+    save_calendar,
+    station_hour,
+    station_status,
+    utc,
+)
 from velib.agent.evals import held_up
 from velib.agent.evals.held_up import Hour
 from velib.agent.evals.table import Eval
-from velib.models import StationHour
+from velib.models import StationHour, StationStatus
 
 
 def _h(
@@ -18,7 +25,6 @@ def _h(
     usual: float | None = 1.0,
     *,
     bikes: int | None = 5,
-    went_empty: bool = False,
     out_of_service: bool = False,
     truck: bool = False,
 ) -> Hour:
@@ -26,7 +32,6 @@ def _h(
         trips=trips,
         usual=usual,
         bikes=bikes,
-        went_empty=went_empty,
         out_of_service=out_of_service,
         truck=truck,
     )
@@ -82,8 +87,6 @@ def test_a_station_fault_waits_until_its_hours_are_built(hours: list[Hour]) -> N
     [
         (_day(), True, 24),
         (_day(at_5=_h(bikes=1)), False, 24),
-        # The count reached 0 in some minute of an hour: it fell below 2.
-        (_day(at_5=_h(went_empty=True)), False, 24),
         # Up to the first truck move only.
         (_day(at_6=_h(truck=True), at_8=_h(bikes=0)), True, 6),
         # A truck within 3 hours of the report: it can't be checked.
@@ -226,3 +229,77 @@ async def test_each_live_run_with_a_report_gets_one_row_once_its_hours_are_built
             )
         )
     assert value == 1
+
+
+@pytest.mark.parametrize(
+    ("dip", "held"),
+    [
+        (None, True),
+        # 3 bikes at one 15-minute mark between two hour ends: 5 of the 8 were fine.
+        (3, False),
+    ],
+    ids=["count-held", "dip-between-hour-ends"],
+)
+async def test_faulty_bikes_reads_the_lowest_15_minute_count(
+    session_factory: SessionFactory, dip: int | None, held: bool
+) -> None:
+    """Every hour ends at 10 bikes; with `dip`, the 14:30 mark has that many."""
+    await _hours(session_factory, STATION, CLOCK + 24 * HOUR)
+    marks = [CLOCK + step * datetime.timedelta(minutes=15) for step in range(1, 24 * 4 + 1)]
+    dipped = CLOCK + 6 * HOUR + datetime.timedelta(minutes=30)
+    await save(
+        session_factory,
+        StationStatus,
+        [
+            station_status(STATION, mark, bikes=dip if dip is not None and mark == dipped else 10)
+            for mark in marks
+        ],
+    )
+    run = await _saved_run(
+        session_factory,
+        1,
+        run_kind="live",
+        label=None,
+        clock=CLOCK,
+        station=STATION,
+        reports=[_report("faulty_bikes", 8)],
+    )
+
+    assert await held_up.write_held_up_rows(session_factory) == 1
+
+    async with session_factory() as session:
+        details = await session.scalar(
+            sqlalchemy.select(Eval.details).where(Eval.agent_run_id == run)
+        )
+    assert details is not None
+    assert details["reports"][0]["held"] is held
+
+
+async def test_faulty_bikes_with_a_15_minute_count_missing_cant_be_checked(
+    session_factory: SessionFactory,
+) -> None:
+    await _hours(session_factory, STATION, CLOCK + 24 * HOUR)
+    marks = [CLOCK + step * datetime.timedelta(minutes=15) for step in range(1, 24 * 4 + 1)]
+    await save(
+        session_factory,
+        StationStatus,
+        [
+            station_status(STATION, mark, bikes=None if step == 7 else 10)
+            for step, mark in enumerate(marks)
+        ],
+    )
+    run = await _saved_run(
+        session_factory,
+        1,
+        run_kind="live",
+        label=None,
+        clock=CLOCK,
+        station=STATION,
+        reports=[_report("faulty_bikes", 8)],
+    )
+
+    assert await held_up.write_held_up_rows(session_factory) == 1
+
+    async with session_factory() as session:
+        value = await session.scalar(sqlalchemy.select(Eval.value).where(Eval.agent_run_id == run))
+    assert value is None
