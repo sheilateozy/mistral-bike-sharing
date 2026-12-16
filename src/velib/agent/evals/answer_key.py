@@ -37,8 +37,11 @@ from velib.agent.review.sql import QueryFailed, QueryResult, QueryRunner
 
 # The kinds of problem the key can hold. To add one, add it here and give its meaning
 # in `_KINDS_TEXT`; a test checks every kind has one.
-Kind = Literal["station_fault", "faulty_bikes", "access_blocked", "unusual_demand", "other"]
+Kind = Literal["station_fault", "access_blocked", "unusual_demand", "other"]
 KINDS: Final = get_args(Kind)
+# Kinds dropped from the evals that old saved answers may still hold: every comparison
+# leaves them out.
+DROPPED_KINDS: Final = frozenset({"faulty_bikes"})
 # Look-ups the judge may make before it must give the key.
 MAX_LOOKUPS: Final = 30
 # Turns of look-ups before the key is asked for, whatever the turns held.
@@ -49,7 +52,7 @@ EFFORT: Final = "high"
 ROWS_SHOWN: Final = 200
 _HOUR: Final = re.compile(r"^([01]\d|2[0-3]):00$")
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
-PROMPT_VERSION: Final = "answer-key-2026-12-16.2"
+PROMPT_VERSION: Final = "answer-key-2026-12-16.3"
 
 
 class Problem(pydantic.BaseModel):
@@ -63,19 +66,16 @@ class Problem(pydantic.BaseModel):
     visible_from: str | None
     evidence: str = pydantic.Field(min_length=1)
     certainty: Literal["sure", "unsure"]
-    faulty_bikes_count: int | None = pydantic.Field(ge=1)
 
     @pydantic.model_validator(mode="after")
     def _fits(self) -> Problem:
-        """Hours like 09:00, the last not before the first; a count for faulty_bikes only."""
+        """Hours like 09:00, the last not before the first."""
         for name in ("from_hour", "until_hour", "visible_from"):
             value = getattr(self, name)
             if value is not None and not _HOUR.match(value):
                 raise ValueError(f"{name} must be a whole Paris hour such as 09:00, not {value!r}")
         if self.until_hour < self.from_hour:
             raise ValueError("until_hour names the start of the last hour: not before from_hour")
-        if (self.kind == "faulty_bikes") != (self.faulty_bikes_count is not None):
-            raise ValueError("faulty_bikes_count is given for faulty_bikes, and only for it")
         return self
 
 
@@ -219,11 +219,6 @@ _KINDS_TEXT: Final = """| Kind | What it means |
 | `station_fault` | The station itself wasn't working. It said it wasn't renting or taking returns \
 when it should have been open. Or it showed bikes and free docks but had no trips for hours \
 when riders usually come. Or its count froze, or jumped by an amount no ride could cause. |
-| `faulty_bikes` | Bikes that riders wouldn't take: likely broken. Riders kept passing over \
-the last bike of a type (electric or mechanical) while they took others of that type, and it \
-stayed there long after. Give how many bikes in `faulty_bikes_count`. Counts alone never prove \
-a bike is broken: with no other evidence, mark it unsure. A count that stays flat for a few \
-hours is not enough to list it at all. |
 | `access_blocked` | The station worked, but people couldn't get to it: roadworks, a march, a \
 market, a police cordon. |
 | `unusual_demand` | The station worked. A dated outside event sent far more or fewer riders \
@@ -233,7 +228,7 @@ market, is not unusual. |
 
 What is not a problem: rain or cold, a station that was empty or full because riders took or \
 brought its bikes as usual, a one-off burst of riders with no cause, a weekly market that \
-only brings riders. The test that separates the first three kinds from unusual_demand: did the \
+only brings riders. The test that separates station_fault and access_blocked from unusual_demand: did the \
 station itself need someone to fix it or to avoid it? A march that closes the street is \
 access_blocked. A march nearby that sends riders to the station is unusual_demand.
 """
@@ -273,7 +268,6 @@ to know on the day: only later data or a later page shows it.
 rely on in square brackets, such as [q2] or [w1]. Say when a page was published after the day.
 - `certainty`: sure when the data or a page show it plainly; unsure when the evidence only \
 fits it.
-- `faulty_bikes_count`: for faulty_bikes, how many bikes; null for every other kind.
 
 # How to look
 

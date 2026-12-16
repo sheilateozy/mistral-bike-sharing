@@ -33,7 +33,6 @@ def _problem(kind: str, first: str, last: str, **changed: object) -> Problem:
         "visible_from": first,
         "evidence": "It shows [q1].",
         "certainty": "sure",
-        "faulty_bikes_count": 4 if kind == "faulty_bikes" else None,
     }
     return Problem.model_validate(fields | changed)
 
@@ -101,11 +100,11 @@ def test_ordinary_or_unexplained_is_right_when_the_key_has_no_problem_there(
 
 
 def test_a_report_matching_an_unsure_problem_is_unsure_and_counted_apart() -> None:
-    key = _key(_problem("faulty_bikes", "08:00", "12:00", certainty="unsure"))
+    key = _key(_problem("station_fault", "08:00", "12:00", certainty="unsure"))
 
-    scored = report_key.compare(key, [_run(11, "faulty_bikes")], DAY)
+    scored = report_key.compare(key, [_run(11, "station_fault")], DAY)
 
-    assert _verdicts(scored) == [("faulty_bikes", "10:00", "11:00", "unsure")]
+    assert _verdicts(scored) == [("station_fault", "10:00", "11:00", "unsure")]
     assert (scored.right, scored.wrong, scored.unsure) == (0, 0, 1)
     assert scored.value is None
 
@@ -153,3 +152,10 @@ def test_runs_of_other_days_are_left_out() -> None:
     )
 
     assert report_key.compare(_key(), [other_day], DAY).reports == []
+
+
+def test_an_old_faulty_bikes_report_is_left_out_of_the_comparison() -> None:
+    """faulty_bikes was dropped; old saved answers may still have it."""
+    scored = report_key.compare(_key(), [_run(10, "faulty_bikes", "station_fault")], DAY)
+
+    assert _verdicts(scored) == [("station_fault", "09:00", "10:00", "wrong")]

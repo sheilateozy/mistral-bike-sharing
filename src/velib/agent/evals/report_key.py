@@ -18,7 +18,7 @@ A problem is missed only when the agent ran there during it (the run's hours for
 kind overlap it), at or after `visible_from`, and no such run reported its kind;
 unusual_demand counts only runs where an anomaly fired, as only those may file it. A
 problem with no `visible_from` is listed as not seeable and never missed; an unsure
-one is counted apart.
+one is counted apart. A report of a dropped kind, from an old answer, is left out.
 """
 
 import dataclasses
@@ -27,7 +27,7 @@ import zoneinfo
 from collections.abc import Sequence
 from typing import Final
 
-from velib.agent.evals.answer_key import KINDS, AnswerKey, Problem
+from velib.agent.evals.answer_key import DROPPED_KINDS, KINDS, AnswerKey, Problem
 
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 # The kinds that explain an anomaly, and the hours before the clock they cover.
@@ -126,6 +126,8 @@ def _merged(hours: dict[StationRun, int]) -> list[tuple[str, int, int]]:
     by_kind: dict[str, list[int]] = {}
     for run, hour in hours.items():
         for kind in dict.fromkeys(run.reports):
+            if kind in DROPPED_KINDS:
+                continue
             by_kind.setdefault(kind, []).append(hour)
     merged = []
     for kind, clocks in by_kind.items():

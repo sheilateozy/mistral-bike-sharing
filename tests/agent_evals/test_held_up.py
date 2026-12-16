@@ -11,30 +11,16 @@ from tests.agent_rows import (
     save,
     save_calendar,
     station_hour,
-    station_status,
     utc,
 )
 from velib.agent.evals import held_up
 from velib.agent.evals.held_up import Hour
 from velib.agent.evals.table import Eval
-from velib.models import StationHour, StationStatus
+from velib.models import StationHour
 
 
-def _h(
-    trips: int | None = 0,
-    usual: float | None = 1.0,
-    *,
-    bikes: int | None = 5,
-    out_of_service: bool = False,
-    truck: bool = False,
-) -> Hour:
-    return Hour(
-        trips=trips,
-        usual=usual,
-        bikes=bikes,
-        out_of_service=out_of_service,
-        truck=truck,
-    )
+def _h(trips: int | None = 0, usual: float | None = 1.0, *, out_of_service: bool = False) -> Hour:
+    return Hour(trips=trips, usual=usual, out_of_service=out_of_service)
 
 
 def _day(**changed: object) -> list[Hour]:
@@ -64,7 +50,7 @@ def _day(**changed: object) -> list[Hour]:
 def test_a_station_fault_held_up_with_no_trips_until_3_usual_trips_or_a_closed_state(
     hours: list[Hour], held: bool | None, looked_at: int
 ) -> None:
-    answer = held_up.check("station_fault", None, hours)
+    answer = held_up.check("station_fault", hours)
 
     assert answer is not None
     assert (answer.held, answer.hours) == (held, looked_at)
@@ -79,33 +65,7 @@ def test_a_station_fault_held_up_with_no_trips_until_3_usual_trips_or_a_closed_s
     ],
 )
 def test_a_station_fault_waits_until_its_hours_are_built(hours: list[Hour]) -> None:
-    assert held_up.check("station_fault", None, hours) is None
-
-
-@pytest.mark.parametrize(
-    ("hours", "held", "looked_at"),
-    [
-        (_day(), True, 24),
-        (_day(at_5=_h(bikes=1)), False, 24),
-        # Up to the first truck move only.
-        (_day(at_6=_h(truck=True), at_8=_h(bikes=0)), True, 6),
-        # A truck within 3 hours of the report: it can't be checked.
-        (_day(at_1=_h(truck=True)), None, 1),
-        (_day(at_3=_h(bikes=None)), None, 24),
-        ([_h(usual=0.1) for _ in range(24)], None, 24),
-    ],
-)
-def test_faulty_bikes_held_up_if_the_count_never_fell_below_n(
-    hours: list[Hour], held: bool | None, looked_at: int
-) -> None:
-    answer = held_up.check("faulty_bikes", 2, hours)
-
-    assert answer is not None
-    assert (answer.held, answer.hours) == (held, looked_at)
-
-
-def test_faulty_bikes_waits_for_24_hours_or_a_truck() -> None:
-    assert held_up.check("faulty_bikes", 2, _day()[:10]) is None
+    assert held_up.check("station_fault", hours) is None
 
 
 @pytest.mark.parametrize(
@@ -120,16 +80,18 @@ def test_faulty_bikes_waits_for_24_hours_or_a_truck() -> None:
 def test_access_blocked_held_up_if_trips_stayed_at_most_a_fifth_of_usual_for_3_hours(
     hours: list[Hour], held: bool | None
 ) -> None:
-    answer = held_up.check("access_blocked", None, hours)
+    answer = held_up.check("access_blocked", hours)
 
     assert answer is not None
     assert (answer.held, answer.hours) == (held, 3)
-    assert held_up.check("access_blocked", None, hours[:2]) is None
+    assert held_up.check("access_blocked", hours[:2]) is None
 
 
 def test_only_the_kinds_that_send_someone_out_are_checked_and_other_is_not() -> None:
-    assert set(held_up.CHECKS) == {"station_fault", "faulty_bikes", "access_blocked"}
-    assert held_up.check("other", None, _day()) is None
+    assert set(held_up.CHECKS) == {"station_fault", "access_blocked"}
+    # faulty_bikes was dropped: an old answer that has it is not checked.
+    assert held_up.check("faulty_bikes", _day()) is None
+    assert held_up.check("other", _day()) is None
 
 
 STATION = 300
@@ -153,6 +115,7 @@ async def _hours(session_factory: SessionFactory, station: int, last: datetime.d
 
 
 def _report(kind: str, count: int | None = None) -> dict[str, object]:
+    """A saved report; old answers carry faulty_bikes_count."""
     return {"kind": kind, "faulty_bikes_count": count, "reason": "Seen [q1]."}
 
 
@@ -168,7 +131,7 @@ async def test_each_live_run_with_a_report_gets_one_row_once_its_hours_are_built
         label=None,
         clock=CLOCK,
         station=STATION,
-        reports=[_report("station_fault"), _report("unusual_demand")],
+        reports=[_report("station_fault"), _report("unusual_demand"), _report("faulty_bikes", 3)],
     )
     # Its 3 hours are not built yet: no row, it is checked by a later write.
     blocked = await _saved_run(
@@ -212,7 +175,6 @@ async def test_each_live_run_with_a_report_gets_one_row_once_its_hours_are_built
     assert details["reports"] == [
         {
             "kind": "station_fault",
-            "faulty_bikes_count": None,
             "held": True,
             "why": details["reports"][0]["why"],
             "hours": 2,
@@ -231,64 +193,11 @@ async def test_each_live_run_with_a_report_gets_one_row_once_its_hours_are_built
     assert value == 1
 
 
-@pytest.mark.parametrize(
-    ("dip", "held"),
-    [
-        (None, True),
-        # 3 bikes at one 15-minute mark between two hour ends: 5 of the 8 were fine.
-        (3, False),
-    ],
-    ids=["count-held", "dip-between-hour-ends"],
-)
-async def test_faulty_bikes_reads_the_lowest_15_minute_count(
-    session_factory: SessionFactory, dip: int | None, held: bool
-) -> None:
-    """Every hour ends at 10 bikes; with `dip`, the 14:30 mark has that many."""
-    await _hours(session_factory, STATION, CLOCK + 24 * HOUR)
-    marks = [CLOCK + step * datetime.timedelta(minutes=15) for step in range(1, 24 * 4 + 1)]
-    dipped = CLOCK + 6 * HOUR + datetime.timedelta(minutes=30)
-    await save(
-        session_factory,
-        StationStatus,
-        [
-            station_status(STATION, mark, bikes=dip if dip is not None and mark == dipped else 10)
-            for mark in marks
-        ],
-    )
-    run = await _saved_run(
-        session_factory,
-        1,
-        run_kind="live",
-        label=None,
-        clock=CLOCK,
-        station=STATION,
-        reports=[_report("faulty_bikes", 8)],
-    )
-
-    assert await held_up.write_held_up_rows(session_factory) == 1
-
-    async with session_factory() as session:
-        details = await session.scalar(
-            sqlalchemy.select(Eval.details).where(Eval.agent_run_id == run)
-        )
-    assert details is not None
-    assert details["reports"][0]["held"] is held
-
-
-async def test_faulty_bikes_with_a_15_minute_count_missing_cant_be_checked(
+async def test_an_old_answer_with_only_faulty_bikes_gets_no_row(
     session_factory: SessionFactory,
 ) -> None:
     await _hours(session_factory, STATION, CLOCK + 24 * HOUR)
-    marks = [CLOCK + step * datetime.timedelta(minutes=15) for step in range(1, 24 * 4 + 1)]
-    await save(
-        session_factory,
-        StationStatus,
-        [
-            station_status(STATION, mark, bikes=None if step == 7 else 10)
-            for step, mark in enumerate(marks)
-        ],
-    )
-    run = await _saved_run(
+    await _saved_run(
         session_factory,
         1,
         run_kind="live",
@@ -298,8 +207,4 @@ async def test_faulty_bikes_with_a_15_minute_count_missing_cant_be_checked(
         reports=[_report("faulty_bikes", 8)],
     )
 
-    assert await held_up.write_held_up_rows(session_factory) == 1
-
-    async with session_factory() as session:
-        value = await session.scalar(sqlalchemy.select(Eval.value).where(Eval.agent_run_id == run))
-    assert value is None
+    assert await held_up.write_held_up_rows(session_factory) == 0

@@ -8,14 +8,12 @@ the agent is taken out here by deleting its line:
 - station_fault: from the hour on, until the usual trips add up to 3 (at most 24
   hours), there were no trips; or the station's state turned to not working within the
   24 hours.
-- faulty_bikes, count N: over the next 24 hours, or up to the first truck move, the
-  count at every 15-minute mark stayed at N or more (a dip between two hour ends
-  shows bikes that were fine).
 - access_blocked: over the next 3 hours, trips were at most 1 in 5 of the usual trips.
 
-A report can't be checked when the usual trips in its hours come to less than 3, when a
-truck came within 3 hours of a faulty_bikes report, or when an hour's rows are
-incomplete; it is then counted apart (held None). A report whose hours are not all
+faulty_bikes was dropped: an old answer's faulty_bikes report is not checked.
+
+A report can't be checked when the usual trips in its hours come to less than 3, or when
+an hour's rows are incomplete; it is then counted apart (held None). A report whose hours are not all
 built yet waits for a later write.
 
 Each live run with a report of a checked kind gets one report_held_up row, once every
@@ -37,15 +35,13 @@ from velib.agent import readers, tables
 from velib.agent.evals import eval_rows, store
 from velib.agent.evals.score import SessionFactory
 from velib.agent.evals.table import Eval
-from velib.models import StationHour, StationStatus
+from velib.models import StationHour
 
 log = structlog.get_logger()
 
-QUARTER: Final = datetime.timedelta(minutes=15)
 HOUR: Final = datetime.timedelta(hours=1)
 LONGEST: Final = 24  # hours a report is ever looked at for
 ENOUGH_USUAL: Final = 3.0  # usual trips a report's hours must add up to
-TRUCK_TOO_SOON: Final = 3  # hours after a faulty_bikes report in which a truck stops the check
 BLOCKED_HOURS: Final = 3
 BLOCKED_SHARE: Final = 1 / 5
 FULL_HOUR: Final = 4  # 15-minute flow rows in a complete hour
@@ -57,15 +53,12 @@ class Hour:
 
     `trips` is pick-ups plus returns, None when the hour's rows are incomplete. `usual`
     is the usual trips for that clock hour and kind of day, None when there is no
-    history. `bikes` is the lowest count at the hour's four 15-minute marks (its 15,
-    30 and 45 past and its end), None when one of them is missing.
+    history.
     """
 
     trips: int | None
     usual: float | None
-    bikes: int | None
     out_of_service: bool
-    truck: bool
 
 
 @dataclasses.dataclass(frozen=True)
@@ -85,7 +78,7 @@ def _incomplete(hours: Sequence[Hour]) -> bool:
     return any(hour.trips is None or hour.usual is None for hour in hours)
 
 
-def _station_fault(_count: int | None, hours: Sequence[Hour]) -> Answer | None:
+def _station_fault(hours: Sequence[Hour]) -> Answer | None:
     """No trips until the usual trips add up to 3 (24 hours at most), or a closed state."""
     usual = 0.0
     looked = 0
@@ -115,27 +108,7 @@ def _station_fault(_count: int | None, hours: Sequence[Hour]) -> Answer | None:
     )
 
 
-def _faulty_bikes(count: int | None, hours: Sequence[Hour]) -> Answer | None:
-    """The count never fell below N over 24 hours, or up to the first truck move."""
-    floor = count or 0
-    truck = next((at for at, hour in enumerate(hours[:LONGEST]) if hour.truck), None)
-    if truck is not None and truck < TRUCK_TOO_SOON:
-        return _cant(f"a truck came within {TRUCK_TOO_SOON} hours", truck)
-    if truck is None and len(hours) < LONGEST:
-        return None
-    window = hours[: LONGEST if truck is None else truck]
-    if _incomplete(window) or any(hour.bikes is None for hour in window):
-        return _cant("an hour's rows are incomplete", len(window))
-    usual = sum(hour.usual or 0.0 for hour in window)
-    if usual < ENOUGH_USUAL:
-        return _cant(f"the usual trips came to {usual:.1f}, under 3", len(window))
-    lowest = min(hour.bikes or 0 for hour in window)
-    if lowest < floor:
-        return Answer(False, f"the count fell to {lowest}, below {floor}", len(window))
-    return Answer(True, f"the count stayed at {floor} or more, lowest {lowest}", len(window))
-
-
-def _access_blocked(_count: int | None, hours: Sequence[Hour]) -> Answer | None:
+def _access_blocked(hours: Sequence[Hour]) -> Answer | None:
     """Trips at most 1 in 5 of the usual trips over the next 3 hours."""
     if len(hours) < BLOCKED_HOURS:
         return None
@@ -151,21 +124,20 @@ def _access_blocked(_count: int | None, hours: Sequence[Hour]) -> Answer | None:
 
 
 # The kinds checked, each with its rule. The others send nobody out and aren't checked.
-CHECKS: Final[dict[str, Callable[[int | None, Sequence[Hour]], Answer | None]]] = {
+CHECKS: Final[dict[str, Callable[[Sequence[Hour]], Answer | None]]] = {
     "station_fault": _station_fault,
-    "faulty_bikes": _faulty_bikes,
     "access_blocked": _access_blocked,
 }
 
 
-def check(kind: str, count: int | None, hours: Sequence[Hour]) -> Answer | None:
+def check(kind: str, hours: Sequence[Hour]) -> Answer | None:
     """One report's answer from the hours after its run, first first; None to wait or not checked.
 
     `hours` are the hours ending 1, 2, ... hours after the run's clock that are built so
     far: an hour that is built but missing its rows is given with `trips` None.
     """
     rule = CHECKS.get(kind)
-    return None if rule is None else rule(count, hours)
+    return None if rule is None else rule(hours)
 
 
 async def write_held_up_rows(session_factory: SessionFactory) -> int:
@@ -194,9 +166,7 @@ async def write_held_up_rows(session_factory: SessionFactory) -> int:
             if not reports:
                 continue
             hours = await _hours_after(session, made.station_id, made.clock, built)
-            answers = [
-                check(report["kind"], report.get("faulty_bikes_count"), hours) for report in reports
-            ]
+            answers = [check(report["kind"], hours) for report in reports]
             if any(answer is None for answer in answers):
                 continue
             rows.append(_row(made, reports, [answer for answer in answers if answer]))
@@ -219,7 +189,6 @@ def _row(
         [
             {
                 "kind": report["kind"],
-                "faulty_bikes_count": report.get("faulty_bikes_count"),
                 "held": answer.held,
                 "why": answer.why,
                 "hours": answer.hours,
@@ -227,12 +196,6 @@ def _row(
             for report, answer in zip(reports, answers, strict=True)
         ],
     )
-
-
-def _lowest(counts: Sequence[int | None]) -> int | None:
-    """The lowest of the counts, or None when one is missing."""
-    known = [count for count in counts if count is not None]
-    return min(known) if len(known) == len(counts) else None
 
 
 async def _hours_after(
@@ -249,14 +212,6 @@ async def _hours_after(
         )
     )
     rows = {row.ts: row for row in found}
-    counts = await session.execute(
-        sqlalchemy.select(StationStatus.ts, StationStatus.bikes).where(
-            StationStatus.station_id == station,
-            StationStatus.ts > clock,
-            StationStatus.ts <= clock + LONGEST * HOUR,
-        )
-    )
-    marks = {row.ts: row.bikes for row in counts}
     calendar = await readers.calendar_hours(session, ends)
     usual = await readers.usual_hours(session, [station], clock)
     hours = []
@@ -274,9 +229,7 @@ async def _hours_after(
             Hour(
                 trips=(row.pickups or 0) + (row.returns or 0) if complete and row else None,
                 usual=usual_trips,
-                bikes=_lowest([marks.get(end - step * QUARTER) for step in range(4)]),
                 out_of_service=bool(row and row.marks_out_of_service > 0),
-                truck=bool(row and (row.truck_in or 0) + (row.truck_out or 0) > 0),
             )
         )
     return hours

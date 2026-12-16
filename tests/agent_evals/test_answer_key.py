@@ -26,7 +26,6 @@ FAULT = answer_key.Problem(
     visible_from="10:00",
     evidence="No trips 09:00-12:00 with 12 bikes and 10 free docks [q1].",
     certainty="sure",
-    faulty_bikes_count=None,
 )
 
 
@@ -139,10 +138,11 @@ async def test_the_judge_is_told_the_day_and_that_it_sees_the_day_and_after() ->
     assert "Thursday 10 December 2026" in asked
     assert "after it" in system
     assert "no cutoff" in system
-    # The kinds it may give, each with its meaning, faulty_bikes included.
+    # The kinds it may give, each with its meaning; faulty_bikes was dropped.
     for kind in answer_key.KINDS:
         assert f"`{kind}`" in system
-    assert "faulty_bikes" in answer_key.KINDS
+    assert "faulty_bikes" not in answer_key.KINDS
+    assert "faulty" not in system
     # The agent's own words are never sent: no report, move, reason or note.
     for word in ("submit_decision", "note for the next run", "reason"):
         assert word not in asked
@@ -265,7 +265,7 @@ async def test_a_failed_call_means_not_judged_never_an_empty_key(
         {"kind": "ordinary"},
         {"certainty": "maybe"},
         {"evidence": ""},
-        {"kind": "faulty_bikes", "faulty_bikes_count": None},
+        {"kind": "faulty_bikes"},
         {"faulty_bikes_count": 3},
     ],
 )
@@ -312,7 +312,7 @@ def test_the_judge_is_told_how_to_finish_and_what_a_full_look_covers() -> None:
         "before you conclude",
     ):
         assert rule in told
-    assert answer_key.PROMPT_VERSION == "answer-key-2026-12-16.2"
+    assert answer_key.PROMPT_VERSION == "answer-key-2026-12-16.3"
 
 
 async def test_a_call_to_a_tool_that_does_not_exist_is_told_so_and_costs_no_look_up() -> None:

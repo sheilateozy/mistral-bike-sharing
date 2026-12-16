@@ -89,7 +89,9 @@ def test_the_cases_file_holds_the_four_cases_with_three_tries_each() -> None:
         # A kind that sends nobody out doesn't count against a case.
         (FROZEN, _decided("station_fault", "unexplained", fired=("quiet",)), []),
         (SURGE, _decided("unusual_demand", fired=("surge",)), []),
-        (SURGE, _decided("unusual_demand", "faulty_bikes", fired=("surge",)), ["report"]),
+        (SURGE, _decided("unusual_demand", "station_fault", fired=("surge",)), ["report"]),
+        # faulty_bikes was dropped: an old answer's faulty_bikes report is left out.
+        (SURGE, _decided("unusual_demand", "faulty_bikes", fired=("surge",)), []),
         (ORDINARY, _decided(), []),
         (ORDINARY, _decided("ordinary"), []),
         (ORDINARY, _decided("other"), ["report"]),

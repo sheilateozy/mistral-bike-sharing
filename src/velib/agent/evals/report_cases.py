@@ -5,7 +5,8 @@ Graded by code, from the saved decision, against the right answers written down 
 
 - report: the case's kind was filed, and no other kind that sends someone out (with
   "none", no kind that sends someone out at all). The kinds that send someone out are
-  the agent's own `REPORT_KINDS`, so a kind taken out of the agent leaves here too.
+  the agent's own `REPORT_KINDS`, so a kind taken out of the agent leaves here too;
+  a kind dropped from the evals (`DROPPED_KINDS`) is left out of every case.
 - move: "keep", code's proposal kept; "no_bikes", the move that stands moves 0 bikes.
 - trigger: the case's anomaly ("quiet", "surge") fired in the run's hour.
 
@@ -27,6 +28,7 @@ import sqlalchemy
 
 from velib.agent import tables
 from velib.agent.evals import eval_rows, store
+from velib.agent.evals.answer_key import DROPPED_KINDS
 from velib.agent.evals.eval_rows import EvalRow
 from velib.agent.evals.score import SessionFactory
 from velib.agent.evals.table import Eval
@@ -35,7 +37,7 @@ from velib.agent.review.station.task import REPORT_KINDS
 CASES_FILE: Final = "report_cases.toml"
 TRIES: Final = 3
 # The kinds of report that send someone out to the station.
-SENDS_OUT: Final = frozenset(REPORT_KINDS)
+SENDS_OUT: Final = frozenset(REPORT_KINDS) - DROPPED_KINDS
 NONE: Final = "none"
 
 type Move = Literal["keep", "no_bikes"]
@@ -122,7 +124,7 @@ def load_cases() -> list[Case]:
 
 def grade(case: Case, decided: Decided) -> Grade:
     """Grade one case run by the case's right answer."""
-    kinds = set(decided.report_kinds)
+    kinds = set(decided.report_kinds) - DROPPED_KINDS
     sent = kinds & SENDS_OUT
     if case.report is None:
         report_right = not sent
