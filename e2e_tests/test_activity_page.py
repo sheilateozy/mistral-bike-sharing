@@ -455,7 +455,7 @@ def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
     _open_hour(page, base_url)
     key = page.get_by_role("list", name="Map key")
     expect(key.get_by_role("listitem")).to_have_text(
-        ["Add bikes", "Remove bikes", "No move needed", "1Most urgent first", "!Unusual trips"]
+        ["Add bikes", "Remove bikes", "No move needed", "1Urgency rank", "!Unusual trips"]
     )
     # Where the map data comes from is only the small credit on the map, never in the key.
     expect(key).not_to_contain_text("Map data")
@@ -923,67 +923,26 @@ def test_a_tool_the_page_does_not_know_shows_no_empty_input_or_output(
         expect(detail.get_by_role("heading", name=gone)).to_have_count(0)
 
 
-def test_a_scored_card_says_what_its_move_saves_and_the_day_total_sits_above_the_map(
+def test_cards_show_no_score_and_the_day_total_sits_above_the_map_in_whole_riders(
     page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
 ) -> None:
-    # No agent.evals rows exist yet, so this test alone gives the hour made-up scores.
+    # This test alone gives the hour made-up scores, so it doesn't depend on the data.
     cards = [s for s in hour["stations"] if s["display"] == "card"]
-    assert len(cards) >= 3, "the test hour must have three cards"
-    saved, cost, unscored = cards[0], cards[1], cards[2]
+    assert len(cards) >= 2, "the test hour must have two cards"
+    saved, cost = cards[0], cards[1]
     saved["score"] = {"saves": 6, "outcome": "empty", "outcome_at": "2026-12-04T10:15:00Z"}
     cost["score"] = {"saves": -2, "outcome": None, "outcome_at": None}
-    hour["day_saves_so_far"] = 38
-    page.route(
-        re.compile(r"/api/sources/scratch/hours/2026-12-04T08(:|%3A)00(:|%3A)00Z"),
-        lambda route: route.fulfill(json=hour),
-    )
-    _open_hour(page, base_url)
-    card = page.get_by_role("article", name=names[saved["station_id"]], exact=True)
-    expect(card).to_contain_text("Saves6ridersRan empty at 11:15")
-    # A cost reads as a cost, with no minus sign and no line under it.
-    card = page.get_by_role("article", name=names[cost["station_id"]], exact=True)
-    expect(card).to_contain_text("Costs2riders")
-    expect(card).not_to_contain_text("-2")
-    expect(card).not_to_contain_text("trouble")
-    card = page.get_by_role("article", name=names[unscored["station_id"]], exact=True)
-    expect(card).not_to_contain_text("Saves")
-    expect(page.get_by_text("riders so far")).to_be_visible()
-    expect(page.get_by_text("38", exact=True)).to_be_visible()
-
-
-def test_scores_show_as_whole_riders(
-    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
-) -> None:
-    # The API passes scores through unrounded; the page shows whole riders, rounded half
-    # away from zero, and "rider" only at exactly one.
-    cards = [s for s in hour["stations"] if s["display"] == "card"]
-    assert len(cards) >= 5, "the test hour must have five cards"
-    no_trouble = {"outcome": None, "outcome_at": None}
-    tiny, tiny_trouble, one, half, below = cards[:5]
-    tiny["score"] = {"saves": 0.4} | no_trouble
-    tiny_trouble["score"] = {"saves": -0.4, "outcome": "full", "outcome_at": "2026-12-04T09:30:00Z"}
-    one["score"] = {"saves": 1.2} | no_trouble
-    half["score"] = {"saves": 2.5} | no_trouble
-    below["score"] = {"saves": -2.5} | no_trouble
     hour["day_saves_so_far"] = 37.6
     page.route(
         re.compile(r"/api/sources/scratch/hours/2026-12-04T08(:|%3A)00(:|%3A)00Z"),
         lambda route: route.fulfill(json=hour),
     )
     _open_hour(page, base_url)
-
-    def card(station: dict[str, Any]) -> playwright.sync_api.Locator:
-        return page.get_by_role("article", name=names[station["station_id"]], exact=True)
-
-    # Rounds to nothing and no trouble came: no score block at all.
-    expect(card(tiny)).not_to_contain_text("Saves")
-    expect(card(tiny)).not_to_contain_text("Costs")
-    # Rounds to nothing but real trouble came: the block stays, as "Saves 0", never "-0".
-    expect(card(tiny_trouble)).to_contain_text("Saves0ridersRan full at 10:30")
-    expect(card(tiny_trouble)).not_to_contain_text("-0")
-    expect(card(one)).to_contain_text("Saves1rider")
-    expect(card(one)).not_to_contain_text("riders")
-    expect(card(half)).to_contain_text("Saves3riders")
-    expect(card(below)).to_contain_text("Costs3riders")
+    for station in (saved, cost):
+        card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
+        expect(card).to_be_visible()
+        # The score block read "Saves6riders" and "Ran empty at 11:15" in the card's text.
+        expect(card).not_to_contain_text(re.compile(r"(Saves|Costs)\d+riders?|Ran empty at"))
+    expect(page.get_by_text("riders so far")).to_be_visible()
     expect(page.get_by_text("38", exact=True)).to_be_visible()
     expect(page.get_by_text("37.6")).to_have_count(0)

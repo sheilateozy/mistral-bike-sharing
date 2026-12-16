@@ -3,8 +3,6 @@ import type { HourState, Station, StationHour } from "../api.ts";
 import { setView } from "../url.ts";
 import { markOf, moveOf, moveText, moveTone } from "./moves.ts";
 import { Passages } from "./Passages.tsx";
-import { ScoreBlock } from "./Score.tsx";
-import { hasScore } from "./scores.ts";
 
 /**
  * The mark a station wears on its card and on the map, so the eye links the two:
@@ -89,7 +87,6 @@ export function StationCard({
   const decision = station.decision;
   const runId = decision?.agent_run_id ?? null;
   const move = moveOf(station);
-  const score = hasScore(station.score) ? station.score : null;
 
   // Measure after every render and on resize: what fits depends on the window's width.
   // The "Show more" line itself counts against the cap, so it's on screen while measuring.
@@ -173,8 +170,7 @@ export function StationCard({
           </button>
         )}
       </div>
-      <div className="score-col" data-empty={!score}>
-        {score && <ScoreBlock score={score} />}
+      <div className="card-foot">
         {runId && (
           <button
             type="button"

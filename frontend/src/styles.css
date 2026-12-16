@@ -423,7 +423,7 @@ a {
 .card {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 128px;
+  grid-template-columns: minmax(0, 1fr);
   background: var(--raise);
   border-radius: var(--radius);
   outline: 1px solid transparent;
@@ -643,8 +643,7 @@ a {
   margin-top: 5px;
 }
 
-/* The score column: a strip at the card's right edge behind a hairline, so the numbers
-   line up down each column of the page. */
+/* The score column of a trace's decision: a strip behind a hairline. */
 .score-col {
   display: flex;
   flex-direction: column;
@@ -652,26 +651,16 @@ a {
   padding: 12px 16px 10px;
 }
 
-.score-col[data-empty="true"] {
-  border-left-color: transparent;
-}
-
-/* A card with no score is one column: the text gets equal space left and right, and
-   "View trace" sits in the bottom-right corner, on the "Show more" line when there is one. */
-.card:has(> .score-col[data-empty="true"]) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.card:has(> .score-col[data-empty="true"]) .card-main:not(:has(.more)) {
+/* "View trace" sits in a card's bottom-right corner, on the "Show more" line when
+   there is one. */
+.card .card-main:not(:has(.more)) {
   padding-bottom: 34px;
 }
 
-.card:has(> .score-col[data-empty="true"]) .score-col {
+.card-foot {
   position: absolute;
   right: 16px;
   bottom: 11px;
-  padding: 0;
-  border: 0;
 }
 
 .score {
@@ -744,12 +733,8 @@ a {
   color: var(--ink-soft);
 }
 
-/* Narrower laptops: a smaller move line and score column, so a card keeps one line per part. */
+/* Narrower laptops: a smaller move line, so a card keeps it on one line. */
 @media (max-width: 1360px) {
-  .card {
-    grid-template-columns: minmax(0, 1fr) 116px;
-  }
-
   .card .move {
     font-size: 1.38rem;
   }
