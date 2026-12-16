@@ -202,7 +202,7 @@ async def test_sound_and_grounded_read_one_row_a_run_with_its_station_and_hour(
         (B, {"sound": False, "reasons": "It skipped the forecast."}, None),
         (
             A,
-            {"sound": True, "reasons": "Checks out [q1]."},
+            {"sound": True, "reasons": "Checks out."},
             {"sound": False, "reasons": "A march went unreported."},
         ),
     ]

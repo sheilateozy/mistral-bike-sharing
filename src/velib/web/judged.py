@@ -3,12 +3,20 @@
 The newer row judges the move and the reports apart: details `move` and `reports`, each
 `{verdict, reasons}` with verdict "sound" or "not_sound". An older row has one
 `verdict` and `reasons` for the whole run, read as the move's, with no reports verdict.
+
+The judge's reasons are shown without source labels: older rows cite them, as in
+"[w1, w5]", and the page's pop-up has no use for them.
 """
 
+import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
+from velib.agent.review.checks import LABEL
 from velib.web import schemas
+
+# A bracket of labels alone, with the space before it: "[w1, w5, w13]", "[q2]", "[context]".
+_LABELS: Final = re.compile(rf"\s*\[\s*{LABEL}(?:\s*,\s*{LABEL})*\s*\]")
 
 VERDICTS = {"sound": True, "not_sound": False}
 
@@ -24,7 +32,7 @@ def _verdict(part: object) -> schemas.Verdict:
     verdict, reasons = part.get("verdict"), part.get("reasons")
     if verdict not in VERDICTS or not isinstance(reasons, str):
         raise OddVerdict(f"not a verdict with reasons: {part!r}")
-    return schemas.Verdict(sound=VERDICTS[verdict], reasons=reasons)
+    return schemas.Verdict(sound=VERDICTS[verdict], reasons=_LABELS.sub("", reasons))
 
 
 def judgement(details: Any) -> tuple[schemas.Verdict, schemas.Verdict | None]:
