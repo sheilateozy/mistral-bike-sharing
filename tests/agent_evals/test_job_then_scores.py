@@ -183,8 +183,46 @@ def test_the_agent_jobs_pod_runs_this_command_and_its_deadline_has_room_for_the_
     job = manifest["spec"]["jobTemplate"]["spec"]
     [container] = job["template"]["spec"]["containers"]
     assert container["command"] == ["python", "-m", "velib.agent.evals.job_then_scores"]
-    assert manifest["spec"]["schedule"] == "8 * * * *"
+    # The live week only: 12 to 18 December, Paris time. A whole hour behind UTC, so
+    # 8 past Paris is 8 past UTC; the first clock is 00:00 Paris on the 12th.
+    assert (manifest["spec"]["schedule"], manifest["spec"]["timeZone"]) == (
+        "8 * 12-18 12 *",
+        "Europe/Paris",
+    )
     assert job_then_scores.WRITER_SECONDS == 180
     agent_hour = STOP_RUNS_AFTER - datetime.timedelta(minutes=8) + datetime.timedelta(minutes=1)
     expected = int(agent_hour.total_seconds()) + job_then_scores.WRITER_SECONDS + 60
     assert job["activeDeadlineSeconds"] == expected == 1920
+
+
+def test_the_last_score_write_runs_alone_after_the_live_week_with_30_minutes() -> None:
+    """At 01:25 Paris on 19 December, once the 18th's last hour is built (about 01:07):
+    the live write alone, no agent job and no forecast wait, judging every live run
+    left. Its budget leaves 2 minutes of the Job's 30 for the start and the stop."""
+    repo = pathlib.Path(__file__).resolve().parents[2]
+    folder = repo / "deploy/agent-job"
+    manifest = yaml.safe_load((folder / "final-scores.yaml").read_text())
+    assert (
+        "final-scores.yaml"
+        in yaml.safe_load((folder / "kustomization.yaml").read_text())["resources"]
+    )
+    assert (manifest["kind"], manifest["spec"]["schedule"], manifest["spec"]["timeZone"]) == (
+        "CronJob",
+        "25 1 19 12 *",
+        "Europe/Paris",
+    )
+    job = manifest["spec"]["jobTemplate"]["spec"]
+    [container] = job["template"]["spec"]["containers"]
+    budget = container["command"][container["command"].index("--seconds") + 1]
+    assert container["command"] == [
+        "python", "-m", "velib.agent.evals", "--write-scores", "--live", "--all-runs",
+        "--seconds", budget,
+    ]  # fmt: skip
+    assert job["activeDeadlineSeconds"] == 1800
+    assert int(budget) == 1800 - 120
+    read = {
+        (env["valueFrom"]["secretKeyRef"]["name"], env["valueFrom"]["secretKeyRef"]["key"])
+        for env in container["env"]
+        if "secretKeyRef" in env.get("valueFrom", {})
+    }
+    assert read == {("velib-db-agent", "password"), ("agent-job-keys", "ANTHROPIC_API_KEY")}

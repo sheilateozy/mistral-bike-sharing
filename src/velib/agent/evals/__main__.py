@@ -15,7 +15,9 @@ period_saves and forecast_accuracy, for every run set, replay labels included). 
 (velib.agent.evals.job_then_scores). The live write then judges, grounded and sound,
 every live run of the last 24 hours that has no row yet, in the time left of its
 `job_then_scores.WRITER_SECONDS`: the score rows always come first, then each live
-report checked against the real rows after it (report_held_up).
+report checked against the real rows after it (report_held_up). `--seconds N` gives
+the write another budget and `--all-runs` judges every live run still without a
+row: the last write after the live week (deploy/agent-job/final-scores.yaml).
 
 Or judge a replay label's runs, grounded and sound, and write their rows: `--judge
 --label L`. Runs already judged are skipped; `--redo` judges them all again. This calls
@@ -105,12 +107,14 @@ async def _main(
     )
 
 
-async def _write_main(*, live_only: bool) -> None:
+async def _write_main(
+    *, live_only: bool, seconds: float = WRITER_SECONDS, all_runs: bool = False
+) -> None:
     """Score every run set (or the live one alone) and write its rows, on the database the settings name.
 
     Each set is scored whole, every hour so far, so a run that was missed is caught
-    up by the next. Live, the judges then catch up the last 24 hours' runs with the
-    time left.
+    up by the next. Live, the judges then catch up the last 24 hours' runs (every
+    live run with `all_runs`) in what is left of `seconds`.
     """
     started = asyncio.get_running_loop().time()
     engine = db.make_engine(DatabaseSettings().database_url)
@@ -135,8 +139,8 @@ async def _write_main(*, live_only: bool) -> None:
                 make_asker(),
                 run_kind=tables.RunKind.LIVE,
                 label=None,
-                since=_now() - judges.CATCH_UP,
-                seconds=max(WRITER_SECONDS - JUDGE_MARGIN_SECONDS - spent, 0.0),
+                since=None if all_runs else _now() - judges.CATCH_UP,
+                seconds=max(seconds - JUDGE_MARGIN_SECONDS - spent, 0.0),
             )
     finally:
         await engine.dispose()
@@ -230,6 +234,10 @@ def _check(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> No
         )
     if arguments.live and not arguments.write_scores:
         parser.error("--live goes with --write-scores only")
+    if (arguments.seconds is not None or arguments.all_runs) and not arguments.live:
+        parser.error("--seconds and --all-runs go with --write-scores --live only")
+    if arguments.seconds is not None and arguments.seconds <= JUDGE_MARGIN_SECONDS:
+        parser.error(f"--seconds must be more than {JUDGE_MARGIN_SECONDS}")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -269,6 +277,19 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="with --write-scores: the live set alone, not the replay labels",
     )
     parser.add_argument(
+        "--seconds",
+        type=float,
+        help=(
+            f"with --live: the write's whole budget, the judges included "
+            f"(default {WRITER_SECONDS}, the hourly pod's)"
+        ),
+    )
+    parser.add_argument(
+        "--all-runs",
+        action="store_true",
+        help="with --live: judge every live run still without a row, not only the last 24 hours",
+    )
+    parser.add_argument(
         "--judge",
         action="store_true",
         help="with --label: judge the label's runs, grounded and sound, instead of replaying",
@@ -286,7 +307,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     _check(parser, arguments)
     configure_logging("INFO")
     if arguments.write_scores:
-        asyncio.run(_write_main(live_only=arguments.live))
+        asyncio.run(
+            _write_main(
+                live_only=arguments.live,
+                seconds=arguments.seconds or WRITER_SECONDS,
+                all_runs=arguments.all_runs,
+            )
+        )
         return
     if arguments.judge:
         asyncio.run(_judge_main(arguments.label, redo=arguments.redo))

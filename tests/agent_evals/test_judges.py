@@ -344,8 +344,22 @@ async def test_the_command_judges_a_replay_label_and_redoes_only_when_told(
             evals_command.main(alone)
 
 
+@pytest.mark.parametrize(
+    ("budget", "since", "seconds"),
+    [
+        ([], NOW - judges.CATCH_UP, 165),
+        # The last write, after the live week: its own budget, and every run left.
+        (["--seconds", "1680", "--all-runs"], None, 1665),
+    ],
+    ids=["hourly", "final"],
+)
 async def test_the_live_write_scores_first_then_judges_what_is_left(
-    session_factory: SessionFactory, database_url: str, monkeypatch: pytest.MonkeyPatch
+    session_factory: SessionFactory,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    budget: list[str],
+    since: datetime.datetime | None,
+    seconds: float,
 ) -> None:
     run_id = await _saved_run(session_factory, 1, run_kind="live", label=None)
     monkeypatch.setenv("DATABASE_URL", database_url)
@@ -363,8 +377,8 @@ async def test_the_live_write_scores_first_then_judges_what_is_left(
         assert asked == {
             "run_kind": tables.RunKind.LIVE,
             "label": None,
-            "since": NOW - judges.CATCH_UP,
-            "seconds": pytest.approx(165, abs=10),
+            "since": since,
+            "seconds": pytest.approx(seconds, abs=10),
         }
         return 0
 
@@ -377,8 +391,22 @@ async def test_the_live_write_scores_first_then_judges_what_is_left(
     monkeypatch.setattr(evals_command.judges, "judge_set", judge_set)
     monkeypatch.setattr(evals_command, "make_asker", lambda: _Judges())
 
-    await asyncio.to_thread(evals_command.main, ["--write-scores", "--live"])
+    await asyncio.to_thread(evals_command.main, ["--write-scores", "--live", *budget])
 
     # The score rows first, then the reports that held up, then the judges in the time left.
     assert order == ["scores", "held_up", "judges"]
     assert run_id is not None
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--write-scores", "--seconds", "60"],
+        ["--write-scores", "--all-runs"],
+        ["--write-scores", "--live", "--seconds", "0"],
+    ],
+    ids=["seconds-without-live", "all-runs-without-live", "no-time"],
+)
+def test_the_budget_and_all_runs_go_with_the_live_write_only(argv: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        evals_command.main(argv)

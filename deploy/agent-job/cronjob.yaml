@@ -1,4 +1,6 @@
-# The hourly agent job: at 8 minutes past every hour (UTC), after the collector
+# The hourly agent job, for the live week only: at 8 minutes past every hour from
+# 00:08 on 12 December to 23:08 on 18 December, Paris time (Paris is a whole hour
+# ahead of UTC in December, so 8 past is 8 past in both), after the collector
 # has written the hour's rows (about 7 min 30 s past), it waits for the forecast
 # made at the hour (until 25 past), works out the need list and the anomaly list, runs
 # the agent once per listed station, and saves everything keyed by the clock.
@@ -18,7 +20,8 @@
 #
 # It uses two things the collector's release owns: the `collector` service account
 # (its Google identity may reach Cloud SQL) and the `collector-config` settings
-# (INSTANCE_CONNECTION_NAME). It reads three Secrets, none committed:
+# (INSTANCE_CONNECTION_NAME). After the week, final-scores.yaml writes the scores
+# and judges every live run left, once. It reads three Secrets, none committed:
 # velib-db-agent (scripts/agent_db_secret.sh), and velib-db-llm-station and
 # agent-job-keys (scripts/agent_job_secrets.sh).
 #
@@ -50,8 +53,10 @@ metadata:
     app.kubernetes.io/name: agent-job
     velib/step: agent
 spec:
-  schedule: "8 * * * *"
-  timeZone: Etc/UTC
+  # Days 12 to 18 of December, Paris time. The first clock is 23:00 UTC on the
+  # 11th, 00:00 Paris on the 12th; the last, 23:00 Paris on the 18th.
+  schedule: "8 * 12-18 12 *"
+  timeZone: Europe/Paris
   # An hour never overlaps the next.
   concurrencyPolicy: Forbid
   # If the controller misses 08 past, it may still start up to 15 minutes late:
@@ -183,6 +188,13 @@ spec:
                     secretKeyRef:
                       name: agent-job-keys
                       key: EXA_API_KEY
+                # The judges' key (velib.agent.evals.claude): grounded and sound,
+                # after each station's answer and in the score write's catch-up.
+                - name: ANTHROPIC_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: agent-job-keys
+                      key: ANTHROPIC_API_KEY
               # Up to ten agent runs at once, all waiting on the network: little CPU.
               # 150m plus the helper's 100m fits next to the forecast pod. Requests
               # equal limits, as Autopilot wants.

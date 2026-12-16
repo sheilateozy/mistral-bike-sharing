@@ -1,4 +1,5 @@
-# The hourly agent CronJob, on its own. It runs next to the collector's release and
+# The hourly agent CronJob, on its own, and the score write that runs once after
+# its week (final-scores.yaml). It runs next to the collector's release and
 # uses two things that release owns: the `collector` service account and the
 # `collector-config` settings. It lists neither as a resource, so applying or
 # deleting it never changes them. The live overlay (ignored by Git) sets the image
@@ -11,3 +12,4 @@ kind: Kustomization
 
 resources:
   - cronjob.yaml
+  - final-scores.yaml

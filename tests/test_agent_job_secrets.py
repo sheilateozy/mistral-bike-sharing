@@ -95,17 +95,19 @@ def test_both_secrets_are_made_through_stdin_and_nothing_is_printed(
     tmp_path: pathlib.Path,
 ) -> None:
     # Made here, so no secret sits in the file.
-    password, mistral, exa = (secrets.token_hex(16) for _ in range(3))
+    password, mistral, exa, anthropic = (secrets.token_hex(16) for _ in range(4))
 
-    result = run(tmp_path, keys=f"{mistral}\n{exa}\n", FAKE_PASSWORD=password)
+    result = run(tmp_path, keys=f"{mistral}\n{exa}\n{anthropic}\n", FAKE_PASSWORD=password)
 
     assert result.returncode == 0, result.stderr
     assert created(tmp_path) == {
         "velib-db-llm-station": password,
-        "agent-job-keys": f"MISTRAL_API_KEY={mistral}\nEXA_API_KEY={exa}\n",
+        "agent-job-keys": (
+            f"MISTRAL_API_KEY={mistral}\nEXA_API_KEY={exa}\nANTHROPIC_API_KEY={anthropic}\n"
+        ),
     }
     shown = result.stdout + result.stderr + calls(tmp_path)
-    assert not any(value in shown for value in (password, mistral, exa))
+    assert not any(value in shown for value in (password, mistral, exa, anthropic))
     assert "--secret velib-db-llm_station-password" in calls(tmp_path)
     assert "--context the-context -n velib create secret generic agent-job-keys" in calls(tmp_path)
 
@@ -125,7 +127,7 @@ def test_nothing_is_made_when_the_password_cannot_be_read(
     assert created(tmp_path) == {}
 
 
-@pytest.mark.parametrize("keys", ["", "only-mistral\n", "\nonly-exa\n"])
+@pytest.mark.parametrize("keys", ["", "only-mistral\n", "\nonly-exa\n", "m\ne\n", "m\ne\n\n"])
 def test_the_keys_secret_is_not_made_from_an_empty_key(tmp_path: pathlib.Path, keys: str) -> None:
     result = run(tmp_path, keys=keys, FAKE_HAS="velib-db-llm-station", FAKE_STORED_password="YWJj")
 
@@ -140,6 +142,7 @@ def test_secrets_that_hold_every_key_are_kept(tmp_path: pathlib.Path) -> None:
         FAKE_STORED_password="YWJj",
         FAKE_STORED_MISTRAL_API_KEY="bQ==",
         FAKE_STORED_EXA_API_KEY="ZQ==",
+        FAKE_STORED_ANTHROPIC_API_KEY="YQ==",
     )
 
     assert result.returncode == 0, result.stderr
@@ -160,6 +163,25 @@ def test_a_secret_with_an_empty_key_is_refused_not_kept(tmp_path: pathlib.Path) 
     assert result.returncode != 0
     assert " create " not in calls(tmp_path)
     assert "delete secret agent-job-keys" in result.stderr
+
+
+def test_a_keys_secret_made_before_the_anthropic_key_is_refused_not_kept(
+    tmp_path: pathlib.Path,
+) -> None:
+    """agent-job-keys from before the judges holds two keys: the pod would start without
+    the third, so it must be made again with all three."""
+    result = run(
+        tmp_path,
+        keys="m\ne\na\n",
+        FAKE_HAS="velib-db-llm-station agent-job-keys",
+        FAKE_STORED_password="YWJj",
+        FAKE_STORED_MISTRAL_API_KEY="bQ==",
+        FAKE_STORED_EXA_API_KEY="ZQ==",
+    )
+
+    assert result.returncode != 0
+    assert " create " not in calls(tmp_path)
+    assert "its ANTHROPIC_API_KEY is empty" in result.stderr
 
 
 def _env_file(tmp_path: pathlib.Path, text: str) -> pathlib.Path:
@@ -183,15 +205,16 @@ def _env_file(tmp_path: pathlib.Path, text: str) -> pathlib.Path:
 def test_the_keys_can_come_from_a_dot_env_file_with_nothing_typed(
     tmp_path: pathlib.Path, line: str
 ) -> None:
-    mistral, exa = secrets.token_hex(16), secrets.token_hex(16)
+    mistral, exa, anthropic = (secrets.token_hex(16) for _ in range(3))
     env_file = _env_file(
         tmp_path,
-        f"# keys\nOTHER=x\n{line.format(mistral=mistral)}\n\nEXA_API_KEY={exa}\nDATABASE_URL=y\n",
+        f"# keys\nOTHER=x\n{line.format(mistral=mistral)}\n\nEXA_API_KEY={exa}\nDATABASE_URL=y\n"
+        f"ANTHROPIC_API_KEY={anthropic}\n",
     )
 
     result = run(
         tmp_path,
-        keys="typed-mistral\ntyped-exa\n",
+        keys="typed-mistral\ntyped-exa\ntyped-anthropic\n",
         env_file=env_file,
         FAKE_HAS="velib-db-llm-station",
         FAKE_STORED_password="YWJj",
@@ -199,23 +222,31 @@ def test_the_keys_can_come_from_a_dot_env_file_with_nothing_typed(
 
     assert result.returncode == 0, result.stderr
     assert created(tmp_path) == {
-        "agent-job-keys": f"MISTRAL_API_KEY={mistral}\nEXA_API_KEY={exa}\n",
+        "agent-job-keys": (
+            f"MISTRAL_API_KEY={mistral}\nEXA_API_KEY={exa}\nANTHROPIC_API_KEY={anthropic}\n"
+        ),
     }
     shown = result.stdout + result.stderr + calls(tmp_path)
     assert mistral not in shown
     assert exa not in shown
+    assert anthropic not in shown
     assert str(env_file) not in calls(tmp_path)
 
 
 @pytest.mark.parametrize(
     "text",
-    ["EXA_API_KEY=e\n", "MISTRAL_API_KEY=\nEXA_API_KEY=e\n", "MISTRAL_API_KEY=m\nEXA_API_KEY=''\n"],
-    ids=["mistral-missing", "mistral-empty", "exa-empty-quotes"],
+    [
+        "EXA_API_KEY=e\nANTHROPIC_API_KEY=a\n",
+        "MISTRAL_API_KEY=\nEXA_API_KEY=e\nANTHROPIC_API_KEY=a\n",
+        "MISTRAL_API_KEY=m\nEXA_API_KEY=''\nANTHROPIC_API_KEY=a\n",
+        "MISTRAL_API_KEY=m\nEXA_API_KEY=e\n",
+    ],
+    ids=["mistral-missing", "mistral-empty", "exa-empty-quotes", "anthropic-missing"],
 )
 def test_a_dot_env_file_missing_a_key_makes_nothing(tmp_path: pathlib.Path, text: str) -> None:
     result = run(
         tmp_path,
-        keys="typed-mistral\ntyped-exa\n",
+        keys="typed-mistral\ntyped-exa\ntyped-anthropic\n",
         env_file=_env_file(tmp_path, text),
         FAKE_HAS="velib-db-llm-station",
         FAKE_STORED_password="YWJj",
@@ -235,18 +266,20 @@ def test_a_dot_env_file_that_is_not_there_makes_nothing(tmp_path: pathlib.Path) 
 
 
 def test_a_key_pasted_with_windows_line_ends_is_stored_without_them(tmp_path: pathlib.Path) -> None:
-    mistral, exa = secrets.token_hex(16), secrets.token_hex(16)
+    mistral, exa, anthropic = (secrets.token_hex(16) for _ in range(3))
 
     result = run(
         tmp_path,
-        keys=f"{mistral}\r\n{exa}\r\n",
+        keys=f"{mistral}\r\n{exa}\r\n{anthropic}\r\n",
         FAKE_HAS="velib-db-llm-station",
         FAKE_STORED_password="YWJj",
     )
 
     assert result.returncode == 0, result.stderr
     assert created(tmp_path) == {
-        "agent-job-keys": f"MISTRAL_API_KEY={mistral}\nEXA_API_KEY={exa}\n",
+        "agent-job-keys": (
+            f"MISTRAL_API_KEY={mistral}\nEXA_API_KEY={exa}\nANTHROPIC_API_KEY={anthropic}\n"
+        ),
     }
 
 
@@ -264,10 +297,11 @@ def test_the_cronjob_reads_the_secrets_this_script_and_agent_db_secret_make() ->
         ("velib-db-llm-station", "password"),
         ("agent-job-keys", "MISTRAL_API_KEY"),
         ("agent-job-keys", "EXA_API_KEY"),
+        ("agent-job-keys", "ANTHROPIC_API_KEY"),
     }
     script = SCRIPT.read_text()
     assert 'already_there velib-db-llm-station "$password_key"' in script
-    assert "already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY" in script
+    assert "already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY ANTHROPIC_API_KEY" in script
     assert "velib-db-agent" in (REPO / "scripts/agent_db_secret.sh").read_text()
 
 
