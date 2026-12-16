@@ -42,7 +42,7 @@ export function AnswerParts({
     <>
       {shown && (
         <p className="decision-move" data-tone={moveTone(shown)}>
-          {moveText(shown, clock)}
+          <span className="move-text">{moveText(shown, clock)}</span>
           {moveVerdict && <SoundMark verdict={moveVerdict} what="Move" />}
         </p>
       )}

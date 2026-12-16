@@ -56,70 +56,109 @@ function useFollow(
 }
 
 /**
- * The trace judge's mark, shown only for a problem: a sound move or report shows
- * nothing. Otherwise a pink ring and "Weak reasoning" (or the flag's own words, such as
- * "Missed a report"); a click opens the judge's reasons in a small pop-up, which Escape,
- * its close button or a click elsewhere closes, and focus then goes back to the mark.
+ * The trace judge's verdict on a move or a report: "Sound reasoning" (quiet: an outline
+ * and a filled cream dot) or "Weak reasoning" (pink, with a ring), or the flag's own
+ * words, such as "Missed a report". Hover or focus opens the judge's reasons; a click
+ * keeps them open until Escape, the close button or a click elsewhere, and focus then
+ * goes back to the badge. The pointer can move onto the open box without closing it.
  */
 export function SoundMark({
   verdict,
   what,
-  label = "Weak reasoning",
+  label,
 }: {
   verdict: Verdict;
   what: string;
   label?: string;
 }) {
-  return verdict.sound ? null : <WeakMark verdict={verdict} what={what} label={label} />;
-}
-
-function WeakMark({ verdict, what, label }: { verdict: Verdict; what: string; label: string }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLSpanElement>(null);
+  const pinned = useRef(false);
+  // Set while focus goes back to the badge, so that focus doesn't open the box again.
+  const returning = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+  const said = label ?? (verdict.sound ? "Sound reasoning" : "Weak reasoning");
+  const title = `Why the agent's reasoning is ${verdict.sound ? "sound" : "weak"}`;
   useFollow(button, pop, () => {
-    // Escape returns focus by itself; after a click on nothing focusable, return it here.
+    const wasPinned = pinned.current;
+    pinned.current = false;
+    // After a pinned box closes on nothing focusable, focus goes back to the badge;
+    // a box that only followed the pointer leaves focus where it is.
     const now = document.activeElement;
-    if (now === null || now === document.body || pop.current?.contains(now)) {
+    if (wasPinned && (now === null || now === document.body || pop.current?.contains(now))) {
+      returning.current = true;
       button.current?.focus();
+      returning.current = false;
     }
   });
+  const open = () => pop.current?.matches(":popover-open") ?? false;
+  const show = () => {
+    window.clearTimeout(timer.current);
+    if (!open()) pop.current?.showPopover();
+  };
+  const hide = () => {
+    window.clearTimeout(timer.current);
+    if (open()) pop.current?.hidePopover();
+  };
+  // A short wait, so the pointer can cross the gap onto the box; a pinned box stays.
+  const hideSoon = () => {
+    window.clearTimeout(timer.current);
+    if (!pinned.current) timer.current = window.setTimeout(hide, 150);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
     <span className="sound-mark-wrap">
       <button
         ref={button}
         type="button"
         className="sound-mark"
-        popoverTarget={id}
-        aria-label={`${what}: ${label.toLowerCase()}. Show why the reasoning is weak`}
-        onClick={(event) => event.stopPropagation()}
+        data-sound={verdict.sound}
+        aria-haspopup="dialog"
+        aria-controls={id}
+        aria-label={`${what}: ${said.toLowerCase()}. Show the judge's reasons`}
+        onMouseEnter={show}
+        onMouseLeave={hideSoon}
+        onFocus={() => {
+          if (!returning.current) show();
+        }}
+        onBlur={(event) => {
+          const next = event.relatedTarget;
+          if (pinned.current || (next instanceof Node && pop.current?.contains(next))) return;
+          hide();
+        }}
+        onClick={(event) => {
+          // The badge sits on a card: a click on it must not open or close the card.
+          event.stopPropagation();
+          if (pinned.current) {
+            hide();
+          } else {
+            pinned.current = true;
+            show();
+          }
+        }}
       >
-        <i className="judge-dot" data-sound="false" aria-hidden="true" />
-        {label}
+        <i className="judge-dot" data-sound={verdict.sound} aria-hidden="true" />
+        {said}
       </button>
-      {/* A pop-up inside a card: a click in it must not open or close the card. */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: only stops the click reaching the card */}
       <span
         ref={pop}
         id={id}
         popover="auto"
         role="dialog"
-        aria-label="Why the reasoning is weak"
+        aria-label={title}
         className="mark-pop"
         onClick={(event) => event.stopPropagation()}
+        onMouseEnter={show}
+        onMouseLeave={hideSoon}
       >
         <span className="mark-pop-head">
-          <i className="judge-dot" data-sound="false" aria-hidden="true" />
-          Why the reasoning is weak
+          <i className="judge-dot" data-sound={verdict.sound} aria-hidden="true" />
+          {title}
         </span>
         <span className="mark-pop-body">{verdict.reasons}</span>
-        <button
-          type="button"
-          className="mark-pop-close"
-          popoverTarget={id}
-          popoverTargetAction="hide"
-          aria-label="Close"
-        >
+        <button type="button" className="mark-pop-close" aria-label="Close" onClick={hide}>
           ×
         </button>
       </span>

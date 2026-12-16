@@ -104,7 +104,7 @@ export function StationCard({
         </header>
         {move && (
           <p className="move" data-tone={moveTone(move)} data-pending={!decision}>
-            {moveText(move, clock)}
+            <span className="move-text">{moveText(move, clock)}</span>
             {decision?.move_verdict && <SoundMark verdict={decision.move_verdict} what="Move" />}
             {!decision && (
               <span className="pending">

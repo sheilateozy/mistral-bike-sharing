@@ -18,9 +18,13 @@
   --ink-faint: #7e8aab;
   --add: #f2b441;
   --remove: #5fd0b0;
+  /* Pink: the judge found a problem (weak reasoning, a fact not backed), a missed hour,
+     an error. */
   --alert: #f27d95;
-  /* Unusual trips: the "!" a station wears when an anomaly alone brought it. */
-  --unusual: #f0605d;
+  /* Red: something is wrong at a station: the "!" of unusual trips, a report to act on.
+     Text or a "!" on it is white. */
+  --unusual: #e62222;
+  --on-unusual: #fff;
   --focus: #ffe08a;
   --serif: "Fraunces Variable", Georgia, serif;
   --sans: "Figtree Variable", system-ui, sans-serif;
@@ -542,6 +546,7 @@ a {
 .marker[data-anomaly="true"] {
   background: var(--unusual);
   border-color: var(--unusual);
+  color: var(--on-unusual);
 }
 
 .marker[data-tone="add"]:empty,
@@ -617,7 +622,7 @@ a {
 .report {
   padding: 10px 12px 11px;
   border-radius: 8px;
-  background: color-mix(in oklab, var(--alert) 13%, transparent);
+  background: color-mix(in oklab, var(--unusual) 16%, transparent);
   font-size: 0.95rem;
   line-height: 1.45;
 }
@@ -639,8 +644,8 @@ a {
   line-height: 1;
   padding: 4px 9px;
   border-radius: 999px;
-  color: var(--ground-deep);
-  background: var(--alert);
+  color: var(--on-unusual);
+  background: var(--unusual);
   white-space: nowrap;
 }
 
@@ -801,6 +806,10 @@ a.cite-part:hover {
   fill: var(--unusual);
 }
 
+.dot[data-anomaly="true"] .rank {
+  fill: var(--on-unusual);
+}
+
 /* A card with neither a rank nor an anomaly (never expected): a ring, like its marker. */
 .dot[data-active="true"]:not(:has(.rank)) .rim {
   fill: var(--ground-deep);
@@ -892,6 +901,7 @@ a.cite-part:hover {
 
 .key-mark[data-anomaly="true"] {
   background: var(--unusual);
+  color: var(--on-unusual);
 }
 
 /* ---------- The hour view: the map is the whole screen ---------- */
@@ -2306,57 +2316,73 @@ table.gains td.gain i {
 
 /* ---------- The judges' marks on a card and in the trace ---------- */
 
-/* Sound: a small dot and a word after the move and each report; a click shows why. */
+/* The judge's verdict: a badge at the right of the move's line and of each report's.
+   Sound is quiet (an outline, soft ink, a filled cream dot); weak is pink (a tint, pink
+   words, a ring). Both are the same size and shape. */
 .sound-mark-wrap {
-  display: inline;
+  display: inline-flex;
 }
 
 .sound-mark {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: 12px;
-  padding: 2px 8px 2px 6px;
-  border: 0;
+  padding: 2px 9px 2px 7px;
+  border: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
   border-radius: 999px;
   background: none;
   color: var(--ink-soft);
   font-family: var(--sans);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 500;
   line-height: 1.4;
-  vertical-align: 0.3em;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-/* A move's line with its mark wraps as a row: a mark that drops to its own line starts
-   under the move's text, its dot on the text's edge (the pill's padding hangs left). */
-.move:has(.sound-mark),
-.decision-move:has(.sound-mark) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 12px;
-}
-
-.move .sound-mark,
-.decision-move .sound-mark {
-  margin-left: -6px;
-  vertical-align: baseline;
-}
-
-.report-head .sound-mark {
-  margin-left: auto;
-  vertical-align: baseline;
-}
-
-.sound-mark {
+.sound-mark[data-sound="false"] {
+  border-color: color-mix(in oklab, var(--alert) 30%, transparent);
+  background: color-mix(in oklab, var(--alert) 14%, transparent);
   color: var(--alert);
 }
 
 .sound-mark:hover,
 .sound-mark:focus-visible {
-  background: var(--raise-2);
+  border-color: color-mix(in oklab, var(--ink) 40%, transparent);
+}
+
+.sound-mark[data-sound="false"]:hover,
+.sound-mark[data-sound="false"]:focus-visible {
+  background: color-mix(in oklab, var(--alert) 22%, transparent);
+  border-color: color-mix(in oklab, var(--alert) 50%, transparent);
+}
+
+/* A move's line: its text takes the room, so the badge sits at the right edge, and a
+   badge with no room drops under the move, at its left. */
+.move:has(.sound-mark),
+.decision-move:has(.sound-mark) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.move-text {
+  flex: 1 1 auto;
+}
+
+.report-head:has(.sound-mark) {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 6px;
+}
+
+.report-head:has(.sound-mark) .report-act {
+  flex: 1 1 auto;
+}
+
+.report-head .sound-mark-wrap {
+  margin-left: auto;
 }
 
 .sound-mark .judge-dot,
@@ -2373,14 +2399,6 @@ table.gains td.gain i {
 
 .missed-report {
   margin: 10px 0 0;
-  color: var(--alert);
-  font-size: 0.92rem;
-}
-
-.missed-report .sound-mark {
-  margin-left: -6px;
-  font-size: 0.86rem;
-  vertical-align: baseline;
 }
 
 /* The pop-ups sit in the browser's top layer; script places them by their button. */

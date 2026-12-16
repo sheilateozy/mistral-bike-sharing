@@ -584,7 +584,7 @@ def test_a_station_only_an_anomaly_brought_wears_a_mark_on_card_and_map(
     expect(dot).to_have_count(1)
     # The "!" sits in a red circle, whatever the move's direction.
     rim = dot.evaluate("mark => getComputedStyle(mark.previousElementSibling).fill")
-    assert rim == "rgb(240, 96, 93)"
+    assert rim == "rgb(230, 34, 34)"
 
 
 def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
@@ -1282,3 +1282,46 @@ def test_picking_a_day_narrows_the_scores_to_it(
     expect(page.get_by_role("region", name="What the agent adds")).to_contain_text("15 riders")
     expect(page.get_by_text("too few to say")).to_have_count(0)
     expect(page.get_by_role("region", name="Day by day")).to_have_count(0)
+
+
+def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, str, dict, dict]:
+    """A set's hour with a card the judge called sound and one it called weak."""
+    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
+    for run_set in overview["run_sets"]:
+        for mark in run_set["hours"]:
+            hour = page.request.get(
+                f"{base_url}/api/sources/development/hours/{mark['clock']}?label={run_set['label']}"
+            ).json()
+            judged = [
+                s for s in hour["stations"] if s["decision"] and s["decision"]["move_verdict"]
+            ]
+            sound = next((s for s in judged if s["decision"]["move_verdict"]["sound"]), None)
+            weak = next((s for s in judged if not s["decision"]["move_verdict"]["sound"]), None)
+            if sound and weak:
+                return run_set["label"], mark["clock"], sound, weak
+    raise AssertionError("no hour has both a sound and a weak card")
+
+
+def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(
+    page: playwright.sync_api.Page, base_url: str, names: dict[int, str]
+) -> None:
+    label, clock, sound, weak = _judged_hour(page, base_url)
+    page.goto(f"{base_url}/?source=development&label={label}&hour={clock}")
+    for station, said, why in (
+        (sound, "Sound reasoning", "Why the agent's reasoning is sound"),
+        (weak, "Weak reasoning", "Why the agent's reasoning is weak"),
+    ):
+        card = page.get_by_role("article", name=names[station["station_id"]])
+        badge = card.get_by_role("button", name=re.compile(f"^Move: {said.lower()}"))
+        expect(badge).to_have_text(said)
+        # Hover opens the judge's reasons; a click keeps them open, Escape closes them.
+        badge.hover()
+        box = page.get_by_role("dialog", name=why)
+        expect(box).to_be_visible()
+        expect(box).not_to_contain_text(re.compile(r"\[\s*(?:[qw]\d+|context)\b"))
+        badge.click()
+        page.mouse.move(2, 2)
+        expect(box).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(box).to_be_hidden()
+        expect(badge).to_be_focused()
