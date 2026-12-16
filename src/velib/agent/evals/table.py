@@ -30,7 +30,6 @@ METRICS: Final = (
     "day_saves",
     "period_saves",
     "forecast_accuracy",
-    "forecast_chances",
     "grounding",
     "trace_judge",
 )

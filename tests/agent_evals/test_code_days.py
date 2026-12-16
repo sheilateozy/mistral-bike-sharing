@@ -1,11 +1,11 @@
-"""Code against averages on whole development days, from saved Timestral forecasts, no agent.
+"""Code's own need list on whole development days, from saved Timestral forecasts, no agent.
 
 The world: Paris day 2 Dec 2026, with one Timestral run, at T = 08:00 UTC. Station FULL
 holds 8 of 10, and its forecast (every one of the 21 levels the same) has riders
 (pick-ups, returns) of (1, 4), (0, 3), (5, 0): 11, 14, 9 bikes, full at step 1. Code's
 own steps list it: remove 4 now. The real riders are the same, so no move turns away 4,
-code 0. There are no usual flows, so the averages rung makes no move: 4. Station CALM
-holds 5 of 10 with no riders and isn't listed. No other clock of the day has a forecast run.
+code 0. Station CALM holds 5 of 10 with no riders and isn't listed. No other clock of
+the day has a forecast run.
 """
 
 import asyncio
@@ -19,7 +19,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 import pytest
-import sqlalchemy
 
 from tests.agent_evals.test_score import _rows, _save_hours
 from tests.agent_rows import (
@@ -33,12 +32,11 @@ from tests.agent_rows import (
 )
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
-from velib.agent.evals import score, sizing
-from velib.agent.evals.replay import HourRiders, Move
+from velib.agent.evals import score
+from velib.agent.evals.replay import Move
 from velib.agent.evals.score import score_code_days
 from velib.agent.job import inputs, needs
 from velib.agent.job.settings import job_settings
-from velib.models import StationHour
 
 T = utc(12, 2, 8)
 FULL, CALM = 41, 42
@@ -144,7 +142,7 @@ async def _build(session_factory: SessionFactory) -> None:
     )
 
 
-async def test_code_from_saved_forecasts_is_scored_against_averages_on_the_same_stations(
+async def test_code_from_saved_forecasts_is_replayed_over_the_whole_day(
     session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
 ) -> None:
     await _build(session_factory)
@@ -154,29 +152,33 @@ async def test_code_from_saved_forecasts_is_scored_against_averages_on_the_same_
 
     assert code_moves == [{(T.isoformat(), FULL): "remove_bikes 4 at +0h"}]
     days = {(int(row["station_id"]), row["fill"]): row for row in _rows(tmp_path / "whole_day.csv")}
-    rungs = ("no_move", "averages", "code", "agent")
+    rungs = ("no_move", "code", "agent")
     # The agent rung plays code's own moves: there is no agent here.
     assert {rung: float(days[FULL, "served_rate"][rung]) for rung in rungs} == {
         "no_move": 4.0,
-        "averages": 4.0,
         "code": 0.0,
         "agent": 0.0,
     }
     assert {float(days[CALM, "served_rate"][rung]) for rung in rungs} == {0.0}
+    assert not {"averages", "averages_moves"} & days[FULL, "served_rate"].keys()
     summary = json.loads((tmp_path / "summary.json").read_text())
-    assert (
-        summary["label"] == "code 2026-12-02 to 2026-12-02, chance_times_riders order, code sizing"
-    )
+    assert summary["label"] == "code 2026-12-02 to 2026-12-02"
+    assert "observed" not in summary
     # Of the day's 24 clocks, the last 2 (21:00 and 22:00 UTC) run past Paris midnight and
     # are left out; 21 of the other 22 have no forecast run.
     assert (summary["clocks_without_forecast"], summary["clocks_past_the_last_day"]) == (21, 2)
     served = summary["dev"]["fills"]["served_rate"]
-    assert {rung: served[rung] for rung in ("no_move", "averages", "code")} == {
+    assert {rung: served[rung] for rung in ("no_move", "code", "agent")} == {
         "no_move": 4.0,
-        "averages": 4.0,
         "code": 0.0,
+        "agent": 0.0,
     }
-    assert "| served_rate | 2 |" in (tmp_path / "report.md").read_text()
+    assert "averages" not in served
+    report = (tmp_path / "report.md").read_text()
+    assert (
+        "| served_rate | 2 | 42 | 4.0 | 4.0 | 4.0 |" in report
+    )  # 21 hours of each day have no rows
+    assert "Averages" not in report
 
 
 async def test_code_days_refuse_the_held_out_week(
@@ -292,37 +294,24 @@ async def test_code_days_use_the_jobs_threshold_list_and_deadlines(
 
     At T: LATER (5 of 10, usual returns 3 then 4) is forecast at 8 then 12: full at step 2,
     so the deadline is the start of hour 2 (+1h), and removing 2 then keeps it at 10.
-    EDGE (5 of 10) is full only at the 0.99 level of step 1: listed at the job's
-    threshold 0.01 (full at level 1 - 0.01), not at 0.50. At T + 1h: six stations of the
-    crowd, all alike and full at step 1, are candidates: the job lists all six, and the
-    earlier design (first 5) keeps the 5 lowest ids.
+    EDGE (5 of 10) is full only at the 0.99 level of step 1: a candidate at the job's
+    threshold 0.01 (full at level 1 - 0.01), not at 0.50, but no number of bikes helps,
+    so the job's list (every need above 0 bikes, no cap) leaves it off. At T + 1h: six
+    stations of the crowd, all alike and full at step 1: the job lists all six.
     """
     await _build_two_clocks(session_factory)
-
-    found = {}
-    for cap in (None, 5):
-        out = tmp_path / str(cap)
-        await score_code_days(
-            session_factory,
-            first_day=DAY,
-            last_day=DAY,
-            out_dir=out,
-            stations=[LATER, EDGE, *CROWD],
-            earlier_cap=cap,
-        )
-        found[cap] = code_moves[-1]
-    for cap, code in found.items():
-        at_t = {station: move for (clock, station), move in code.items() if clock == T.isoformat()}
-        later = {station for clock, station in code if clock == (T + HOUR).isoformat()}
-        if cap is None:
-            # The job's list: every need above 0 bikes, with no cap. EDGE is a candidate,
-            # but no number of bikes helps, so it is left off.
-            assert at_t == {LATER: "remove_bikes 2 at +1h"}
-            assert later == set(CROWD)
-        else:
-            # The earlier design: the first 5 candidates, a 0-bike need listed as no move.
-            assert at_t == {LATER: "remove_bikes 2 at +1h", EDGE: "no move"}
-            assert later == set(CROWD[:5])
+    await score_code_days(
+        session_factory,
+        first_day=DAY,
+        last_day=DAY,
+        out_dir=tmp_path,
+        stations=[LATER, EDGE, *CROWD],
+    )
+    code = code_moves[0]
+    at_t = {station: move for (clock, station), move in code.items() if clock == T.isoformat()}
+    later = {station for clock, station in code if clock == (T + HOUR).isoformat()}
+    assert at_t == {LATER: "remove_bikes 2 at +1h"}
+    assert later == set(CROWD)
 
 
 async def test_code_days_need_the_first_day_before_the_last(
@@ -341,13 +330,13 @@ async def test_code_days_need_the_first_day_before_the_last(
 BIG = 52
 
 
-async def test_code_days_follow_the_jobs_list_order_and_can_run_the_old_one(
+async def test_code_days_follow_the_jobs_list_order(
     session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
 ) -> None:
-    """Six candidates at T for a list of 5. Five of the crowd are full at every level
-    (chance 0.99) with 3 riders expected; BIG is full only from the 0.50 level up
-    (chance 0.50) with 30. The job's order, chance times riders expected, puts BIG first
-    (15 against 2.97); the old order, chance first, leaves it sixth and off the list."""
+    """Six candidates at T. Five of the crowd are full at every level (chance 0.99) with
+    3 riders expected; BIG is full only from the 0.50 level up (chance 0.50) with 30. The
+    job's order, chance times riders expected, puts BIG first (15 against 2.97); chance
+    first would put it last."""
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     stations = [*CROWD[:5], BIG]
     await _save_hours(
@@ -383,21 +372,12 @@ async def test_code_days_follow_the_jobs_list_order_and_can_run_the_old_one(
         big + [row for station in CROWD[:5] for row in _flat_forecast(run, station, crowd)],
     )
 
-    listed = {}
-    for order in (None, "chance"):
-        out = tmp_path / str(order)
-        await score_code_days(
-            session_factory,
-            first_day=DAY,
-            last_day=DAY,
-            out_dir=out,
-            stations=stations,
-            order=order,
-            earlier_cap=5,  # the job's list has no cap: a cap shows which comes first
-        )
-        listed[order] = {station for _, station in code_moves[-1]}
-    assert BIG in listed[None]
-    assert listed["chance"] == set(CROWD[:5])
+    await score_code_days(
+        session_factory, first_day=DAY, last_day=DAY, out_dir=tmp_path, stations=stations
+    )
+    listed = [station for _, station in code_moves[0]]  # in the list's order
+    assert listed[0] == BIG
+    assert sorted(listed) == sorted(stations)
 
 
 SKEW = 53
@@ -405,16 +385,14 @@ ZERO = (54, 55, 56, 57, 58)
 
 
 async def _build_skew(session_factory: SessionFactory) -> None:
-    """Save six candidates at T, for a list in the old order (chance first), 5 places.
+    """Save six candidates at T.
 
     Five ZERO stations are full now and Timestral sees them full at every level (chance
-    0.99) with no riders: listed first, but no number of bikes helps, 0 bikes. SKEW holds
+    0.99) with no riders: candidates, but no number of bikes helps, 0 bikes. SKEW holds
     3 of 20; at the 0.50 level and below its forecast is empty with 1 pick-up an hour, above
-    it 5 bikes and 10 pick-ups: it could empty (chance 0.55), so it comes sixth. Code sizes
-    it on the middle, 1 an hour: 0 bikes. Mean flows size it on 5.29 an hour, code's
-    weighted average on 5.275: add 13 now either way. In the earlier design (first 5),
-    dropping needs of 0 bikes before the 5 are taken lets SKEW onto the list, if its own
-    sizing gives it a number; the job's list holds every need above 0 anyway.
+    it 5 bikes and 10 pick-ups: it could empty (chance 0.55). On the middle alone (1 an
+    hour) it would need 0 bikes; code's sizing plays the weighted average of the levels,
+    5.275 an hour: add 13 now.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     await _save_hours(
@@ -464,62 +442,20 @@ async def _build_skew(session_factory: SessionFactory) -> None:
     )
 
 
-async def test_code_days_can_size_with_a_variant_and_drop_needs_of_0_bikes(
+async def test_code_days_size_by_the_jobs_own_rule_and_leave_needs_of_0_off(
     session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
 ) -> None:
     await _build_skew(session_factory)
-    listed = {}
-    runs = (
-        ("earlier_middle", 5, False),
-        ("mean_flows", 5, False),
-        ("mean_flows", 5, True),
-        ("code", None, False),
+    await score_code_days(
+        session_factory, first_day=DAY, last_day=DAY, out_dir=tmp_path, stations=[SKEW, *ZERO]
     )
-    for rule, cap, drop_zero in runs:
-        out = tmp_path / f"{rule}-{cap}-{drop_zero}"
-        summary = await score_code_days(
-            session_factory,
-            first_day=DAY,
-            last_day=DAY,
-            out_dir=out,
-            stations=[SKEW, *ZERO],
-            order="chance",
-            sizing=rule,
-            earlier_cap=cap,
-            drop_zero=drop_zero,
-        )
-        assert rule in summary["label"]
-        listed[rule, cap, drop_zero] = {
-            station: move for (_, station), move in code_moves[-1].items()
-        }
-    assert listed["earlier_middle", 5, False] == dict.fromkeys(ZERO, "no move")
-    assert listed["mean_flows", 5, False] == dict.fromkeys(ZERO, "no move")
-    assert listed["mean_flows", 5, True] == {SKEW: "add_bikes 13 at +0h"}
-    assert listed["code", None, False] == {SKEW: "add_bikes 13 at +0h"}
-    with pytest.raises(ValueError, match="no decision"):
-        await score_code_days(  # the job's list on the middle: every need is 0
-            session_factory,
-            first_day=DAY,
-            last_day=DAY,
-            out_dir=tmp_path / "none",
-            stations=[SKEW, *ZERO],
-            sizing="earlier_middle",
-        )
-    with pytest.raises(ValueError, match="goes with earlier_cap"):
-        await score_code_days(
-            session_factory,
-            first_day=DAY,
-            last_day=DAY,
-            out_dir=tmp_path / "none",
-            stations=[SKEW, *ZERO],
-            drop_zero=True,
-        )
+    assert code_moves == [{(T.isoformat(), SKEW): "add_bikes 13 at +0h"}]
 
 
 STUCK, UNPICKED, FULLNOW = 61, 62, 63
 
 
-async def test_every_station_is_replayed_and_the_averages_leave_off_a_need_of_0(
+async def test_every_station_is_replayed_even_one_no_rung_moves(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
     """Three stations at T, each with 10 docks.
@@ -527,11 +463,10 @@ async def test_every_station_is_replayed_and_the_averages_leave_off_a_need_of_0(
     STUCK holds 5, Timestral sees it empty with 15 pick-ups in hour 1, and 15 come: code
     adds the 5 there's room for, and even then 5 find no bike. No move turns 10 away,
     code 5. UNPICKED holds 2 and has no forecast; 4 pick-ups come in hour 1. No rung
-    picks it, so every rung turns 2 away. FULLNOW is full and stays full with no riders,
-    as its usual hours say: the averages rung finds it a candidate, but no number of
-    bikes helps, so like code's list it leaves it off: no move.
+    picks it, so every rung turns 2 away. FULLNOW is full and stays full with no riders
+    and no forecast: nobody is turned away.
 
-    All stations: no move 10 + 2 = 12, code 5 + 2 = 7, averages 12.
+    All stations: no move 10 + 2 = 12, code 5 + 2 = 7.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     await _save_hours(
@@ -547,8 +482,6 @@ async def test_every_station_is_replayed_and_the_averages_leave_off_a_need_of_0(
                 for step in (2, 3)
             ),
             *(station_hour(FULLNOW, T + step * HOUR, bikes=10, docks=0) for step in range(4)),
-            # FULLNOW's usual hours, the day before: full, nobody came.
-            *(station_hour(FULLNOW, utc(12, 1, hour), bikes=10, docks=0) for hour in (9, 10, 11)),
         ],
     )
     run = forecast_run(
@@ -579,18 +512,11 @@ async def test_every_station_is_replayed_and_the_averages_leave_off_a_need_of_0(
         UNPICKED: 2.0,
         FULLNOW: 0.0,
     }
-    assert {station: row["averages_moves"] for station, row in days.items()} == dict.fromkeys(
-        days, "0"
-    )
     served = json.loads((tmp_path / "summary.json").read_text())["dev"]["fills"]["served_rate"]
-    assert {rung: served[rung] for rung in ("no_move", "code", "averages")} == {
-        "no_move": 12.0,
-        "code": 7.0,
-        "averages": 12.0,
-    }
+    assert {rung: served[rung] for rung in ("no_move", "code")} == {"no_move": 12.0, "code": 7.0}
 
 
-async def test_the_command_passes_the_order_the_sizing_and_dropping_on(
+async def test_the_command_runs_the_jobs_own_list_and_takes_no_variant_flags(
     session_factory: SessionFactory,
     database_url: str,
     tmp_path: pathlib.Path,
@@ -600,30 +526,23 @@ async def test_the_command_passes_the_order_the_sizing_and_dropping_on(
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setattr(evals_command, "development_stations", lambda: [SKEW, *ZERO])
     day = DAY.isoformat()
-    flags = ["--order", "chance", "--sizing", "mean_flows", "--earlier-cap", "5", "--drop-zero"]
-    await asyncio.to_thread(
-        evals_command.main, ["--code-days", day, day, *flags, "--out", str(tmp_path)]
-    )
+    await asyncio.to_thread(evals_command.main, ["--code-days", day, day, "--out", str(tmp_path)])
     summary = json.loads((tmp_path / "summary.json").read_text())
-    assert summary["label"] == (
-        f"code {day} to {day}, chance order, mean_flows sizing, earlier design: first 5,"
-        " needs of 0 bikes dropped"
-    )
-    for wrong in (["--sizing", "mean_flows"], ["--earlier-cap", "5"], ["--drop-zero"]):
+    assert summary["label"] == f"code {day} to {day}"
+    for gone in (["--order", "chance"], ["--sizing", "mean_flows"], ["--earlier-cap", "5"],
+                 ["--drop-zero"]):  # fmt: skip
         with pytest.raises(SystemExit):
-            evals_command.main(["--label", "x", *wrong, "--out", str(tmp_path)])
-    with pytest.raises(SystemExit):  # the job's list already drops needs of 0
-        evals_command.main(["--code-days", day, day, "--drop-zero", "--out", str(tmp_path)])
+            evals_command.main(["--code-days", day, day, *gone, "--out", str(tmp_path)])
 
 
 async def test_every_replay_and_sizing_runs_off_the_event_loop(
     session_factory: SessionFactory, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The replay and the sizing variants are CPU work: none of it may run on the thread
-    of the event loop."""
+    """The replay and code's sizing are CPU work: none of it may run on the thread of the
+    event loop."""
     loop_thread = threading.get_ident()
-    threads: dict[str, set[int]] = {"play_slices": set(), "bikes": set()}
-    for module, name in ((score, "play_slices"), (sizing, "bikes")):
+    threads: dict[str, set[int]] = {"play_slices": set(), "work_out": set()}
+    for module, name in ((score, "play_slices"), (needs, "work_out")):
         real = getattr(module, name)
 
         def spy(*args: object, real: Any = real, name: str = name, **kwargs: object) -> object:
@@ -633,164 +552,7 @@ async def test_every_replay_and_sizing_runs_off_the_event_loop(
         monkeypatch.setattr(module, name, spy)
     await _build_skew(session_factory)
     await score_code_days(
-        session_factory,
-        first_day=DAY,
-        last_day=DAY,
-        out_dir=tmp_path,
-        stations=[SKEW, *ZERO],
-        order="chance",
-        sizing="mean_flows",
+        session_factory, first_day=DAY, last_day=DAY, out_dir=tmp_path, stations=[SKEW, *ZERO]
     )
     assert all(threads.values())
     assert not any(loop_thread in found for found in threads.values())
-
-
-async def test_code_days_can_size_on_the_larger_of_the_middle_and_the_usual(
-    session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
-) -> None:
-    """SKEW's middle pick-ups are 1 an hour, but its usual pick-ups (the day before, at
-    the same Paris hours) are 6: the floor plays 6 an hour, and 3 + x - 18 >= 0 needs 15."""
-    await _build_skew(session_factory)
-    await _save_hours(
-        session_factory,
-        [
-            station_hour(SKEW, utc(12, 1, hour), pickups=6, bikes=5, docks=15)
-            for hour in (9, 10, 11)
-        ],
-    )
-    await score_code_days(
-        session_factory,
-        first_day=DAY,
-        last_day=DAY,
-        out_dir=tmp_path,
-        stations=[SKEW, *ZERO],
-        order="chance",
-        sizing="usual_floor",
-    )
-    assert code_moves == [{(T.isoformat(), SKEW): "add_bikes 15 at +0h"}]
-
-
-async def test_the_usual_hours_ahead_match_the_kind_of_day_and_need_all_3_hours(
-    session_factory: SessionFactory,
-) -> None:
-    """The clock is Saturday 28 Nov 08:00 UTC: its 3 hours end at 09, 10 and 11 UTC.
-
-    SKEW's history has a Saturday (21 Nov, 20 pick-ups an hour) and a Friday (27 Nov, 6
-    an hour) at those hours: a weekend clock reads the Saturday, and never the 100 an hour
-    of the hours after the clock. GAP has the same Saturday but for its last hour, so it
-    has no usual value at all (code's own sizing), not a list of 2 hours or a filled-in
-    hour. NO_PICKUPS was empty and NO_RETURNS full for a whole hour, so that side has no
-    usual value: either side missing is None too. A clock whose hours run past the
-    calendar has no usual value at all.
-    """
-    gap, no_pickups, no_returns = 59, 60, 61
-    seen_all_hour = {"readings_got": 60}
-    await save_calendar(session_factory, datetime.date(2026, 11, 20), 9)
-    await _save_hours(
-        session_factory,
-        [
-            *(station_hour(SKEW, utc(11, 21, hour), pickups=20) for hour in (9, 10, 11)),
-            *(station_hour(SKEW, utc(11, 27, hour), pickups=6) for hour in (9, 10, 11)),
-            *(station_hour(SKEW, utc(11, 28, hour), pickups=100) for hour in (9, 10, 11)),
-            *(station_hour(gap, utc(11, 21, hour), pickups=20) for hour in (9, 10)),
-            *(
-                station_hour(station, utc(11, 21, hour), pickups=20)
-                for hour in (9, 10, 11)
-                for station in (no_pickups, no_returns)
-            ),
-        ],
-    )
-    async with session_factory() as session, session.begin():
-        for station, side in ((no_pickups, "readings_empty"), (no_returns, "readings_full")):
-            await session.execute(
-                sqlalchemy.update(StationHour)
-                .where(StationHour.station_id == station, StationHour.ts == utc(11, 21, 10))
-                .values({side: 60, **seen_all_hour})
-            )
-    async with session_factory() as session:
-        found = await score.usual_ahead(
-            session, [SKEW, gap, no_pickups, no_returns], utc(11, 28, 8)
-        )
-        past_the_calendar = await score.usual_ahead(session, [SKEW], utc(11, 28, 23))
-    assert found == {
-        SKEW: [HourRiders(20.0, 0.0)] * 3,
-        gap: None,
-        no_pickups: None,
-        no_returns: None,
-    }
-    assert past_the_calendar == {SKEW: None}
-
-
-async def test_code_days_write_the_observed_score_of_codes_list_and_averages(
-    session_factory: SessionFactory, tmp_path: pathlib.Path
-) -> None:
-    """SKEW was really empty all through its 3 hours after T: on the job's list (mean
-    flows), code's one flag (add 13) is a true flag. In the earlier design (first 5, on
-    the middle), code lists only the five ZERO stations at 0 bikes: no flag, but 5 listed
-    at all, and none of them was stuck full, so all 5 would be false flags."""
-    await _build_skew(session_factory)
-    async with session_factory() as session, session.begin():
-        await session.execute(
-            sqlalchemy.update(StationHour)
-            .where(StationHour.station_id == SKEW, StationHour.ts > T)
-            .values(readings_empty=60, readings_got=60)
-        )
-    found = {}
-    for rule, cap in (("mean_flows", None), ("earlier_middle", 5)):
-        summary = await score_code_days(
-            session_factory,
-            first_day=DAY,
-            last_day=DAY,
-            out_dir=tmp_path / rule,
-            stations=[SKEW, *ZERO],
-            order="chance",
-            sizing=rule,
-            earlier_cap=cap,
-        )
-        found[rule] = summary["observed"]
-        written = json.loads((tmp_path / rule / "summary.json").read_text())
-        assert written["observed"]["code"]["flags"] == found[rule]["code"]["flags"]
-    mean, middle = found["mean_flows"], found["earlier_middle"]
-    assert (mean["code"]["flags"], mean["code"]["flags_true"]) == (1, 1)
-    assert mean["code"]["precision"]["value"] == 1.0
-    assert mean["code"]["stuck_share"]["value"] == 1.0
-    assert middle["code"]["flags"] == 0
-    assert (middle["code_listed_at_all"]["flags"], middle["code_listed_at_all"]["flags_false"]) == (
-        5,
-        5,
-    )
-    assert {"averages", "code_minus_averages", "matched"} <= middle.keys()
-    assert {"code", "averages", "code_minus_averages"} <= middle["matched"].keys()
-
-
-@pytest.mark.parametrize(
-    "unfit", [{"flow_marks": 3}, {"marks_out_of_service": 1}, {"is_dead": True}]
-)
-async def test_an_hour_not_fit_to_score_leaves_the_observed_flag_out(
-    session_factory: SessionFactory, tmp_path: pathlib.Path, unfit: dict[str, object]
-) -> None:
-    """SKEW's flag (add 13, on mean flows) looks at its 3 hours after T: with one of them
-    not fit to score, the flag isn't scored at all."""
-    await _build_skew(session_factory)
-    async with session_factory() as session, session.begin():
-        await session.execute(
-            sqlalchemy.update(StationHour)
-            .where(StationHour.station_id == SKEW, StationHour.ts > T)
-            .values(readings_empty=60, readings_got=60)
-        )
-        await session.execute(
-            sqlalchemy.update(StationHour)
-            .where(StationHour.station_id == SKEW, StationHour.ts == T + 2 * HOUR)
-            .values(unfit)
-        )
-    summary = await score_code_days(
-        session_factory,
-        first_day=DAY,
-        last_day=DAY,
-        out_dir=tmp_path,
-        stations=[SKEW, *ZERO],
-        order="chance",
-        sizing="mean_flows",
-    )
-    code = summary["observed"]["code"]
-    assert (code["flags"], code["flags_unscored"]) == (0, 1)

@@ -113,11 +113,14 @@ async def test_the_writer_refuses_a_metric_it_does_not_know(
     assert await _stored(session_factory) == []
 
 
-@pytest.mark.parametrize("metric", ["move_saves", "code_saves", "per_decision", "flags_in_time"])
-async def test_the_writer_refuses_the_dropped_one_decision_metrics(
+@pytest.mark.parametrize(
+    "metric", ["move_saves", "code_saves", "per_decision", "flags_in_time", "forecast_chances"]
+)
+async def test_the_writer_refuses_the_dropped_metrics(
     session_factory: SessionFactory, metric: str
 ) -> None:
-    """No decision gets a score of its own any more: these names are refused like any unknown."""
+    """No decision gets a score of its own any more, and the chance calculation is gone:
+    these names are refused like any unknown."""
     dropped = EvalRow(metric, "live", None, 1.0, None, paris_day=DAY, clock=T)  # ty: ignore[invalid-argument-type] # a dropped name on purpose
     with pytest.raises(ValueError, match=metric):
         await save_rows(session_factory, [dropped])

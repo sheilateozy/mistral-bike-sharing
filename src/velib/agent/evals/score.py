@@ -1,8 +1,8 @@
-"""Replay whole Paris days with every rung's moves, for a replay label or code's own list; write the files.
+"""Replay whole Paris days with each rung's moves, for a replay label or code's own list; write the files.
 
 Each day is played from 00:00 to 24:00 Paris time, carrying the count from hour to
 hour, with the moves of each rung applied at their deadline's hour: no move, code's
-proposals, the agent's answers, and the averages rung's own list. No decision gets a
+proposals, and the agent's answers (spec, "the ladder"). No decision gets a
 score of its own (spec, "How long a move is scored for"). Riders saved count from no
 move. Riders play in 15-minute slices (the main step) and in hours; hidden riders
 (the minutes a station sat empty or full) are estimated in five ways at each step,
@@ -17,7 +17,6 @@ import asyncio
 import collections
 import dataclasses
 import datetime
-import decimal
 import pathlib
 import uuid
 import zoneinfo
@@ -28,7 +27,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from velib.agent import readers, tables
-from velib.agent.evals import observed, report, rungs, sizing
+from velib.agent.evals import report
 from velib.agent.evals.replay import (
     NO_MOVE,
     HourRiders,
@@ -36,11 +35,10 @@ from velib.agent.evals.replay import (
     hour_riders,
     play_slices,
 )
-from velib.agent.evals.sizing import Rule as Sizing
 from velib.agent.job import inputs
 from velib.agent.job import needs as job_needs
 from velib.agent.job.needs import STEPS
-from velib.agent.job.settings import NeedListSettings, job_settings
+from velib.agent.job.settings import job_settings
 from velib.models import Flow, StationHour, StationStatus
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
@@ -77,7 +75,7 @@ class FillRule:
 
     `source` is the usual rate the hidden riders come from: `served` is riders per
     minute the station could serve them (`readers.served_rates`), `seen` the mean of
-    the hours in which demand was seen (`readers.usual_hours`, the averages forecast).
+    the hours in which demand was seen (`readers.usual_hours`).
     None adds no hidden riders at all: the count of riders seen, a floor. `scale`
     multiplies the rate, to show how much a result leans on it.
     """
@@ -129,7 +127,10 @@ class Usuals:
 
 @dataclasses.dataclass(frozen=True)
 class World:
-    """Everything read from the database for one label: hourly and 15-minute rows, by (station, end)."""
+    """Everything read from the database for one label: hourly and 15-minute rows, by (station, end).
+
+    `usuals` holds the usual rates as of each day's start, by that moment.
+    """
 
     hours: dict[tuple[int, datetime.datetime], StationHour]
     flows: dict[tuple[int, datetime.datetime], Flow]
@@ -152,9 +153,8 @@ async def score_label(
 ) -> dict[str, Any]:
     """Replay the days of every finished hour of replay `label`; write the files; return the summary.
 
-    `stations` are the stations the job ran on: every one is replayed and the averages
-    rung picks from all of them, not only those the agent answered. A label in
-    `NEVER_SCORED` is refused.
+    `stations` are the stations the job ran on: every one is replayed, not only those
+    the agent answered. A label in `NEVER_SCORED` is refused.
     """
     if label in NEVER_SCORED:
         raise ValueError(f"label {label} is never scored: {NEVER_SCORED[label]}")
@@ -184,31 +184,17 @@ async def score_code_days(
     last_day: datetime.date,
     out_dir: pathlib.Path,
     stations: Sequence[int],
-    order: job_needs.Order | None = None,
-    sizing: Sizing = "code",
-    earlier_cap: int | None = None,
-    drop_zero: bool = False,
 ) -> dict[str, Any]:
     """Score code's own need list at every clock of whole Paris days, from saved Timestral runs.
 
     No agent: at each clock, code's need list is worked out again by the job's own
-    functions (`inputs.forecast_run`, `inputs.station_now`, `needs.work_out`,
-    `needs.need_list`) from the saved run made at that clock. Each listed station is
-    a decision whose agent answer is code's own, so the agent rung plays code's moves.
-    A clock with no saved run is counted, not scored. A clock whose 3 hours run past
-    `last_day` is left out, so no later day is read (the averages rung reads the
-    usual riders of the 3 hours after each clock). Refuses the held-out week.
-
-    `order` sorts the need list; None means the job's own setting. `sizing` sizes each
-    candidate's move by one of `sizing.RULES` (code's direction and deadline kept; the
-    order doesn't read the number of bikes). The list is the job's: every need above 0
-    bikes, with no cap. `earlier_cap` rebuilds the EARLIER design instead, kept only for
-    comparison: the first `earlier_cap` candidates in order, needs of 0 bikes included
-    (each is no move); with `drop_zero` too, those are dropped first so the next one
-    moves up. Refuses a run that lists nobody.
+    functions and settings (`inputs.forecast_run`, `inputs.station_now`,
+    `needs.work_out`, `needs.need_list`: its threshold, order and sizing) from the saved
+    run made at that clock. Each listed station is a decision whose agent answer is
+    code's own, so the agent rung plays code's moves. A clock with no saved run is
+    counted, not scored. A clock whose 3 hours run past `last_day` is left out too.
+    Refuses the held-out week and a run that lists nobody.
     """
-    if drop_zero and earlier_cap is None:
-        raise ValueError("drop_zero goes with earlier_cap: the job's list already drops needs of 0")
     if first_day > last_day:
         raise ValueError(f"the first day {first_day} comes after the last {last_day}")
     if last_day >= HELD_OUT[0]:
@@ -216,14 +202,8 @@ async def score_code_days(
     chosen = job_settings().need_list
     days = [first_day + datetime.timedelta(days=n) for n in range((last_day - first_day).days + 1)]
     end = day_hour_ends(last_day)[-1]
-    read: list[
-        tuple[
-            datetime.datetime,
-            inputs.RunLevels,
-            dict[tuple[int, datetime.datetime], Any],
-            dict[int, list[HourRiders] | None],
-        ]
-    ] = []
+    read: list[tuple[datetime.datetime, inputs.RunLevels, dict[tuple[int, datetime.datetime], Any]]]
+    read = []
     missing, past_the_end = 0, 0
     async with session_factory() as session:
         for clock in (hour_end - HOUR for day in days for hour_end in day_hour_ends(day)):
@@ -236,27 +216,23 @@ async def score_code_days(
                 continue
             levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
             rows = await inputs.hourly_rows(session, stations, [clock])
-            usual = await usual_ahead(session, stations, clock) if sizing == "usual_floor" else {}
-            read.append((clock, levels, rows, usual))
-    # Sizing can be CPU-heavy (441 pairs per candidate), so it runs off the event loop.
+            read.append((clock, levels, rows))
+    # Sizing is CPU work (441 pairs per candidate), so the lists are built off the event loop.
     listed = await asyncio.to_thread(
         lambda: {
-            clock: _code_list(
+            clock: job_needs.need_list(
                 [
-                    inputs.station_now(station, rows.get((station, clock)), levels)
+                    job_needs.work_out(
+                        inputs.station_now(station, rows.get((station, clock)), levels),
+                        threshold=chosen.threshold,
+                    )
                     for station in stations
                 ],
-                chosen,
-                order or chosen.order,
-                sizing,
-                usual,
-                earlier_cap=earlier_cap,
-                drop_zero=drop_zero,
+                order=chosen.order,
             )
-            for clock, levels, rows, usual in read
+            for clock, levels, rows in read
         }
     )
-    clocks = list(listed)
     needs = {
         (clock, need.station_id): _need_move(need)
         for clock, found in listed.items()
@@ -264,22 +240,11 @@ async def score_code_days(
     }
     decided = [Decided(clock, station_id, move) for (clock, station_id), move in needs.items()]
     extra = {"clocks_without_forecast": missing, "clocks_past_the_last_day": past_the_end}
-    label = (
-        f"code {first_day} to {last_day}, {order or chosen.order} order, {sizing} sizing"
-        + (f", earlier design: first {earlier_cap}" if earlier_cap is not None else "")
-        + (", needs of 0 bikes dropped" if drop_zero else "")
-    )
+    label = f"code {first_day} to {last_day}"
     if not decided:
         raise ValueError(f"{label}: no decision to score")
-    code_lists = {
-        clock: [
-            observed.Listed(need.station_id, need.direction, need.bikes_needed or 0)
-            for need in found
-        ]
-        for clock, found in listed.items()
-    }
     return await _score(
-        session_factory, label, decided, needs, clocks, stations, out_dir, extra, code_lists
+        session_factory, label, decided, needs, list(listed), stations, out_dir, extra
     )
 
 
@@ -325,11 +290,10 @@ async def score_run_set(
     stations = sorted({*stations, *(one.station_id for one in decided)})
     clocks = sorted({hour.clock for hour in hours})
     days = sorted({_paris_day(clock) for clock in clocks})
-    moments = sorted({*clocks, *(day_hour_ends(day)[0] - HOUR for day in days)})
     async with session_factory() as session:
-        world = await _read_world(session, stations, clocks, days, moments)
+        world = await _read_world(session, stations, days)
     rows = await asyncio.to_thread(
-        _run_set_hours, label or run_kind, decided, needs, clocks, days, stations, world
+        _run_set_hours, label or run_kind, decided, needs, days, stations, world
     )
     unfit = any(_unfit(station_id, newest, world) for station_id in stations)
     return [
@@ -355,20 +319,16 @@ def _run_set_hours(
     label: str,
     decided: Sequence[Decided],
     needs: Mapping[tuple[datetime.datetime, int], Move],
-    clocks: Sequence[datetime.datetime],
     days: Sequence[datetime.date],
     stations: Sequence[int],
     world: World,
 ) -> list[Row]:
     """Every station's day hours at the main estimate."""
-    averages_by_clock = {clock: _averages_list(clock, stations, world) for clock in clocks}
     return [
         row
         for day in days
         for station_id in stations
-        for row in _whole_day_rows(
-            label, day, station_id, decided, needs, averages_by_clock, world
-        )[1]
+        for row in _whole_day_rows(label, day, station_id, decided, needs, world)[1]
     ]
 
 
@@ -381,33 +341,16 @@ async def _score(
     stations: Sequence[int],
     out_dir: pathlib.Path,
     extra: Mapping[str, Any],
-    code_lists: observed.Lists | None = None,
 ) -> dict[str, Any]:
-    """Replay the days of `clocks` with every rung's moves; write the files; return the summary.
-
-    With `code_lists` (code's need list at each clock, in order), the summary also holds
-    the observed-only score of that list and of the averages list.
-    """
+    """Replay the days of `clocks` with each rung's moves; write the files; return the summary."""
     if not clocks:
         raise ValueError(f"{label}: no clock to score")
     days = sorted({_paris_day(clock) for clock in clocks})
-    moments = sorted({*clocks, *(day_hour_ends(day)[0] - HOUR for day in days)})
     async with session_factory() as session:
-        world = await _read_world(session, stations, clocks, days, moments)
-
+        world = await _read_world(session, stations, days)
     # Every replay is CPU work: it runs off the event loop.
     return await asyncio.to_thread(
-        _score_world,
-        label,
-        decided,
-        needs,
-        clocks,
-        days,
-        stations,
-        world,
-        out_dir,
-        extra,
-        code_lists,
+        _score_world, label, decided, needs, days, stations, world, out_dir, extra
     )
 
 
@@ -415,76 +358,23 @@ def _score_world(
     label: str,
     decided: Sequence[Decided],
     needs: Mapping[tuple[datetime.datetime, int], Move],
-    clocks: Sequence[datetime.datetime],
     days: Sequence[datetime.date],
     stations: Sequence[int],
     world: World,
     out_dir: pathlib.Path,
     extra: Mapping[str, Any],
-    code_lists: observed.Lists | None = None,
 ) -> dict[str, Any]:
     """Replay every day on what `world` holds, then write the files and return the summary."""
-    averages_by_clock = {clock: _averages_list(clock, stations, world) for clock in clocks}
     day_rows, hour_rows = [], []
     for day in days:
         for station_id in stations:
-            whole, hourly = _whole_day_rows(
-                label, day, station_id, decided, needs, averages_by_clock, world
-            )
+            whole, hourly = _whole_day_rows(label, day, station_id, decided, needs, world)
             day_rows += whole
             hour_rows += hourly
     scored = report.Scored(day_rows, hour_rows)
     summary = report.summarise(label, scored, [fill.name for fill in FILLS]) | dict(extra)
-    if code_lists is not None:
-        summary["observed"] = _observed(code_lists, averages_by_clock, stations, clocks, world)
     report.write_files(out_dir, summary, scored)
     return summary
-
-
-def _observed(
-    code_lists: observed.Lists,
-    averages_by_clock: Mapping[datetime.datetime, Sequence[rungs.AveragesNeed]],
-    stations: Sequence[int],
-    clocks: Sequence[datetime.datetime],
-    world: World,
-) -> dict[str, Any]:
-    """The observed-only score (`observed`) of code's list and of the averages list.
-
-    Code's list is scored on its needs above 0 and, apart, on every station listed; both
-    lists are also scored cut to the same number of flags at each clock.
-    """
-    hours = {
-        key: observed.Hour(
-            row.readings_empty, row.readings_full, row.truck_in or 0, row.truck_out or 0
-        )
-        for key, row in world.hours.items()
-        if _problem(row) is None and not row.is_dead
-    }
-    averages_lists = {
-        clock: [
-            observed.Listed(need.station_id, need.move.direction, need.move.bikes)
-            for need in listed
-        ]
-        for clock, listed in averages_by_clock.items()
-    }
-    found = observed.troubles(hours, stations, clocks)
-    count = lambda flagged: observed.count(flagged, hours, stations, clocks, found)
-    code, averages = count(observed.flags(code_lists)), count(observed.flags(averages_lists))
-    cut = observed.matched(observed.flags(code_lists), observed.flags(averages_lists))
-    code_cut, averages_cut = count(cut[0]), count(cut[1])
-    return {
-        "code": observed.summarise(code),
-        "code_listed_at_all": observed.summarise(
-            count(observed.flags(code_lists, need_above_0=False))
-        ),
-        "averages": observed.summarise(averages),
-        "code_minus_averages": observed.paired(code, averages),
-        "matched": {
-            "code": observed.summarise(code_cut),
-            "averages": observed.summarise(averages_cut),
-            "code_minus_averages": observed.paired(code_cut, averages_cut),
-        },
-    }
 
 
 async def _decided(
@@ -523,87 +413,6 @@ async def _listed(
     }
 
 
-def _code_list(
-    stations: Sequence[job_needs.StationNow],
-    chosen: NeedListSettings,
-    order: job_needs.Order,
-    rule: Sizing,
-    usual: Mapping[int, Sequence[HourRiders] | None],
-    *,
-    earlier_cap: int | None = None,
-    drop_zero: bool = False,
-) -> list[job_needs.Need]:
-    """Code's need list at one clock, each move sized by `rule`.
-
-    The job's own list (`needs.need_list`), unless `earlier_cap` asks for the earlier
-    design (see `score_code_days`). `usual` holds each station's usual riders of the
-    3 hours, for the `usual_floor` rule.
-    """
-    worked = [
-        _sized(station, chosen.threshold, rule, usual.get(station.station_id))
-        for station in stations
-    ]
-    if earlier_cap is None:
-        return job_needs.need_list(worked, order=order)
-    candidates = [
-        need for need in worked if need.candidate and (need.bikes_needed or not drop_zero)
-    ]
-    # The job's own order, which never reads the number of bikes; each need counts as one
-    # bike only so that the job's list, which drops needs of 0, ranks them all.
-    ranked = job_needs.need_list(
-        [need.model_copy(update={"bikes_needed": 1}) for need in candidates], order=order
-    )
-    by_station = {need.station_id: need for need in candidates}
-    return [by_station[need.station_id] for need in ranked[:earlier_cap]]
-
-
-def _sized(
-    station: job_needs.StationNow,
-    threshold: decimal.Decimal,
-    rule: Sizing,
-    usual: Sequence[HourRiders] | None = None,
-) -> job_needs.Need:
-    """Code's need for one station, its number of bikes from `rule` (`sizing.RULES`)."""
-    need = job_needs.work_out(station, threshold=threshold)
-    if rule == "code" or need.direction is None or station.forecast is None:
-        return need
-    bikes = sizing.bikes(
-        rule,
-        bikes=need.bikes_now or 0,
-        docks=need.docks or 0,
-        direction=need.direction,
-        at_step=need.by_when_step or 0,
-        forecast=station.forecast,
-        usual=usual,
-    )
-    return need.model_copy(update={"bikes_needed": bikes})
-
-
-async def usual_ahead(
-    session: sqlalchemy.ext.asyncio.AsyncSession, stations: Sequence[int], clock: datetime.datetime
-) -> dict[int, list[HourRiders] | None]:
-    """Each station's usual riders of the 3 hours after `clock`, as of `clock`.
-
-    The hours match by Paris clock hour and kind of day. A station is None if any of
-    the 3 hours lacks its usual pick-ups or returns, even on the side that doesn't
-    drive its move: then it keeps code's own sizing.
-    """
-    seen = await readers.usual_hours(session, stations, clock)
-    ends = [clock + step * HOUR for step in range(1, STEPS + 1)]
-    calendar = await readers.calendar_hours(session, ends)
-    found: dict[int, list[HourRiders] | None] = {}
-    for station in stations:
-        hours = []
-        for end in ends:
-            day = calendar.get(end)
-            usual = seen.get((station, day.paris_hour, day.working_day)) if day else None
-            if usual is None or usual.pickups is None or usual.returns is None:
-                break
-            hours.append(HourRiders(usual.pickups, usual.returns))
-        found[station] = hours if len(hours) == STEPS else None
-    return found
-
-
 def _need_move(need: job_needs.Need) -> Move:
     """Code's proposal for a listed need: a 0-bike need is no move, as the job saves it."""
     if not need.bikes_needed or need.direction is None:
@@ -633,19 +442,20 @@ def _move(
 async def _read_world(
     session: sqlalchemy.ext.asyncio.AsyncSession,
     stations: Sequence[int],
-    clocks: Sequence[datetime.datetime],
     days: Sequence[datetime.date],
-    moments: Sequence[datetime.datetime],
 ) -> World:
-    """The hourly rows, the calendar and the usual rates every score needs.
+    """The hourly and 15-minute rows, the calendar and the usual rates the days' replay needs.
 
-    Usual rates are read as of each clock (and each day's start, for the whole
-    day): only hours stamped at or before it, so a score never changes later.
+    Each day's hours and the hour before its start, whose count the replay starts from.
+    Usual rates are read as of each day's start: only hours stamped at or before it, so
+    a score never changes later.
     """
-    ends = {clock + step * HOUR for clock in clocks for step in range(STEPS + 1)}
+    ends: set[datetime.datetime] = set()
+    starts = []
     for day in days:
         day_ends = day_hour_ends(day)
         ends |= {*day_ends, day_ends[0] - HOUR}
+        starts.append(day_ends[0] - HOUR)
     rows = await readers.real_hours(session, stations, sorted(ends))
     calendar = await readers.calendar_hours(session, sorted(ends))
     window = (
@@ -671,7 +481,7 @@ async def _read_world(
             served=await readers.served_rates(session, stations, moment),
             seen=await readers.usual_hours(session, stations, moment),
         )
-        for moment in moments
+        for moment in starts
     }
     return World(hours=rows, flows=flows, status=status, calendar=calendar, usuals=usuals)
 
@@ -858,51 +668,12 @@ def _start(station_id: int, at: datetime.datetime, world: World) -> tuple[int, i
     return row.bikes, row.bikes + row.docks
 
 
-def _usual_riders(
-    station_id: int, clock: datetime.datetime, world: World
-) -> list[HourRiders] | None:
-    """The averages forecast of the 3 hours after `clock`, or None if any value is missing."""
-    found = []
-    for step in range(1, STEPS + 1):
-        day = world.calendar.get(clock + step * HOUR)
-        usual = (
-            world.usuals[clock].seen.get((station_id, day.paris_hour, day.working_day))
-            if day
-            else None
-        )
-        if usual is None or usual.pickups is None or usual.returns is None:
-            return None
-        found.append(HourRiders(usual.pickups, usual.returns))
-    return found
-
-
-def _averages_list(
-    clock: datetime.datetime, stations: Sequence[int], world: World
-) -> list[rungs.AveragesNeed]:
-    """The averages rung's need list at `clock`: every need above 0 bikes, as code's list."""
-    found = []
-    for station_id in stations:
-        start = _start(station_id, clock, world)
-        if start is None:
-            continue
-        need = rungs.averages_need(
-            station_id,
-            bikes=start[0],
-            docks=start[1],
-            usual=_usual_riders(station_id, clock, world),
-        )
-        if need is not None:
-            found.append(need)
-    return rungs.averages_list(found)
-
-
 def _whole_day_rows(
     label: str,
     day: datetime.date,
     station_id: int,
     decided: Sequence[Decided],
     needs: Mapping[tuple[datetime.datetime, int], Move],
-    averages: Mapping[datetime.datetime, Sequence[rungs.AveragesNeed]],
     world: World,
 ) -> tuple[list[Row], list[Row]]:
     """One row per estimate for one station's whole Paris day, and one row per hour at the main one.
@@ -928,13 +699,6 @@ def _whole_day_rows(
             (one.clock, one.agent)
             for one in decided
             if one.station_id == station_id and in_day(one.clock)
-        ],
-        "averages": [
-            (clock, need.move)
-            for clock, listed in averages.items()
-            if in_day(clock)
-            for need in listed
-            if need.station_id == station_id
         ],
     }
     common = {

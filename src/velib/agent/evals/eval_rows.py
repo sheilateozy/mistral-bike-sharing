@@ -22,7 +22,6 @@ type Metric = Literal[
     "day_saves",
     "period_saves",
     "forecast_accuracy",
-    "forecast_chances",
     "grounding",
     "trace_judge",
 ]
@@ -64,26 +63,6 @@ def forecast_accuracy(accuracy: Mapping[str, Any], run_set: RunSet) -> EvalRow:
         (cell["days"] for steps in cells.values() for cell in steps.values()), default=0
     )
     return EvalRow("forecast_accuracy", run_set.run_kind, run_set.label, None, details)
-
-
-def forecast_chances(honesty: Mapping[str, Any], run_set: RunSet) -> EvalRow:
-    """The honest-chances row from `forecast_scores.honesty`'s result, as JSON reads it.
-
-    The step chances pooled over the 3 steps, per side. Each band holds its middle in
-    percent (`stated`), the percent that really happened, and its number of forecasts.
-    """
-    details = {
-        side: [
-            {
-                "stated": int(band["band"].split("-")[0]) + 5,
-                "happened": band["share"] * 100,
-                "forecasts": band["cases"],
-            }
-            for band in honesty[side]["pooled"]["bands"]
-        ]
-        for side in ("full", "empty")
-    }
-    return EvalRow("forecast_chances", run_set.run_kind, run_set.label, None, details)
 
 
 # The whole-day replay at the main estimate, and at half and one and a half times it.

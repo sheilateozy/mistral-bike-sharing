@@ -11,7 +11,7 @@ type Row = dict[str, Any]
 
 PERIODS: Final = ("dev", "held_out", "after")
 # The rungs of the whole-day replay; riders saved count from no move.
-DAY_RUNGS: Final = ("no_move", "code", "agent", "averages")
+DAY_RUNGS: Final = ("no_move", "code", "agent")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -110,16 +110,15 @@ def markdown(summary: dict[str, Any]) -> str:
             "",
             (
                 "| Estimate | Station-days | Hours left out | No move, turned away | Code saved "
-                "| Agent saved | Averages saved |"
+                "| Agent saved |"
             ),
-            "|---|---|---|---|---|---|---|",
+            "|---|---|---|---|---|---|",
         ]
         for name, day in part["fills"].items():
             lines.append(
                 f"| {name} | {day['station_days']} | {day['unscored_hours']} "
                 f"| {_number(day['no_move'])} | {_number(day['no_move'] - day['code'])} "
-                f"| {_number(day['no_move'] - day['agent'])} "
-                f"| {_number(day['no_move'] - day['averages'])} |"
+                f"| {_number(day['no_move'] - day['agent'])} |"
             )
         lines.append("")
     return "\n".join(lines) + "\n"

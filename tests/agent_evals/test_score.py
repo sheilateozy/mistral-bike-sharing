@@ -290,21 +290,12 @@ async def test_the_whole_day_plays_each_rungs_moves_with_hidden_riders_and_dead_
     await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
 
     days = {(int(row["station_id"]), row["fill"]): row for row in _rows(tmp_path / "whole_day.csv")}
-    rungs = ("no_move", "code", "agent", "averages")
+    rungs = ("no_move", "code", "agent")
     turned_away = lambda station, fill: {rung: float(days[station, fill][rung]) for rung in rungs}
-    assert turned_away(FILLS, "served_rate") == {
-        "no_move": 4.0,
-        "code": 1.0,
-        "agent": 0.0,
-        "averages": 4.0,
-    }
+    assert turned_away(FILLS, "served_rate") == {"no_move": 4.0, "code": 1.0, "agent": 0.0}
     # EMPTY's 3 hidden pick-ups are what code and the agent save a rider from.
-    assert turned_away(EMPTY, "served_rate") == {
-        "no_move": 2.0,
-        "code": 1.0,
-        "agent": 1.0,
-        "averages": 2.0,
-    }
+    assert turned_away(EMPTY, "served_rate") == {"no_move": 2.0, "code": 1.0, "agent": 1.0}
+    assert not {"averages", "averages_moves"} & days[FILLS, "served_rate"].keys()
     assert set(turned_away(EMPTY, "none").values()) == {0.0}
     # A dead station's riders aren't counted, at either step.
     for fill in ("served_rate", "hourly_served_rate"):
@@ -322,18 +313,14 @@ async def test_the_whole_day_plays_each_rungs_moves_with_hidden_riders_and_dead_
 
     summary = json.loads((tmp_path / "summary.json").read_text())
     served = summary["dev"]["fills"]["served_rate"]
-    assert {rung: served[rung] for rung in rungs} == {
-        "no_move": 6.0,
-        "code": 2.0,
-        "agent": 1.0,
-        "averages": 6.0,
-    }
+    assert {rung: served[rung] for rung in rungs} == {"no_move": 6.0, "code": 2.0, "agent": 1.0}
+    assert "averages" not in served
     # Six stations, each scored on the 3 hours it has: 21 hours of the day left out at
     # each, and BROKEN's hour 2 as well.
     assert (served["station_days"], served["unscored_hours"]) == (6, 6 * 21 + 1)
     report = (tmp_path / "report.md").read_text()
     assert report.startswith("# Move-decision eval: eval-test")
-    assert "| served_rate | 6 | 127 | 6.0 | 4.0 | 5.0 | 0.0 |" in report
+    assert "| served_rate | 6 | 127 | 6.0 | 4.0 | 5.0 |\n" in report
 
 
 async def test_the_command_reads_database_url_and_writes_the_files(
@@ -599,15 +586,7 @@ async def test_the_15_minute_replay_sees_trouble_inside_an_hour_that_hourly_nett
     turned away. The station has rows for the 3 hours after T only, so its day is those.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
-    # Usual riders on two earlier working days: 1 return an hour around the clock, so
-    # the averages rung (code's steps on usual flows) sees 10, 11, 12 of 10: full at step 1.
-    history = [
-        station_hour(INSIDE, utc(month, day, hour), returns=1, bikes=5, docks=5)
-        for month, day in ((11, 30), (12, 1))
-        for hour in range(7, 13)
-    ]
     hours = [
-        *history,
         station_hour(INSIDE, T, bikes=9, docks=1),
         station_hour(INSIDE, T + HOUR, pickups=3, returns=3, bikes=7, docks=3),
         station_hour(INSIDE, T + 2 * HOUR, bikes=7, docks=3),
@@ -663,15 +642,12 @@ async def test_the_15_minute_replay_sees_trouble_inside_an_hour_that_hourly_nett
     await score_label(session_factory, label="inside-test", out_dir=tmp_path, stations=[INSIDE])
 
     days = {row["fill"]: row for row in _rows(tmp_path / "whole_day.csv")}
-    rungs = ("no_move", "code", "averages")
+    rungs = ("no_move", "code")
     assert days["served_rate"]["step"] == "15min"
-    # The averages rung sizes as code does: remove 2 now leaves 7 + 3 = 10, nobody turned away.
     assert {rung: float(days["served_rate"][rung]) for rung in rungs} == {
         "no_move": 2.0,
         "code": 0.0,
-        "averages": 0.0,
     }
-    assert days["served_rate"]["averages_moves"] == "1"
     assert {rung: float(days["hourly_served_rate"][rung]) for rung in rungs} == dict.fromkeys(
         rungs, 0.0
     )

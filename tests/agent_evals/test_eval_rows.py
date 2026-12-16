@@ -3,8 +3,6 @@
 import datetime
 import json
 
-import pytest
-
 from velib.agent import tables
 from velib.agent.evals import eval_rows, forecast_scores
 from velib.agent.job.run import RunSet
@@ -51,28 +49,6 @@ def test_forecast_accuracy_holds_each_series_and_step_and_the_days() -> None:
     json.dumps(details)
 
 
-def test_forecast_chances_lists_each_band_with_its_middle_and_what_happened() -> None:
-    day = datetime.date(2026, 12, 1)
-    chances = [
-        forecast_scores.Chance(day, 1, "full", 0.22, happened=True),
-        forecast_scores.Chance(day, 2, "full", 0.28, happened=False),
-        forecast_scores.Chance(day, 3, "full", 0.24, happened=False),
-        forecast_scores.Chance(day, 1, "full", 0.91, happened=True),
-        forecast_scores.Chance(day, 1, "empty", 0.05, happened=False),
-        forecast_scores.Chance(day, None, "full", 0.55, happened=True),  # the need list's own
-    ]
-    honesty = json.loads(json.dumps(forecast_scores.honesty(chances)))
-    row = eval_rows.forecast_chances(honesty, REPLAY)
-    assert (row.metric, row.value) == ("forecast_chances", None)
-    assert row.details == {
-        "full": [
-            {"stated": 25, "happened": pytest.approx(100 / 3), "forecasts": 3},
-            {"stated": 95, "happened": 100.0, "forecasts": 1},
-        ],
-        "empty": [{"stated": 5, "happened": 0.0, "forecasts": 1}],
-    }
-
-
 DAY = datetime.date(2026, 12, 2)
 
 
@@ -83,7 +59,7 @@ def _hour(
     base = {"paris_date": day.isoformat(), "clock": clock.isoformat(), "station_id": station_id}
     if not rungs:
         return base | {"scored": False, "why_not_scored": "missing_flows"}
-    return base | {"scored": True, "why_not_scored": "", "code": 0.0, "averages": 0.0} | rungs
+    return base | {"scored": True, "why_not_scored": "", "code": 0.0} | rungs
 
 
 def test_day_saves_so_far_runs_the_total_up_hour_by_hour_across_stations() -> None:
@@ -111,7 +87,7 @@ def test_day_saves_so_far_runs_the_total_up_hour_by_hour_across_stations() -> No
 def _day(station_id: int, day: datetime.date, fill: str = "served_rate", **found: object) -> dict:
     """A `whole_day.csv` row: riders each rung turned away over the day, and hours left out."""
     base = {"paris_date": day.isoformat(), "station_id": station_id, "fill": fill}
-    return base | {"scored": True, "unscored_hours": 0, "averages": 0.0} | found
+    return base | {"scored": True, "unscored_hours": 0} | found
 
 
 def test_day_saves_sums_the_stations_and_counts_the_hours_left_out() -> None:

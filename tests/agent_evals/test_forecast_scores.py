@@ -1,4 +1,4 @@
-"""Forecast scores: Timestral's middle against averages, and how honest its chances are.
+"""Forecast accuracy: Timestral's middle against averages.
 
 One station of 10 docks holds 3 bikes at the clock (8:00 UTC on 2 Dec, Paris 09:00).
 """
@@ -10,6 +10,7 @@ import pathlib
 import uuid
 
 import pytest
+import sqlalchemy
 
 from tests.agent_evals.test_score import _save_hours
 from tests.agent_rows import (
@@ -24,7 +25,7 @@ from tests.agent_rows import (
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
 from velib.agent.evals import forecast_scores
-from velib.agent.evals.forecast_scores import Chance, Miss
+from velib.agent.evals.forecast_scores import Miss
 from velib.agent.evals.replay import HourRiders
 from velib.agent.job import needs
 from velib.models import StationHour
@@ -33,6 +34,7 @@ T = utc(12, 2, 8)
 DAY = datetime.date(2026, 12, 2)
 STATION = 71
 OTHER = 72
+SKEW = 53
 
 
 def _levels(low: float, high: float, cut: float) -> dict:
@@ -60,7 +62,7 @@ def _row(ts: datetime.datetime, **changed: object) -> StationHour:
     return StationHour(**station_hour(STATION, ts, **changed))
 
 
-def test_one_station_hour_gives_each_series_miss_and_each_stated_chance() -> None:
+def test_one_station_hour_gives_each_series_miss() -> None:
     now = _row(T, bikes=3, docks=7)  # docks here are free docks: 10 in all
     usual = [HourRiders(2, 1), HourRiders(0, 5), HourRiders(1, 1)]  # averages: 2, 7, 7 bikes
     real = [
@@ -68,7 +70,7 @@ def test_one_station_hour_gives_each_series_miss_and_each_stated_chance() -> Non
         _row(T + 2 * HOUR, bikes=2, docks=8, pickups=3, returns=0, readings_empty=4),
         _row(T + 3 * HOUR, bikes=0, docks=10, flow_marks=3),  # its flows can't be trusted
     ]
-    misses, chances = forecast_scores.station_cases(T, now, _forecast(), usual, real)
+    misses = forecast_scores.station_cases(T, now, _forecast(), usual, real)
     found = {
         (miss.step, miss.series): (miss.timestral, miss.averages, miss.stuck) for miss in misses
     }
@@ -84,27 +86,12 @@ def test_one_station_hour_gives_each_series_miss_and_each_stated_chance() -> Non
     }
     assert {miss.paris_hour for miss in misses} == {9}
     assert {miss.day for miss in misses} == {DAY}
-    stated = {(one.step, one.side): (one.stated, one.happened, one.already) for one in chances}
-    assert stated == {
-        (1, "full"): (pytest.approx(0.70), True, False),
-        (1, "empty"): (0.0, False, False),
-        (2, "full"): (0.0, False, False),
-        (2, "empty"): (0.0, False, False),
-        (3, "full"): (0.0, False, False),
-        (3, "empty"): (pytest.approx(0.99), True, False),
-        # The need list's own chance (the largest step), against trouble within 3 hours.
-        (None, "full"): (pytest.approx(0.70), True, False),
-        (None, "empty"): (pytest.approx(0.99), True, False),
-    }
 
 
-def test_already_stuck_at_the_clock_is_marked_and_no_usual_value_means_no_miss() -> None:
+def test_no_usual_value_means_no_miss() -> None:
     now = _row(T, bikes=0, docks=10)
     real = [_row(T + step * HOUR, bikes=0, docks=10) for step in (1, 2, 3)]
-    misses, chances = forecast_scores.station_cases(T, now, _forecast(), None, real)
-    assert misses == []
-    lower = {one.side: one.already for one in chances if one.step is None}
-    assert lower == {"full": False, "empty": True}
+    assert forecast_scores.station_cases(T, now, _forecast(), None, real) == []
 
 
 def _miss(day: int, step: int, timestral: float, averages: float, **changed: object) -> Miss:
@@ -131,34 +118,6 @@ def test_accuracy_gives_each_miss_the_lead_its_range_and_the_days_won() -> None:
     assert calm_step["lead"] == pytest.approx(15 / 6 - 1)
     assert calm_step["low"] <= calm_step["lead"] <= calm_step["high"]
     assert calm_step["low"] > 0
-
-
-def test_honesty_counts_each_band_and_gives_a_brier_score() -> None:
-    chances = [
-        Chance(DAY, 1, "full", 0.25, True),
-        Chance(DAY, 1, "full", 0.21, False),
-        Chance(DAY, 2, "full", 0.99, True),
-        Chance(DAY, 2, "empty", 0.0, False),
-        Chance(DAY, None, "full", 0.99, False),  # the list's own chance: its own table
-    ]
-    found = forecast_scores.honesty(chances)
-    pooled = found["full"]["pooled"]
-    assert pooled["cases"] == 3
-    assert pooled["brier"] == pytest.approx((0.75**2 + 0.21**2 + 0.01**2) / 3)
-    bands = {band["band"]: (band["cases"], band["happened"]) for band in pooled["bands"]}
-    assert bands == {"20-30%": (2, 1), "90-100%": (1, 1)}
-    assert found["full"]["steps"][1]["cases"] == 2
-    assert found["empty"]["pooled"]["brier"] == 0.0
-
-
-def test_honesty_of_the_lists_own_chance_leaves_already_stuck_hours_out() -> None:
-    chances = [
-        Chance(DAY, None, "full", 0.5, True),
-        Chance(DAY, None, "full", 0.99, True, already=True),
-    ]
-    found = forecast_scores.honesty(chances, lower_bound=True)
-    assert found["full"]["cases"] == 1
-    assert found["full_with_already_stuck"]["cases"] == 2
 
 
 async def _build(
@@ -225,7 +184,7 @@ async def test_the_forecast_days_are_scored_from_the_saved_runs_and_written(
     assert [bikes[str(step)]["timestral"] for step in (1, 2, 3)] == [2, 2, 2]
     assert [bikes[str(step)]["averages"] for step in (1, 2, 3)] == [0, 1, 2]
     assert json.loads((tmp_path / "summary.json").read_text()) == summary
-    assert {"honest_chances", "lower_bound"} <= summary.keys()
+    assert summary.keys() == {"first_day", "last_day", "clocks", "accuracy"}
     with pytest.raises(ValueError, match="held out"):
         await forecast_scores.score_forecast_days(
             session_factory,
@@ -264,16 +223,15 @@ def test_hours_out_of_service_or_dead_give_no_miss_and_5_minutes_is_stuck() -> N
         _row(T + 2 * HOUR, bikes=2, docks=8, is_dead=True),
         _row(T + 3 * HOUR, bikes=1, docks=9, readings_empty=5),
     ]
-    misses, chances = forecast_scores.station_cases(T, now, _forecast(), usual, real)
+    misses = forecast_scores.station_cases(T, now, _forecast(), usual, real)
     assert {(miss.step, miss.stuck) for miss in misses} == {(3, True)}
-    assert {one.step for one in chances} == {1, 3}  # a dead station's count says nothing
 
 
 def test_averages_bike_count_is_clipped_to_the_docks() -> None:
     now = _row(T, bikes=3, docks=7)
     usual = [HourRiders(5, 0), HourRiders(0, 0), HourRiders(0, 0)]  # averages: 3 - 5 = -2
     real = [_row(T + step * HOUR, bikes=1, docks=9) for step in (1, 2, 3)]
-    misses, _ = forecast_scores.station_cases(T, now, _forecast(), usual, real)
+    misses = forecast_scores.station_cases(T, now, _forecast(), usual, real)
     averages = {miss.series: miss.averages for miss in misses if miss.step == 1}
     assert (averages["bikes"], averages["bikes_unclipped"]) == (1, 3)  # 0 against -2
 
@@ -312,3 +270,54 @@ async def test_the_first_day_after_the_last_is_refused(
             stations=[STATION],
             out_dir=tmp_path,
         )
+
+
+async def test_the_usual_hours_ahead_match_the_kind_of_day_and_need_all_3_hours(
+    session_factory: SessionFactory,
+) -> None:
+    """The clock is Saturday 28 Nov 08:00 UTC: its 3 hours end at 09, 10 and 11 UTC.
+
+    SKEW's history has a Saturday (21 Nov, 20 pick-ups an hour) and a Friday (27 Nov, 6
+    an hour) at those hours: a weekend clock reads the Saturday, and never the 100 an hour
+    of the hours after the clock. GAP has the same Saturday but for its last hour, so it
+    has no usual value at all (no averages forecast), not a list of 2 hours or a
+    filled-in hour. NO_PICKUPS was empty and NO_RETURNS full for a whole hour, so that side has no
+    usual value: either side missing is None too. A clock whose hours run past the
+    calendar has no usual value at all.
+    """
+    gap, no_pickups, no_returns = 59, 60, 61
+    seen_all_hour = {"readings_got": 60}
+    await save_calendar(session_factory, datetime.date(2026, 11, 20), 9)
+    await _save_hours(
+        session_factory,
+        [
+            *(station_hour(SKEW, utc(11, 21, hour), pickups=20) for hour in (9, 10, 11)),
+            *(station_hour(SKEW, utc(11, 27, hour), pickups=6) for hour in (9, 10, 11)),
+            *(station_hour(SKEW, utc(11, 28, hour), pickups=100) for hour in (9, 10, 11)),
+            *(station_hour(gap, utc(11, 21, hour), pickups=20) for hour in (9, 10)),
+            *(
+                station_hour(station, utc(11, 21, hour), pickups=20)
+                for hour in (9, 10, 11)
+                for station in (no_pickups, no_returns)
+            ),
+        ],
+    )
+    async with session_factory() as session, session.begin():
+        for station, side in ((no_pickups, "readings_empty"), (no_returns, "readings_full")):
+            await session.execute(
+                sqlalchemy.update(StationHour)
+                .where(StationHour.station_id == station, StationHour.ts == utc(11, 21, 10))
+                .values({side: 60, **seen_all_hour})
+            )
+    async with session_factory() as session:
+        found = await forecast_scores.usual_ahead(
+            session, [SKEW, gap, no_pickups, no_returns], utc(11, 28, 8)
+        )
+        past_the_calendar = await forecast_scores.usual_ahead(session, [SKEW], utc(11, 28, 23))
+    assert found == {
+        SKEW: [HourRiders(20.0, 0.0)] * 3,
+        gap: None,
+        no_pickups: None,
+        no_returns: None,
+    }
+    assert past_the_calendar == {SKEW: None}
