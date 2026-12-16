@@ -38,7 +38,7 @@ EVALS: Final = sqlalchemy.Table(
 async def present(session: Session) -> bool:
     """Whether this database has agent.evals yet, readable by this login.
 
-    A table the login may not read counts as no table: the page then shows no scores
+    A table the login may not read counts as no table: the page then shows no total
     rather than failing the whole hour.
     """
     name = sqlalchemy.literal("agent.evals", sqlalchemy.Text)

@@ -606,7 +606,7 @@ def test_with_no_evals_table_the_page_shows_no_total_and_still_works(
     assert _station(hour, scene.A)["decision"] is not None
 
 
-async def test_live_reads_only_live_score_rows(
+async def test_live_reads_only_live_day_totals(
     both: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await _save_evals(
