@@ -56,15 +56,27 @@ function useFollow(
 }
 
 /**
- * The trace judge's mark: a filled dot and "Sound", or a ring and "Not sound". A click
- * opens the judge's reasons in a small pop-up, which Escape, its close button or a
- * click elsewhere closes; focus then goes back to the mark.
+ * The trace judge's mark, shown only for a problem: a sound move or report shows
+ * nothing. Otherwise a pink ring and "Weak reasoning" (or the flag's own words, such as
+ * "Missed a report"); a click opens the judge's reasons in a small pop-up, which Escape,
+ * its close button or a click elsewhere closes, and focus then goes back to the mark.
  */
-export function SoundMark({ verdict, what }: { verdict: Verdict; what: string }) {
+export function SoundMark({
+  verdict,
+  what,
+  label = "Weak reasoning",
+}: {
+  verdict: Verdict;
+  what: string;
+  label?: string;
+}) {
+  return verdict.sound ? null : <WeakMark verdict={verdict} what={what} label={label} />;
+}
+
+function WeakMark({ verdict, what, label }: { verdict: Verdict; what: string; label: string }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLSpanElement>(null);
-  const said = verdict.sound ? "Sound" : "Not sound";
   useFollow(button, pop, () => {
     // Escape returns focus by itself; after a click on nothing focusable, return it here.
     const now = document.activeElement;
@@ -78,13 +90,12 @@ export function SoundMark({ verdict, what }: { verdict: Verdict; what: string })
         ref={button}
         type="button"
         className="sound-mark"
-        data-sound={verdict.sound}
         popoverTarget={id}
-        aria-label={`${what}: ${said.toLowerCase()}. Show the judge's reasons`}
+        aria-label={`${what}: ${label.toLowerCase()}. Show why the reasoning is weak`}
         onClick={(event) => event.stopPropagation()}
       >
-        <i className="judge-dot" data-sound={verdict.sound} aria-hidden="true" />
-        {said}
+        <i className="judge-dot" data-sound="false" aria-hidden="true" />
+        {label}
       </button>
       {/* A pop-up inside a card: a click in it must not open or close the card. */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: only stops the click reaching the card */}
@@ -93,13 +104,13 @@ export function SoundMark({ verdict, what }: { verdict: Verdict; what: string })
         id={id}
         popover="auto"
         role="dialog"
-        aria-label={`Why the ${what.toLowerCase()} is ${said.toLowerCase()}`}
+        aria-label="Why the reasoning is weak"
         className="mark-pop"
         onClick={(event) => event.stopPropagation()}
       >
         <span className="mark-pop-head">
-          <i className="judge-dot" data-sound={verdict.sound} aria-hidden="true" />
-          {what}: {said.toLowerCase()}
+          <i className="judge-dot" data-sound="false" aria-hidden="true" />
+          Why the reasoning is weak
         </span>
         <span className="mark-pop-body">{verdict.reasons}</span>
         <button
@@ -116,34 +127,59 @@ export function SoundMark({ verdict, what }: { verdict: Verdict; what: string })
   );
 }
 
-/** The line a run gets when the judge found a report it should have filed and it filed none. */
+/** The flag a run gets, on its own line, when the judge found a report it should have filed. */
 export function MissedReport({ verdict }: { verdict: Verdict }) {
   return (
     <p className="missed-report">
-      Missed a report <SoundMark verdict={verdict} what="Report decision" />
+      <SoundMark verdict={verdict} what="Report decision" label="Missed a report" />
     </p>
   );
 }
 
+/** Quotation marks the agent's excerpt may already carry at either end. */
+const QUOTES = /^["“”]|["“”]$/g;
+
+/** The agent's words in curly quotation marks, never doubled. */
+function quoted(text: string): string {
+  return `\u201c${text.trim().replace(QUOTES, "")}\u201d`;
+}
+
+/** Each fact once (a failed copy wins), the failed ones first, otherwise in reason order. */
+function listed(facts: Fact[]): Fact[] {
+  const once = new Map<string, Fact>();
+  for (const fact of facts) {
+    const seen = once.get(fact.text);
+    if (!seen || (seen.supported && !fact.supported)) once.set(fact.text, fact);
+  }
+  const all = [...once.values()];
+  return [...all.filter((fact) => !fact.supported), ...all.filter((fact) => fact.supported)];
+}
+
+/** What wires a badge to its hover box: the props for the whole badge, and the box's id. */
+export interface TipWire {
+  group: {
+    ref: RefObject<HTMLElement | null>;
+    onMouseEnter: () => void;
+    onMouseLeave: () => void;
+    onFocus: () => void;
+    onBlur: (event: { relatedTarget: EventTarget | null }) => void;
+    onKeyDown: (event: { key: string }) => void;
+  };
+  describedBy: string;
+}
+
 /**
- * A badge's hover box: the facts that rest on it, each "Backed" or "Not backed", and why.
- * It opens on hover or focus, stays while the pointer is over it, and Escape closes it.
- * `children` renders the badge, given the props that wire it to the box.
+ * A badge's hover box: the facts that rest on it, each in the agent's words, then
+ * "Backed" or "Not backed", then why. It opens on hover or focus anywhere on the badge
+ * and stays, in one place, while the pointer or focus moves between the badge's labels
+ * or onto the box; Escape closes it. `children` renders the badge from `TipWire`.
  */
 export function FactTip({
   facts,
   children,
 }: {
   facts: Fact[];
-  children: (wire: {
-    ref: RefObject<HTMLElement | null>;
-    "aria-describedby": string;
-    onMouseEnter: () => void;
-    onMouseLeave: () => void;
-    onFocus: () => void;
-    onBlur: () => void;
-    onKeyDown: (event: { key: string }) => void;
-  }) => ReactNode;
+  children: (wire: TipWire) => ReactNode;
 }) {
   const id = useId();
   const anchor = useRef<HTMLElement | null>(null);
@@ -167,15 +203,22 @@ export function FactTip({
   return (
     <>
       {children({
-        ref: anchor,
-        "aria-describedby": id,
-        onMouseEnter: show,
-        onMouseLeave: hideSoon,
-        onFocus: show,
-        onBlur: hide,
-        onKeyDown: (event) => {
-          if (event.key === "Escape") hide();
+        group: {
+          ref: anchor,
+          onMouseEnter: show,
+          onMouseLeave: hideSoon,
+          onFocus: show,
+          onBlur: (event) => {
+            // Focus moving to the badge's next label keeps the box as it is.
+            const next = event.relatedTarget;
+            if (next instanceof Node && anchor.current?.contains(next)) return;
+            hide();
+          },
+          onKeyDown: (event) => {
+            if (event.key === "Escape") hide();
+          },
         },
+        describedBy: id,
       })}
       <span
         ref={pop}
@@ -186,11 +229,10 @@ export function FactTip({
         onMouseEnter={show}
         onMouseLeave={hideSoon}
       >
-        {facts.map((fact, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: facts keep the reason's order
-          <span key={index} className="fact-tip-row" data-supported={fact.supported}>
+        {listed(facts).map((fact) => (
+          <span key={fact.text} className="fact-tip-row" data-supported={fact.supported}>
+            <span className="fact-tip-text">{quoted(fact.text)}</span>
             <span className="fact-tip-verdict">{fact.supported ? "Backed" : "Not backed"}</span>
-            <span className="fact-tip-text">{fact.text}</span>
             {fact.why && <span className="fact-tip-why">{fact.why}</span>}
           </span>
         ))}

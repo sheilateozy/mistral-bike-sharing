@@ -1,6 +1,6 @@
 import type { Citation, Fact, Passage } from "../api.ts";
 import { setView, viewHref } from "../url.ts";
-import { FactTip } from "./Marks.tsx";
+import { FactTip, type TipWire } from "./Marks.tsx";
 
 /** Punctuation that belongs to the chip before it: it stays on the chip's line. */
 const TRAILING = /^[.,;:)]+/;
@@ -64,13 +64,13 @@ export function Passages({
           <span key={index}>
             {before}
             <span className="nb">
-              {word}
-              {passage.citations.map((citation) => (
-                <span key={citation.label}>
-                  {" "}
-                  <Chip citation={citation} facts={passage.facts} runId={runId} onCite={onCite} />
-                </span>
-              ))}
+              {word}{" "}
+              <Badge
+                citations={passage.citations}
+                facts={passage.facts}
+                runId={runId}
+                onCite={onCite}
+              />
               {lead[index + 1] ?? ""}
             </span>
           </span>
@@ -89,16 +89,21 @@ function backed(facts: Fact[]): boolean {
 function NoSource({ facts }: { facts: Fact[] }) {
   return (
     <FactTip facts={facts}>
-      {({ ref, ...wire }) => (
+      {({ group: { ref, ...group }, describedBy }) => (
         <span
           ref={ref as React.RefObject<HTMLSpanElement | null>}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: the keyboard must reach its hover box
-          tabIndex={0}
           className="cite"
           data-facts="unbacked"
-          {...wire}
+          {...group}
         >
-          no source
+          <span
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: the keyboard must reach its hover box
+            tabIndex={0}
+            className="cite-part"
+            aria-describedby={describedBy}
+          >
+            no source
+          </span>
         </span>
       )}
     </FactTip>
@@ -106,71 +111,86 @@ function NoSource({ facts }: { facts: Fact[] }) {
 }
 
 /**
- * One citation: a link to its tool call, or plain text when the run has no such call.
- * With judged facts it wears their colour and lists them on hover or focus.
+ * One bracket's labels as one joined badge, such as w1 | w5 | w13: the judge checks a
+ * fact against all its sources together. Each label is still its own link to its tool
+ * call. With judged facts the badge wears their colour, and hover or focus anywhere on
+ * it opens one box for the whole badge.
  */
-function Chip({
-  citation,
+function Badge({
+  citations,
   facts,
   runId,
   onCite,
 }: {
-  citation: Citation;
+  citations: Citation[];
   facts: Fact[] | null;
   runId: string | null;
   onCite?: (label: string) => void;
 }) {
-  if (!facts?.length) return <PlainChip citation={citation} runId={runId} onCite={onCite} />;
-  const tone = backed(facts) ? "backed" : "unbacked";
+  const parts = (describedBy?: string) =>
+    citations.map((citation) => (
+      <Part
+        key={citation.label}
+        citation={citation}
+        runId={runId}
+        onCite={onCite}
+        describedBy={describedBy}
+      />
+    ));
+  if (!facts?.length) return <span className="cite">{parts()}</span>;
   return (
     <FactTip facts={facts}>
-      {({ ref, ...wire }) =>
-        citation.label === "context" || citation.seq === null || runId === null ? (
-          <span
-            ref={ref as React.RefObject<HTMLSpanElement | null>}
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: the keyboard must reach its hover box
-            tabIndex={0}
-            className={citation.label === "context" ? "cite" : "cite cite-missing"}
-            data-facts={tone}
-            {...wire}
-          >
-            {citation.label}
-            {citation.label !== "context" && <span className="missing"> no such call</span>}
-          </span>
-        ) : (
-          <CallLink
-            citation={citation}
-            runId={runId}
-            onCite={onCite}
-            tone={tone}
-            wire={{ ...wire, ref: ref as React.RefObject<HTMLAnchorElement | null> }}
-          />
-        )
-      }
+      {({ group: { ref, ...group }, describedBy }: TipWire) => (
+        <span
+          ref={ref as React.RefObject<HTMLSpanElement | null>}
+          className="cite"
+          data-facts={backed(facts) ? "backed" : "unbacked"}
+          {...group}
+        >
+          {parts(describedBy)}
+        </span>
+      )}
     </FactTip>
   );
 }
 
-/** A citation link that opens its tool call in the trace. */
-function CallLink({
+/**
+ * One label of a badge: a link that opens its tool call in the trace, or plain text when
+ * the run has no such call. A judged badge's plain labels take focus too, so the keyboard
+ * reaches its box.
+ */
+function Part({
   citation,
   runId,
   onCite,
-  tone,
-  wire,
+  describedBy,
 }: {
   citation: Citation;
-  runId: string;
+  runId: string | null;
   onCite?: (label: string) => void;
-  tone?: "backed" | "unbacked";
-  wire?: React.ComponentProps<"a">;
+  describedBy?: string;
 }) {
+  const focus = describedBy ? { tabIndex: 0, "aria-describedby": describedBy } : {};
+  if (citation.label === "context") {
+    return (
+      <span className="cite-part" {...focus}>
+        context
+      </span>
+    );
+  }
+  if (citation.seq === null || runId === null) {
+    return (
+      <span className="cite-part cite-missing" {...focus}>
+        {citation.label}
+        <span className="missing"> no such call</span>
+      </span>
+    );
+  }
   const target = { run: runId, step: "answer", cite: citation.label };
   return (
     <a
-      {...wire}
-      className="cite"
-      data-facts={tone}
+      className="cite-part"
+      aria-describedby={describedBy}
       href={viewHref(target)}
       onClick={(event) => {
         event.preventDefault();
@@ -182,25 +202,4 @@ function CallLink({
       {citation.label}
     </a>
   );
-}
-
-/** A citation no judge has read: a quiet link, or plain text when the run has no such call. */
-function PlainChip({
-  citation,
-  runId,
-  onCite,
-}: {
-  citation: Citation;
-  runId: string | null;
-  onCite?: (label: string) => void;
-}) {
-  if (citation.seq === null || runId === null) {
-    return (
-      <span className="cite cite-missing">
-        {citation.label}
-        <span className="missing"> no such call</span>
-      </span>
-    );
-  }
-  return <CallLink citation={citation} runId={runId} onCite={onCite} />;
 }

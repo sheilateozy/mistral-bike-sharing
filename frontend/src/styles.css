@@ -680,26 +680,61 @@ a {
 }
 
 /* Citations stay quiet on the operator's screen: the sentence reads first. */
+/* One bracket is one badge: its labels joined, a thin divider between them. As a whole
+   it drops to the next line when it fits there, and only a badge wider than the line
+   breaks between its labels. */
 .cite {
-  display: inline-block;
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   margin: 0 1px;
-  padding: 0 4px;
   border-radius: 4px;
   color: var(--ink-soft);
   background: color-mix(in oklab, var(--ink) 11%, transparent);
   font-size: 0.74em;
+  line-height: 1.45;
   text-decoration: none;
   vertical-align: 0.1em;
 }
 
-a.cite:hover {
+/* A one-label chip elsewhere (a step's labels, a page's id) is its own padded text. */
+.cite:not(:has(> .cite-part)) {
+  padding: 0 4px;
+}
+
+.cite-part {
+  padding: 0 4px;
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.cite-part + .cite-part {
+  border-left: 1px solid color-mix(in oklab, currentColor 35%, transparent);
+  border-radius: 0 4px 4px 0;
+}
+
+.cite-part:has(+ .cite-part) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+a.cite-part:hover {
   color: var(--ink);
-  background: color-mix(in oklab, var(--ink) 16%, transparent);
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+}
+
+.cite-part:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
 }
 
 .cite-missing {
-  background: none;
   text-decoration: line-through;
+}
+
+.cite:not([data-facts]):has(> .cite-missing:only-child) {
+  background: none;
 }
 
 .cite-missing .missing {
@@ -2326,7 +2361,7 @@ table.gains td.gain i {
   vertical-align: baseline;
 }
 
-.sound-mark[data-sound="false"] {
+.sound-mark {
   color: var(--alert);
 }
 
@@ -2354,7 +2389,8 @@ table.gains td.gain i {
 }
 
 .missed-report .sound-mark {
-  margin-left: 6px;
+  margin-left: -6px;
+  font-size: 0.86rem;
   vertical-align: baseline;
 }
 
@@ -2433,13 +2469,17 @@ table.gains td.gain i {
   background: var(--alert);
 }
 
-a.cite[data-facts]:hover {
+.cite[data-facts] a.cite-part:hover {
   color: var(--ground-deep);
-  filter: brightness(1.08);
+  background: rgb(255 255 255 / 22%);
 }
 
-span.cite[data-facts] {
+.cite[data-facts] span.cite-part {
   cursor: default;
+}
+
+.cite[data-facts] .cite-part:focus-visible {
+  outline-color: var(--ink);
 }
 
 .cite-missing[data-facts] .missing {
@@ -2460,25 +2500,30 @@ span.cite[data-facts] {
   border-top: 1px solid color-mix(in oklab, var(--line) 60%, transparent);
 }
 
-.fact-tip-verdict {
-  display: block;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--s-agent);
-}
-
-.fact-tip-row[data-supported="false"] .fact-tip-verdict {
-  color: var(--alert);
-}
-
 .fact-tip-text {
   display: block;
   font-family: var(--serif);
 }
 
+/* A small filled badge, dark text on cream or pink. */
+.fact-tip-verdict {
+  display: inline-block;
+  margin: 6px 0 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--s-agent);
+  color: var(--ground-deep);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.fact-tip-row[data-supported="false"] .fact-tip-verdict {
+  background: var(--alert);
+}
+
 .fact-tip-why {
   display: block;
-  margin-top: 2px;
   color: var(--ink-soft);
 }
 
