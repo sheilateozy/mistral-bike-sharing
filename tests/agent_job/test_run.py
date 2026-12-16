@@ -191,8 +191,8 @@ async def test_the_judges_run_after_the_agents_own_answer_is_saved(
     await scene.build(session_factory)
     saved_when_called: dict[int, bool] = {}
 
-    async def judge(record: Any, run_set: run.RunSet, clock: datetime.datetime) -> None:
-        assert (run_set, clock) == (REPLAY, scene.CLOCK)
+    async def judge(record: Any, run_set: run.RunSet, station: Any) -> None:
+        assert (run_set, station.clock) == (REPLAY, scene.CLOCK)
         async with session_factory() as session:
             found = await session.scalar(
                 sqlalchemy.select(tables.StationDecision.station_id).where(
@@ -200,6 +200,7 @@ async def test_the_judges_run_after_the_agents_own_answer_is_saved(
                 )
             )
         assert found is not None
+        assert found == station.station_id
         saved_when_called[found] = True
         if found == scene.FILLS:
             raise RuntimeError("a judge that breaks")
@@ -225,7 +226,7 @@ async def test_the_judges_stop_with_the_hours_runs() -> None:
             slow,
             record,  # ty: ignore[invalid-argument-type] # only its id is read, for the log
             REPLAY,
-            scene.CLOCK,
+            types.SimpleNamespace(clock=scene.CLOCK),  # ty: ignore[invalid-argument-type] # unread
             stop_at=NOW + datetime.timedelta(seconds=0.1),
             now=lambda: NOW,
         )

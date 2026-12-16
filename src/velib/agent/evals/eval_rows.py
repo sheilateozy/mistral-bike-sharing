@@ -50,7 +50,7 @@ class EvalRow:
 
 
 def grounding(run: SavedRun, found: Grounding) -> EvalRow:
-    """One run's grounding row: 1 or 0; each claim with its labels and check; the prompt's version."""
+    """One run's grounding row: its share of supported claims (None with none); each claim; the version."""
     return EvalRow(
         "grounding",
         run.run_kind,

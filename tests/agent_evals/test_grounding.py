@@ -10,9 +10,10 @@ import pydantic
 import pytest
 
 from velib.agent.evals import claude, eval_rows, grounding, saved_runs
-from velib.agent.evals.grounding import Claim, Claims, Support
+from velib.agent.evals.grounding import Claims, Support
 
 RUN = uuid.UUID(int=7)
+STATION_NAME = "Danton - Serpente"
 CLOCK = datetime.datetime(2026, 12, 4, 8, tzinfo=datetime.UTC)
 BRIEF = "# Context\n\nThe station holds 4 bikes of 20."
 MOVE = "12 pick-ups in the last hour [q1]. A concert starts at 20:00 [w1]. Add bikes now."
@@ -88,17 +89,13 @@ def _run(
         prompt_version="station-1",
         messages=messages,
         answer=answer,
+        station_name=STATION_NAME,
     )
 
 
 GOOD_LISTS = {
-    MOVE: Claims(
-        claims=[
-            Claim(text="12 pick-ups in the last hour", labels=["q1"]),
-            Claim(text="A concert starts at 20:00", labels=["w1"]),
-        ]
-    ),
-    REPORT: Claims(claims=[Claim(text="The station holds 4 bikes", labels=["context"])]),
+    MOVE: Claims(claims=["12 pick-ups in the last hour", "A concert starts at 20:00"]),
+    REPORT: Claims(claims=["The station holds 4 bikes"]),
 }
 
 
@@ -127,9 +124,9 @@ class _Fake:
             key = next(reason for reason in self.lists if reason in request.user)
             outcome = _next(self.lists[key])
         else:
-            key = next((claim for claim in self.support if claim in request.user), None)
+            key = next((c for c in self.support if f"<claim>\n{c}\n</claim>" in request.user), None)
             outcome = (
-                _next(self.support[key]) if key else Support(supported=True, why="It says so.")
+                _next(self.support[key]) if key else Support(why="It says so.", supported=True)
             )
         if isinstance(outcome, BaseException):
             raise outcome
@@ -162,8 +159,35 @@ def test_each_label_holds_what_the_agent_saw_under_it() -> None:
     assert "Metro strike" not in contents["w1"]
 
 
-async def test_a_run_whose_every_claim_has_a_label_and_support_is_grounded() -> None:
-    fake = _Fake()
+@pytest.mark.parametrize(
+    ("reason", "claim", "labels"),
+    [
+        # Every fact before the sentence's bracket cites it.
+        ("36 bikes, no free dock, full for 25 minutes [q1].", "no free dock", ["q1"]),
+        # The next bracket in the sentence, not the one before it.
+        ("Trips fell [q2], then rose sharply [w1, w2].", "then rose sharply", ["w1", "w2"]),
+        # With none after it, the one before it in the same sentence.
+        ("Trips fell [q2], to 0.5 an hour.", "to 0.5 an hour", ["q2"]),
+        # A decimal point doesn't end a sentence.
+        ("A rate of 2.5 [q1] then 0.5 pick-ups an hour.", "0.5 pick-ups an hour", ["q1"]),
+        # "[q1]." ends the first sentence; the second has its own bracket.
+        ("Full now [q1]. A concert at 20:00 [w1].", "Full now", ["q1"]),
+        ("Full now [q1]. A concert at 20:00 [w1].", "A concert at 20:00", ["w1"]),
+        # A sentence with no bracket takes nothing from the sentence before it.
+        ("Full now [q1]. Riders keep coming.", "Riders keep coming", []),
+        ("Full now [q1]! Riders keep coming? Yes.", "Riders keep coming", []),
+        # A bracket that is not a citation is not a label.
+        ("Open until 22:00 [checked 12:00] [w6].", "Open until 22:00", ["w6"]),
+    ],
+)
+def test_code_gives_each_claim_the_labels_of_its_own_sentence(
+    reason: str, claim: str, labels: list[str]
+) -> None:
+    assert grounding.labels_of(claim, reason) == labels
+
+
+async def test_a_run_s_value_is_its_share_of_supported_claims() -> None:
+    fake = _Fake(support={"A concert starts at 20:00": Support(why="No time.", supported=False)})
 
     found = await grounding.ground(_run(), fake)
     row = eval_rows.grounding(_run(), found)
@@ -172,7 +196,7 @@ async def test_a_run_whose_every_claim_has_a_label_and_support_is_grounded() -> 
         "grounding",
         "replay",
         "trace-read-a",
-        1,
+        2 / 3,
         {
             "claims": [
                 {
@@ -184,8 +208,8 @@ async def test_a_run_whose_every_claim_has_a_label_and_support_is_grounded() -> 
                 {
                     "text": "A concert starts at 20:00",
                     "labels": ["w1"],
-                    "supported": True,
-                    "why": "It says so.",
+                    "supported": False,
+                    "why": "No time.",
                 },
                 {
                     "text": "The station holds 4 bikes",
@@ -210,76 +234,65 @@ async def test_a_run_whose_every_claim_has_a_label_and_support_is_grounded() -> 
     }
 
 
-async def test_step_2_gets_the_claim_and_its_labels_content_and_nothing_else_from_the_run() -> None:
+async def test_a_run_with_no_claims_has_no_share_but_keeps_its_row() -> None:
+    keep = "Keep code's move."
+    answer = {**ANSWER, "move": {**ANSWER["move"], "reason": keep}, "reports": []}
+    fake = _Fake({keep: Claims(claims=[])})
+
+    found = await grounding.ground(_run(answer), fake)
+    row = eval_rows.grounding(_run(answer), found)
+
+    assert (row.value, row.details) == (
+        None,
+        {"claims": [], "prompt_version": grounding.PROMPT_VERSION},
+    )
+    assert fake.asked(Support) == []
+
+
+async def test_step_2_gets_the_claim_its_reason_station_time_and_labels_content_only() -> None:
     fake = _Fake()
 
     await grounding.ground(_run(), fake)
 
-    (concert,) = [r for r in fake.asked(Support) if "A concert starts at 20:00" in r.user]
-    assert "Doors open at 20:00." in concert.user
-    for elsewhere in ("Metro strike", '"rows": [[12]]', "holds 4 bikes of 20", MOVE):
+    (concert,) = [
+        r for r in fake.asked(Support) if "<claim>\nA concert starts at 20:00\n" in r.user
+    ]
+    for shown in ("Doors open at 20:00.", MOVE, STATION_NAME, "Friday 4 December 2026, 09:00"):
+        assert shown in concert.user
+    for elsewhere in ("Metro strike", '"rows": [[12]]', "holds 4 bikes of 20", REPORT):
         assert elsewhere not in concert.user
     assert "THE AGENT'S INSTRUCTIONS" not in concert.user + "".join(concert.system)
 
 
-async def test_one_claim_with_no_label_fails_the_run_and_is_not_checked() -> None:
+def test_step_2_writes_why_before_supported() -> None:
+    assert list(Support.model_fields) == ["why", "supported"]
+
+
+async def test_a_claim_in_a_sentence_with_no_bracket_is_unsupported_and_not_checked() -> None:
     move = "12 pick-ups in the last hour [q1]. Riders will keep coming."
-    lists = {
-        move: Claims(
-            claims=[
-                Claim(text="12 pick-ups in the last hour", labels=["q1"]),
-                Claim(text="Riders will keep coming", labels=[]),
-            ]
-        ),
-        REPORT: GOOD_LISTS[REPORT],
-    }
-    fake = _Fake(lists)
+    fake = _Fake(
+        {
+            move: Claims(claims=["12 pick-ups in the last hour", "Riders will keep coming"]),
+            REPORT: GOOD_LISTS[REPORT],
+        }
+    )
 
     found = await grounding.ground(
         _run({**ANSWER, "move": {**ANSWER["move"], "reason": move}}), fake
     )
 
-    assert found.value == 0
+    assert found.value == 2 / 3
     assert found.claims[1] == {
         "text": "Riders will keep coming",
         "labels": [],
         "supported": False,
         "why": "No label.",
     }
-    assert not any("Riders will keep coming" in r.user for r in fake.asked(Support))
+    assert not any("<claim>\nRiders will keep coming" in r.user for r in fake.asked(Support))
 
 
-async def test_one_unsupported_claim_fails_the_run() -> None:
-    fake = _Fake(support={"A concert starts at 20:00": Support(supported=False, why="No time.")})
-
-    found = await grounding.ground(_run(), fake)
-
-    assert found.value == 0
-    assert [claim["supported"] for claim in found.claims] == [True, False, True]
-
-
-async def test_reasons_with_no_claims_are_grounded() -> None:
-    keep = "Keep code's move."
-    answer = {**ANSWER, "move": {**ANSWER["move"], "reason": keep}, "reports": []}
-    fake = _Fake({keep: Claims(claims=[])})
-
-    found = await grounding.ground(_run(answer), fake)
-
-    assert (found.value, found.claims) == (1, [])
-    assert fake.asked(Support) == []
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        Claims(claims=[Claim(text="12 pick-ups in the past hour", labels=["q1"])]),
-        Claims(claims=[Claim(text="12 pick-ups in the last hour", labels=["q2"])]),
-        # w1 is in the reason but belongs to no claim.
-        Claims(claims=[Claim(text="12 pick-ups in the last hour", labels=["q1"])]),
-    ],
-    ids=["text-not-in-the-reason", "label-not-in-the-reason", "label-left-out"],
-)
-async def test_a_list_that_fails_the_code_check_is_asked_once_more(bad: Claims) -> None:
+async def test_a_list_with_a_text_not_in_the_reason_is_asked_once_more() -> None:
+    bad = Claims(claims=["12 pick-ups in the past hour"])
     fake = _Fake({MOVE: [bad, GOOD_LISTS[MOVE]], REPORT: GOOD_LISTS[REPORT]})
 
     found = await grounding.ground(_run(), fake)
@@ -289,7 +302,7 @@ async def test_a_list_that_fails_the_code_check_is_asked_once_more(bad: Claims) 
 
 
 async def test_a_list_that_fails_the_check_twice_means_the_run_is_not_judged() -> None:
-    bad = Claims(claims=[Claim(text="nothing like the reason", labels=["q1"])])
+    bad = Claims(claims=["nothing like the reason"])
     fake = _Fake({MOVE: [bad, bad], REPORT: GOOD_LISTS[REPORT]})
 
     with pytest.raises(claude.CallFailed):

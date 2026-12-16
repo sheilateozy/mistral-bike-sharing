@@ -34,9 +34,19 @@ def _labels(inside: str) -> list[str] | None:
     return None
 
 
+def brackets(text: str) -> list[tuple[int, list[str]]]:
+    """Each well-formed citation bracket of `text`: where it starts, and its labels, in order."""
+    found = []
+    for match in _BRACKET.finditer(text):
+        labels = _labels(match.group(1))
+        if labels is not None:
+            found.append((match.start(), labels))
+    return found
+
+
 def citations(text: str) -> list[str]:
     """Every label `text` cites, in order, from its well-formed brackets only."""
-    return [label for match in _BRACKET.finditer(text) for label in _labels(match.group(1)) or ()]
+    return [label for _, labels in brackets(text) for label in labels]
 
 
 def _citation_problems(text: str, result_ids: Collection[str]) -> list[str]:

@@ -33,6 +33,7 @@ class SavedRun:
     prompt_version: str
     messages: Sequence[dict[str, Any]]
     answer: dict[str, Any]
+    station_name: str
 
     def reasons(self) -> list[str]:
         """The move's reason, then each report's reason; never the note for the next run."""

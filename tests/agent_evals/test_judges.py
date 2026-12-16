@@ -6,6 +6,7 @@ Every run here is saved in the database with the messages and answer of
 
 import asyncio
 import datetime
+import types
 import uuid
 from typing import Any
 
@@ -306,7 +307,12 @@ async def test_the_live_hook_judges_the_record_it_is_handed(
     )
     hook = judges.live_hook(session_factory, _Judges)
 
-    await hook(record, RunSet(tables.RunKind.LIVE, None), T)
+    station = types.SimpleNamespace(clock=T, name="Station 78")
+    await hook(
+        record,
+        RunSet(tables.RunKind.LIVE, None),
+        station,  # ty: ignore[invalid-argument-type] # the hook reads its clock and name only
+    )
 
     assert await _stored(session_factory) == {
         ("grounding", run_id): (1, "claude-haiku-5-5", "live", None, T),

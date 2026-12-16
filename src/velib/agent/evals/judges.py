@@ -37,6 +37,8 @@ from velib.agent.evals.score import SessionFactory
 from velib.agent.evals.table import Eval
 from velib.agent.job.run import JudgeRun, RunSet
 from velib.agent.review.loop import RunRecord
+from velib.agent.review.station.facts import StationFacts
+from velib.models import Station
 
 log = structlog.get_logger()
 
@@ -120,8 +122,9 @@ async def unjudged(
     """
     run, decision = tables.AgentRun, tables.StationDecision
     query = (
-        sqlalchemy.select(run, decision)
+        sqlalchemy.select(run, decision, Station.name)
         .join(decision, decision.agent_run_id == run.agent_run_id)
+        .join(Station, Station.station_id == decision.station_id)
         .where(
             run.run_kind == run_kind,
             run.label.is_(None) if label is None else run.label == label,
@@ -134,14 +137,14 @@ async def unjudged(
         query = query.where(run.finished_at >= since)
     async with session_factory() as session:
         found = (await session.execute(query)).all()
-        done = await _judged(session, [saved.agent_run_id for saved, _ in found])
+        done = await _judged(session, [saved.agent_run_id for saved, _, _ in found])
     runs = []
-    for saved, made in found:
+    for saved, made, station_name in found:
         missing = (
             METRICS if redo else tuple(m for m in METRICS if (m, saved.agent_run_id) not in done)
         )
         if missing:
-            runs.append(Unjudged(_saved(saved, made), missing))
+            runs.append(Unjudged(_saved(saved, made, station_name), missing))
     return runs
 
 
@@ -157,10 +160,11 @@ async def _judged(
     return {(metric, run) for metric, run in found if run is not None}
 
 
-def _saved(run: tables.AgentRun, made: tables.StationDecision) -> SavedRun:
-    """A saved run with the answer its decision holds."""
+def _saved(run: tables.AgentRun, made: tables.StationDecision, station_name: str) -> SavedRun:
+    """A saved run with the answer its decision holds, at its station."""
     return SavedRun(
         agent_run_id=run.agent_run_id,
+        station_name=station_name,
         run_kind=run.run_kind,
         label=run.label,
         clock=run.clock,
@@ -222,12 +226,13 @@ def live_hook(session_factory: SessionFactory, make: Callable[[], claude.Asker])
     fails the station's judges, which the job logs, and never the hour.
     """
 
-    async def judge(record: RunRecord, run_set: RunSet, clock: datetime.datetime) -> None:
+    async def judge(record: RunRecord, run_set: RunSet, station: StationFacts) -> None:
         run = SavedRun(
             agent_run_id=record.agent_run_id,
             run_kind=run_set.run_kind,
             label=run_set.label,
-            clock=clock,
+            clock=station.clock,
+            station_name=station.name,
             prompt_version=record.prompt_version,
             messages=record.messages,
             answer=record.answer or {},

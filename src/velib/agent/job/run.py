@@ -80,8 +80,8 @@ class RunSet:
 
 
 # The live judges (velib.agent.evals.judges.live_hook), handed a run whose own answer
-# is committed, with its set and clock. The job never imports the evals: they import it.
-type JudgeRun = Callable[[RunRecord, RunSet, datetime.datetime], Awaitable[None]]
+# is committed, with its set and its station's facts (name and clock). The job never imports the evals: they import it.
+type JudgeRun = Callable[[RunRecord, RunSet, facts.StationFacts], Awaitable[None]]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -360,7 +360,7 @@ async def _judge(
     judge_run: JudgeRun,
     record: RunRecord,
     run_set: RunSet,
-    clock: datetime.datetime,
+    station: facts.StationFacts,
     *,
     stop_at: datetime.datetime | None,
     now: Clock,
@@ -375,7 +375,7 @@ async def _judge(
     stop = asyncio.timeout(seconds_left)
     try:
         async with stop:
-            await judge_run(record, run_set, clock)
+            await judge_run(record, run_set, station)
     except Exception as error:  # noqa: BLE001 - failed judges never touch the answer or the other stations
         if stop.expired():
             logger.warning("station_judges_stopped", agent_run_id=str(record.agent_run_id))
@@ -551,7 +551,7 @@ async def _station_task(
             return "unsaved", record.cost_usd
     # The answer is committed: what happens below can't touch it.
     if source == tables.DecisionSource.AGENT and tools.judge_run is not None:
-        await _judge(tools.judge_run, record, run_set, station.clock, stop_at=stop_at, now=now)
+        await _judge(tools.judge_run, record, run_set, station, stop_at=stop_at, now=now)
     return source, record.cost_usd
 
 
