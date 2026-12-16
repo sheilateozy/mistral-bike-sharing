@@ -218,6 +218,8 @@ export interface ModelTurn {
   thinking: string;
   text: string;
   tools: ToolStep[];
+  /** How long the reply took, in seconds; null when the run saved no time for it. */
+  seconds: number | null;
 }
 
 /** A message code sent the model mid-run. */

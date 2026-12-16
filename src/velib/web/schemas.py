@@ -349,6 +349,8 @@ class ModelTurn(pydantic.BaseModel):
     thinking: str
     text: str
     tools: list[ToolStep]
+    # How long the reply took to come, in seconds; None when the run saved no time for it.
+    seconds: float | None = None
 
 
 class CodeNote(pydantic.BaseModel):

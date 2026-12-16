@@ -250,6 +250,9 @@ export function TracePanel({
                         {item.kind === "call" && (
                           <span className="step-meta">{callMeta(item.call)}</span>
                         )}
+                        {item.kind === "turn" && item.turn.seconds !== null && (
+                          <span className="step-meta">{duration(item.turn.seconds * 1000)}</span>
+                        )}
                       </span>
                       {item.kind === "answer" && decided && (
                         <span className="step-move" data-tone={moveTone(decided)}>

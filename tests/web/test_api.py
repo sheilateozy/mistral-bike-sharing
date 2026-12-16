@@ -403,6 +403,7 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
         "thinking": "I have enough.",
         "text": "I will keep the move.",
         "tools": None,
+        "seconds": None,
     }
     assert trace["steps"][3]["text"] == scene.NUDGE
     (refused,) = trace["steps"][4]["tools"]

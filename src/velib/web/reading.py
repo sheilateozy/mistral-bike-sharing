@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 import sqlalchemy
+import sqlalchemy.dialects.postgresql as postgresql
 import sqlalchemy.ext.asyncio
 import sqlalchemy.orm
 
@@ -408,6 +409,45 @@ async def _neighbour(
     return (row.agent_run_id, row.clock) if row and row.clock else (None, None)
 
 
+# agent.agent_runs.reply_seconds comes with the agent's migration 9f1c2e7a4b60, which a
+# database may not have yet; this branch's AgentRun model doesn't know it either.
+_RUN_TIMES = sqlalchemy.table(
+    "agent_runs",
+    sqlalchemy.column("agent_run_id", sqlalchemy.Uuid),
+    sqlalchemy.column("reply_seconds", postgresql.ARRAY(sqlalchemy.Double)),
+    schema="agent",
+)
+_COLUMNS = sqlalchemy.table(
+    "columns",
+    sqlalchemy.column("table_schema"),
+    sqlalchemy.column("table_name"),
+    sqlalchemy.column("column_name"),
+    schema="information_schema",
+)
+
+
+async def _reply_seconds(session: Session, agent_run_id: uuid.UUID) -> list[float] | None:
+    """How long each of the run's replies took, or None: the database has no such column
+    yet (information_schema lists only columns this login has rights on), or the run is
+    older than it."""
+    has_column = await session.scalar(
+        sqlalchemy.select(
+            sqlalchemy.exists().where(
+                _COLUMNS.c.table_schema == "agent",
+                _COLUMNS.c.table_name == "agent_runs",
+                _COLUMNS.c.column_name == "reply_seconds",
+            )
+        )
+    )
+    if not has_column:
+        return None
+    return await session.scalar(
+        sqlalchemy.select(_RUN_TIMES.c.reply_seconds).where(
+            _RUN_TIMES.c.agent_run_id == agent_run_id
+        )
+    )
+
+
 async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schemas.Trace | None:
     """One agent run's whole trace, or None when the source shows no such run."""
     found = await session.get(AgentRun, agent_run_id)
@@ -453,7 +493,7 @@ async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schem
         settings=_settings(found.settings),
         system_prompt=opening(0),
         context=opening(1),
-        steps=trace.steps(messages, calls),
+        steps=trace.steps(messages, calls, await _reply_seconds(session, agent_run_id)),
         decision=(
             _decision(
                 saved,

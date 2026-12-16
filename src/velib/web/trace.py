@@ -191,14 +191,24 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def steps(messages: Sequence[Mapping[str, Any]], calls: Sequence[ToolCall]) -> list[Step]:
+def steps(
+    messages: Sequence[Mapping[str, Any]],
+    calls: Sequence[ToolCall],
+    reply_seconds: Sequence[float] | None = None,
+) -> list[Step]:
     """The run after its first two messages (instructions, context), as turns and code notes.
 
     The loop saves one `tool_calls` row per tool call, in the order the model made
     them, so the n-th call in the messages is the row with `seq` n. A call with no
     row (which the loop never writes) still shows, from the message alone.
+
+    The loop also saves one time per reply, in reply order: each turn gets its own, but
+    only when there is exactly one for every reply. Otherwise no turn gets one, since
+    a time on the wrong reply would mislead.
     """
     rows = {call.seq: call for call in calls}
+    replies = sum(1 for message in messages[2:] if message.get("role") == "assistant")
+    times = list(reply_seconds) if reply_seconds and len(reply_seconds) == replies else None
     labels = label_index(calls)
     seen = {
         message.get("tool_call_id"): message.get("content")
@@ -255,5 +265,8 @@ def steps(messages: Sequence[Mapping[str, Any]], calls: Sequence[ToolCall]) -> l
             if tool.tool == SUBMIT_DECISION:
                 tool.answer = answer(tool.arguments, labels)
         number = sum(1 for step in found if isinstance(step, ModelTurn)) + 1
-        found.append(ModelTurn(number=number, thinking=thinking, text=text, tools=tools))
+        seconds = times[number - 1] if times else None
+        found.append(
+            ModelTurn(number=number, thinking=thinking, text=text, tools=tools, seconds=seconds)
+        )
     return found
