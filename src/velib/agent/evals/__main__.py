@@ -6,11 +6,11 @@ Timestral runs: `--code-days FIRST LAST` (dates, 2026-11-20).
 Or the forecast accuracy (against averages) of the saved Timestral runs on those days:
 `--forecast-days FIRST LAST`, which writes summary.json; with `--write` instead of
 `--out`, one forecast_accuracy row to `agent.evals`, labelled "forecast-days FIRST to
-LAST": the development days' figure, which the page shows for every replay set.
+LAST".
 
 Or score every run set's saved runs and days and write the score rows the activity
-page reads to `agent.evals`: `--write-scores` (day_saves_so_far, day_saves and
-period_saves for every run set, replay labels included; forecast_accuracy for live). With
+page reads to `agent.evals`: `--write-scores` (day_saves_so_far, day_saves,
+period_saves and forecast_accuracy, for every run set, replay labels included). With
 `--live`, the live set alone: what the agent job's pod runs after each agent hour
 (velib.agent.evals.job_then_scores). The live write then judges, grounded and sound,
 every live run of the last 24 hours that has no row yet, in the time left of its

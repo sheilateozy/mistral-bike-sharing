@@ -15,7 +15,7 @@ from tests.agent_rows import HOUR, SessionFactory, save, save_calendar, station_
 from tests.test_agent_tables import agent_run
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
-from velib.agent.evals import job_then_scores, write
+from velib.agent.evals import job_then_scores, score, write
 from velib.agent.evals.eval_rows import EvalRow
 from velib.agent.evals.table import Eval
 from velib.agent.evals.write import write_scores
@@ -529,12 +529,12 @@ def _hour(changed: dict[str, object]) -> dict[str, object]:
     } | changed
 
 
-async def test_only_the_live_set_gets_a_forecast_accuracy_row(
+async def test_each_set_gets_its_forecast_accuracy_with_its_first_and_last_day(
     session_factory: SessionFactory,
 ) -> None:
     """The replay set ran at the forecast test's clock, the live set at a live-week clock
-    with a forecast made live. Only live gets a row: a replay set is shown the
-    development days' row (`--forecast-days ... --write`)."""
+    with a forecast made live. Each set's accuracy row reads its own forecasts only, and
+    names the Paris days they cover."""
     live_clock = utc(12, 15, 8)
     await forecasts._build(session_factory)
     await save_calendar(session_factory, datetime.date(2026, 12, 12), 5)  # the live week's usual
@@ -550,15 +550,22 @@ async def test_only_the_live_set_gets_a_forecast_accuracy_row(
         await write_scores(session_factory, run_set, [forecasts.STATION])
 
     async with session_factory() as session:
-        (row,) = list(
-            await session.scalars(sqlalchemy.select(Eval).where(Eval.metric == "forecast_accuracy"))
+        stored = {
+            (row.run_kind, row.label): row
+            for row in await session.scalars(
+                sqlalchemy.select(Eval).where(Eval.metric == "forecast_accuracy")
+            )
+        }
+    assert set(stored) == {("replay", "write-test"), ("live", None)}
+    replay_day = forecasts.T.astimezone(score.PARIS).date().isoformat()
+    for key, day in ((("replay", "write-test"), replay_day), (("live", None), "2026-12-15")):
+        row = stored[key]
+        assert row.value is None
+        assert row.details is not None
+        # Timestral's 4 against a real 2: a miss of 2 at every step; one day.
+        assert row.details["bikes"]["1"]["timestral"] == 2
+        assert (row.details["days"], row.details["first_day"], row.details["last_day"]) == (
+            1,
+            day,
+            day,
         )
-    assert (row.run_kind, row.label, row.value) == ("live", None, None)
-    assert row.details is not None
-    # Timestral's 4 against a real 2: a miss of 2 at every step; one day.
-    assert row.details["bikes"]["1"]["timestral"] == 2
-    assert (row.details["days"], row.details["first_day"], row.details["last_day"]) == (
-        1,
-        "2026-12-15",
-        "2026-12-15",
-    )
