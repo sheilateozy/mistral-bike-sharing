@@ -683,3 +683,40 @@ async def test_a_login_that_may_not_read_agent_evals_sees_no_total_not_an_error(
         async with evals.begin() as connection:
             for statement in ["DROP OWNED BY page_without_evals", "DROP ROLE page_without_evals"]:
                 await connection.exec_driver_sql(statement)  # noqa: SQL001 - role setup has no SQLAlchemy construct
+
+
+async def test_the_page_shows_the_same_as_a_login_in_its_own_role(
+    client: fastapi.testclient.TestClient,
+    database_url: str,
+    evals: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> None:
+    """`web_ro` (revision affb63bd59f5) grants exactly the tables the page reads: with no
+    more, every route answers as it does for the login that owns the tables."""
+    await _save_evals(evals, [_eval("day_saves_so_far", "6", clock=scene.CLOCK)])
+    password = secrets.token_hex(16)
+    async with evals.begin() as connection:
+        await connection.exec_driver_sql(  # noqa: SQL001 - role setup has no SQLAlchemy construct
+            f"CREATE ROLE test_web LOGIN PASSWORD '{password}' IN ROLE web_ro"
+        )
+    paths = [
+        "/api/sources",
+        "/api/sources/development/overview",
+        "/api/sources/development/hours/2026-12-04T08:00:00Z?label=trial",
+        f"/api/sources/development/runs/{scene.RUN_A}",
+        f"/api/sources/development/runs/{scene.RUN_C}",
+    ]
+    try:
+        url = sqlalchemy.make_url(database_url).set(username="test_web", password=password)
+        settings = WebSettings(
+            _env_file=None,
+            sources=["development", "live"],
+            development_database_url=url.render_as_string(hide_password=False),
+            live_database_url=UNREACHABLE,
+        )
+        with _client(settings, utc(12, 4, 12, 20)) as web:
+            for path in paths:
+                assert _get(web, path) == _get(client, path), path
+        assert _get(client, paths[2])["day_saves_so_far"] == 6
+    finally:
+        async with evals.begin() as connection:
+            await connection.exec_driver_sql("DROP ROLE test_web")  # noqa: SQL001 - role setup has no SQLAlchemy construct
