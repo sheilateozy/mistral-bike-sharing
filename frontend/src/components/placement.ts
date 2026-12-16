@@ -30,9 +30,9 @@ const SHIFTS = [0.5, 0.3, 0.7, 0.12, 0.88, 0, 1];
 const GAPS = [12, 26, 44, 66, 92, 124, 160, 205, 260, 330, 410];
 /** Costs that rule a place out, in order of how bad they are. */
 const COVERS = 1e6;
+const COVERS_DOT = 5e5;
 const LINE_THROUGH_CARD = 4e5;
 const LINES_CROSS = 3e5;
-const COVERS_DOT = 2e5;
 
 export function overlaps(a: Rect, b: Rect, gap = 0): boolean {
   return !(
@@ -101,20 +101,28 @@ function seeded(seed: number): () => number {
   };
 }
 
+/** What `place` may take besides the cards: see `place`. */
+export type Options = {
+  /** Each card's old place: a card that must move stays as near it as it can. */
+  stay?: Map<number, Rect>;
+  /** Places already taken, which never move: new cards are placed around them. */
+  fixed?: Map<number, Rect>;
+  /** How many orders to try the cards in. */
+  attempts?: number;
+};
+
 /**
  * The best place for each card: as near its dot as it can be, never on another card, a
- * dot or anything in `keep`, with no line through a card and no two lines crossing. A long
- * line costs more than in proportion, so no card is sent far away to spare the rest.
- *
- * With `stay`, cards are placed again around one that opened: each stays as near its old
- * place as it can. The cards are tried in several orders from a fixed seed, and the
- * tidiest result wins.
+ * dot or anything in `keep`, with no line through a card or a dot and no two lines
+ * crossing. A long line costs more than in proportion, so no card is sent far away to
+ * spare the rest. The cards are tried in several orders from a fixed seed, and the tidiest
+ * result wins, so the same input always gives the same places. Returns the `fixed` places
+ * too.
  */
 export function place(
   items: Item[],
   ground: Ground,
-  stay?: Map<number, Rect>,
-  attempts = stay ? 12 : 400,
+  { stay, fixed = new Map(), attempts = stay ? 80 : 400 }: Options = {},
 ): Map<number, Rect> {
   const dot = (id: number) => ground.dots.get(id) ?? { x: ground.width / 2, y: ground.height / 2 };
   const size = new Map(items.map((item) => [item.id, item]));
@@ -199,7 +207,7 @@ export function place(
             .map((id) => [random(), id] as const)
             .sort((a, b) => a[0] - b[0])
             .map(([, id]) => id);
-    const at = new Map<number, Rect>();
+    const at = new Map<number, Rect>(fixed);
     const costs = new Map<number, number>();
     // Each card is placed again a few times, so early cards make room for later ones,
     // until a pass moves nothing.
@@ -217,11 +225,14 @@ export function place(
     const total = [...costs.values()].reduce((sum, cost) => sum + cost, 0);
     if (!winner || total < winner.total) winner = { total, at };
   }
-  return winner?.at ?? new Map<number, Rect>();
+  return winner?.at ?? new Map<number, Rect>(fixed);
 }
 
-/** Whether any two placed cards overlap. */
-export function anyOverlap(at: Map<number, Rect>): boolean {
+/** Whether no two placed cards overlap and none covers anything in `keep`. */
+export function isClear(at: Map<number, Rect>, keep: Rect[]): boolean {
   const rects = [...at.values()];
-  return rects.some((a, i) => rects.slice(i + 1).some((b) => overlaps(a, b)));
+  return !rects.some(
+    (a, i) =>
+      rects.slice(i + 1).some((b) => overlaps(a, b)) || keep.some((kept) => overlaps(a, kept)),
+  );
 }

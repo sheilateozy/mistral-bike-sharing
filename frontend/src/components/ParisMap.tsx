@@ -3,7 +3,7 @@ import type { Hour, Station, StationHour } from "../api.ts";
 import paris from "../map/paris.json";
 import { setView } from "../url.ts";
 import { markOf, moveOf, moveTone } from "./moves.ts";
-import { type Item, leader, type Point, place, type Rect } from "./placement.ts";
+import { type Item, isClear, leader, type Point, place, type Rect } from "./placement.ts";
 import { DayTotal } from "./Score.tsx";
 import { StationCard } from "./StationCard.tsx";
 
@@ -38,7 +38,19 @@ function useSize(element: React.RefObject<HTMLElement | null>): { width: number;
   return size;
 }
 
-/** Layouts already worked out, by everything they depend on: an hour seen again places at once. */
+/**
+ * A card's home: one slot per station, kept all day, as wide as a card and as tall as the
+ * station's tallest closed card that day. A closed card measures 131 pixels with no
+ * report and 177 to 217 with one or two (a report's chip row is about 45). A card taller
+ * than its slot makes the others step aside, as an open card does.
+ */
+const SLOT_WIDTH = 268;
+const slotHeight = (reports: number) => 140 + 45 * reports;
+
+/** Each day's homes, by day and screen size. Homes already given never move. */
+const homesByDay = new Map<string, Map<number, Rect>>();
+
+/** Layouts around an open card, by everything they depend on: an opened card seen again places at once. */
 const solved = new Map<string, Map<number, Rect>>();
 
 function placeOnce(key: string, work: () => Map<number, Rect>): Map<number, Rect> {
@@ -69,17 +81,35 @@ function keyOf(width: number, height: number, keep: Rect[], items: Item[]): stri
 }
 
 /**
+ * What no card may cover, the same every hour of a day: the map key and the credit as
+ * drawn, and room for the day total (top left) and for the hour's notice (top centre),
+ * whatever their text this hour.
+ */
+function keepClear(stage: HTMLElement, width: number): Rect[] {
+  const box = stage.getBoundingClientRect();
+  const keep = [...stage.querySelectorAll(".keep-clear")].map((kept) => boxOf(kept, box));
+  keep.push({ x: 0, y: 0, w: 330, h: 120 });
+  keep.push({ x: width * 0.2, y: 0, w: width * 0.6, h: 56 });
+  return keep;
+}
+
+/**
  * The hour view's whole screen: Paris with a dot for each of the ten stations, and a card
  * floating beside each station with something to read, joined to its dot by a thin line.
  * The day's total sits top left, the map key bottom left, the hour's notice top centre.
  *
- * Cards are placed as near their dots as they fit, never over another card, a dot or the
- * page's own labels, with no crossing lines. An opened card grows, and the others move
- * aside, each as little as it can. The same hour on the same screen always lays out the same.
+ * Each station with a card at any hour of the day has one home, placed once for the day
+ * and the screen size: as near its dot as it fits, never over another home, a dot or the
+ * page's own labels, with no crossing lines. Every hour, a card sits in its home, keeping
+ * the edge that faces its dot, so the eye can follow a station through the day. On a day
+ * still running, a station's first card gets a home around the homes already given.
+ * Only an opened card moves anything: the others step aside and come back when it closes.
  */
 export function ParisMap({
   stations,
   hour,
+  day,
+  dayCards,
   busy,
   notice,
   hot,
@@ -87,6 +117,13 @@ export function ParisMap({
 }: {
   stations: Station[];
   hour: Hour;
+  /** The run set and Paris day on screen. */
+  day: string;
+  /**
+   * The stations with a card at any hour of the day, each with the most reports its cards
+   * carry, or null while the day loads.
+   */
+  dayCards: Map<number, number> | null;
   busy: boolean;
   notice: ReactNode;
   hot: number | null;
@@ -109,51 +146,69 @@ export function ParisMap({
     .filter((s) => byId.get(s.station_id)?.display === "card")
     .sort((a, b) => b.latitude - a.latitude);
 
-  // Which cards are open. An hour change or a new screen size closes them all.
+  // The open card, if any: one at a time. An hour change or a new screen size closes it.
   const openKey = `${hour.clock}|${width}x${height}`;
-  const [opened, setOpened] = useState({ key: "", ids: new Set<number>() });
-  const open = opened.key === openKey ? opened.ids : new Set<number>();
-  const setOpen = (id: number, isOpen: boolean) => {
-    const ids = new Set(open);
-    if (isOpen) ids.add(id);
-    else ids.delete(id);
-    setOpened({ key: openKey, ids });
-  };
+  const [opened, setOpened] = useState({ key: "", id: null as number | null });
+  const openId = opened.key === openKey ? opened.id : null;
+  const setOpen = (id: number, isOpen: boolean) =>
+    setOpened({ key: openKey, id: isOpen ? id : null });
 
-  // Each card's place, worked out after the cards are drawn and measured. A card already
-  // on screen glides to its new place; one placed for the first time fades in there.
+  // Each card's place, worked out after the cards are drawn and measured. A card that
+  // moves while on screen glides; one placed for the first time fades in.
   const [layout, setLayout] = useState({
     places: new Map<number, Rect>(),
     glides: new Set<number>(),
   });
-  const closedPlaces = useRef(new Map<number, Rect>());
   useLayoutEffect(() => {
     const element = stage.current;
-    if (!element || width === 0) return;
-    const box = element.getBoundingClientRect();
-    const keep = [...element.querySelectorAll(".keep-clear")]
-      .filter((kept) => kept.getBoundingClientRect().width > 0)
-      .map((kept) => boxOf(kept, box));
-    // The day total's corner stays free even in an hour with no total, so cards don't jump.
-    keep.push({ x: 0, y: 0, w: 330, h: 120 });
+    if (!element || width === 0 || dayCards === null) return;
+    const keep = keepClear(element, width);
+    const ground = { width, height, dots, keep };
     const items: Item[] = [...element.querySelectorAll<HTMLElement>(".float")].map((float) => ({
       id: Number(float.dataset.station),
       w: float.offsetWidth,
       h: float.offsetHeight,
       open: float.dataset.open === "true",
     }));
-    const ground = { width, height, dots, keep };
-    let next: Map<number, Rect>;
-    if (items.some((item) => item.open)) {
-      // Around an open card: the others stay as near their closed places as they can.
-      const stay = closedPlaces.current;
-      next = placeOnce(`open|${keyOf(width, height, keep, items)}`, () =>
-        place(items, ground, stay),
-      );
-    } else {
-      next = placeOnce(keyOf(width, height, keep, items), () => place(items, ground));
-      closedPlaces.current = next;
+    // The day's homes: the stations still without one get one, around those given.
+    const homesKey = `${day}|${width}x${height}`;
+    const given = homesByDay.get(homesKey) ?? new Map<number, Rect>();
+    const missing = [...new Set([...dayCards.keys(), ...items.map((item) => item.id)])]
+      .filter((id) => !given.has(id))
+      .sort((a, b) => a - b);
+    const homes = missing.length
+      ? place(
+          missing.map((id) => ({ id, w: SLOT_WIDTH, h: slotHeight(dayCards.get(id) ?? 0) })),
+          ground,
+          { fixed: given },
+        )
+      : given;
+    homesByDay.set(homesKey, homes);
+    // Each card in its home, keeping the edge that faces its dot.
+    const atHome = new Map<number, Rect>();
+    for (const item of items) {
+      const slot = homes.get(item.id);
+      const dot = dots.get(item.id);
+      if (!slot || !dot) continue;
+      const above = slot.y + slot.h <= dot.y;
+      atHome.set(item.id, {
+        x: slot.x,
+        y: above ? slot.y + slot.h - item.h : slot.y,
+        w: item.w,
+        h: item.h,
+      });
     }
+    // An open card, or one taller than its slot, finds a place among the others left at
+    // home. Only when none is clear do the others step aside, each staying as near its
+    // home as it can.
+    const movers = items.filter((item) => item.open || item.h > (homes.get(item.id)?.h ?? 0));
+    const next = movers.length
+      ? placeOnce(`${homesKey}|${keyOf(width, height, keep, items)}`, () => {
+          const still = new Map([...atHome].filter(([id]) => !movers.some((m) => m.id === id)));
+          const alone = place(movers, ground, { stay: atHome, fixed: still });
+          return isClear(alone, keep) ? alone : place(items, ground, { stay: atHome });
+        })
+      : atHome;
     const { places } = layout;
     const same =
       next.size === places.size &&
@@ -222,7 +277,7 @@ export function ParisMap({
           )}
         </svg>
       )}
-      <div className="stage-total keep-clear">
+      <div className="stage-total">
         <DayTotal saves={hour.day_saves_so_far} />
       </div>
       {notice}
@@ -233,7 +288,7 @@ export function ParisMap({
         {cards.map((placeOf) => {
           const station = byId.get(placeOf.station_id) as StationHour;
           const at = places.get(placeOf.station_id);
-          const isOpen = open.has(placeOf.station_id);
+          const isOpen = openId === placeOf.station_id;
           return (
             <li
               key={placeOf.station_id}

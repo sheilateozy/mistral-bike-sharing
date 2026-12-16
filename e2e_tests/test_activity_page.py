@@ -111,7 +111,8 @@ def _layout(page: playwright.sync_api.Page) -> dict[str, Any]:
             const root = document.documentElement;
             return {
                 places: Object.fromEntries(cards.map((c) =>
-                    [c.querySelector("h3").textContent, [box(c).x, box(c).y]])),
+                    [c.querySelector("h3").textContent,
+                     [box(c).x, box(c).y, box(c).bottom]])),
                 problems,
                 scrolls: root.scrollHeight > innerHeight || root.scrollWidth > innerWidth,
             };
@@ -123,7 +124,7 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """The busiest hour: no card covers another, a dot or the page's labels, nothing scrolls,
-    the same hour lays out the same way, and an opened card pushes the rest aside."""
+    a station's card keeps its place all day, and an opened card pushes the rest aside."""
     # The smaller of the two laptop screens the page is made for.
     page.set_viewport_size({"width": 1280, "height": 800})
     _open_hour(page, base_url)
@@ -133,6 +134,15 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
     assert not first["scrolls"]
     page.get_by_role("button", name="Next hour").click()
     expect(page.get_by_role("heading", level=1)).to_contain_text("10:00")
+    later = _layout(page)
+    assert later["problems"] == []
+    # A station's card stays where it was, keeping the edge that faces its dot.
+    both = set(first["places"]) & set(later["places"])
+    assert both
+    for name in both:
+        (x, top, bottom), (x2, top2, bottom2) = first["places"][name], later["places"][name]
+        assert x == pytest.approx(x2, abs=1), name
+        assert top == pytest.approx(top2, abs=1) or bottom == pytest.approx(bottom2, abs=1), name
     page.get_by_role("button", name="Previous hour").click()
     expect(page.get_by_role("heading", level=1)).to_contain_text("09:00")
     assert _layout(page)["places"] == first["places"]
