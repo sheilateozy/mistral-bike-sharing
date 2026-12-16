@@ -7,6 +7,7 @@ test here runs as a password login that is a member of that role only, on a
 database set up like live (no superuser).
 """
 
+import datetime
 from collections.abc import Iterator
 
 import psycopg.errors
@@ -14,7 +15,12 @@ import pytest
 import sqlalchemy
 import sqlalchemy.exc
 
+from tests.agent_rows import station_hour
 from tests.test_asof import live_like_database, make_login
+from velib.agent.evals import answer_key
+from velib.agent.review import sql
+from velib.agent.review.sql import QueryFailed
+from velib.models import StationHour
 
 # ruff: noqa: S608 - every statement here is built from fixed relation names
 
@@ -93,3 +99,35 @@ def test_the_role_is_handed_no_relation_made_later(migrator: sqlalchemy.Engine) 
         "SELECT count(*) FROM pg_default_acl, aclexplode(defaclacl) AS acl"
         f" WHERE acl.grantee = '{ROLE}'::regrole",
     ) == [(0,)]
+
+
+async def test_the_judge_s_queries_read_the_station_data_with_no_clock_and_nothing_else(
+    migrator: sqlalchemy.Engine, judge: sqlalchemy.Engine
+) -> None:
+    """Through the agent's own gate, as the judge's login: any time, no agent table."""
+    later = datetime.datetime(2027, 6, 1, 8, tzinfo=datetime.UTC)
+    with migrator.begin() as connection:
+        connection.execute(sqlalchemy.insert(StationHour), [station_hour(7, later)])
+    engine = sql.make_query_engine(judge.url.render_as_string(hide_password=False))
+    tools = answer_key.WholeDayTools(sql.QueryRunner(engine, ("public",)), search=None)
+    try:
+        # A row far past any clock the agent runs at: nothing cuts it.
+        found = await tools.query(
+            "SELECT count(*) AS n FROM station_hourly WHERE ts = '2027-06-01 08:00+00'"
+        )
+        refused = []
+        for query in (
+            "SELECT * FROM decisions",
+            "SELECT * FROM agent.decisions",
+            "DELETE FROM stations",
+        ):
+            try:
+                await tools.query(query)
+            except QueryFailed as failure:
+                refused.append(str(failure))
+    finally:
+        await engine.dispose()
+
+    assert found.columns == ["n"]
+    assert found.rows == [[1]]
+    assert len(refused) == 3

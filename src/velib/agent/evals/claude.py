@@ -140,19 +140,17 @@ class AnthropicAsker:
         system: list[Any] = [{"type": "text", "text": part} for part in plain]
         system.append({"type": "text", "text": cached, "cache_control": {"type": "ephemeral"}})
         try:
-            while True:
-                try:
-                    response = await self._client.messages.parse(
-                        model=request.model,
-                        max_tokens=request.max_tokens,
-                        system=system,
-                        messages=[{"role": "user", "content": request.user}],
-                        output_format=request.answer_type,
-                        output_config={"effort": request.effort},
-                    )
-                    break
-                except anthropic.RateLimitError as limited:
-                    await self._wait(_retry_after(limited))
+            response = await patiently(
+                lambda: self._client.messages.parse(
+                    model=request.model,
+                    max_tokens=request.max_tokens,
+                    system=system,
+                    messages=[{"role": "user", "content": request.user}],
+                    output_format=request.answer_type,
+                    output_config={"effort": request.effort},
+                ),
+                self._wait,
+            )
         except pydantic.ValidationError as error:
             raise CutOff("the answer doesn't fit its model") from error
         except anthropic.APIError as error:
@@ -161,13 +159,7 @@ class AnthropicAsker:
         if response.stop_reason == "refusal":
             details = getattr(response, "stop_details", None)
             raise Refused(str(getattr(details, "category", "no category")))
-        usage = response.usage
-        used = Usage(
-            usage.input_tokens,
-            usage.output_tokens,
-            usage.cache_read_input_tokens or 0,
-            usage.cache_creation_input_tokens or 0,
-        )
+        used = usage_of(response)
         if response.stop_reason == "max_tokens":
             raise CutOff("max_tokens", used)
         if response.parsed_output is None:
@@ -186,6 +178,31 @@ def make_asker() -> AnthropicAsker:
     key = get_judge_settings().anthropic_api_key.get_secret_value()
     client = anthropic.AsyncAnthropic(api_key=key, timeout=TIMEOUT_SECONDS, max_retries=2)
     return AnthropicAsker(client)
+
+
+def usage_of(response: Any) -> Usage:
+    """The tokens one response reports it used."""
+    usage = response.usage
+    return Usage(
+        usage.input_tokens,
+        usage.output_tokens,
+        usage.cache_read_input_tokens or 0,
+        usage.cache_creation_input_tokens or 0,
+    )
+
+
+async def patiently[T](
+    call: Callable[[], Awaitable[T]], wait: Callable[[float], Awaitable[None]] = asyncio.sleep
+) -> T:
+    """`call`'s answer; after a rate limit, wait as long as the API asks and call again.
+
+    Only the caller's own time limit stops it: a rate limit never costs an answer.
+    """
+    while True:
+        try:
+            return await call()
+        except anthropic.RateLimitError as limited:
+            await wait(_retry_after(limited))
 
 
 def _retry_after(limited: anthropic.RateLimitError) -> float:
