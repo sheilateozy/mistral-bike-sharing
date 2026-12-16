@@ -1,5 +1,7 @@
 """Sound: does the run's move and each report follow from what the agent was given and found?"""
 
+import hashlib
+import json
 from typing import Any
 
 import pydantic
@@ -212,3 +214,18 @@ def test_the_reasons_field_repeats_the_limit_and_the_no_numbers_rule() -> None:
         "the proposed move",
     ):
         assert rule in told
+
+
+# Each prompt version's exact words: the instructions and the answer schema. A wording
+# change fails here until it gets a new PROMPT_VERSION and its own line.
+WORDING = {
+    "judge-2026-12-16.5": "f0169db6c398c34d2162a43bda9d1b1bd34899152565dd363172a978f9e1b9f0",
+}
+
+
+def test_any_change_to_the_wording_needs_a_new_prompt_version() -> None:
+    told = "\n".join(
+        (trace_judge.INSTRUCTIONS, json.dumps(SoundVerdict.model_json_schema(), sort_keys=True))
+    )
+
+    assert WORDING.get(trace_judge.PROMPT_VERSION) == hashlib.sha256(told.encode()).hexdigest()

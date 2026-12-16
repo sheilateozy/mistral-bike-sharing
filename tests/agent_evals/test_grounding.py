@@ -1,6 +1,7 @@
 """Grounded: does each claim in the agent's reasons come from the source it cites?"""
 
 import datetime
+import hashlib
 import json
 import uuid
 from collections.abc import Mapping
@@ -421,3 +422,23 @@ def test_the_station_is_named_with_its_district_and_coordinates(
     code: str, latitude: float, longitude: float, place: str
 ) -> None:
     assert saved_runs.station_place("Haies - Réunion", code, latitude, longitude) == place
+
+
+# Each prompt version's exact words: its two instructions and both answer schemas. A wording
+# change fails here until it gets a new PROMPT_VERSION and its own line.
+WORDING = {
+    "grounding-2026-12-16.6": "b9d4b94c5913d6936ca50c07431e2f0c7808aadb50a45be343bfc248ca093dbf",
+}
+
+
+def test_any_change_to_the_wording_needs_a_new_prompt_version() -> None:
+    told = "\n".join(
+        (
+            grounding.LIST_INSTRUCTIONS,
+            grounding.CHECK_INSTRUCTIONS,
+            json.dumps(Claims.model_json_schema(), sort_keys=True),
+            json.dumps(Support.model_json_schema(), sort_keys=True),
+        )
+    )
+
+    assert WORDING.get(grounding.PROMPT_VERSION) == hashlib.sha256(told.encode()).hexdigest()
