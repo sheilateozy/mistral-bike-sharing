@@ -2305,6 +2305,22 @@ table.gains td.gain i {
   cursor: pointer;
 }
 
+/* A move's line with its mark wraps as a row: a mark that drops to its own line starts
+   under the move's text, its dot on the text's edge (the pill's padding hangs left). */
+.move:has(.sound-mark),
+.decision-move:has(.sound-mark) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+}
+
+.move .sound-mark,
+.decision-move .sound-mark {
+  margin-left: -6px;
+  vertical-align: baseline;
+}
+
 .report-head .sound-mark {
   margin-left: auto;
   vertical-align: baseline;
