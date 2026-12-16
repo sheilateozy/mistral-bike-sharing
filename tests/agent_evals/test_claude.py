@@ -198,8 +198,13 @@ def _rate_limited(headers: dict[str, str]) -> anthropic.RateLimitError:
 
 @pytest.mark.parametrize(
     ("headers", "waited"),
-    [({"retry-after": "7"}, 7.0), ({}, claude.RATE_LIMIT_SECONDS)],
-    ids=["retry-after", "no-header"],
+    [
+        ({"retry-after": "7"}, 7.0),
+        ({}, 15.0),
+        ({"retry-after": "0"}, 15.0),
+        ({"retry-after": "soon"}, 15.0),
+    ],
+    ids=["retry-after", "no-header", "zero", "not-a-number"],
 )
 async def test_a_rate_limit_waits_as_long_as_the_api_says_then_asks_again(
     headers: dict[str, str], waited: float

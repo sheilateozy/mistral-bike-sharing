@@ -411,6 +411,7 @@ def test_step_2_is_lenient_it_fails_only_a_claim_that_would_mislead() -> None:
             "Haies - Réunion, in the 9e arrondissement of Paris, at 48.8832, 2.3308",
         ),
         # Outside Paris's 20 districts, or no district in the code: left out.
+        ("21004", 48.82, 2.27, "Haies - Réunion, at 48.8200, 2.2700"),
         ("92004", 48.82, 2.27, "Haies - Réunion, at 48.8200, 2.2700"),
         ("301", 48.82, 2.27, "Haies - Réunion, at 48.8200, 2.2700"),
         ("0123", 48.82, 2.27, "Haies - Réunion, at 48.8200, 2.2700"),

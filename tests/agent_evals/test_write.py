@@ -612,3 +612,33 @@ async def test_each_set_gets_its_forecast_accuracy_with_its_first_and_last_day(
             day,
             day,
         )
+
+
+async def test_a_replay_sets_accuracy_counts_ready_clocks_only_and_names_their_first_and_last_day(
+    session_factory: SessionFactory,
+) -> None:
+    """Two clocks a day apart have their 3 hours built; a clock two days later has none yet,
+    so it isn't scored and its day isn't named."""
+    next_day = forecasts.T + datetime.timedelta(days=1)
+    not_ready = forecasts.T + datetime.timedelta(days=2)
+    await forecasts._build(session_factory, clocks=[forecasts.T, next_day])
+    await save(
+        session_factory,
+        tables.AgentHour,
+        [_hour({"clock": clock}) for clock in (forecasts.T, next_day, not_ready)],
+    )
+
+    await write_scores(session_factory, RUN_SET, [forecasts.STATION])
+
+    async with session_factory() as session:
+        row = await session.scalar(
+            sqlalchemy.select(Eval).where(Eval.metric == "forecast_accuracy")
+        )
+    assert row is not None
+    assert row.details is not None
+    first = forecasts.T.astimezone(score.PARIS).date()
+    assert (row.details["days"], row.details["first_day"], row.details["last_day"]) == (
+        2,
+        first.isoformat(),
+        (first + datetime.timedelta(days=1)).isoformat(),
+    )

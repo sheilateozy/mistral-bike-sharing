@@ -475,3 +475,57 @@ def test_report_cases_are_gone_from_the_command_and_the_metrics() -> None:
     with pytest.raises(SystemExit):
         evals_command.main(["--report-cases"])
     assert not {"report_case", "report_held_up", "report_key"} & set(table.METRICS)
+
+
+class _CountsAtOnce(_Judges):
+    """`_Judges`, holding each trace judge call until `ready` calls are in flight together."""
+
+    def __init__(self, ready: int) -> None:
+        super().__init__()
+        self.ready = ready
+        self.now = 0
+        self.most = 0
+        self.go = asyncio.Event()
+
+    async def ask[AnswerT: pydantic.BaseModel](
+        self, request: claude.Request[AnswerT]
+    ) -> claude.Reply[AnswerT]:
+        """Wait for the others, so the runs that may overlap do."""
+        if request.answer_type is not SoundVerdict:
+            return await super().ask(request)
+        self.now += 1
+        self.most = max(self.most, self.now)
+        if self.now >= self.ready:
+            self.go.set()
+        try:
+            await self.go.wait()
+            return await super().ask(request)
+        finally:
+            self.now -= 1
+
+
+async def test_a_set_judges_3_runs_at_once_and_no_more(
+    session_factory: SessionFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Six runs wait: 3 are judged together (the calls are held until 3 are in flight),
+    and the set's limit lets no more in, so rate limits stay rare."""
+    for n in range(1, 7):
+        await _saved_run(session_factory, n)
+    asker = _CountsAtOnce(ready=3)
+    limits: list[int] = []
+    semaphore = asyncio.Semaphore
+
+    def limit(value: int) -> asyncio.Semaphore:
+        limits.append(value)
+        return semaphore(value)
+
+    monkeypatch.setattr(judges.asyncio, "Semaphore", limit)
+    try:
+        async with asyncio.timeout(30):
+            judged = await judges.judge_set(
+                session_factory, lambda: asker, run_kind="replay", label=LABEL
+            )
+    except TimeoutError:
+        judged = "fewer than 3 at once: the held calls never went"
+
+    assert (judged, asker.most, limits) == (6, 3, [3])
