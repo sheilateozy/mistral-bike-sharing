@@ -8,14 +8,15 @@ import { dateInParis, dayMonthInParis, timeInParis, weekdayInParis } from "../ti
 const DAY_MS = 86_400_000;
 
 /**
- * The label of the built examples: real past hours with one fault planted in what the
- * agent saw. The page never lets them pass as real runs.
+ * What every label of built examples starts with ("built-examples", "built-examples-2",
+ * ...): real past hours with one fault planted in what the agent saw. The page never
+ * lets them pass as real runs.
  */
 export const BUILT_EXAMPLES = "built-examples";
 
-/** Whether a set is the built examples. */
+/** Whether a set holds built examples, whatever its number. */
 export function isBuiltExample(set: RunSet): boolean {
-  return set.label === BUILT_EXAMPLES;
+  return set.label?.startsWith(BUILT_EXAMPLES) ?? false;
 }
 
 /** Whether the job is still working on an hour of the set. */

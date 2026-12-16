@@ -128,9 +128,13 @@ def test_the_run_list_puts_the_latest_run_first_with_its_hours(
     opened = next(
         i
         for i, s in enumerate(sets)
-        if s["hours"] and not running[i] and s["label"] != "built-examples"
+        if s["hours"] and not running[i] and not s["label"].startswith("built-examples")
     )
     expect(choices.nth(opened)).to_have_attribute("aria-current", "true")
+    # Every set of built examples says so, whatever its number; no other set does.
+    for i, s in enumerate(sets):
+        built = (s["label"] or "").startswith("built-examples")
+        expect(choices.nth(i).get_by_text("Built example", exact=False)).to_have_count(int(built))
     for i, is_running in enumerate(running):
         expect(choices.nth(i).get_by_text("running", exact=True)).to_have_count(int(is_running))
     expect(choices.first).to_contain_text(
@@ -601,7 +605,11 @@ def test_a_running_set_is_marked_and_never_opened_first(
 ) -> None:
     """The scratch data has no running set, so the test makes the newest one look running."""
     real = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
-    newest = next(s for s in real["run_sets"] if s["hours"] and s["label"] != "built-examples")
+    newest = next(
+        s
+        for s in real["run_sets"]
+        if s["hours"] and not (s["label"] or "").startswith("built-examples")
+    )
 
     def running(route: playwright.sync_api.Route) -> None:
         body = route.fetch().json()
@@ -617,7 +625,10 @@ def test_a_running_set_is_marked_and_never_opened_first(
     marked = choices.filter(has=page.get_by_text("running", exact=True))
     expect(marked).to_have_count(1)
     expect(marked).not_to_have_attribute("aria-current", "true")
-    expect(choices.filter(has_text="Built example")).not_to_have_attribute("aria-current", "true")
+    built = choices.filter(has_text="Built example")
+    expect(built.first).to_be_visible()
+    for choice in built.all():
+        expect(choice).not_to_have_attribute("aria-current", "true")
 
 
 PARIS = zoneinfo.ZoneInfo("Europe/Paris")
