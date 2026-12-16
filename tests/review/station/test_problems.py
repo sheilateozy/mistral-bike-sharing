@@ -213,3 +213,12 @@ def test_the_note_s_words_are_counted_after_its_labels_are_taken_out() -> None:
     assert problems(note=labelled) == []
     (found,) = problems(note=_words(171))
     assert "label" not in found
+
+
+def test_a_number_beyond_the_capacity_is_refused_in_the_prompt_s_words() -> None:
+    (found,) = problems(decision="change", direction="add_bikes", bikes_needed=3, by_when="now")
+    assert found == (
+        "move.bikes_needed is 3, which doesn't fit the station's capacity: you can add at most "
+        "2 bikes now (18 bikes and 2 free docks)."
+    )
+    assert "room" not in found

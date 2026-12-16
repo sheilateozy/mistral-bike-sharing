@@ -17,7 +17,7 @@ from velib.agent.review.station.facts import StationFacts
 
 # Saved with every run. Change it whenever `instructions.md`, `query_data_tool.md` or
 # this code changes, so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-16.23"
+PROMPT_VERSION: Final = "station-2026-12-16.24"
 
 # An anomaly-only block, with the blank line after it.
 _ANOMALY_BLOCK: Final = re.compile(r"<!-- anomaly -->\n.*?<!-- /anomaly -->\n(?:\n)?", re.DOTALL)

@@ -158,9 +158,9 @@ class StationTask:
             room = self._room_out if removing else self._room_in
             if move.bikes_needed > room:
                 problems.append(
-                    f"move.bikes_needed is {move.bikes_needed}, but there is room to "
-                    f"{'remove' if removing else 'add'} only {room} bikes "
-                    f"({self.facts.bikes_now} bikes in {self.facts.docks} docks)."
+                    f"move.bikes_needed is {move.bikes_needed}, which doesn't fit the station's "
+                    f"capacity: you can {'remove' if removing else 'add'} at most {room} bikes "
+                    f"now ({self.facts.bikes_now} bikes and {self._room_in} free docks)."
                 )
         problems += self._length_problems(answer)
         if self.facts.anomaly_fired and not answer.reports:
@@ -235,9 +235,9 @@ class StationTask:
                     "type": ["integer", "null"],
                     "minimum": 0,
                     "maximum": max(self._room_out, self._room_in),
-                    "description": "How many bikes to add or remove: 0 up to the room there "
-                    f"is, {self._room_out} to remove or {self._room_in} to add. 0 means no "
-                    f"move. {_KEEP_NULL}",
+                    "description": "How many bikes to add or remove, within the station's "
+                    f"capacity: at most {self._room_out} to remove or {self._room_in} to add. "
+                    f"0 means no move. {_KEEP_NULL}",
                 },
                 "by_when": {
                     "type": ["string", "null"],

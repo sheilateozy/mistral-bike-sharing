@@ -38,9 +38,7 @@ def words(text: str) -> set[str]:
 def test_the_prompt_is_the_owner_s_instructions_alone(task: StationTask) -> None:
     prompt = task.system_prompt
     assert prompt == prompt_module.instructions(task.facts.anomaly_fired)
-    assert prompt.rstrip().endswith(
-        "If a check fails, you get the problems back and can fix them and submit again."
-    )
+    assert prompt.rstrip().endswith("- The note for the next run has at most 150 words.")
     for gone in ("# Times", "# Which table has what", "# The tables you can query"):
         assert gone not in prompt
 
@@ -174,7 +172,7 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
     # Moved on whenever the prompt, the tools or the station map changes.
-    assert PROMPT_VERSION == "station-2026-12-16.23"
+    assert PROMPT_VERSION == "station-2026-12-16.24"
     assert NEED.name == "station"
 
 
@@ -510,13 +508,13 @@ def test_query_data_gives_the_time_rules_the_eval_quotes() -> None:
 def test_the_agent_is_told_code_checks_no_reason_s_length(task: StationTask) -> None:
     # Code checks a reason's labels and that it is filled, never its length (owner, 16 Dec).
     flat = _flat(task.system_prompt)
-    checks = flat[flat.index("Your answer is then checked for") : flat.index("If a check fails")]
+    checks = flat[flat.index("The checks are:") :]
     assert "reason has at most" not in checks
     assert "reason at most" not in checks
     # However it is worded: the only word count in the checks is the note's.
     assert re.findall(r"(\d+) words", checks) == ["150"]
-    assert "every reason is filled" in checks
-    assert "the note for the next run has at most 150 words)" in checks
+    assert "- Every reason is filled." in checks
+    assert "- The note for the next run has at most 150 words." in checks
     # The lengths are still told, as instructions.
     assert "at most 25 words" in flat
     assert "The move's reason may have at most 60 words and a report's reason at most 80" in flat
@@ -539,9 +537,9 @@ def test_the_note_holds_no_labels_and_nothing_asks_for_them(task: StationTask) -
     assert "No source labels" in note["description"]
     assert "[" not in note["description"]
     # The checks no longer speak of labels in the note.
-    checks = flat[flat.index("Your answer is then checked for") : flat.index("If a check fails")]
+    checks = flat[flat.index("The checks are:") :]
     assert "labels not counted" not in checks
-    assert "every label in your reasons exists" in checks
+    assert "- Every label in your reasons exists in this run." in checks
 
 
 # --- The owner's restructured text: two decisions first, no trucks, no code as an actor ---
@@ -745,3 +743,23 @@ def test_one_bike_is_one_bike_in_the_move_and_the_earlier_answers() -> None:
             station_facts(proposal={"direction": "add_bikes", "bikes_needed": 2, "by_when": "now"})
         ).brief
     )
+
+
+def test_bikes_needed_says_the_capacity_with_this_run_s_numbers() -> None:
+    field = NEED.final_tool["function"]["parameters"]["properties"]["move"]["properties"][
+        "bikes_needed"
+    ]
+    assert field["description"].startswith(
+        "How many bikes to add or remove, within the station's capacity: at most 18 to remove "
+        "or 2 to add. 0 means no move."
+    )
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_the_submit_checks_are_a_list_and_nothing_says_room(task: StationTask) -> None:
+    prompt = task.system_prompt
+    assert "Your answer is then checked. If a check fails" in prompt
+    assert "    - `bikes_needed` fits the station's capacity:" in prompt
+    tools = json.dumps([*task.lookup_tools, task.final_tool], ensure_ascii=False)
+    read = f"{prompt}\n{task.brief}\n{tools}\n{_strings_the_agent_can_read()}".lower()
+    assert re.findall(r"\broom\b", read) == []
