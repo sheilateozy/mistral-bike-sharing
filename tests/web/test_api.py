@@ -74,7 +74,7 @@ def test_sources_say_which_can_be_read(client: fastapi.testclient.TestClient) ->
         ("development", "ready"),
         ("live", "unreachable"),
     ]
-    assert "live week" in sources[1]["message"]
+    assert "live runs" in sources[1]["message"]
     assert "nobody" not in sources[1]["message"]  # never a login or URL
 
 
@@ -97,7 +97,7 @@ def test_an_unreachable_source_answers_503_in_plain_words(
 ) -> None:
     response = client.get("/api/sources/live/overview")
     assert response.status_code == 503
-    assert response.json()["detail"] == "Can't reach the live week right now."
+    assert response.json()["detail"] == "Can't reach the live runs right now."
 
 
 async def test_a_database_without_agent_tables_says_so(
@@ -112,7 +112,7 @@ async def test_a_database_without_agent_tables_says_so(
     with _client(settings, utc(12, 4, 12)) as client:
         (live,) = _get(client, "/api/sources")["sources"]
         assert live["state"] == "no_agent_tables"
-        assert live["message"] == "The live week has no agent tables yet."
+        assert live["message"] == "The live runs have no agent tables yet."
         response = client.get("/api/sources/live/overview")
         assert response.status_code == 503
         assert response.json()["detail"] == live["message"]

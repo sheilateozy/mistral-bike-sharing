@@ -22,7 +22,7 @@ export function App() {
   const view = useView();
   const sources = useQuery({ queryKey: ["sources"], queryFn: getSources });
 
-  if (sources.isPending) return <Loading what="Looking for the weeks" />;
+  if (sources.isPending) return <Loading what="Looking for the runs" />;
   if (sources.isError) return <Failure error={sources.error} />;
 
   const offered = sources.data.sources;
@@ -51,10 +51,10 @@ function SourceDown({ sources, source }: { sources: Source[]; source: Source | u
         <DevControls sources={sources} current={source} sets={[]} runSet={undefined} />
       </header>
       <div className="state-box" role="status">
-        <p>{source?.message ?? "This server offers no week to read."}</p>
+        <p>{source?.message ?? "This server offers no runs to read."}</p>
         {source?.name === "live" && source.state === "no_agent_tables" && (
           <p className="footnote">
-            The live week runs from 12 to 18 December. Hours appear here once the hourly job has
+            The live runs are from 12 to 18 December. Hours appear here once the hourly job has
             saved them. Missed hours will show as missed.
           </p>
         )}
@@ -74,7 +74,7 @@ function SourceView({ sources, source, view }: { sources: Source[]; source: Sour
 
   const sets = overview.data.run_sets;
   const runSet = chooseSet(sets, view);
-  if (!runSet) return <Failure error={new Error("This week has no runs yet.")} />;
+  if (!runSet) return <Failure error={new Error("There are no runs here yet.")} />;
   const clock = view.hour ?? runSet.last_clock;
 
   return (

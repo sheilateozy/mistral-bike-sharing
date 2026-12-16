@@ -72,12 +72,12 @@ def test_the_switch_names_the_two_weeks_and_the_i_says_what_each_is(
 ) -> None:
     # An old link that names the scratch source opens the development week.
     page.goto(f"{base_url}/?source=scratch&label={SET}&hour={HOUR}")
-    weeks = page.get_by_role("group", name="Week")
-    expect(weeks.get_by_role("button", name="Development week (5\u201311 Dec)")).to_have_attribute(
+    weeks = page.get_by_role("group", name="Runs")
+    expect(weeks.get_by_role("button", name="Development runs (5\u201311 Dec)")).to_have_attribute(
         "aria-pressed", "true"
     )
-    expect(weeks.get_by_role("button", name="Live week (12\u201318 Dec)")).to_be_visible()
-    about = page.get_by_role("button", name="About the two weeks")
+    expect(weeks.get_by_role("button", name="Live runs (12\u201318 Dec)")).to_be_visible()
+    about = page.get_by_role("button", name="About development and live runs")
     note = page.get_by_role("tooltip")
     expect(note).to_be_hidden()
     about.hover()
@@ -644,7 +644,9 @@ def test_the_live_source_says_plainly_when_it_cannot_be_read(
 ) -> None:
     page.goto(f"{base_url}/?source=live")
     expect(page.get_by_role("status")).to_contain_text(
-        re.compile("live week (isn't set up here|has no agent tables yet|right now)", re.IGNORECASE)
+        re.compile(
+            "live runs (aren't set up here|have no agent tables yet|right now)", re.IGNORECASE
+        )
     )
 
 

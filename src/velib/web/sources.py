@@ -35,8 +35,8 @@ CONNECT_TIMEOUT_SECONDS: Final = 5
 # How long the page waits to learn whether a source can be read at all.
 CHECK_SECONDS: Final = 8.0
 TITLES: Final[dict[SourceName, str]] = {
-    "development": "Development week",
-    "live": "Live week",
+    "development": "Development runs",
+    "live": "Live runs",
 }
 
 
@@ -101,7 +101,7 @@ class Sources:
         title = TITLES[name]
         if self._url(name) is None:
             return _source(
-                name, SourceState.NOT_CONFIGURED, f"The {title.lower()} isn't set up here."
+                name, SourceState.NOT_CONFIGURED, f"The {title.lower()} aren't set up here."
             )
         try:
             async with asyncio.timeout(CHECK_SECONDS), self.session(name) as session:
@@ -124,7 +124,7 @@ class Sources:
             )
         if not has_tables:
             return _source(
-                name, SourceState.NO_AGENT_TABLES, f"The {title.lower()} has no agent tables yet."
+                name, SourceState.NO_AGENT_TABLES, f"The {title.lower()} have no agent tables yet."
             )
         return _source(name, SourceState.READY, None)
 

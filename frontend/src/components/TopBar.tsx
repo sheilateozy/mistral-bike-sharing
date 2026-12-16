@@ -31,7 +31,7 @@ export function DevControls({
       {runSet?.run_kind === "replay" && sets.length > 0 && (
         <SetPicker sets={sets} runSet={runSet} />
       )}
-      <fieldset className="switch" aria-label="Week">
+      <fieldset className="switch" aria-label="Runs">
         {sources.map((source) => (
           <button
             key={source.name}
@@ -86,7 +86,7 @@ function AboutWeeks() {
       <button
         type="button"
         className="info"
-        aria-label="About the two weeks"
+        aria-label="About development and live runs"
         aria-describedby={note}
         aria-expanded={open}
         onFocus={() => setOpen(true)}
