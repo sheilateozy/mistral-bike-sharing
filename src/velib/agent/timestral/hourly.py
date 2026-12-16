@@ -19,8 +19,15 @@ The job stops itself at 35 past and saves the hour as missed if the forecast is
 still running then; Kubernetes stops the pod at 36 past whatever happens. An
 hour whose every try crashed has no run row at all: that also counts as missed.
 
+`--replay LABEL` forecasts past hours again, `--clock` to `--last-clock`, with the same
+code and the same ask, for development runs of the agent. Each is saved as a replay run
+under that label, with its true start time: never as a live one. A replay looks for the
+hour's rows once and gets 35 minutes from its own start; a missed one saves nothing.
+
 Usage:
     python -m velib.agent.timestral.hourly --commit SHA [--clock 2026-12-15T14:00Z]
+    python -m velib.agent.timestral.hourly --commit SHA --replay LABEL \\
+        --clock 2026-12-07T19:00Z [--last-clock 2026-12-08T22:00Z]
 """
 
 import argparse
@@ -71,6 +78,29 @@ def clock_at(now: datetime.datetime) -> datetime.datetime:
 def run_id(clock: datetime.datetime) -> uuid.UUID:
     """The live run's id for one clock: the same on every try."""
     return load_backfill.run_id(LABEL, clock)
+
+
+def clocks(
+    first: datetime.datetime | None,
+    last: datetime.datetime | None,
+    replay: str | None,
+    now: datetime.datetime,
+) -> list[datetime.datetime]:
+    """The hours a command line asks for, oldest first; raises ValueError for ones it can't have."""
+    current = clock_at(now)
+    if replay is None:
+        if last is not None:
+            raise ValueError("several hours need --replay LABEL: the live job runs one")
+        return [first or current]
+    if replay == LABEL:
+        raise ValueError(f"the label {LABEL} is the live runs' own")
+    if first is None:
+        raise ValueError("a replay needs --clock")
+    last = last or first
+    if not first <= last <= current:
+        raise ValueError("a replay's hours run forwards and have all ended")
+    hour = datetime.timedelta(hours=1)
+    return [first + step * hour for step in range((last - first) // hour + 1)]
 
 
 def stations() -> list[int]:
@@ -204,6 +234,13 @@ async def _save_once(
     return True
 
 
+def _stop_at(
+    clock: datetime.datetime, run_kind: tables.RunKind, started: datetime.datetime
+) -> datetime.datetime:
+    """When the run stops itself: 35 past the hour live, and as long after its start in a replay."""
+    return STOP_AFTER + (clock if run_kind == tables.RunKind.LIVE else started)
+
+
 async def run_hour(
     session_factory: SessionFactory,
     model: forecaster.QuantileModel,
@@ -213,9 +250,16 @@ async def run_hour(
     commit: str,
     now: Callable[[], datetime.datetime] = lambda: datetime.datetime.now(datetime.UTC),
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    replay: str | None = None,
 ) -> str:
-    """Forecast and save the hour `clock`; returns `saved`, `already_there` or `missed`."""
-    run = run_id(clock)
+    """Forecast and save the hour `clock`; returns `saved`, `already_there` or `missed`.
+
+    With `replay`, a past hour is saved as a replay run under that label: no wait for
+    its rows, 35 minutes from its own start, and nothing saved when it is missed.
+    """
+    label = LABEL if replay is None else replay
+    run_kind = tables.RunKind.LIVE if replay is None else tables.RunKind.REPLAY
+    run = load_backfill.run_id(label, clock)
     if await _already_saved(session_factory, run):
         log.info("hour_already_saved", clock=clock.isoformat())
         return "already_there"
@@ -225,12 +269,15 @@ async def run_hour(
         "model": store.MODEL_NAME,
         "settings": settings(len(station_ids), commit),
         "as_of": clock,
-        "run_kind": tables.RunKind.LIVE,
-        "label": LABEL,
+        "run_kind": run_kind,
+        "label": label,
         "started_at": now(),
     }
 
     async def missed(reason: str, **details: object) -> str:
+        if run_kind == tables.RunKind.REPLAY:
+            log.warning("replayed_hour_missed", clock=clock.isoformat(), reason=reason, **details)
+            return "missed"
         failed = {
             **row,
             "settings": {**row["settings"], "missed": reason, **details},
@@ -242,7 +289,8 @@ async def run_hour(
         log.warning("hour_missed", clock=clock.isoformat(), reason=reason, **details)
         return "missed"
 
-    stop_at = clock + STOP_AFTER
+    stop_at = _stop_at(clock, run_kind, now())
+    # A replay is long past the wait's end, so it looks once.
     found = await _wait_for_rows(session_factory, station_ids, clock, now, sleep)
     if not found:
         return await missed("no_hourly_rows", hourly_rows_found=0)
@@ -270,7 +318,7 @@ async def run_hour(
         )
     except TimeoutError:
         return await missed("timeout")
-    rows = store.forecast_rows(run, result, tables.RunKind.LIVE, levels=tables.KNOTS)
+    rows = store.forecast_rows(run, result, run_kind, levels=tables.KNOTS)
     done = {**row, "finished_at": now(), "status": tables.ForecastRunStatus.OK}
     if not await _save_once(session_factory, done, rows):
         return "already_there"
@@ -286,23 +334,31 @@ def _clock(text: str) -> datetime.datetime:
     return value
 
 
-async def _main(arguments: argparse.Namespace) -> int:
-    """Run the hour the command line names, or the one that has just ended."""
+async def _main(arguments: argparse.Namespace, hours: Sequence[datetime.datetime]) -> int:
+    """Run the hours, one after the other; 1 when a replayed hour had no rows."""
     url = os.environ.get(arguments.database_url_env, "")
     if not url:
         log.error("no_database_url", variable=arguments.database_url_env)
         return 2
-    clock = arguments.clock or clock_at(datetime.datetime.now(datetime.UTC))
+    missed = False
     hour_engine = engine(url)
     try:
         model = await asyncio.to_thread(forecaster.load_model)
-        outcome = await run_hour(
-            db.make_session_factory(hour_engine), model, clock, stations(), commit=arguments.commit
-        )
+        for clock in hours:
+            outcome = await run_hour(
+                db.make_session_factory(hour_engine),
+                model,
+                clock,
+                stations(),
+                commit=arguments.commit,
+                replay=arguments.replay,
+            )
+            log.info("forecast_hour_finished", clock=clock.isoformat(), outcome=outcome)
+            missed |= outcome == "missed"
     finally:
         await hour_engine.dispose()
-    log.info("forecast_hour_finished", clock=clock.isoformat(), outcome=outcome)
-    return 0
+    # A missed live hour is saved as missed and must not be retried.
+    return 1 if missed and arguments.replay is not None else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -315,9 +371,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--commit", required=True, help="the repo commit, saved with each run")
     parser.add_argument("--clock", type=_clock, help="the hour to forecast, UTC; default: the last")
+    parser.add_argument("--replay", metavar="LABEL", help="forecast past hours as this replay set")
+    parser.add_argument("--last-clock", type=_clock, help="with --replay: the last hour, included")
     arguments = parser.parse_args(argv)
     logs.configure_logging("INFO")
-    return asyncio.run(_main(arguments))
+    now = datetime.datetime.now(datetime.UTC)
+    try:
+        hours = clocks(arguments.clock, arguments.last_clock, arguments.replay, now)
+    except ValueError as refused:
+        parser.error(str(refused))
+    return asyncio.run(_main(arguments, hours))
 
 
 if __name__ == "__main__":

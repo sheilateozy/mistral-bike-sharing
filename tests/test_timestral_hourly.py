@@ -518,3 +518,88 @@ def test_the_cronjob_has_the_agreed_limits() -> None:
     [proxy] = pod["initContainers"]
     # Automatic IAM login would send a Google token instead of the agent's password.
     assert "--auto-iam-authn" not in proxy["args"]
+
+
+async def replay(session_factory: SessionFactory, model: Any, clock: datetime.datetime) -> str:
+    """Forecast a past hour again as the replay set `dev-day`, nine days after it ended."""
+    wall = Clock(clock + datetime.timedelta(days=9))
+    outcome = await hourly.run_hour(
+        session_factory,
+        model,
+        clock,
+        BOTH,
+        now=wall.now,
+        sleep=wall.wait,
+        commit="abc",
+        replay="dev-day",
+    )
+    assert wall.sleeps == []
+    return outcome
+
+
+async def test_a_past_hour_is_forecast_as_the_live_job_would_and_saved_as_a_labelled_replay(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory)
+    live_model = FakeModel(levels=backfill.KNOTS)
+    await run(session_factory, live_model, LAST_HOUR, Clock(LAST_HOUR + 8 * MINUTE))
+    model = FakeModel(levels=backfill.KNOTS)
+
+    assert await replay(session_factory, model, LAST_HOUR) == "saved"
+
+    # The same two 3-hour asks as the live job's, so the same numbers.
+    assert [call.prediction_length for call in model.calls] == [3, 3]
+    by_kind = {saved.run_kind: saved for saved in await runs(session_factory)}
+    assert set(by_kind) == {"live", "replay"}
+    again = by_kind["replay"]
+    assert again.forecast_run_id == load_backfill.run_id("dev-day", LAST_HOUR)
+    assert again.label == "dev-day"
+    assert again.settings == by_kind["live"].settings
+    # When it was really made, not the hour it is for.
+    assert again.started_at == LAST_HOUR + datetime.timedelta(days=9)
+    values: dict[str, dict[Any, float]] = {"live": {}, "replay": {}}
+    for row in await forecast_rows(session_factory):
+        values[row.run_kind][row.station_id, row.target, row.hours_ahead, row.level] = row.value
+    assert len(values["replay"]) == 2 * PER_STATION
+    assert values["replay"] == values["live"]
+
+
+async def test_a_replayed_hour_with_no_rows_saves_nothing_so_it_can_be_tried_again(
+    session_factory: SessionFactory,
+) -> None:
+    await seed(session_factory)
+    clock = LAST_HOUR + HOUR  # no hourly row ends here
+
+    assert await replay(session_factory, FakeModel(levels=backfill.KNOTS), clock) == "missed"
+
+    assert await runs(session_factory) == []
+
+
+def test_a_replay_covers_each_hour_from_the_clock_to_the_last_one() -> None:
+    now = LAST_HOUR + 5 * HOUR
+    assert hourly.clocks(LAST_HOUR, LAST_HOUR + 2 * HOUR, "dev-day", now) == [
+        LAST_HOUR,
+        LAST_HOUR + HOUR,
+        LAST_HOUR + 2 * HOUR,
+    ]
+    assert hourly.clocks(LAST_HOUR, None, "dev-day", now) == [LAST_HOUR]
+    # The live job: one hour, the one that has just ended unless told otherwise.
+    assert hourly.clocks(None, None, None, now + 8 * MINUTE) == [now]
+    assert hourly.clocks(LAST_HOUR, None, None, now) == [LAST_HOUR]
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "label"),
+    [
+        pytest.param(None, None, "dev-day", id="a replay with no clock"),
+        pytest.param(LAST_HOUR, LAST_HOUR + HOUR, None, id="several live hours"),
+        pytest.param(LAST_HOUR, LAST_HOUR - HOUR, "dev-day", id="backwards"),
+        pytest.param(LAST_HOUR, LAST_HOUR + 6 * HOUR, "dev-day", id="an hour not over yet"),
+        pytest.param(LAST_HOUR, None, hourly.LABEL, id="the live runs' own label"),
+    ],
+)
+def test_hours_that_make_no_sense_are_refused(
+    first: datetime.datetime | None, last: datetime.datetime | None, label: str | None
+) -> None:
+    with pytest.raises(ValueError, match=r"replay|hour|label"):
+        hourly.clocks(first, last, label, LAST_HOUR + 5 * HOUR)

@@ -1,0 +1,136 @@
+"""scripts/dev_day.sh: a past day runs in a copy of the live CronJobs' own pods, started by hand."""
+
+import json
+import os
+import pathlib
+import subprocess
+from typing import Any
+
+import pytest
+import yaml
+
+REPO = pathlib.Path(__file__).resolve().parents[1]
+CRONJOBS = {
+    "forecast-hourly": REPO / "deploy/forecast-hourly/cronjob.yaml",
+    "agent-job": REPO / "deploy/agent-job/cronjob.yaml",
+}
+
+
+def live(name: str) -> dict[str, Any]:
+    """The live CronJob, as the repo has it."""
+    return yaml.safe_load(CRONJOBS[name].read_text())
+
+
+def start(
+    tmp_path: pathlib.Path, *args: str, minute: int = 20, paused: bool = True
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
+    """Run the script against a fake cluster; give its result and the Job it created, if any."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True)
+    for name in CRONJOBS:
+        cronjob = live(name)
+        cronjob["spec"]["suspend"] = paused
+        (tmp_path / f"{name}.json").write_text(json.dumps(cronjob))
+    fakes = {
+        "gcloud": "echo /nowhere",
+        "date": f'case "$*" in *%M) echo {minute:02d} ;; *) echo 102030 ;; esac',
+        "kubectl": f"""case " $* " in
+  *" current-context "*) echo ctx ;;
+  *" get cronjob "*) cat "{tmp_path}/$7.json" ;;
+  *" create -f - "*) cat >"{tmp_path}/created.json" ;;
+esac""",
+    }
+    for name, body in fakes.items():
+        (bin_dir / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    result = subprocess.run(
+        ["/bin/bash", str(REPO / "scripts/dev_day.sh"), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+    created = tmp_path / "created.json"
+    return result, json.loads(created.read_text()) if created.exists() else None
+
+
+def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_scores_and_judges(
+    tmp_path: pathlib.Path,
+) -> None:
+    result, job = start(tmp_path, "agent", "2026-12-08")
+
+    assert result.returncode == 0, result.stderr
+    assert job is not None
+    pod = job["spec"]["template"]["spec"]
+    live_pod = live("agent-job")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    command = pod["containers"][0].pop("command")
+    del live_pod["containers"][0]["command"]
+    # Everything but the command is the live pod's: image, logins, keys, limits, machine.
+    assert pod == live_pod
+    assert job["spec"]["backoffLimit"] == 0
+
+    # What the pod's shell really runs, with a `python` that prints its arguments.
+    fake = tmp_path / "pod"
+    fake.mkdir()
+    (fake / "python").write_text('#!/bin/sh\necho "$*"\n')
+    (fake / "python").chmod(0o755)
+    ran = subprocess.run(
+        command, capture_output=True, text=True, check=True, env={"PATH": f"{fake}:/bin:/usr/bin"}
+    ).stdout.splitlines()
+    label = "dev-day-2026-12-08"
+    hours = ["2026-12-07T23:00Z"] + [f"2026-12-08T{hour:02d}:00Z" for hour in range(23)]
+    assert ran == [
+        *(f"-m velib.agent.job --replay {label} --clock {hour}" for hour in hours),
+        "-m velib.agent.evals --write-scores",
+        f"-m velib.agent.evals --judge --label {label}",
+    ]
+
+
+def test_the_forecasts_are_the_live_pod_for_the_day_and_the_4_hours_before_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    result, job = start(tmp_path, "forecasts", "2026-12-08", minute=20)
+
+    assert result.returncode == 0, result.stderr
+    assert job is not None
+    pod = job["spec"]["template"]["spec"]
+    live_pod = live("forecast-hourly")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    live_pod["containers"][0]["args"] += [
+        *("--replay", "dev-day-2026-12-08"),
+        *("--clock", "2026-12-07T19:00Z"),
+        *("--last-clock", "2026-12-08T22:00Z"),
+    ]
+    assert pod == live_pod
+    # Stopped at 3 past, before the live forecast needs the machine at 8 past.
+    assert job["spec"]["activeDeadlineSeconds"] == 43 * 60
+
+
+def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
+    tmp_path: pathlib.Path,
+) -> None:
+    _, job = start(tmp_path, "agent", "2026-12-08", "22")
+
+    assert job is not None
+    command = job["spec"]["template"]["spec"]["containers"][0]["command"]
+    assert command[-2:] == ["2026-12-08T21:00Z", "2026-12-08T22:00Z"]
+
+
+@pytest.mark.parametrize(
+    ("args", "minute", "paused"),
+    [
+        pytest.param(("agent", "2026-12-12"), 20, True, id="a day of the take-home week"),
+        pytest.param(("forecasts", "2026-12-04"), 20, True, id="a day before the dev days"),
+        pytest.param(("agent", "2026-12-08", "24"), 20, True, id="no such hour"),
+        pytest.param(("forecasts", "2026-12-08"), 10, True, id="while the live forecast runs"),
+        pytest.param(("forecasts", "2026-12-08"), 40, True, id="too late to finish"),
+        pytest.param(("agent", "2026-12-08"), 20, False, id="while the live agent is on"),
+        pytest.param(("judge", "2026-12-08"), 20, True, id="no such step"),
+    ],
+)
+def test_it_starts_nothing_when_it_should_not(
+    tmp_path: pathlib.Path, args: tuple[str, ...], minute: int, paused: bool
+) -> None:
+    result, job = start(tmp_path, *args, minute=minute, paused=paused)
+
+    assert result.returncode != 0
+    assert job is None

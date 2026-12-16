@@ -64,6 +64,12 @@ kubectl -n velib delete cronjob forecast-hourly                                 
 
 Runs already saved stay in the database either way.
 
+## Forecasting a past day again
+
+`scripts/dev_day.sh` runs one past development day in a copy of this CronJob's pod,
+then the agent's, each started by hand. Those runs are saved as replays under the
+label `dev-day-DAY`, so the live agent never reads them.
+
 ## Every Job needs a small-disk compute class
 
 The project's SSD_TOTAL_GB quota is 250 GB and can't be raised. Autopilot's default
