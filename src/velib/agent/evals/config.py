@@ -13,7 +13,9 @@ class JudgeSettings(pydantic_settings.BaseSettings):
     the repo's Git-ignored .env.
     """
 
-    model_config = pydantic_settings.SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = pydantic_settings.SettingsConfigDict(
+        env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     anthropic_api_key: pydantic.SecretStr
 

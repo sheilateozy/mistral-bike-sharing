@@ -5,8 +5,12 @@ import socket
 import tempfile
 
 import pydantic
+import pydantic_settings
 import pytest
 
+from velib import config
+from velib.agent.evals.config import JudgeSettings
+from velib.agent.review.config import ReviewSettings
 from velib.config import Settings
 
 
@@ -60,3 +64,34 @@ def test_env_file_in_working_folder_is_read(tmp_path: pathlib.Path) -> None:
 
     assert settings.raw_bucket == "raw-files"
     assert settings.collector_name == "collector-0"
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [config.DatabaseSettings, config.Settings, JudgeSettings, ReviewSettings],
+    ids=lambda kind: kind.__name__,
+)
+def test_a_missing_setting_s_error_does_not_show_the_other_values(
+    settings: type[pydantic_settings.BaseSettings],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+) -> None:
+    """pydantic's error prints its input; a key read from .env must not appear in it."""
+    secret = "sk-this-must-never-be-printed"
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(f"EXA_API_KEY={secret}\nMISTRAL_API_KEY={secret}\n")
+    for name in (
+        "DATABASE_URL",
+        "ANTHROPIC_API_KEY",
+        "MISTRAL_API_KEY",
+        "EXA_API_KEY",
+        "LLM_DATABASE_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    with pytest.raises(pydantic.ValidationError) as raised:
+        settings()
+
+    # pydantic shortens a long value to its ends, so look for each end too.
+    shown = str(raised.value)
+    assert all(piece not in shown for piece in (secret, secret[:8], secret[-8:]))
