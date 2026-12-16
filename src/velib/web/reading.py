@@ -175,7 +175,7 @@ async def _labels_of_runs(session: Session, run_ids: Sequence[uuid.UUID]) -> dic
     }
 
 
-def _move(direction: str | None, bikes_needed: int, by_when: str | None) -> schemas.Move:
+def move(direction: str | None, bikes_needed: int, by_when: str | None) -> schemas.Move:
     """A move as the page shows it."""
     return schemas.Move(
         direction=Direction(direction) if direction else None,
@@ -203,7 +203,7 @@ def _decision(
     return schemas.Decision(
         source=DecisionSource(row.source),
         decision=tables.Decision(row.decision) if row.decision else None,
-        move=_move(row.direction, row.bikes_needed, row.by_when),
+        move=move(row.direction, row.bikes_needed, row.by_when),
         reason=trace.passages(row.reason, labels, placed[0]),
         reports=[
             trace.report(report, labels, at) for report, at in zip(reports, placed[1:], strict=True)
@@ -260,7 +260,7 @@ async def hour(session: Session, clock: datetime.datetime, label: str | None) ->
         ):
             proposals[need.station_id] = schemas.Proposal(
                 rank=need.rank or 0,
-                move=_move(need.direction, need.bikes_needed or 0, need.by_when),
+                move=move(need.direction, need.bikes_needed or 0, need.by_when),
                 chance=need.chance or 0.0,
             )
         for anomaly in await session.scalars(
@@ -366,7 +366,7 @@ async def _proposal(session: Session, found: AgentRun) -> schemas.Proposal | Non
         return None
     return schemas.Proposal(
         rank=need.rank or 0,
-        move=_move(need.direction, need.bikes_needed or 0, need.by_when),
+        move=move(need.direction, need.bikes_needed or 0, need.by_when),
         chance=need.chance or 0.0,
     )
 

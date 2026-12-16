@@ -18,8 +18,9 @@ import pydantic
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.agent.tables import AgentRun, RunKind
-from velib.web import evals, judged, schemas
+from velib.agent import tables
+from velib.agent.tables import AgentRun, Need, NeedStatus, RunKind, StationDecision
+from velib.web import evals, judged, kinds, reading, schemas
 
 type Session = sqlalchemy.ext.asyncio.AsyncSession
 
@@ -36,6 +37,8 @@ METRICS: Final = (
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 SERIES: Final = ("bikes", "pickups", "returns")
 STEPS: Final = ("1", "2", "3")
+# The most examples the view shows of one verdict.
+EXAMPLES: Final = 3
 
 
 class _Row(pydantic.BaseModel):
@@ -168,7 +171,7 @@ def saves(rows: list[_Row]) -> schemas.Saves | None:
 
 
 def result(agent: float, forecast: float) -> str | None:
-    """The sentence in the box above the two bars, from the unrounded totals.
+    """The sentence above the two bars, from the unrounded totals.
 
     The percentage is the gap over the lower total, rounded half up. With either total
     at zero or below, a share means nothing: None, and the page shows the bars alone.
@@ -179,10 +182,10 @@ def result(agent: float, forecast: float) -> str | None:
         (max(agent, forecast) - min(agent, forecast)) / min(agent, forecast) * 100 + 0.5
     )
     if share == 0:
-        return "The agent saved as many riders as the forecast alone."
+        return "The agent saves as many riders as the forecast alone."
     if agent > forecast:
-        return f"The agent saved {share}% more riders than the forecast alone."
-    return f"The forecast alone saved {share}% more riders than the agent."
+        return f"The agent saves {share}% more riders than the forecast alone."
+    return f"The forecast alone saves {share}% more riders than the agent."
 
 
 def _judged(row: _Row) -> schemas.Judged:
@@ -261,47 +264,89 @@ def _forecast(row: _Row) -> schemas.ForecastAccuracy:
     )
 
 
-def _paris_day(row: _Row) -> datetime.date | None:
-    """The Paris day a row is for: its own day, or its run's hour's, as the hour view names it."""
-    if row.paris_day is not None:
-        return row.paris_day
-    return None if row.clock is None else row.clock.astimezone(PARIS).date()
-
-
-def _on(rows: list[_Row], day: datetime.date) -> list[_Row]:
-    """The rows of one Paris day; a period row covers several days, so it is left out.
-
-    The forecast row stays: it is the set's one figure, with no day of its own.
-    """
-    return [
-        row
-        for row in rows
-        if row.metric == "forecast_accuracy"
-        or (row.metric != "period_saves" and _paris_day(row) == day)
-    ]
-
-
-async def scores(
-    session: Session, kind: RunKind, label: str | None, day: datetime.date | None = None
-) -> schemas.Scores:
-    """Everything the Scores view shows for run set (`kind`, `label`), or for one of its days."""
-    rows = await _rows(session, kind, label) if await evals.present(session) else []
-    # A day is finished once its whole-day row is written, after its last hour is built.
-    finished = sorted(
-        {d.paris_day for d in _kept((r for r in rows if r.metric == "day_saves"), _day)}
+async def _decided(session: Session, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, schemas.Decided]:
+    """What each run decided, with code's proposal for its station in its hour."""
+    if not run_ids:
+        return {}
+    found = await session.execute(
+        sqlalchemy.select(StationDecision, Need)
+        .outerjoin(
+            Need,
+            sqlalchemy.and_(
+                Need.hour_id == StationDecision.hour_id,
+                Need.station_id == StationDecision.station_id,
+                Need.status == NeedStatus.LISTED,
+            ),
+        )
+        .where(StationDecision.agent_run_id.in_(run_ids))
     )
-    if day is not None:
-        rows = _on(rows, day)
+    decided: dict[uuid.UUID, schemas.Decided] = {}
+    for row, need in found:
+        if row.agent_run_id is None:
+            continue
+        reports = [r for r in row.reports or [] if isinstance(r, Mapping)]
+        decided[row.agent_run_id] = schemas.Decided(
+            decision=tables.Decision(row.decision) if row.decision else None,
+            move=reading.move(row.direction, row.bikes_needed, row.by_when),
+            proposed=None
+            if need is None
+            else reading.move(need.direction, need.bikes_needed or 0, need.by_when),
+            reported=[kinds.kind_of(str(r.get("kind", ""))).title for r in reports],
+        )
+    return decided
+
+
+def _picked(runs: list[schemas.Judged], did: Callable[[schemas.Judged], bool]) -> list[uuid.UUID]:
+    """Up to `EXAMPLES` runs, by the fixed rule (spec, "Agent judgement").
+
+    Runs that did something come first, newest first (station order within an hour),
+    and a station isn't repeated while another is left.
+    """
+    ordered = sorted(runs, key=lambda run: (-run.clock.timestamp(), run.station_id))
+    picked: list[schemas.Judged] = []
+    for want, fresh in ((True, True), (False, True), (True, False), (False, False)):
+        for run in ordered:
+            if len(picked) == EXAMPLES:
+                break
+            seen = {p.station_id for p in picked}
+            if run not in picked and did(run) == want and not (fresh and run.station_id in seen):
+                picked.append(run)
+    return [run.agent_run_id for run in picked]
+
+
+def examples(judged: list[schemas.Judged]) -> schemas.Examples:
+    """The example runs of each verdict: a changed move, or a filed report, counts as doing something."""
+
+    def changed(run: schemas.Judged) -> bool:
+        return run.decided is not None and run.decided.decision == tables.Decision.CHANGE
+
+    def reported(run: schemas.Judged) -> bool:
+        return run.decided is not None and bool(run.decided.reported)
+
+    with_reports = [run for run in judged if run.reports is not None]
+    return schemas.Examples(
+        move_sound=_picked([r for r in judged if r.move.sound], changed),
+        move_weak=_picked([r for r in judged if not r.move.sound], changed),
+        reports_sound=_picked([r for r in with_reports if r.reports and r.reports.sound], reported),
+        reports_weak=_picked(
+            [r for r in with_reports if r.reports and not r.reports.sound], reported
+        ),
+    )
+
+
+async def scores(session: Session, kind: RunKind, label: str | None) -> schemas.Scores:
+    """Everything the Scores view shows for run set (`kind`, `label`): every figure is the set's."""
+    rows = await _rows(session, kind, label) if await evals.present(session) else []
     sound = _kept((r for r in rows if r.metric == "trace_judge"), _judged)
-    # The set's own row: every figure on the view is for the set's own days.
+    decided = await _decided(session, [run.agent_run_id for run in sound])
+    sound = [run.model_copy(update={"decided": decided.get(run.agent_run_id)}) for run in sound]
     forecast = _kept((r for r in rows if r.metric == "forecast_accuracy"), _forecast)
     return schemas.Scores(
         run_kind=kind,
         label=label,
-        day=day,
-        finished_days=finished,
         saves=saves(rows),
         sound=sound or None,
+        examples=examples(sound) if sound else None,
         grounded=grounded(rows),
         forecast=forecast[0] if forecast else None,
     )

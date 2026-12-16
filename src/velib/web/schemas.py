@@ -431,14 +431,40 @@ class Saves(pydantic.BaseModel):
     result: str | None
 
 
+class Decided(pydantic.BaseModel):
+    """What a judged run decided, as the Scores view's examples say it.
+
+    `proposed` is code's move for the station that hour, None when code listed none;
+    `reported` names each report the run filed by its kind's title.
+    """
+
+    decision: tables.Decision | None
+    move: Move
+    proposed: Move | None
+    reported: list[str]
+
+
 class Judged(pydantic.BaseModel):
-    """One run the trace judge read: its move's verdict, and its reports' (None on an older row)."""
+    """One run the trace judge read: its move's verdict, and its reports' (None on an older row).
+
+    `decided` is None for a run that saved no decision.
+    """
 
     agent_run_id: uuid.UUID
     clock: datetime.datetime
     station_id: int
     move: Verdict
     reports: Verdict | None
+    decided: Decided | None = None
+
+
+class Examples(pydantic.BaseModel):
+    """The runs the Scores view shows as examples of each verdict, up to 3 each, in order."""
+
+    move_sound: list[uuid.UUID]
+    move_weak: list[uuid.UUID]
+    reports_sound: list[uuid.UUID]
+    reports_weak: list[uuid.UUID]
 
 
 class FailedClaim(pydantic.BaseModel):
@@ -484,11 +510,8 @@ class Scores(pydantic.BaseModel):
 
     run_kind: RunKind
     label: str | None
-    # The one Paris day every part is for, or None for all the set's days.
-    day: datetime.date | None
-    # The set's days with a whole-day row, oldest first: the choices above the headline.
-    finished_days: list[datetime.date]
     saves: Saves | None
     sound: list[Judged] | None
+    examples: Examples | None
     grounded: Grounded | None
     forecast: ForecastAccuracy | None
