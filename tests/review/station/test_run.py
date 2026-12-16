@@ -42,13 +42,14 @@ async def test_a_bad_label_is_refused_by_name_and_the_fixed_answer_is_accepted(
     task = StationTask(station_facts())
     bad = {
         "move": KEEP_MOVE | {"reason": "Pick-ups total 60 [q1]."},
-        "reports": [],
-        "note_for_next_run": "Checked at 14:00 [q4].",
+        "reports": [{"kind": "station_fault", "reason": "Frozen since 09:00 [q4]."}],
+        "note_for_next_run": None,
     }
     good = {
         "move": KEEP_MOVE | {"reason": "Pick-ups total 60 [q1], as usual [context]."},
         "reports": [{"kind": "station_fault", "reason": "No pick-up for hours [q1]."}],
-        "note_for_next_run": None,
+        # A label in the note, even one that names no result, is never refused.
+        "note_for_next_run": "Checked at 14:00 [q4].",
     }
     scripted = ScriptedModel(
         says(call("query_data", "c1", query=TRIPS, objective="Pick-ups at the station so far?")),

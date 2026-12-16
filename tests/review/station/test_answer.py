@@ -40,7 +40,7 @@ def test_a_keep_saves_codes_proposal_with_the_agents_reason_and_reports() -> Non
         "by_when": "15:00",
         "reason": "Nothing nearby [context].",
         "reports": [report],
-        "note_for_next_run": "No strike today [w1].",
+        "note_for_next_run": "No strike today.",
         "source": "agent",
     }
 
@@ -138,3 +138,20 @@ def test_strip_citations_takes_out_every_label_and_tidies_the_spaces(
     written: str, stripped: str
 ) -> None:
     assert strip_citations(written) == stripped
+
+
+@pytest.mark.parametrize(
+    ("note", "saved"),
+    [
+        (
+            "No strike today [w1]; market until 13:30 [q2, context].",
+            "No strike today; market until 13:30.",
+        ),
+        ("Made up [q99].", "Made up."),
+        ("[q1]", None),  # nothing left but a label
+        ("A list [1, 2] stays.", "A list [1, 2] stays."),
+        (None, None),
+    ],
+)
+def test_the_note_is_saved_without_its_labels(note: str | None, saved: str | None) -> None:
+    assert final_move(FACTS, answer(note=note)).note_for_next_run == saved

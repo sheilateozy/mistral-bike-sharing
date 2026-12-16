@@ -177,7 +177,7 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
     # Moved on whenever the prompt, the tools or the station map changes.
-    assert PROMPT_VERSION == "station-2026-12-16.19"
+    assert PROMPT_VERSION == "station-2026-12-16.20"
     assert NEED.name == "station"
 
 
@@ -525,7 +525,31 @@ def test_the_agent_is_told_code_checks_no_reason_s_length(task: StationTask) -> 
     # However it is worded: the only word count in the checks is the note's.
     assert re.findall(r"(\d+) words", checks) == ["150"]
     assert "every reason is filled" in checks
-    assert "the note for the next run has at most 150 words, labels not counted" in checks
+    assert "the note for the next run has at most 150 words)" in checks
     # The lengths are still told, as instructions.
     assert "at most 25 words" in flat
     assert "The move's reason may have at most 60 words and a report's reason at most 80" in flat
+
+
+NOTE_NO_LABELS = (
+    "Put no source labels in it, such as [q2] or [w1]: your next run numbers its own look-ups "
+    "afresh, so they point at nothing there."
+)
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_the_note_holds_no_labels_and_nothing_asks_for_them(task: StationTask) -> None:
+    flat = _flat(task.system_prompt)
+    row = flat[
+        flat.index("**The note for the next run.**") : flat.index("**How to write a reason.**")
+    ]
+    assert row.strip().endswith(NOTE_NO_LABELS)
+    cite = flat[flat.index("# How to cite") : flat.index("# Your tools")]
+    assert "These rules are for your reasons. The note for the next run holds no labels." in cite
+    note = task.final_tool["function"]["parameters"]["properties"]["note_for_next_run"]
+    assert "No source labels" in note["description"]
+    assert "[" not in note["description"]
+    # The checks no longer speak of labels in the note.
+    checks = flat[flat.index("Code then checks") : flat.index("If a check fails")]
+    assert "labels not counted" not in checks
+    assert "every label in your reasons exists" in checks

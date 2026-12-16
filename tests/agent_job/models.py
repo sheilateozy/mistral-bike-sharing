@@ -14,7 +14,9 @@ from tests.review.fakes import call, says
 from velib.agent.review import model
 
 KEEP = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
-NOTE = "No strike today [context]; market here until 13:30."
+NOTE = "No strike today [context]; market here until 13:30 [w1]."
+# The note as saved: its labels taken out.
+SAVED_NOTE = "No strike today; market here until 13:30."
 
 
 class StationModels:

@@ -14,7 +14,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.agent_job import scene
-from tests.agent_job.models import NOTE, StationModels
+from tests.agent_job.models import SAVED_NOTE, StationModels
 from tests.review.fakes import ListedSearch, pages
 from velib.agent import tables
 from velib.agent.job import needs, run, settings
@@ -95,7 +95,7 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
     )
     assert (fills.on_need_list, fills.anomaly_fired) == (True, False)
     assert fills.reason == "As code proposes [context]."
-    assert fills.note_for_next_run == NOTE
+    assert fills.note_for_next_run == SAVED_NOTE
     both = decided[scene.BOTH]
     assert both.note_for_next_run is None
     assert (both.source, both.decision, both.on_need_list, both.anomaly_fired) == (

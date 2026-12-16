@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from tests.review.station.factories import anomaly_facts, station_facts
+from velib.agent.review.checks import answer_problems
 from velib.agent.review.station.facts import Proposal
 from velib.agent.review.station.task import StationTask
 
@@ -192,3 +193,23 @@ def test_no_reason_is_refused_for_its_length_with_or_without_a_report() -> None:
     assert problems(reason=_words(500)) == []
     assert problems([report("other")], reason=_words(500)) == []
     assert problems([report("other"), long], reason=_words(33)) == []
+
+
+def test_a_label_in_the_note_is_never_refused_real_or_made_up() -> None:
+    task = StationTask(station_facts())
+    answer = task.answer_type.model_validate(
+        {
+            "move": {"decision": "keep", "direction": None, "bikes_needed": None,
+                     "by_when": None, "reason": "Fine [q1]."},
+            "reports": [],
+            "note_for_next_run": "No strike [w9]; market [q1, context] until 13:30 [q77].",
+        }
+    )  # fmt: skip
+    assert answer_problems(task, answer, result_ids={"q1"}) == []
+
+
+def test_the_note_s_words_are_counted_after_its_labels_are_taken_out() -> None:
+    labelled = " ".join(f"word{n} [q{n + 1}]" for n in range(170))
+    assert problems(note=labelled) == []
+    (found,) = problems(note=_words(171))
+    assert "label" not in found

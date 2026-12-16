@@ -110,9 +110,12 @@ class StationTask:
         return self._answer_type
 
     def reasons_of(self, answer: DecisionAnswer) -> Sequence[str]:
-        """The move's reason, each report's reason, and the note: every label in them must exist."""
-        note = [answer.note_for_next_run] if answer.note_for_next_run else []
-        return [answer.move.reason, *(report.reason for report in answer.reports), *note]
+        """The move's reason and each report's reason: every label in them must exist.
+
+        Not the note: it holds no labels, and any that slip in are taken out when it
+        is saved, never refused.
+        """
+        return [answer.move.reason, *(report.reason for report in answer.reports)]
 
     def problems(self, answer: DecisionAnswer) -> list[str]:
         """The checks on how the answer's parts fit together, one sentence each.
@@ -173,7 +176,7 @@ class StationTask:
         said = words(answer.note_for_next_run)
         if said > NOTE_REFUSED_ABOVE:
             problems.append(
-                f"note_for_next_run has {said} words without its labels; it may have at most "
+                f"note_for_next_run has {said} words; it may have at most "
                 f"{NOTE_MAX_WORDS}. Keep only what your next run would otherwise have to find "
                 "again."
             )
@@ -259,7 +262,8 @@ class StationTask:
             "will read it when you next run for this station, usually an hour later. It holds "
             "what that run needn't find out again: each fact with the hours or dates it holds "
             'for and when it was checked, such as "no transport strike today (checked 09:00)" '
-            'or "street market here until 13:30". Null when there is nothing worth passing on.',
+            'or "street market here until 13:30". No source labels: your next run numbers its '
+            "own look-ups afresh. Null when there is nothing worth passing on.",
         }
         return tool(
             SUBMIT_DECISION,
