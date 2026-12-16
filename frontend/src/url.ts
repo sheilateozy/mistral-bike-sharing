@@ -1,7 +1,8 @@
 /**
  * The page's state lives in the address bar, so any view can be shared as a link:
- * `?source=scratch&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<id>&step=answer&cite=q3`.
- * Live has one run set; scratch names its set by `label`. `cite` opens one cited tool call.
+ * `?source=development&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<id>&step=answer&cite=q3`.
+ * Live has one run set; development names its set by `label`. `cite` opens one cited tool call.
+ * An old link's `source=scratch` reads as development.
  */
 import { useSyncExternalStore } from "react";
 
@@ -32,7 +33,9 @@ function subscribe(onChange: () => void): () => void {
 
 function parse(search: string): View {
   const params = new URLSearchParams(search);
-  return Object.fromEntries(KEYS.map((key) => [key, params.get(key)])) as unknown as View;
+  const view = Object.fromEntries(KEYS.map((key) => [key, params.get(key)])) as unknown as View;
+  // The development week's old name, from links shared before the rename.
+  return view.source === "scratch" ? { ...view, source: "development" } : view;
 }
 
 /** The view in the address bar; re-renders when it changes. */

@@ -1,4 +1,4 @@
-"""The activity page in a real browser, against the real server and the scratch database.
+"""The activity page in a real browser, against the real server and the development week's database.
 
 Start the server first (see the repo README's "Activity page" section), then:
 `uv run --project e2e_tests pytest e2e_tests --base-url http://127.0.0.1:8000`.
@@ -17,14 +17,14 @@ import pytest
 expect = playwright.sync_api.expect
 
 SET = "dev-job-check"
-PAGE = f"?source=scratch&label={SET}"
+PAGE = f"?source=development&label={SET}"
 HOUR = "2026-12-04T08:00:00Z"
 
 
 @pytest.fixture
 def hour(page: playwright.sync_api.Page, base_url: str) -> dict[str, Any]:
     """The API's answer for the hour the tests look at."""
-    response = page.request.get(f"{base_url}/api/sources/scratch/hours/{HOUR}?label={SET}")
+    response = page.request.get(f"{base_url}/api/sources/development/hours/{HOUR}?label={SET}")
     assert response.ok
     return response.json()
 
@@ -32,7 +32,7 @@ def hour(page: playwright.sync_api.Page, base_url: str) -> dict[str, Any]:
 @pytest.fixture
 def names(page: playwright.sync_api.Page, base_url: str) -> dict[int, str]:
     """Each station's name, by id."""
-    response = page.request.get(f"{base_url}/api/sources/scratch/overview")
+    response = page.request.get(f"{base_url}/api/sources/development/overview")
     assert response.ok
     return {s["station_id"]: s["name"] for s in response.json()["stations"]}
 
@@ -59,19 +59,49 @@ def test_the_hour_shows_in_paris_time_with_the_run_set_by_the_switch(
     picker = page.get_by_role("button", name=re.compile("^Run set: Run "))
     expect(picker).to_be_visible()
     expect(picker).not_to_contain_text(SET)
-    # A backtest never wears a "Live" or "Replay" label: only the switch says Live.
-    expect(page.get_by_text("Replay", exact=True)).to_have_count(0)
-    expect(page.get_by_text("Live", exact=True)).to_have_count(1)
-    expect(page.get_by_role("button", name="Live", exact=True)).to_have_count(1)
+    # A backtest never wears a "Live" or "Replay" label: only the switch names the weeks.
+    expect(
+        page.get_by_text(re.compile("replay|scratch|live database", re.IGNORECASE))
+    ).to_have_count(0)
+    expect(page.get_by_text("Live", exact=True)).to_have_count(0)
+
+
+def test_the_switch_names_the_two_weeks_and_the_i_says_what_each_is(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    # An old link that names the scratch source opens the development week.
+    page.goto(f"{base_url}/?source=scratch&label={SET}&hour={HOUR}")
+    weeks = page.get_by_role("group", name="Week")
+    expect(weeks.get_by_role("button", name="Development week (5\u201311 Dec)")).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(weeks.get_by_role("button", name="Live week (12\u201318 Dec)")).to_be_visible()
+    about = page.get_by_role("button", name="About the two weeks")
+    note = page.get_by_role("tooltip")
+    expect(note).to_be_hidden()
+    about.hover()
+    expect(note).to_contain_text("Development week, 5 to 11 December. The days we tuned")
+    expect(note).to_contain_text("Live week, 12 to 18 December. The take-home week.")
+    page.keyboard.press("Escape")
+    expect(note).to_be_hidden()
+    page.mouse.move(0, 0)
+    about.focus()
+    expect(note).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(note).to_be_hidden()
 
 
 def test_the_closed_picker_names_the_days_a_set_covers(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """One day by itself; several as a span, from the first to the last."""
-    sets = page.request.get(f"{base_url}/api/sources/scratch/overview").json()["run_sets"]
-    several = next(s for s in sets if s["first_clock"][:10] != s["last_clock"][:10])
-    page.goto(f"{base_url}/?source=scratch&label={several['label']}")
+    sets = page.request.get(f"{base_url}/api/sources/development/overview").json()["run_sets"]
+
+    def day(clock: str) -> datetime.date:
+        return datetime.datetime.fromisoformat(clock).astimezone(PARIS).date()
+
+    several = next(s for s in sets if day(s["first_clock"]) != day(s["last_clock"]))
+    page.goto(f"{base_url}/?source=development&label={several['label']}")
     expect(page.get_by_role("button", name=re.compile("^Run set: "))).to_have_text(
         re.compile(r"· \w{3} \d+ \w{3} to \w{3} \d+ \w{3}$")
     )
@@ -188,13 +218,13 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
 def test_the_run_list_puts_the_latest_run_first_with_its_hours(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
     sets = overview["run_sets"]
     newest = max((s for s in sets if s["last_run_at"]), key=lambda s: s["last_run_at"])
-    # Other sessions write runs to the scratch database while this runs: the page gets
+    # Other sessions write runs to the development week's database while this runs: the page gets
     # the same run sets this test read, so the two can't fall out of step.
-    page.route("**/api/sources/scratch/overview", lambda route: route.fulfill(json=overview))
-    page.goto(f"{base_url}/?source=scratch")
+    page.route("**/api/sources/development/overview", lambda route: route.fulfill(json=overview))
+    page.goto(f"{base_url}/?source=development")
     # The newest set heads the list, each named from its data; the page opens on the
     # newest finished set of real runs, and a set still running says so.
     page.get_by_role("button", name=re.compile("^Run set: ")).click()
@@ -235,12 +265,12 @@ PLANTED = "One fault was planted in this hour's data, and the forecast was not r
 def test_every_built_examples_hour_says_a_fault_was_planted_and_no_real_hour_does(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    sets = page.request.get(f"{base_url}/api/sources/scratch/overview").json()["run_sets"]
+    sets = page.request.get(f"{base_url}/api/sources/development/overview").json()["run_sets"]
     built = [s for s in sets if (s["label"] or "").startswith("built-examples") and s["last_clock"]]
     assert any(s["label"] != "built-examples" for s in built), "no numbered built set to check"
     for run_set in [*built, next(s for s in sets if s["label"] == SET)]:
         page.goto(
-            f"{base_url}/?source=scratch&label={run_set['label']}&hour={run_set['last_clock']}"
+            f"{base_url}/?source=development&label={run_set['label']}&hour={run_set['last_clock']}"
         )
         expect(page.get_by_role("heading", level=1)).to_be_visible()
         notice = page.get_by_text(PLANTED)
@@ -250,7 +280,7 @@ def test_every_built_examples_hour_says_a_fault_was_planted_and_no_real_hour_doe
 def test_a_set_switch_never_shows_the_old_sets_hour_under_the_new_one(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    sets = page.request.get(f"{base_url}/api/sources/scratch/overview").json()["run_sets"]
+    sets = page.request.get(f"{base_url}/api/sources/development/overview").json()["run_sets"]
     index, other = next((i, s["label"]) for i, s in enumerate(sets) if s["label"] != SET)
     _open_hour(page, base_url)
     expect(page.get_by_role("article").first).to_be_visible()
@@ -456,16 +486,16 @@ def test_nothing_says_the_agent_changed_codes_proposal(
 
 def _runs(page: playwright.sync_api.Page, base_url: str, label: str = SET) -> Any:
     """Each run of a set, hour by hour: its clock, its station's hour and its trace."""
-    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
     run_set = next(s for s in overview["run_sets"] if s["label"] == label)
     for mark in run_set["hours"]:
         hour = page.request.get(
-            f"{base_url}/api/sources/scratch/hours/{mark['clock']}?label={label}"
+            f"{base_url}/api/sources/development/hours/{mark['clock']}?label={label}"
         ).json()
         for station in hour["stations"]:
             if station["decision"] and station["decision"]["agent_run_id"]:
                 run = station["decision"]["agent_run_id"]
-                trace = page.request.get(f"{base_url}/api/sources/scratch/runs/{run}").json()
+                trace = page.request.get(f"{base_url}/api/sources/development/runs/{run}").json()
                 yield mark["clock"], station, trace
 
 
@@ -500,7 +530,7 @@ def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     # The test set has no refused answer; the newest set holding one is used instead.
-    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
     clock, trace, call, label = next(
         (clock, trace, call, run_set["label"])
         for run_set in overview["run_sets"]
@@ -510,7 +540,7 @@ def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
         if call["answer"] and not call["ok"]
     )
     page.goto(
-        f"{base_url}/?source=scratch&label={label}&hour={clock}"
+        f"{base_url}/?source=development&label={label}&hour={clock}"
         f"&run={trace['agent_run_id']}&step=call-{call['seq']}"
     )
     detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
@@ -530,18 +560,18 @@ def test_a_station_only_an_anomaly_brought_wears_a_mark_on_card_and_map(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """Not on code's list, so no rank: "!" on its card and its dot, never an empty ring."""
-    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
     label, clock, station = next(
         (run_set["label"], mark["clock"], station)
         for run_set in overview["run_sets"]
         for mark in run_set["hours"]
         for station in page.request.get(
-            f"{base_url}/api/sources/scratch/hours/{mark['clock']}?label={run_set['label']}"
+            f"{base_url}/api/sources/development/hours/{mark['clock']}?label={run_set['label']}"
         ).json()["stations"]
         if station["display"] == "card" and station["proposal"] is None and station["anomaly"]
     )
     name = overview_name(overview, station["station_id"])
-    page.goto(f"{base_url}/?source=scratch&label={label}&hour={clock}")
+    page.goto(f"{base_url}/?source=development&label={label}&hour={clock}")
     card = page.get_by_role("article", name=name, exact=True)
     expect(card.get_by_text("!", exact=True)).to_be_visible()
     dot = page.get_by_role("img", name="Map of the ten stations in Paris").get_by_text(
@@ -593,7 +623,7 @@ def test_a_shared_link_reopens_the_same_step_and_arrows_walk_the_stations_runs(
 ) -> None:
     run = next(s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"])
     run_id = run["decision"]["agent_run_id"]
-    trace = page.request.get(f"{base_url}/api/sources/scratch/runs/{run_id}").json()
+    trace = page.request.get(f"{base_url}/api/sources/development/runs/{run_id}").json()
     page.goto(f"{base_url}/{PAGE}&hour={HOUR}&run={run_id}&step=answer")
     panel = page.get_by_role("dialog")
     detail = panel.get_by_role("region", name="Step detail")
@@ -611,9 +641,7 @@ def test_the_live_source_says_plainly_when_it_cannot_be_read(
 ) -> None:
     page.goto(f"{base_url}/?source=live")
     expect(page.get_by_role("status")).to_contain_text(
-        re.compile(
-            "live database (isn't set up here|has no agent tables yet|right now)", re.IGNORECASE
-        )
+        re.compile("live week (isn't set up here|has no agent tables yet|right now)", re.IGNORECASE)
     )
 
 
@@ -654,7 +682,7 @@ def test_the_note_for_the_next_run_comes_after_the_cited_calls(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     # The test set's prompt left no notes; the newest set holding one is used instead.
-    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
     clock, trace, label = next(
         (clock, trace, run_set["label"])
         for run_set in overview["run_sets"]
@@ -664,7 +692,7 @@ def test_the_note_for_the_next_run_comes_after_the_cited_calls(
         and any(p["citations"] for p in trace["decision"]["reason"])
     )
     page.goto(
-        f"{base_url}/?source=scratch&label={label}&hour={clock}"
+        f"{base_url}/?source=development&label={label}&hour={clock}"
         f"&run={trace['agent_run_id']}&step=answer"
     )
     detail = page.get_by_role("region", name="Step detail")
@@ -683,7 +711,7 @@ def test_the_note_for_the_next_run_comes_after_the_cited_calls(
 def test_the_context_shows_the_note_the_run_was_given(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
     clock, trace, label = next(
         (clock, trace, run_set["label"])
         for run_set in overview["run_sets"]
@@ -691,7 +719,7 @@ def test_the_context_shows_the_note_the_run_was_given(
         if trace["given_note"]
     )
     page.goto(
-        f"{base_url}/?source=scratch&label={label}&hour={clock}"
+        f"{base_url}/?source=development&label={label}&hour={clock}"
         f"&run={trace['agent_run_id']}&step=context"
     )
     detail = page.get_by_role("region", name="Step detail")
@@ -703,8 +731,8 @@ def test_the_context_shows_the_note_the_run_was_given(
 def test_a_running_set_is_marked_and_never_opened_first(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    """The scratch data has no running set, so the test makes the newest one look running."""
-    real = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    """The development data has no running set, so the test makes the newest one look running."""
+    real = page.request.get(f"{base_url}/api/sources/development/overview").json()
     newest = next(
         s
         for s in real["run_sets"]
@@ -718,8 +746,8 @@ def test_a_running_set_is_marked_and_never_opened_first(
                 run_set["hours"][-1]["state"] = "running"
         route.fulfill(json=body)
 
-    page.route("**/api/sources/scratch/overview", running)
-    page.goto(f"{base_url}/?source=scratch")
+    page.route("**/api/sources/development/overview", running)
+    page.goto(f"{base_url}/?source=development")
     page.get_by_role("button", name=re.compile("^Run set: ")).click()
     choices = page.get_by_role("list", name="Run sets").get_by_role("button")
     marked = choices.filter(has=page.get_by_text("running", exact=True))
@@ -741,17 +769,17 @@ def _paris_hour(clock: str) -> str:
 
 def _trace_where(page: playwright.sync_api.Page, base_url: str, found: Any) -> Any:
     """The first run of any set for which `found(trace)` gives a value: (url, trace, value)."""
-    overview = page.request.get(f"{base_url}/api/sources/scratch/overview").json()
+    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
     for run_set in overview["run_sets"]:
         for clock, _, trace in _runs(page, base_url, run_set["label"]):
             value = found(trace)
             if value is not None:
                 url = (
-                    f"{base_url}/?source=scratch&label={run_set['label']}&hour={clock}"
+                    f"{base_url}/?source=development&label={run_set['label']}&hour={clock}"
                     f"&run={trace['agent_run_id']}"
                 )
                 return url, trace, value
-    pytest.fail("no run in the scratch data has what this test needs")
+    pytest.fail("no run in the development data has what this test needs")
 
 
 def _calls(trace: dict[str, Any]) -> list[dict[str, Any]]:
@@ -807,7 +835,7 @@ def test_timings_read_in_seconds_rounded_up(page: playwright.sync_api.Page, base
             call.update(duration_ms=ms, objective=f"Timed call {index}")
         route.fulfill(json=body)
 
-    page.route(f"**/api/sources/scratch/runs/{trace['agent_run_id']}", timed)
+    page.route(f"**/api/sources/development/runs/{trace['agent_run_id']}", timed)
     page.goto(url)
     steps = page.get_by_role("navigation", name="Steps of the run")
     for index, (_, shown) in enumerate(TIMINGS):
@@ -907,7 +935,7 @@ def test_the_trace_header_names_the_hours_the_arrows_go_to(
     expect(panel.get_by_role("banner")).not_to_contain_text("in Paris")
     expect(panel.get_by_text("Same station", exact=True)).to_have_count(0)
     for run, arrow in ((before, "previous"), (after, "next")):
-        clock = page.request.get(f"{base_url}/api/sources/scratch/runs/{run}").json()["clock"]
+        clock = page.request.get(f"{base_url}/api/sources/development/runs/{run}").json()["clock"]
         # The visible hour is part of the button's name, for screen readers too.
         name = re.compile(f"{arrow} run.*{_paris_hour(clock)}", re.IGNORECASE)
         expect(panel.get_by_role("button", name=name)).to_be_enabled()
@@ -1026,7 +1054,7 @@ def test_a_tool_the_page_does_not_know_shows_no_empty_input_or_output(
         call.update(tool="read_map", ok=False, error="No such tool.", answer=None)
         route.fulfill(json=body)
 
-    page.route(f"**/api/sources/scratch/runs/{run_id}", unknown)
+    page.route(f"**/api/sources/development/runs/{run_id}", unknown)
     page.goto(f"{base_url}/{PAGE}&hour={HOUR}&run={run_id}&step=call-1")
     detail = page.get_by_role("region", name="Step detail")
     expect(detail.get_by_text("No such tool.")).to_be_visible()
@@ -1040,7 +1068,7 @@ def test_the_day_total_sits_above_the_map_in_whole_riders(
     # This test alone gives the hour a made-up total, so it doesn't depend on the data.
     hour["day_saves_so_far"] = 37.6
     page.route(
-        re.compile(r"/api/sources/scratch/hours/2026-12-04T08(:|%3A)00(:|%3A)00Z"),
+        re.compile(r"/api/sources/development/hours/2026-12-04T08(:|%3A)00(:|%3A)00Z"),
         lambda route: route.fulfill(json=hour),
     )
     _open_hour(page, base_url)

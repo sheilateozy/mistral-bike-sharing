@@ -2,7 +2,7 @@
 
 Each connection starts with `default_transaction_read_only` on, so every
 transaction on it is read-only and Postgres itself refuses a write. A statement that runs longer than `STATEMENT_TIMEOUT_MS`
-is stopped by the server, so a slow query can never hold a live database.
+is stopped by the server, so a slow query can never hold a database.
 """
 
 import asyncio
@@ -28,8 +28,8 @@ CONNECT_TIMEOUT_SECONDS: Final = 5
 # How long the page waits to learn whether a source can be read at all.
 CHECK_SECONDS: Final = 8.0
 TITLES: Final[dict[SourceName, str]] = {
-    "scratch": "Scratch database",
-    "live": "Live database",
+    "development": "Development week",
+    "live": "Live week",
 }
 
 
@@ -47,8 +47,8 @@ class Sources:
 
     def _url(self, name: SourceName) -> pydantic.SecretStr | None:
         """The database URL of source `name`, if this server has one."""
-        if name == "scratch":
-            return self._settings.scratch_database_url
+        if name == "development":
+            return self._settings.development_database_url
         return self._settings.live_database_url
 
     def _engine(self, name: SourceName) -> sqlalchemy.ext.asyncio.AsyncEngine:

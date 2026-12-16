@@ -88,7 +88,7 @@ async def hour(
             fastapi.status.HTTP_422_UNPROCESSABLE_CONTENT,
             "A clock is a whole hour with its time zone, such as 2026-12-04T08:00:00Z.",
         )
-    # Live shows the live set only (no label); scratch shows replay sets only (a label).
+    # Live shows the live set only (no label); development shows replay sets only (a label).
     if (reading.KIND_OF_SOURCE[name] == RunKind.LIVE) != (label is None):
         raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
     async with sources.session(name) as session:

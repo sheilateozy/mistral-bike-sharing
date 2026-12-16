@@ -49,10 +49,11 @@ def last_whole_hour(now: datetime.datetime) -> datetime.datetime:
 
 
 # Which runs each source shows: live shows the live job's runs only, so a backtest can
-# never appear there; scratch holds development runs and shows the replay sets.
+# never appear there; the development week shows the replay sets, the agent's runs on
+# past hours. Both may read the same database: the run kind alone keeps them apart.
 KIND_OF_SOURCE: Final[dict[schemas.SourceName, RunKind]] = {
     "live": RunKind.LIVE,
-    "scratch": RunKind.REPLAY,
+    "development": RunKind.REPLAY,
 }
 
 
@@ -82,8 +83,8 @@ async def overview(
 ) -> schemas.Overview:
     """The ten stations, and the run sets this source shows, each with its hours.
 
-    Live has one set, the live job's, there even before its first hour. Scratch has
-    the replay sets, the one run most recently first.
+    Live has one set, the live job's, there even before its first hour. Development
+    has the replay sets, the one run most recently first.
     """
     ids = development_stations()
     found = {

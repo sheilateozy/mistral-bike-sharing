@@ -1,6 +1,6 @@
 """Record the activity page's proof video, asserting each result as it goes.
 
-Start the server on the scratch database (see src/velib/web/README.md), then:
+Start the server on the development week's database (see src/velib/web/README.md), then:
     uv run --project e2e_tests python e2e_tests/proof_activity.py --url http://127.0.0.1:8000 --out <dir>/proof.mp4
 
 Needs Google Chrome and Playwright's ffmpeg (`playwright install ffmpeg`).
@@ -49,11 +49,11 @@ expect = playwright.sync_api.expect
 
 
 def flow(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
-    """The operator's hour view, then the engineer's trace, on the real scratch database."""
-    page.goto(f"{url}/?source=scratch")
+    """The operator's hour view, then the engineer's trace, on the real development week's database."""
+    page.goto(f"{url}/?source=development")
     expect(page.get_by_role("heading", level=1)).to_contain_text("in Paris")
     proof.chapter("The hour view", "It opens on the runs made most recently")
-    sets = page.request.get(f"{url}/api/sources/scratch/overview").json()["run_sets"]
+    sets = page.request.get(f"{url}/api/sources/development/overview").json()["run_sets"]
     proof.hold()
 
     proof.chapter("Every set of runs, newest first", "Named by when it ran and what it covers")
@@ -179,17 +179,17 @@ def answers(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
     """A keep and a refused answer, from the newest set holding both under today's rules."""
     label = "trace-read-b"
     keep, refused = None, None
-    overview = page.request.get(f"{url}/api/sources/scratch/overview").json()
+    overview = page.request.get(f"{url}/api/sources/development/overview").json()
     run_set = next(s for s in overview["run_sets"] if s["label"] == label)
     for mark in run_set["hours"]:
         hour = page.request.get(
-            f"{url}/api/sources/scratch/hours/{mark['clock']}?label={label}"
+            f"{url}/api/sources/development/hours/{mark['clock']}?label={label}"
         ).json()
         for station in hour["stations"]:
             run = (station["decision"] or {}).get("agent_run_id")
             if not run:
                 continue
-            trace = page.request.get(f"{url}/api/sources/scratch/runs/{run}").json()
+            trace = page.request.get(f"{url}/api/sources/development/runs/{run}").json()
             move = (trace["proposal"] or {}).get("move") or {}
             if (
                 keep is None
@@ -206,12 +206,12 @@ def answers(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
     detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
 
     proof.chapter("A keep shows code's move, kept", "Never the empty answer a keep is sent with")
-    page.goto(f"{url}/?source=scratch&label={label}&{keep}")
+    page.goto(f"{url}/?source=development&label={label}&{keep}")
     expect(detail.get_by_text("Code's proposal, kept", exact=True)).to_be_visible()
     proof.hold(4)
 
     proof.chapter("A refused answer reads like the final one", "The refusal on top")
-    page.goto(f"{url}/?source=scratch&label={label}&{refused}")
+    page.goto(f"{url}/?source=development&label={label}&{refused}")
     expect(detail.get_by_text(re.compile("^Refused: "))).to_be_visible()
     proof.hold(4)
     detail.get_by_text("Note to itself for the next run").scroll_into_view_if_needed()

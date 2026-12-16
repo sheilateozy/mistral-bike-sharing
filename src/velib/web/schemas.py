@@ -23,7 +23,7 @@ from velib.agent.tables import (
     RunKind,
 )
 
-type SourceName = Literal["scratch", "live"]
+type SourceName = Literal["development", "live"]
 
 
 class SourceState(enum.StrEnum):

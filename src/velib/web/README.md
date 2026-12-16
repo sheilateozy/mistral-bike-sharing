@@ -15,11 +15,11 @@ The server is FastAPI (`src/velib/web/`). The page is React and Vite (`frontend/
    npm --prefix frontend ci && npm --prefix frontend run build
    ```
 
-2. Say which databases to offer, then start the server:
+2. Say which weeks to offer, then start the server:
 
    ```bash
-   export WEB_SOURCES='["scratch","live"]'
-   export WEB_SCRATCH_DATABASE_URL='postgresql+psycopg://<read-only user>@127.0.0.1:<port>/<db>'
+   export WEB_SOURCES='["development","live"]'
+   export WEB_DEVELOPMENT_DATABASE_URL='postgresql+psycopg://<read-only user>@127.0.0.1:<port>/<db>'
    export WEB_LIVE_DATABASE_URL='postgresql+psycopg://<read-only user>@127.0.0.1:<port>/<db>'
    uv run fastapi run
    ```
@@ -32,9 +32,11 @@ For work on the page itself, run `uv run fastapi dev` and `npm --prefix frontend
 
 | Variable | What it does |
 |---|---|
-| `WEB_SOURCES` | The databases the page offers, as a JSON list. The default is `["live"]`, so a hosted build shows live only and has no switch. |
-| `WEB_SCRATCH_DATABASE_URL` | The scratch database. Unset means "isn't set up here". |
-| `WEB_LIVE_DATABASE_URL` | The live database. Unset means "isn't set up here". |
+| `WEB_SOURCES` | The weeks the page offers, as a JSON list. The default is `["live"]`, so a hosted build shows live only and has no switch. |
+| `WEB_DEVELOPMENT_DATABASE_URL` | The database the development week (5 to 11 December) is read from: its replay sets. Unset means "isn't set up here". |
+| `WEB_LIVE_DATABASE_URL` | The database the live week (12 to 18 December) is read from: the live job's runs. Unset means "isn't set up here". |
+
+The two URLs may be the same database, as in the cloud: the development week shows only replay runs and the live week only live runs, whatever database each reads.
 
 The settings can also go in `.env`.
 
@@ -45,8 +47,8 @@ Every connection opens with `default_transaction_read_only=on` and a 10-second `
 ## Links
 
 The address bar holds the view, so any view can be shared:
-`?source=scratch&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<agent_run_id>&step=answer&cite=q3`.
-The live source shows the live job's runs only; scratch shows the replay sets only, each named by its `label`. `hour` is the job's clock in UTC (the end of the last whole hour); the page shows it in Paris time. `cite` opens one cited tool call under the final answer.
+`?source=development&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<agent_run_id>&step=answer&cite=q3`.
+The live week shows the live job's runs only; the development week shows the replay sets only, each named by its `label`. An old link with `source=scratch` opens the development week. `hour` is the job's clock in UTC (the end of the last whole hour); the page shows it in Paris time. `cite` opens one cited tool call under the final answer.
 
 The left and right arrow keys step one hour. In the trace, the up and down arrow keys (or `j` and `k`) move between steps, left and right go to the station's previous and next run, and Escape closes it.
 
@@ -57,7 +59,7 @@ Reasoning effort, the turn limit and the tool definitions aren't saved on the `a
 ## Tests
 
 - API: `uv run pytest tests/web`, against a throwaway Postgres.
-- Browser: start the server on the scratch database, then `uv run --project e2e_tests pytest e2e_tests --base-url http://127.0.0.1:8000`. They read the replay `dev-job-check` (4 Dec 2026).
+- Browser: start the server with the development week set up, then `uv run --project e2e_tests pytest e2e_tests --base-url http://127.0.0.1:8000`. They read the replay `dev-job-check` (4 Dec 2026).
 
 ## Map
 

@@ -126,8 +126,8 @@ export function HourView({
         </header>
         <div className="state-box" role="status">
           <p>
-            The hourly job hasn't saved a live hour in this database yet. Each hour shows here once
-            it's saved, and a missed hour shows as missed.
+            The hourly job hasn't saved a live hour yet. Each hour shows here once it's saved, and a
+            missed hour shows as missed.
           </p>
         </div>
       </main>

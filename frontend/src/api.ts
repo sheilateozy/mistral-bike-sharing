@@ -3,7 +3,7 @@
  * Each type mirrors a model in `src/velib/web/schemas.py`, field for field.
  */
 
-export type SourceName = "scratch" | "live";
+export type SourceName = "development" | "live";
 export type SourceState = "ready" | "not_configured" | "unreachable" | "no_agent_tables";
 export type HourState = "ok" | "missed" | "running" | "no_record";
 export type Display = "card" | "checked" | "none";
