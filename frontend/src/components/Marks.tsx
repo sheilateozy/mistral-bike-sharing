@@ -152,15 +152,6 @@ function usePinned() {
   };
 }
 
-/** A small down chevron that turns up while its box is open (styles.css). */
-export function Chevron() {
-  return (
-    <svg className="chevron" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
-      <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-    </svg>
-  );
-}
-
 /** The box's close button, the same in every judge's box. */
 function Close({ onClose }: { onClose: () => void }) {
   return (
@@ -171,9 +162,9 @@ function Close({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * The trace judge's verdict on a move or a report: "Sound reasoning" (quiet) or "Weak
- * reasoning" (pink), or the flag's own words, such as "Missed a report", then a chevron.
- * It opens the judge's reasons as `usePinned` says.
+ * The trace judge's verdict on a move or a report: "Sound reasoning" (quiet: an outline
+ * and a filled cream dot) or "Weak reasoning" (pink, with a ring), or the flag's own
+ * words, such as "Missed a report". It opens the judge's reasons as `usePinned` says.
  */
 export function SoundMark({
   verdict,
@@ -195,8 +186,8 @@ export function SoundMark({
         data-sound={verdict.sound}
         aria-label={`${what}: ${said.toLowerCase()}. Show the judge's reasons`}
       >
+        <i className="judge-dot" data-sound={verdict.sound} aria-hidden="true" />
         {said}
-        <Chevron />
       </button>
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: only stops the click reaching the card */}
       <span
@@ -297,7 +288,6 @@ export function FactBox({
         className="mark-pop fact-pop"
         onClick={(event) => event.stopPropagation()}
       >
-        <span className="mark-pop-head">{title}</span>
         {listed(facts).map((fact) => (
           <span key={fact.text} className="fact-tip-row" data-supported={fact.supported}>
             <Quote text={quoted(fact.text)} supported={fact.supported} />

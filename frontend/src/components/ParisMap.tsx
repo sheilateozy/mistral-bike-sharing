@@ -2,7 +2,6 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "reac
 import type { Hour, Station, StationHour } from "../api.ts";
 import paris from "../map/paris.json";
 import { setView } from "../url.ts";
-import { Chevron } from "./Marks.tsx";
 import { markOf, moveOf, moveTone } from "./moves.ts";
 import { type Item, isClear, leader, type Point, place, type Rect } from "./placement.ts";
 import { DayTotal } from "./Score.tsx";
@@ -47,15 +46,12 @@ function useSize(): {
 }
 
 /**
- * A card's home: one slot per station, kept all day, as wide as a card with a short move
- * and as tall as the station's tallest closed card that day. A card is as wide as its move
- * and verdict badge on one line: at 1440, 296 to 310 pixels for a short move like "Add 3
- * bikes now", 344 for "Remove 4 bikes now", about 376 for one due by a set time; a little
- * less on a narrower map, where styles.css shrinks the text. A closed card with no report
- * is 131 pixels tall (shorter on a narrower map), and each report's chip row adds about
- * 45. A card wider or taller than its slot while closed makes the others step aside.
+ * A card's home: one slot per station, kept all day, as wide as a card and as tall as the
+ * station's tallest closed card that day. A closed card with no report is 159 pixels tall
+ * (its move, the verdict badge's own line, two lines of excerpt), and each report's chip
+ * row adds about 45. A card taller than its slot while closed makes the others step aside.
  */
-const SLOT_WIDTH = 312;
+const SLOT_WIDTH = 268;
 /** A slot's height: `--card-slot` (styles.css: a closed card with no report, plus air),
  * and about 45 for each report's chip row. */
 const slotHeight = (base: number, reports: number) => base + 45 * reports;
@@ -198,7 +194,7 @@ export function ParisMap({
     const ground = { width, height, dots, keep };
     const floats = [...element.querySelectorAll<HTMLElement>(".float")];
     const base =
-      Number.parseFloat(getComputedStyle(element).getPropertyValue("--card-slot")) || 140;
+      Number.parseFloat(getComputedStyle(element).getPropertyValue("--card-slot")) || 168;
     // Every card as it is closed: an open card counts with the size it had closed, so
     // opening or closing it changes no other card's place.
     const items: Item[] = floats.map((float) => {
@@ -237,12 +233,14 @@ export function ParisMap({
         h: item.h,
       });
     }
-    // A closed card wider or taller than its slot finds a place among the others left at
-    // home. Only when none is clear do the others step aside, each staying near its home,
-    // and only when that is not clear either is the hour laid out afresh.
+    // A closed card taller than its slot, or one whose home covers another station's dot
+    // this hour, finds a place among the others left at home. Only when none is clear do
+    // the others step aside, each staying near its home, and only when that is not clear
+    // either is the hour laid out afresh.
     const movers = items.filter((item) => {
       const slot = homes.get(item.id);
-      return !slot || item.w > slot.w || item.h > slot.h;
+      const home = atHome.get(item.id);
+      return !slot || !home || item.h > slot.h || !isClear(new Map([[item.id, home]]), [], dots);
     });
     const closed = movers.length
       ? placeOnce(`${homesKey}|${keyOf(width, height, keep, items)}`, () => {
@@ -527,14 +525,14 @@ function MapKey({ judged }: { judged: boolean }) {
         <p className="legend-click">
           <span className="legend-samples" aria-hidden="true">
             <span className="sound-mark" data-sound="true">
+              <i className="judge-dot" data-sound="true" />
               Sound reasoning
-              <Chevron />
             </span>
             <span className="cite" data-facts="backed">
               <span className="cite-part">w1</span>
             </span>
           </span>
-          Click to see the LLM judge's evaluation
+          Hover to see the LLM judge's evaluation
         </p>
       )}
     </div>

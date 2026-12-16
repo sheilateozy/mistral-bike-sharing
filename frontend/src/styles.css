@@ -949,7 +949,7 @@ a.cite-part:hover {
 
 .mapstage {
   /* The height a card's day slot keeps for a closed card with no report (ParisMap). */
-  --card-slot: 140px;
+  --card-slot: 168px;
   position: relative;
   /* Cards stack among themselves (the one pressed last in front), never over the page's
      controls or the note on the two weeks. */
@@ -1072,12 +1072,7 @@ a.cite-part:hover {
 .float {
   position: absolute;
   z-index: 2;
-  /* As wide as its own move and verdict badge on one line, never narrower than 268px:
-     only the long moves widen their card, so the map keeps room for the rest. */
-  /* max-content, not fit-content: a card's size must not depend on where it sits, or a
-     card left near the edge after a resize measures narrower and is placed that way. */
-  width: max-content;
-  min-width: 268px;
+  width: 268px;
   border-radius: var(--radius);
   box-shadow: 0 10px 28px rgb(6 11 28 / 42%);
 }
@@ -1123,41 +1118,20 @@ a.cite-part:hover {
   padding: 11px 14px 0;
 }
 
-/* Only the move line sets a card's width: the rest wraps inside it. */
-.float .card-main > :not(.move) {
-  width: 0;
-  min-width: 100%;
+/* On a card the verdict badge has its own line under the move, at its left. */
+.float .move .sound-mark-wrap {
+  flex-basis: 100%;
 }
 
-/* The move and its badge always share one line: the card grows to fit them. */
-.float .move:has(.sound-mark) {
-  flex-wrap: nowrap;
-  white-space: nowrap;
-}
-
-/* On a narrower map the move's text, the card's sides, the gap and the excerpt give a
-   little, so the busiest hour's cards still clear each other and every station's dot,
-   with every badge on its move's line. */
+/* On a narrower map the busiest hour's cards only clear each other with one line of
+   excerpt; the day's slots shrink to match. */
 @media (width < 1400px) {
-  .float .card .move {
-    font-size: 1.15rem;
-  }
-
-  .float .card-main {
-    padding-inline: 12px;
-  }
-
-  .float .move:has(.sound-mark) {
-    column-gap: 8px;
-  }
-
-  /* A closed card's excerpt keeps one line, so the cards are shorter too. */
   .float[data-open="false"] .card .reason {
     -webkit-line-clamp: 1;
   }
 
   .mapstage {
-    --card-slot: 120px;
+    --card-slot: 148px;
   }
 }
 
@@ -1968,10 +1942,9 @@ section.next-note hr {
 
 /* ---------- The judges' marks on a card and in the trace ---------- */
 
-/* The judge's verdict: a small button just after the move's text and at the right of
-   each report's line, its words then a chevron. It reads as a button: a fill a little
-   lighter than the card, a 1px border and a darker 2px bottom edge; hover lightens the
-   fill. Sound is quiet in soft ink; weak is pink. Both are the same size and shape. */
+/* The judge's verdict: a badge at the right of the move's line and of each report's.
+   Sound is quiet (an outline, soft ink, a filled cream dot); weak is pink (a tint, pink
+   words, a ring). Both are the same size and shape. */
 .sound-mark-wrap {
   display: inline-flex;
 }
@@ -1979,12 +1952,11 @@ section.next-note hr {
 .sound-mark {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 7px 2px 9px;
-  border: 1px solid color-mix(in oklab, var(--ink) 24%, transparent);
-  border-radius: 6px;
-  background: rgb(255 255 255 / 7%);
-  box-shadow: inset 0 -2px 0 rgb(4 8 22 / 45%);
+  gap: 6px;
+  padding: 2px 9px 2px 7px;
+  border: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
+  border-radius: 999px;
+  background: none;
   color: var(--ink-soft);
   font-family: var(--sans);
   font-size: 0.78rem;
@@ -2003,8 +1975,6 @@ section.next-note hr {
 .sound-mark:hover,
 .sound-mark:focus-visible {
   border-color: color-mix(in oklab, var(--ink) 40%, transparent);
-  background: rgb(255 255 255 / 14%);
-  color: var(--ink);
 }
 
 .sound-mark[data-sound="false"]:hover,
@@ -2013,23 +1983,32 @@ section.next-note hr {
   border-color: color-mix(in oklab, var(--alert) 50%, transparent);
 }
 
-/* The chevron points down, and up while its box is open. */
-.chevron {
-  flex: none;
-  transition: transform 150ms;
+/* The judge's dot: filled cream for sound, a pink ring for weak. */
+.judge-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--s-agent);
 }
 
-[aria-expanded="true"] > .chevron {
-  transform: rotate(180deg);
+.judge-dot[data-sound="false"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.75px var(--alert);
 }
 
-/* A move's line: the badge just after the move's text, with a small gap. */
+/* A move's line: its text takes the room, so the badge sits at the right edge, and a
+   badge with no room drops under the move, at its left. */
 .move:has(.sound-mark),
 .decision-move:has(.sound-mark) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 6px 12px;
+}
+
+.move-text {
+  flex: 1 1 auto;
 }
 
 .report-head:has(.sound-mark) {
@@ -2123,13 +2102,8 @@ section.next-note hr {
   background: var(--alert);
 }
 
-/* A source badge reads as a button too: a darker 2px bottom edge, a lighter fill on
-   hover. A judged one is one button that opens the judge's evaluation. */
-.cite:has(> a.cite-part),
-.cite-button {
-  box-shadow: inset 0 -2px 0 rgb(4 8 22 / 38%);
-}
-
+/* A judged badge is one button that opens the judge's evaluation; it keeps the chip's
+   look, and the label under the pointer lightens as a link's did. */
 .cite-button {
   padding: 0;
   border: 0;
@@ -2137,9 +2111,8 @@ section.next-note hr {
   cursor: pointer;
 }
 
-.cite-button:hover,
-.cite-button[aria-expanded="true"] {
-  background-image: linear-gradient(rgb(255 255 255 / 28%), rgb(255 255 255 / 28%));
+.cite-button .cite-part:hover {
+  background: rgb(255 255 255 / 22%);
 }
 
 .cite-button:focus-visible {
@@ -2155,8 +2128,9 @@ section.next-note hr {
   width: min(380px, calc(100vw - 16px));
 }
 
-.fact-pop .mark-pop-head {
-  margin-bottom: 0;
+/* The box starts with the first claim; its close button sits in the corner. */
+.fact-pop .fact-tip-row:first-child {
+  padding-top: 0;
 }
 
 /* The way into the trace, one link per source, at the box's foot. */

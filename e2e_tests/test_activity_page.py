@@ -138,8 +138,13 @@ def _layout(page: playwright.sync_api.Page) -> dict[str, Any]:
                     && problems.push(`${name} covers a card`));
                 kept.forEach((k) => hit(box(card), box(k))
                     && problems.push(`${name} covers ${k.className}`));
-                dots.forEach((d) => hit(box(card), box(d))
-                    && problems.push(`${name} covers a dot`));
+                // A grey dot is a station with no card this hour.
+                dots.forEach((d) => {
+                    const station = d.closest(".dot").dataset.station;
+                    const grey = !cards.some((c) => c.dataset.station === station);
+                    hit(box(card), box(d))
+                        && problems.push(`${name} covers a ${grey ? "grey " : ""}dot`);
+                });
             });
             const root = document.documentElement;
             return {
@@ -194,20 +199,20 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
     assert "Danton - Serpente covers a card" in opened["problems"]
     # A press on a covered card brings it to the front and opens it; the card that was in
     # front stays open behind it.
-    below = page.get_by_role("article", name="Marché Saint-Germain", exact=True)
-    below.click(position={"x": 240, "y": 30})
+    below = page.get_by_role("article", name="Vigée-Lebrun - Anselme Payen", exact=True)
+    below.click(position={"x": 40, "y": 30})
     expect(below.get_by_role("button", name="Show less")).to_be_visible()
     expect(danton.get_by_role("button", name="Show less")).to_be_visible()
     front = """(name) => {
         const [a, b] = [...document.querySelectorAll(".float")]
-            .filter((f) => ["Danton - Serpente", "Marché Saint-Germain"]
+            .filter((f) => ["Danton - Serpente", "Vigée-Lebrun - Anselme Payen"]
                 .includes(f.querySelector("h3").textContent))
             .map((f) => f.getBoundingClientRect());
         const x = (Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2;
         const y = (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2;
         return document.elementFromPoint(x, y).closest("article").ariaLabel === name;
     }"""
-    assert page.evaluate(front, "Marché Saint-Germain")
+    assert page.evaluate(front, "Vigée-Lebrun - Anselme Payen")
     # Pressed again, the covered open card only comes forward; a front card nothing
     # covers closes.
     danton.get_by_role("heading", level=3).click()
@@ -1386,11 +1391,15 @@ def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, st
 
 
 def _badges_on_their_lines(page: playwright.sync_api.Page, shown: str, count: int) -> None:
-    """Every card clear of the others, of every dot and of the window's edges, with its
-    verdict badge just after its move on one line."""
+    """Every card clear of the others, of every coloured dot and of the window's edges,
+    with its verdict badge on its own line under its move, at its left. On the smaller
+    screen the busiest hour has no clear place for every card: there, and only there, a
+    card may cover a grey dot (a station with no card that hour)."""
     layout = _layout(page)
     assert len(layout["places"]) == count
-    assert layout["problems"] == [], shown
+    small = page.viewport_size is not None and page.viewport_size["width"] < 1400
+    problems = [p for p in layout["problems"] if not (small and p.endswith("covers a grey dot"))]
+    assert problems == [], shown
     lines = page.evaluate(
         """() => [...document.querySelectorAll(".float")].map((f) => {
             const card = f.getBoundingClientRect();
@@ -1399,23 +1408,23 @@ def _badges_on_their_lines(page: playwright.sync_api.Page, shown: str, count: in
             return {
                 name: f.querySelector("h3").textContent,
                 inside: card.left >= 0 && card.right <= innerWidth && card.bottom <= innerHeight,
-                sameLine: badge.top < text.bottom && badge.bottom > text.top,
-                gap: badge.left - text.right,
+                under: badge.top >= text.bottom - 1,
+                left: badge.left - text.left,
             };
         })"""
     )
     for line in lines:
         assert line["inside"], (shown, line["name"])
-        assert line["sameLine"], (shown, line["name"])
-        assert 0 <= line["gap"] <= 12, (shown, line["name"])
+        assert line["under"], (shown, line["name"])
+        assert abs(line["left"]) <= 1, (shown, line["name"])
 
 
 @pytest.mark.parametrize(("width", "height"), [(1440, 900), (1280, 800)])
-def test_each_verdict_badge_sits_just_after_its_move_on_one_line_in_the_busiest_hours(
+def test_each_verdict_badge_sits_under_its_move_at_its_left_in_the_busiest_hours(
     page: playwright.sync_api.Page, base_url: str, width: int, height: int
 ) -> None:
-    """The busiest judged hours, 8 and 7 cards, on both laptop screens: each card is wide
-    enough for its move and verdict badge on one line, and no card covers another or a
+    """The busiest judged hours, 8 and 7 cards, on both laptop screens: each verdict badge
+    has its own line under its move, at its left, and no card covers another or a
     station's dot. A window made narrower places the cards again at their new size."""
     page.set_viewport_size({"width": width, "height": height})
     for clock, shown, count in (
@@ -1446,7 +1455,7 @@ def test_a_click_on_a_judged_source_badge_pins_the_judges_evaluation_with_a_way_
     """A click means one thing on every badge: it opens and pins the judge's box. A judged
     source badge's box holds the way into the trace, one link per source."""
     page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour=2026-12-10T09:00:00Z")
-    expect(page.get_by_text("Click to see the LLM judge's evaluation")).to_be_visible()
+    expect(page.get_by_text("Hover to see the LLM judge's evaluation")).to_be_visible()
     card = page.get_by_role("article", name="Beaubourg - Michel-le-Comte", exact=True)
     badge = card.get_by_role("button", name=re.compile(r"^Source .*Show the judge's evaluation$"))
     badge.first.click()
@@ -1454,6 +1463,8 @@ def test_a_click_on_a_judged_source_badge_pins_the_judges_evaluation_with_a_way_
     expect(box).to_be_visible()
     expect(badge.first).to_have_attribute("aria-expanded", "true")
     expect(box).to_contain_text(re.compile("Backed|Not backed"))
+    # The box starts with the claim: its name is for screen readers, not a visible title.
+    expect(box).not_to_contain_text("The LLM judge's evaluation")
     # Pinned: it stays when the pointer leaves, and the card itself didn't open.
     page.mouse.move(2, 2)
     expect(box).to_be_visible()
