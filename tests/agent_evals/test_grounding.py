@@ -295,7 +295,7 @@ async def test_a_claim_in_a_sentence_with_no_bracket_is_unsupported_and_not_chec
         "text": "Riders will keep coming",
         "labels": [],
         "supported": False,
-        "why": "No label.",
+        "why": "No agent citation.",
     }
     assert not any("<claim>\nRiders will keep coming" in r.user for r in fake.asked(Support))
 

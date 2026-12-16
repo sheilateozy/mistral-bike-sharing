@@ -233,7 +233,7 @@ async def _check(
 ) -> tuple[Support, claude.Usage]:
     """Step 2 for one claim; a claim with no label, or a label the run lacks, fails unasked."""
     if not labels:
-        return Support(why="No label.", supported=False), claude.NO_USAGE
+        return Support(why="No agent citation.", supported=False), claude.NO_USAGE
     missing = [label for label in labels if label not in contents]
     if missing:
         return Support(why=f"[{missing[0]}] is not a result of this run.", supported=False), (

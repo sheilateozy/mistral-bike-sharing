@@ -27,6 +27,10 @@ velib-collector = "velib.collector.main:main"
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.fastapi]
+# The activity page's server (`uv run fastapi dev`).
+entrypoint = "velib.web.asgi:app"
+
 [tool.pytest.ini_options]
 # Collect only the repo's own tests. Without this, pytest also walks git-ignored private
 # folders in the checkout, and one stray *_test.py there fails every commit and merge.
@@ -126,12 +130,19 @@ forecast = [
 dev = [
     { include-group = "backfill" },
     { include-group = "forecast" },
+    { include-group = "web" },
+    "httpx2>=2.18.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-socket>=0.8.1",
     "ruff>=0.17.7",
     "testcontainers[postgres]>=4.15.0",
     "ty>=1.4.0",
+]
+# Only the activity page's server (src/velib/web/) needs FastAPI. Kept out of the main
+# dependencies so the collector's and the jobs' images don't carry it.
+web = [
+    "fastapi[standard]>=0.168",
 ]
 
 # Timestral is not on PyPI: it installs from its GitHub repository, pinned to a release tag.

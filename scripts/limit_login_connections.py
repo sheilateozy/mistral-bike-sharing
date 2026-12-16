@@ -1,8 +1,8 @@
-"""Cap how many connections the agent and llm_station logins may hold at once.
+"""Cap how many connections the agent, llm_station and web logins may hold at once.
 
 A runaway caller then cannot take every connection from the collector. Run it
 as the collector's login, from your own machine and never inside a pod, after
-Terraform has created the two logins (safe to run again). Open a tunnel to
+Terraform has created the logins (safe to run again). Open a tunnel to
 the database proxy in a collector pod, which logs the collector in without a
 password:
 
@@ -25,8 +25,9 @@ import sys
 
 import sqlalchemy
 
-# Small next to the database's limit, and enough for one agent process each.
-LIMITS = {"agent": 10, "llm_station": 5}
+# Small next to the database's limit, and enough for one agent process each. The
+# activity page (web) runs at most 2 copies of 4 connections each (src/velib/web/sources.py).
+LIMITS = {"agent": 10, "llm_station": 5, "web": 8}
 
 
 def main() -> int:
@@ -40,7 +41,7 @@ def main() -> int:
         held = connection.execute(
             sqlalchemy.text(
                 "SELECT rolname, rolconnlimit FROM pg_roles"
-                " WHERE rolname IN ('agent', 'llm_station')"
+                " WHERE rolname IN ('agent', 'llm_station', 'web')"
                 " ORDER BY 1"
             )
         ).all()

@@ -37,6 +37,9 @@ locals {
   password_logins = {
     agent       = "agent_rw"
     llm_station = "llm_asof_station_ro"
+    # The activity page (web.tf): reads the eight tables it shows, writes nothing.
+    # Its role comes from migration affb63bd59f5, which must run first.
+    web = "web_ro"
   }
 
   # Raise this number to replace every password: Terraform then makes new ones,

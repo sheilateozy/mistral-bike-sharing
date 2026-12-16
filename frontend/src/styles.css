@@ -1,0 +1,2826 @@
+/*
+ * Blue hour over Paris. One deep ink-blue ground; each accent means one thing:
+ *   amber  add bikes (a station running empty)
+ *   teal   remove bikes (a station filling up)
+ *   rose   the operator must act, or something failed
+ */
+:root {
+  --ground: #172340;
+  --ground-deep: #111a32;
+  --raise: #1d2b4c;
+  --raise-2: #24355c;
+  --line: #2f4270;
+  --land: #1f2f56;
+  --land-edge: #34497b;
+  --water: #2c4c84;
+  --ink: #ece7db;
+  --ink-soft: #b0b9d3;
+  --ink-faint: #7e8aab;
+  --add: #f2b441;
+  --remove: #5fd0b0;
+  /* Pink: the judge found a problem (weak reasoning, a fact not backed), a missed hour,
+     an error. */
+  --alert: #f27d95;
+  /* Red: something is wrong at a station: the "!" of unusual trips, a report to act on.
+     Text or a "!" on it is white. */
+  --unusual: #e62222;
+  --on-unusual: #fff;
+  --focus: #ffe08a;
+  --serif: "Fraunces Variable", Georgia, serif;
+  --sans: "Figtree Variable", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --radius: 10px;
+  /* The Scores view's marks: the agent in the page's ink, the forecast alone in Timestral's blue. */
+  --s-agent: #ece7db;
+  --s-code: #8ab4ff;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-variation-settings:
+    "SOFT" 60,
+    "WONK" 1;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- Page frame ---------- */
+
+.page {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 20px clamp(20px, 2.6vw, 40px) 32px;
+}
+
+/* ---------- Headline, stepper and development controls ---------- */
+
+.headline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 32px;
+  flex-wrap: wrap;
+}
+
+.headline h1 {
+  font-size: clamp(1.7rem, 2.4vw, 2.3rem);
+  line-height: 1.1;
+}
+
+.dev-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.86rem;
+}
+
+.switch {
+  display: inline-flex;
+  margin: 0;
+  border: 0;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--raise);
+}
+
+.switch button {
+  border: 0;
+  background: transparent;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.switch button[aria-pressed="true"] {
+  background: var(--raise-2);
+  color: var(--ink);
+}
+
+.switch button[data-state="down"] {
+  color: var(--ink-faint);
+}
+
+.switch .days {
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+
+/* The info mark after the switch, and the note it opens below it, right-aligned. */
+.about-weeks {
+  position: relative;
+  display: inline-flex;
+}
+
+/* A 28px button, so it is easy to hit, drawing a 20px disc in the switch's track colour.
+   Hover and keyboard focus lighten the disc one step and the mark to the main ink. */
+.info {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: help;
+}
+
+.info-disc {
+  fill: var(--raise);
+  transition: fill 120ms;
+}
+
+.info-glyph-dot {
+  fill: var(--ink-soft);
+}
+
+.info-glyph-stem {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+.info:hover .info-disc,
+.info:focus-visible .info-disc {
+  fill: var(--raise-2);
+}
+
+.info:hover .info-glyph-dot,
+.info:focus-visible .info-glyph-dot {
+  fill: var(--ink);
+}
+
+.info:hover .info-glyph-stem,
+.info:focus-visible .info-glyph-stem {
+  stroke: var(--ink);
+}
+
+.about-note {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: -6px;
+  z-index: 20;
+  display: grid;
+  gap: 8px;
+  width: max-content;
+  max-width: 440px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--raise-2);
+  box-shadow: 0 14px 36px rgb(6 11 28 / 50%);
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+/* The gap between the "i" and its note still counts as on it, so the note stays open. */
+.about-note::before {
+  content: "";
+  position: absolute;
+  inset: -12px 0 auto;
+  height: 12px;
+}
+
+.about-note[hidden] {
+  display: none;
+}
+
+.about-note strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The run set list: a raised pill with its own chevron, so it reads as something to open. */
+/* The run set picker: a pill that opens a list of sets, each named on two lines. */
+.set-picker {
+  position: relative;
+}
+
+.picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--raise-2);
+  border: 1px solid var(--land-edge);
+  border-radius: 999px;
+  padding: 5px 14px;
+  cursor: pointer;
+}
+
+.picker:hover,
+.picker[aria-expanded="true"] {
+  background: var(--line);
+}
+
+.set-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: max-content;
+  max-width: 520px;
+  padding: 8px;
+  background: var(--raise);
+  border: 1px solid var(--land-edge);
+  border-radius: 12px;
+  box-shadow: 0 18px 40px color-mix(in oklab, black 45%, transparent);
+}
+
+.set-list-note {
+  margin: 2px 10px 6px;
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+}
+
+.set-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.set-choice {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.set-choice:hover {
+  background: var(--raise-2);
+}
+
+.set-choice[aria-current="true"] {
+  background: color-mix(in oklab, var(--focus) 16%, transparent);
+}
+
+.set-when {
+  font-size: 0.95rem;
+}
+
+.set-covers {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stepper .arrow {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--land-edge);
+  background: var(--raise);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.stepper .arrow:hover:not(:disabled) {
+  background: var(--raise-2);
+}
+
+.stepper .arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.route {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.stop {
+  position: relative;
+  width: 18px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.stop:disabled {
+  cursor: default;
+}
+
+.stop::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  translate: -50% -50%;
+  background: var(--land-edge);
+}
+
+.stop[data-state="ok"]::before {
+  width: 10px;
+  height: 10px;
+  background: var(--ink-soft);
+}
+
+.stop[data-state="running"]::before {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+  border: 1.5px solid var(--ink-soft);
+}
+
+.stop[data-state="missed"]::before,
+.stop[data-state="no_record"]::before {
+  width: 8px;
+  height: 8px;
+  background: var(--alert);
+}
+
+.stop[aria-current="true"]::before {
+  width: 16px;
+  height: 16px;
+  background: var(--focus);
+  border: 0;
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--focus) 30%, transparent);
+}
+
+/* The hour on hover, above its stop. */
+.stop:hover::after,
+.stop:focus-visible::after {
+  content: attr(data-label);
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--ground-deep);
+  color: var(--ink);
+  font-size: 0.78rem;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.route-end {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The hour's notice gets its own line under the stepper, left-aligned with the cards. */
+.hour-notice {
+  margin: 0 0 12px;
+  min-height: 1.5em;
+  color: var(--ink-soft);
+}
+
+.hour-notice[data-tone="alert"] {
+  color: var(--alert);
+}
+
+/* ---------- The day's running total, above the map ---------- */
+
+/* Its block keeps its height when there's no score, so the map never jumps. */
+.day-total {
+  height: 112px;
+  display: grid;
+  place-items: center;
+}
+
+.day-total p {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.day-total .n {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 60px;
+  line-height: 0.95;
+  color: var(--ink);
+  font-variation-settings:
+    "SOFT" 60,
+    "opsz" 96;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.day-total .w {
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.day-total p[data-sign="neg"] .n,
+.day-total p[data-sign="neg"] .w {
+  color: var(--alert);
+}
+
+/* ---------- Stations and their cards ---------- */
+
+.card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--raise);
+  border-radius: var(--radius);
+  outline: 1px solid transparent;
+  transition:
+    background 150ms,
+    outline-color 150ms;
+  overflow: hidden;
+}
+
+.card[data-hot="true"] {
+  background: var(--raise-2);
+  outline-color: var(--land-edge);
+}
+
+.card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.card-main > * {
+  flex-shrink: 0;
+}
+
+/* A click on a card with more to show opens or closes it, like "Show more". */
+.card[data-more="true"] {
+  cursor: pointer;
+}
+
+.card p {
+  margin: 0;
+}
+
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.card-head .marker {
+  margin-top: 1px;
+}
+
+.card h3 {
+  font-size: 1.2rem;
+  line-height: 1.2;
+}
+
+/* A station's mark, the same on its card and its map dot. */
+.marker {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ground-deep);
+  background: var(--ink-faint);
+}
+
+.marker:empty {
+  background: transparent;
+  border: 2px solid var(--ink-faint);
+}
+
+.marker[data-tone="add"] {
+  background: var(--add);
+  border-color: var(--add);
+}
+
+.marker[data-tone="remove"] {
+  background: var(--remove);
+  border-color: var(--remove);
+}
+
+.marker[data-anomaly="true"] {
+  background: var(--unusual);
+  border-color: var(--unusual);
+  color: var(--on-unusual);
+}
+
+.marker[data-tone="add"]:empty,
+.marker[data-tone="remove"]:empty {
+  background: transparent;
+}
+
+.move {
+  font-family: var(--serif);
+  font-size: 1.55rem;
+  line-height: 1.15;
+}
+
+/* A card whose run hasn't answered yet: code's proposal, quietly marked. */
+.move[data-pending="true"] {
+  opacity: 0.6;
+}
+
+.move .pending {
+  margin-left: 10px;
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+  vertical-align: 0.2em;
+}
+
+.move[data-tone="add"] {
+  color: var(--add);
+}
+
+.move[data-tone="remove"] {
+  color: var(--remove);
+}
+
+.not-final {
+  color: var(--ink-faint);
+  font-size: 0.86rem;
+}
+
+.reason {
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+/* A label chip stays on the line of the word before it, with its full stop or comma. */
+.nb {
+  white-space: nowrap;
+}
+
+.more {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-faint);
+  font-size: 0.82rem;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A report is a problem at the station, so it sits apart from the move: its own tinted
+   block below the reason, with the kind as a badge and what to do beside it. */
+.reports {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 2px;
+  padding: 0;
+  list-style: none;
+}
+
+.report {
+  padding: 10px 12px 11px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--unusual) 16%, transparent);
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.report[data-action="false"] {
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+
+.report-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.report-mark {
+  flex: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: var(--on-unusual);
+  background: var(--unusual);
+  white-space: nowrap;
+}
+
+.report[data-action="false"] .report-mark {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 16%, transparent);
+  font-weight: 600;
+}
+
+.report-act {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.report .report-reason {
+  color: var(--ink-soft);
+  margin-top: 5px;
+}
+
+/* "View trace" reads like "Show more": faint, small, always underlined. */
+.open-trace {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-faint);
+  font-size: 0.82rem;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.card:hover .open-trace {
+  color: var(--ink-soft);
+}
+
+/* Citations stay quiet on the operator's screen: the sentence reads first. */
+/* One bracket is one badge: its labels joined, a thin divider between them. As a whole
+   it drops to the next line when it fits there, and only a badge wider than the line
+   breaks between its labels. */
+.cite {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin: 0 1px;
+  border-radius: 4px;
+  color: var(--ink-soft);
+  background: color-mix(in oklab, var(--ink) 11%, transparent);
+  font-size: 0.74em;
+  line-height: 1.45;
+  text-decoration: none;
+  vertical-align: 0.1em;
+}
+
+/* A one-label chip elsewhere (a step's labels, a page's id) is its own padded text. */
+.cite:not(:has(> .cite-part)) {
+  padding: 0 4px;
+}
+
+.cite-part {
+  padding: 0 4px;
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.cite-part + .cite-part {
+  border-left: 1px solid color-mix(in oklab, currentColor 35%, transparent);
+  border-radius: 0 4px 4px 0;
+}
+
+.cite-part:has(+ .cite-part) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+a.cite-part:hover {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+}
+
+.cite-part:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.cite-missing {
+  text-decoration: line-through;
+}
+
+.cite:not([data-facts]):has(> .cite-missing:only-child) {
+  background: none;
+}
+
+.cite-missing .missing {
+  text-decoration: none;
+  display: inline-block;
+  font-style: italic;
+}
+
+/* ---------- The map ---------- */
+
+.district {
+  fill: var(--land);
+  stroke: var(--land-edge);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.water {
+  fill: var(--water);
+}
+
+.dot {
+  cursor: default;
+}
+
+.dot-copy {
+  pointer-events: none;
+}
+
+/* A dot whose station ran this hour opens that run. */
+.dot[role="button"] {
+  cursor: pointer;
+}
+
+.dot[role="button"]:focus-visible {
+  outline: none;
+}
+
+.dot[role="button"]:focus-visible .rim {
+  stroke: var(--focus);
+  stroke-width: 2.5;
+}
+
+.dot .rim {
+  fill: var(--ink-faint);
+  stroke: var(--ground-deep);
+  stroke-width: 1.5;
+  transition: r 120ms;
+}
+
+.dot[data-active="false"] .rim {
+  fill: var(--land-edge);
+}
+
+.dot[data-tone="add"] .rim {
+  fill: var(--add);
+}
+
+.dot[data-tone="remove"] .rim {
+  fill: var(--remove);
+}
+
+.dot[data-anomaly="true"] .rim {
+  fill: var(--unusual);
+}
+
+.dot[data-anomaly="true"] .rank {
+  fill: var(--on-unusual);
+}
+
+/* A card with neither a rank nor an anomaly (never expected): a ring, like its marker. */
+.dot[data-active="true"]:not(:has(.rank)) .rim {
+  fill: var(--ground-deep);
+  stroke: var(--ink-faint);
+  stroke-width: 2.5;
+}
+
+.dot[data-active="true"][data-tone="add"]:not(:has(.rank)) .rim {
+  stroke: var(--add);
+}
+
+.dot[data-active="true"][data-tone="remove"]:not(:has(.rank)) .rim {
+  stroke: var(--remove);
+}
+
+.dot .rank {
+  fill: var(--ground-deep);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.dot-name {
+  fill: var(--ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--ground-deep);
+  stroke-width: 4px;
+  pointer-events: none;
+}
+
+/* The key: one short list, bottom left of the map. */
+.legend {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.2;
+}
+
+/* Every sample sits in the same box, so the meanings line up. */
+.sample {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.key {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--land-edge);
+}
+
+.key[data-tone="add"] {
+  background: var(--add);
+}
+
+.key[data-tone="remove"] {
+  background: var(--remove);
+}
+
+/* A small copy of the dots' marks: a numbered circle, and the red "!". */
+.key-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ground-deep);
+  background: var(--ink-faint);
+}
+
+.key-mark[data-anomaly="true"] {
+  background: var(--unusual);
+  color: var(--on-unusual);
+}
+
+/* ---------- The hour view: the map is the whole screen ---------- */
+
+/* The hour view never scrolls: the map fills what the header leaves. */
+.page:has(.hour-main) {
+  max-width: none;
+  height: 100dvh;
+  /* The same 20px above the header as the Scores view; the map below gives up the height. */
+  padding-top: 20px;
+  padding-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.hour-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The development controls: a slim row above the header, on the right. */
+.topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 8px;
+}
+
+/* 24px between the header's two rows, on both sides; the Scores column keeps the same. */
+.topline + .headline {
+  margin-top: 24px;
+}
+
+.headline .stepper .arrow {
+  width: 32px;
+  height: 32px;
+}
+
+.headline .stop {
+  width: 15px;
+}
+
+.mapstage {
+  /* The height a card's day slot keeps for a closed card with no report (ParisMap). */
+  --card-slot: 168px;
+  position: relative;
+  /* Cards stack among themselves (the one pressed last in front), never over the page's
+     controls or the note on the two weeks. */
+  isolation: isolate;
+  flex: 1;
+  min-height: 420px;
+  margin: 20px calc(-1 * clamp(20px, 2.6vw, 40px)) 0;
+  overflow: hidden;
+  --side: clamp(20px, 2.6vw, 40px);
+}
+
+.mapstage > .map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mapstage[aria-busy="true"] > .map,
+.mapstage[aria-busy="true"] .floats {
+  opacity: 0.5;
+  transition: opacity 200ms;
+}
+
+.leader {
+  stroke: var(--ink-faint);
+  stroke-width: 1.25;
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.leader[data-tone="add"] {
+  stroke: var(--add);
+}
+
+.leader[data-tone="remove"] {
+  stroke: var(--remove);
+}
+
+.leader[data-hot="true"] {
+  opacity: 1;
+  stroke-width: 2;
+}
+
+.stage-total {
+  position: absolute;
+  left: var(--side);
+  top: 6px;
+}
+
+.stage-total .day-total {
+  height: auto;
+  display: block;
+}
+
+.stage-total .day-total p {
+  align-items: flex-start;
+}
+
+.mapstage .hour-notice {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  translate: -50% 0;
+  margin: 0;
+  min-height: 0;
+  max-width: 60%;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: var(--ground-deep);
+  text-align: center;
+}
+
+.mapstage .hour-notice:empty {
+  display: none;
+}
+
+.mapstage .legend-wrap {
+  position: absolute;
+  left: var(--side);
+  bottom: 18px;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+/* Under the key, set apart: a picture of each badge, then what a click on one shows. */
+.legend-click {
+  display: grid;
+  gap: 6px;
+  max-width: 170px;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
+  line-height: 1.35;
+}
+
+.legend-samples {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.legend-samples .sound-mark {
+  font-size: 0.72rem;
+}
+
+.legend-samples .cite {
+  font-size: 0.72rem;
+}
+
+/* A card floats beside its station's dot, joined to it by a thin line. */
+.floats {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.float {
+  position: absolute;
+  z-index: 2;
+  width: 268px;
+  border-radius: var(--radius);
+  box-shadow: 0 10px 28px rgb(6 11 28 / 42%);
+}
+
+.float[data-placed="false"] {
+  visibility: hidden;
+}
+
+.float[data-placed="true"] {
+  animation: card-in 320ms ease-out;
+}
+
+.float[data-glide="true"] {
+  transition:
+    left 300ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    top 300ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* An open card grows downward where it sits, capped at the map's height (set in
+   ParisMap, with its place in front): past that, it scrolls inside itself. */
+.float[data-open="true"] {
+  overflow: auto;
+  box-shadow: 0 22px 54px rgb(6 11 28 / 60%);
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.float .card {
+  outline-color: color-mix(in oklab, var(--land-edge) 70%, transparent);
+  overflow: visible;
+}
+
+.float .card[data-hot="true"] {
+  outline-color: var(--ink-faint);
+}
+
+.float .card-main {
+  gap: 3px;
+  padding: 11px 14px 0;
+}
+
+/* On a card the verdict badge has its own line under the move, at its left. */
+.float .move .sound-mark-wrap {
+  flex-basis: 100%;
+}
+
+/* On a narrower map the busiest hour's cards only clear each other with one line of
+   excerpt; the day's slots shrink to match. */
+@media (width < 1400px) {
+  .float[data-open="false"] .card .reason {
+    -webkit-line-clamp: 1;
+  }
+
+  .mapstage {
+    --card-slot: 148px;
+  }
+}
+
+.float .card-head {
+  align-items: center;
+  gap: 8px;
+}
+
+.float .card-head .marker {
+  margin-top: 0;
+  width: 20px;
+  height: 20px;
+  font-size: 0.7rem;
+}
+
+.float h3 {
+  font-size: 1.02rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.float .move {
+  font-size: 1.3rem;
+}
+
+.float .reason {
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.float[data-open="false"] .reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.float .reports {
+  margin: 7px 0 1px;
+  gap: 6px;
+}
+
+.float .report {
+  padding: 7px 9px 8px;
+  font-size: 0.88rem;
+}
+
+.float .report-head {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.float[data-open="false"] .report-reason {
+  display: none;
+}
+
+/* "Show more" bottom left, "View trace" bottom right. */
+.card-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 5px 14px 9px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .float[data-placed="true"] {
+    animation: none;
+  }
+  .float[data-glide="true"] {
+    transition: none;
+  }
+}
+
+/* ---------- States ---------- */
+
+.state-box {
+  padding: 60px 0;
+  max-width: 40rem;
+  display: grid;
+  gap: 10px;
+}
+
+.state-box h2 {
+  font-size: 1.6rem;
+}
+
+.spinner {
+  animation: turn 1.4s linear infinite;
+  transform-origin: center;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+  .wheel {
+    transition: none;
+  }
+}
+
+/* ---------- Trace panel ---------- */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  background: rgb(6 10 24 / 55%);
+  z-index: 30;
+}
+
+.panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(1240px, 96vw);
+  z-index: 31;
+  background: var(--ground-deep);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  box-shadow: -20px 0 60px rgb(3 6 16 / 50%);
+  animation: slide-in 220ms ease-out;
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateX(40px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    animation: none;
+  }
+}
+
+.panel-head {
+  padding: 18px 28px 14px;
+  display: grid;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.panel-title h2 {
+  font-size: 1.7rem;
+  line-height: 1.1;
+}
+
+.panel-hour {
+  color: var(--ink-soft);
+}
+
+.run-arrows {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.arrow {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--land-edge);
+  background: var(--raise);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.arrow:hover:not(:disabled) {
+  background: var(--raise-2);
+}
+
+.arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.close {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: var(--raise);
+  color: var(--ink);
+  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  cursor: pointer;
+  flex: none;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 30px;
+  margin: 0;
+}
+
+.facts div {
+  display: grid;
+}
+
+.facts dt {
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+}
+
+.facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.facts div[title] dd {
+  text-decoration: underline dotted var(--ink-faint);
+  text-underline-offset: 4px;
+}
+
+.tag-alert {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.tag-alert {
+  background: color-mix(in oklab, var(--alert) 22%, transparent);
+  color: var(--alert);
+}
+
+.panel-body {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.steps {
+  overflow-y: auto;
+  padding: 12px 10px 40px 16px;
+  border-right: 1px solid var(--line);
+}
+
+.steps ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* A thin gap before each turn of the model, so the run reads in turns. */
+.steps li[data-kind="turn"] {
+  margin-top: 10px;
+}
+
+/* The decision is the run's answer: set apart, and the first thing the eye finds. */
+.steps li[data-kind="answer"] {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.step {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: grid;
+  gap: 1px;
+}
+
+.step-title {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+/* Thinking reads like the calls around it. */
+.step[data-kind="turn"] .step-title > span:first-child,
+.step[data-kind="call"] .step-title > span:first-child {
+  font-weight: 550;
+  font-size: 0.88rem;
+}
+
+/* A call's labels, as the chip that cites them in a reason. */
+.label-chip {
+  font-size: 0.72rem;
+}
+
+.step[data-kind="answer"] .step-title > span:first-child {
+  font-family: var(--serif);
+  font-size: 1.3rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.step-move {
+  font-family: var(--serif);
+  font-size: 1.02rem;
+  color: var(--ink-soft);
+}
+
+.step-move[data-tone="add"] {
+  color: var(--add);
+}
+
+.step-move[data-tone="remove"] {
+  color: var(--remove);
+}
+
+/* A failed call: its name in rose, nothing more. */
+.step[data-bad="true"] .step-name > span:first-child {
+  color: var(--alert);
+}
+
+.step[aria-current="true"],
+.step:hover {
+  background: var(--raise);
+}
+
+.step-name {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.step-meta {
+  color: var(--ink-faint);
+  font-size: 0.76rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A call's objective, whole, over as many lines as it needs. */
+.step-preview {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* Instructions and Context are what the run was given; the run's own steps follow. */
+.steps-divider hr {
+  height: 1px;
+  margin: 10px 10px 4px;
+  border: 0;
+  background: var(--line);
+}
+
+.detail {
+  overflow-y: auto;
+  padding: 20px 32px 80px;
+  min-width: 0;
+}
+
+.detail h3 {
+  font-size: 1.35rem;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.detail h4 {
+  font-size: 0.86rem;
+  color: var(--ink-faint);
+  font-family: var(--sans);
+  font-weight: 600;
+  margin: 18px 0 6px;
+}
+
+.detail .meta,
+.answer-reports .meta {
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+  font-weight: 400;
+}
+
+/* A call's title, the same in its step and in an expanded citation: its name and
+   labels, then its figures set apart, as in the step list. */
+.detail .call-title {
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  margin: 0 0 6px;
+  font-family: var(--sans);
+  font-size: 1.1rem;
+  font-weight: 550;
+  color: var(--ink);
+}
+
+.detail .call-title .label-chip {
+  margin-left: 8px;
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.detail .call-title .call-figures {
+  margin-left: auto;
+  padding-left: 16px;
+}
+
+.call-figures {
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.call-title[data-bad="true"] {
+  color: var(--alert);
+}
+
+.objective {
+  font-family: var(--serif);
+  font-size: 1.1rem;
+  line-height: 1.35;
+  margin: 0 0 8px;
+  max-width: 58ch;
+}
+
+/* Prose the reader reads through: under 80 characters a line. In this face 1ch is
+   narrower than an average character, so 58ch holds about 75. */
+.prose {
+  max-width: 58ch;
+  line-height: 1.55;
+  margin: 0 0 10px;
+}
+
+.thinking {
+  white-space: pre-wrap;
+  color: var(--ink-soft);
+}
+
+.quiet {
+  color: var(--ink-faint);
+  font-size: 0.84rem;
+  margin: 6px 0;
+}
+
+.link {
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.link:hover {
+  color: var(--ink);
+}
+
+pre.code {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  line-height: 1.55;
+  background: var(--ground);
+  padding: 12px 14px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  max-width: 100%;
+}
+
+.error-box {
+  border-left: 3px solid var(--alert);
+  padding: 8px 12px;
+  margin: 0 0 12px;
+  background: color-mix(in oklab, var(--alert) 10%, transparent);
+  white-space: pre-wrap;
+  font-size: 0.9rem;
+  max-width: 58ch;
+}
+
+.call-body .error-box {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+table.rows {
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+table.rows th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--ink-soft);
+  padding: 4px 14px 6px 0;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+table.rows td {
+  padding: 4px 14px 4px 0;
+  vertical-align: top;
+  white-space: nowrap;
+  max-width: 28rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Numbers line up on the right; an empty value is a quiet dash, not a gap. */
+table.rows [data-number="true"] {
+  text-align: right;
+  padding-left: 14px;
+}
+
+table.rows td[data-empty="true"] {
+  color: var(--ink-faint);
+}
+
+.results {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.result {
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-left: -10px;
+  max-width: 56ch;
+}
+
+.result[data-cited="true"] {
+  background: color-mix(in oklab, var(--focus) 10%, transparent);
+}
+
+.result h5 {
+  display: inline;
+  font-size: 0.98rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.result .url {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  word-break: break-all;
+}
+
+.highlight {
+  white-space: pre-wrap;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  margin: 6px 0 0;
+}
+
+.fold-toggle {
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.markdown {
+  max-width: 56ch;
+  color: var(--ink);
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3 {
+  font-size: 1.12rem;
+  margin: 22px 0 8px;
+}
+
+.markdown table {
+  border-collapse: collapse;
+  font-size: 0.86rem;
+  margin: 8px 0;
+  display: block;
+  overflow-x: auto;
+}
+
+.markdown th,
+.markdown td {
+  text-align: left;
+  padding: 4px 14px 4px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.markdown code {
+  font-family: var(--mono);
+  font-size: 0.86em;
+}
+
+.markdown pre {
+  background: var(--ground);
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+/* The decision opens with its move, in the card's serif. */
+/* The move in its colour, as on the card and in the step list; no move stays quiet. */
+.decision-move {
+  font-family: var(--serif);
+  font-size: 1.25rem;
+  margin: 4px 0 12px;
+  color: var(--ink-soft);
+}
+
+.decision-move[data-tone="add"] {
+  color: var(--add);
+}
+
+.decision-move[data-tone="remove"] {
+  color: var(--remove);
+}
+
+.answer-reports {
+  margin: 4px 0 18px;
+  max-width: 56ch;
+}
+
+.answer-reports .prose {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+}
+
+/* One folded box per cited tool call, under the answer. */
+.cited {
+  display: grid;
+  /* A wide table scrolls inside its box, never widening the box past the panel. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.cited-box {
+  border-radius: var(--radius);
+  background: var(--raise);
+  scroll-margin-top: 12px;
+}
+
+.cited-head {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  border: 0;
+  background: none;
+  padding: 9px 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cited-head::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-right: 1.5px solid var(--ink-faint);
+  border-bottom: 1.5px solid var(--ink-faint);
+  rotate: -45deg;
+  translate: 0 -1px;
+  transition: rotate 120ms;
+}
+
+.cited-head[aria-expanded="true"]::before {
+  rotate: 45deg;
+}
+
+.cited-tag {
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+
+.cited-objective {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.cited-body {
+  padding: 4px 14px 14px;
+}
+
+/* What the agent left for this station's next run: for the engineer, under the answer. */
+.next-note {
+  margin: 4px 0 8px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
+.next-note .who {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+}
+
+/* The note the run leaves is a section of its own, level with the decision: a full
+   rule, space, and a heading in the decision's style. */
+section.next-note {
+  margin: 36px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+section.next-note hr {
+  height: 1px;
+  margin: 0 0 28px;
+  border: 0;
+  background: var(--line);
+}
+
+.next-note .prose {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+}
+
+/* The note a run was given, at the end of its context: plain text, its lines kept. */
+.given-note {
+  white-space: pre-line;
+}
+
+/* The station's other runs: each arrow names the hour it goes to, "‹ 08:00". */
+.run-arrows .arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.run-arrows .arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* A set the job is still working on, quietly marked in the list. */
+.set-running {
+  margin-left: 8px;
+  color: var(--focus);
+  font-size: 0.78rem;
+}
+
+/* ---------- The two views: agent decisions, and scores ---------- */
+
+.view-links {
+  display: flex;
+  gap: 22px;
+  font-size: 0.92rem;
+}
+
+.view-links a {
+  color: var(--ink-faint);
+  text-decoration: none;
+  padding: 4px 0;
+  border-bottom: 2px solid transparent;
+}
+
+.view-links a:hover {
+  color: var(--ink-soft);
+}
+
+.view-links a[aria-current="page"] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
+/* ---------- The judges' marks on a card and in the trace ---------- */
+
+/* The judge's verdict: a badge at the right of the move's line and of each report's.
+   Sound is quiet (an outline, soft ink, a filled cream dot); weak is pink (a tint, pink
+   words, a ring). Both are the same size and shape. */
+.sound-mark-wrap {
+  display: inline-flex;
+}
+
+.sound-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px 2px 7px;
+  border: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-soft);
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sound-mark[data-sound="false"] {
+  border-color: color-mix(in oklab, var(--alert) 30%, transparent);
+  background: color-mix(in oklab, var(--alert) 14%, transparent);
+  color: var(--alert);
+}
+
+.sound-mark:hover,
+.sound-mark:focus-visible {
+  border-color: color-mix(in oklab, var(--ink) 40%, transparent);
+}
+
+.sound-mark[data-sound="false"]:hover,
+.sound-mark[data-sound="false"]:focus-visible {
+  background: color-mix(in oklab, var(--alert) 22%, transparent);
+  border-color: color-mix(in oklab, var(--alert) 50%, transparent);
+}
+
+/* The judge's dot: filled cream for sound, a pink ring for weak. */
+.judge-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--s-agent);
+}
+
+.judge-dot[data-sound="false"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.75px var(--alert);
+}
+
+/* A move's line: its text takes the room, so the badge sits at the right edge, and a
+   badge with no room drops under the move, at its left. */
+.move:has(.sound-mark),
+.decision-move:has(.sound-mark) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.move-text {
+  flex: 1 1 auto;
+}
+
+.report-head:has(.sound-mark) {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 6px;
+}
+
+.report-head:has(.sound-mark) .report-act {
+  flex: 1 1 auto;
+}
+
+.report-head .sound-mark-wrap {
+  margin-left: auto;
+}
+
+.missed-report {
+  margin: 10px 0 0;
+}
+
+/* The pop-ups sit in the browser's top layer; script places them by their button. */
+.mark-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raise);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 0.88rem;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  /* A badge keeps to its word with nowrap; the box inside it must wrap again. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 12px 32px rgb(5 10 25 / 45%);
+}
+
+.mark-pop {
+  width: min(360px, calc(100vw - 16px));
+  padding: 14px 40px 16px 16px;
+}
+
+.mark-pop:popover-open {
+  display: block;
+}
+
+.mark-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.mark-pop-body {
+  display: block;
+  color: var(--ink-soft);
+}
+
+.mark-pop-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mark-pop-close:hover {
+  background: var(--raise-2);
+  color: var(--ink);
+}
+
+/* Grounded: a badge in the colour of the facts resting on it. */
+.cite[data-facts="backed"] {
+  color: var(--ground-deep);
+  background: color-mix(in oklab, var(--s-agent) 85%, transparent);
+}
+
+.cite[data-facts="unbacked"] {
+  color: var(--ground-deep);
+  background: var(--alert);
+}
+
+/* A judged badge is one button that opens the judge's evaluation; it keeps the chip's
+   look, and the label under the pointer lightens as a link's did. */
+.cite-button {
+  padding: 0;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.cite-button .cite-part:hover {
+  background: rgb(255 255 255 / 22%);
+}
+
+.cite-button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.cite-missing[data-facts] .missing {
+  color: var(--ground-deep);
+}
+
+.fact-pop {
+  width: min(380px, calc(100vw - 16px));
+}
+
+/* The box starts with the first claim; its close button sits in the corner. */
+.fact-pop .fact-tip-row:first-child {
+  padding-top: 0;
+}
+
+/* The way into the trace, one link per source, at the box's foot. */
+.fact-pop-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in oklab, var(--line) 60%, transparent);
+}
+
+.fact-pop-links a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--ink) 40%, transparent);
+  text-underline-offset: 3px;
+}
+
+.fact-pop-links a:hover {
+  text-decoration-color: var(--ink);
+}
+
+.fact-tip-row {
+  display: block;
+  padding: 8px 0;
+}
+
+.fact-tip-row + .fact-tip-row {
+  border-top: 1px solid color-mix(in oklab, var(--line) 60%, transparent);
+}
+
+.fact-tip-text {
+  display: block;
+  font-family: var(--serif);
+}
+
+.fact-tip-end {
+  white-space: nowrap;
+}
+
+/* A small filled badge, dark text on cream or pink, just after the closing quotation
+   mark and centred on its line. */
+.fact-tip-verdict {
+  display: inline-block;
+  margin-left: 8px;
+  font-family: var(--sans);
+  vertical-align: 0.1em;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--s-agent);
+  color: var(--ground-deep);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.fact-tip-row[data-supported="false"] .fact-tip-verdict {
+  background: var(--alert);
+}
+
+.fact-tip-why {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-soft);
+}
+
+/* ---------- The Scores view ----------
+   Built from the approved mock-up: one column, each metric with its name, question and
+   how it's scored on the left, and its figure and chart on the right. No boxes around
+   figures; the agent in cream, the forecast alone in Timestral's blue, pink for weak
+   reasoning and claims not backed. */
+
+.scores-main {
+  padding-bottom: 140px;
+}
+
+.scores-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 48px 40px 0;
+  line-height: 1.6;
+}
+
+/* Resets that any rule below wins over: :where() keeps them at an element's weight. */
+:where(.scores-page) :where(h1, h2, h3, p, ul, dl, dd) {
+  margin: 0;
+}
+
+:where(.scores-page) ul {
+  padding: 0;
+  list-style: none;
+}
+
+.scores-page h1 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 44px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.scores-page .nowrap {
+  white-space: nowrap;
+}
+
+.scores-page .state-box {
+  margin-top: 48px;
+}
+
+/* The agent: three short paragraphs, and the live data it checks beside them. */
+.intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 500px;
+  gap: 64px;
+  margin-top: 24px;
+  align-items: start;
+}
+
+.intro .say p {
+  margin-bottom: 16px;
+  max-width: 60ch;
+  font-size: 17px;
+}
+
+.intro em {
+  font-family: var(--serif);
+  font-style: italic;
+}
+
+table.live {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.live caption {
+  text-align: left;
+  font-size: 17px;
+  font-weight: 600;
+  padding-bottom: 12px;
+}
+
+.live tr {
+  border-top: 1px solid var(--line);
+}
+
+.live th {
+  width: 172px;
+  text-align: left;
+  vertical-align: top;
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 500;
+  padding: 14px 24px 14px 0;
+}
+
+.live td {
+  padding: 14px 0;
+}
+
+.live ul {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 20px;
+}
+
+.live li {
+  color: var(--ink-soft);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Each metric: about on the left, the result on the right. */
+.metrics {
+  margin-top: 68px;
+}
+
+.metric {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 84px;
+  padding: 60px 0;
+  border-top: 1px solid var(--line);
+}
+
+.metric:last-child {
+  padding-bottom: 0;
+}
+
+.metric-about h2 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 25px;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  margin-bottom: 12px;
+}
+
+.metric-about .question {
+  font-size: 17px;
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+
+.metric-about p:not(.question) {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.metric-about .types {
+  margin: 8px 0 16px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.metric-about .types dt {
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.metric-about .types dd {
+  color: var(--ink-soft);
+}
+
+/* The figure set large, its words beside it. */
+.metric-result .top {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  margin-bottom: 26px;
+}
+
+.metric-result .top b {
+  font: 500 60px / 1 var(--serif);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  font-variant-numeric: lining-nums;
+}
+
+.metric-result .top span {
+  font-family: var(--serif);
+  font-size: 21px;
+  line-height: 1.3;
+}
+
+.metric-result .top.lead {
+  gap: 12px;
+}
+
+.metric-result .top.lead span {
+  white-space: nowrap;
+}
+
+.metric-result .top.wide {
+  gap: 10px;
+}
+
+.metric-result .top.wide b {
+  font-size: 46px;
+}
+
+.metric-result .top.wide span {
+  font-size: 19px;
+}
+
+/* Riders saved: two long bars on one scale from zero. */
+.bars {
+  display: grid;
+  gap: 12px;
+}
+
+.bars > div {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+
+.bars dt {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.bars .track {
+  position: relative;
+  display: block;
+  height: 34px;
+}
+
+.bars .track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  border-radius: 0 4px 4px 0;
+  background: var(--s-agent);
+  font-style: normal;
+}
+
+.bars [data-who="code"] .track i {
+  background: var(--s-code);
+}
+
+.bars .track b {
+  padding: 0 12px;
+  color: var(--ground-deep);
+  font-weight: 600;
+  font-size: 15px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bars .track .after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+}
+
+.bars .track .after b {
+  color: var(--ink);
+}
+
+.bars .track .zero,
+.daily .zero {
+  position: absolute;
+  background: var(--ink-faint);
+}
+
+.bars .track .zero {
+  top: -4px;
+  bottom: -4px;
+  width: 1px;
+}
+
+/* Riders saved each day: two upright bars a day, the figure above each. */
+.daily {
+  margin: 48px 0 0;
+}
+
+.daily h3 {
+  font: 500 20px / 1.3 var(--serif);
+  margin-bottom: 10px;
+}
+
+.daily .split-key {
+  margin-bottom: 8px;
+}
+
+.metric-result .sq[data-who="code"] {
+  background: var(--s-code);
+}
+
+.daily ol {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.daily li {
+  display: grid;
+  gap: 10px;
+}
+
+.daily .plot {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 32px));
+  justify-content: center;
+  gap: 4px;
+  height: 200px;
+  /* Room for the figures above the tallest bar. */
+  padding-top: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.daily .plot[data-below="true"] {
+  padding-bottom: 24px;
+  border-bottom: 0;
+}
+
+/* The zero line runs through both columns of a day and the gap between them. */
+.daily .column .zero {
+  left: -4px;
+  right: -4px;
+  height: 1px;
+}
+
+.daily .column {
+  position: relative;
+}
+
+.daily .column i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--s-agent);
+  border-radius: 3px 3px 0 0;
+}
+
+.daily .column[data-who="code"] i {
+  background: var(--s-code);
+}
+
+.daily .column b {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily .column b[data-below="true"] {
+  padding: 4px 0 0;
+}
+
+.daily .day {
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+/* A bar split in two: the good share in cream, the rest in pink. */
+.split {
+  display: flex;
+  gap: 2px;
+  height: 34px;
+  margin-bottom: 14px;
+}
+
+.split i {
+  background: var(--s-agent);
+  border-radius: 4px 0 0 4px;
+}
+
+.split i:only-child {
+  border-radius: 4px;
+}
+
+.split i[data-bad] {
+  flex: 1;
+  background: var(--alert);
+  border-radius: 0 4px 4px 0;
+}
+
+.metric-result .split-key,
+.opens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.metric-result .split-key span,
+.opens .open {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.metric-result .sq {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--s-agent);
+}
+
+.metric-result .sq[data-bad] {
+  background: var(--alert);
+}
+
+/* Agent judgement: each type of decision, its examples one click away. */
+.metric-result .row + .row {
+  margin-top: 64px;
+}
+
+.metric-result .row .top {
+  margin-bottom: 16px;
+}
+
+.metric-result .row .top b {
+  font-size: 44px;
+}
+
+.opens .open {
+  padding: 6px 0;
+}
+
+.opens button.open {
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.opens u {
+  color: var(--ink);
+  margin-left: 4px;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--ink-faint);
+}
+
+.opens button:hover u,
+.opens [aria-expanded="true"] u {
+  text-decoration-color: var(--ink);
+}
+
+/* The examples and the claims not backed: a darker panel with an outline. */
+.examples,
+.failed {
+  background: var(--ground-deep);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.examples {
+  margin-top: 14px;
+}
+
+.examples[hidden] {
+  display: none;
+}
+
+.examples li,
+.failed li {
+  padding: 18px 22px;
+}
+
+.examples li + li,
+.failed li + li {
+  border-top: 1px solid var(--line);
+}
+
+.metric-result .fact {
+  font-family: var(--serif);
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.metric-result .why {
+  color: var(--ink-soft);
+  font-size: 15px;
+  margin: 5px 0 7px;
+}
+
+.examples a,
+.failed a {
+  color: var(--ink-soft);
+  font-size: 14.5px;
+}
+
+.examples a:hover,
+.failed a:hover {
+  color: var(--ink);
+}
+
+.listhead {
+  font: 500 20px / 1.3 var(--serif);
+  margin: 40px 0 14px;
+}
+
+/* A fixed height that scrolls inside, with a scrollbar that always shows, macOS too. */
+.failed {
+  max-height: 380px;
+  overflow-y: scroll;
+}
+
+/* Chrome and Safari draw this scrollbar, and keep it showing; setting scrollbar-color
+   would switch them back to the overlay one that hides, so only Firefox gets that. */
+@supports not selector(::-webkit-scrollbar) {
+  .failed {
+    scrollbar-color: #7283b5 #1d2b50;
+  }
+}
+
+.failed::-webkit-scrollbar {
+  width: 12px;
+}
+
+.failed::-webkit-scrollbar-track {
+  background: #1d2b50;
+  border-radius: 0 8px 8px 0;
+}
+
+.failed::-webkit-scrollbar-thumb {
+  background: #7283b5;
+  border-radius: 6px;
+  border: 3px solid #1d2b50;
+}
+
+/* The forecast: a second title, then accuracy. */
+.scores-page h1.second {
+  margin-top: 104px;
+}
+
+/* One sentence, on one line at laptop widths. */
+.second-say {
+  max-width: none;
+  font-size: 17px;
+  margin-top: 16px;
+}
+
+.second-say + .metrics {
+  margin-top: 44px;
+}
+
+table.accuracy {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.accuracy thead td {
+  width: 34%;
+}
+
+.accuracy th,
+.accuracy td {
+  text-align: left;
+  padding: 14px 16px 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  vertical-align: top;
+}
+
+.accuracy thead th {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.accuracy tbody th {
+  font-weight: 500;
+}
+
+.accuracy small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.accuracy td b {
+  font: 500 23px / 1.2 var(--serif);
+}
+
+.accuracy td b.none {
+  color: var(--ink-faint);
+}
+
+.accuracy td i {
+  display: block;
+  height: 5px;
+  border-radius: 0 3px 3px 0;
+  background: var(--s-code);
+  margin-top: 8px;
+}

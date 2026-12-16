@@ -360,7 +360,7 @@ def test_every_login_terraform_makes_gets_a_connection_cap() -> None:
     assert set(re.findall(r"'(\w+)'", listed.group(1))) == logins
 
 
-def test_terraform_makes_only_the_hourly_design_s_logins() -> None:
+def test_terraform_makes_only_the_logins_in_use() -> None:
     # llm and llm_replay lost their roles in revision 4e7b65011bee. Terraform must
     # not list them: it would grant the dropped roles again on any later apply.
     block = re.search(
@@ -370,4 +370,5 @@ def test_terraform_makes_only_the_hourly_design_s_logins() -> None:
     assert set(re.findall(r"^\s*(\w+)\s*=", block.group(1), re.MULTILINE)) == {
         "agent",
         "llm_station",
+        "web",
     }
