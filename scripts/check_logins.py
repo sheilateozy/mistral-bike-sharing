@@ -29,7 +29,7 @@ from velib.agent.review import sql
 CONNECT_SECONDS = 15
 # What the LLM's login gets as its own defaults (see the shell script for why).
 LLM_DEFAULTS = {"default_transaction_read_only": "on", "statement_timeout": "30s"}
-# The logins of the removed nightly design: kept by Terraform until deleted, with no rights.
+# The logins of the removed nightly design: left on the instance until deleted, with no rights.
 RETIRED_LOGINS = ("llm", "llm_replay")
 # A login's memberships, and what it holds any right on in schemas agent, asof and public:
 # a table or view (any right of the whole relation, or any of the four a single column can

@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Build the light image, push it, run the database changes, then roll out the collector.
 #
-#   scripts/deploy.sh
+#   scripts/deploy.sh [--skip-collector]
+#
+# With --skip-collector it builds and pushes the image and runs the database
+# changes, but never previews, applies or waits on the collector's step: the
+# running collectors keep their image and are not restarted (nor started again
+# if they were stopped). Use it when only other code changed, such as the hourly
+# agent job's, which runs this same image. deploy/overlays/live/ still names the
+# new image afterwards, so a later full deploy rolls the collector onto it.
 #
 # Needs: the cloud setup applied (`terraform -chdir=infra apply`), Docker running,
 # jq, kubeconform, and gcloud signed in with the gke-gcloud-auth-plugin installed.
@@ -13,6 +20,16 @@
 # Every project-specific value comes from `terraform output`. They are written to
 # deploy/overlays/live/, which Git ignores, so no project name is ever committed.
 set -euo pipefail
+
+skip_collector=false
+case "$*" in
+  "") ;;
+  --skip-collector) skip_collector=true ;;
+  *)
+    echo "Usage: scripts/deploy.sh [--skip-collector]" >&2
+    exit 2
+    ;;
+esac
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
@@ -181,6 +198,11 @@ if ! wait_for_job "migrate-${tag}"; then
   echo "The database changes didn't finish. The job's last lines:" >&2
   kube -n velib logs "job/migrate-${tag}" --all-containers --tail=50 >&2 || true
   exit 1
+fi
+
+if [[ "$skip_collector" == true ]]; then
+  echo "==> Collector left as it is (--skip-collector)"
+  exit 0
 fi
 
 echo "==> Collector"

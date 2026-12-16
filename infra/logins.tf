@@ -6,8 +6,8 @@
 #                station agent's table maps describe, which keep the rows known at the
 #                run's clock; writes nothing
 #
-# The nightly design's two logins, llm and llm_replay, were taken out with their
-# roles (revision 4e7b65011bee). Their google_sql_user entries have
+# The nightly design's two logins, llm and llm_replay, lost their roles in
+# revision 4e7b65011bee. Their google_sql_user entries have
 # deletion_policy = "ABANDON", so leaving this list only makes Terraform forget
 # them: they are deleted in the database with `gcloud sql users delete`, in the
 # same go-live session (see that revision's go-live order).
