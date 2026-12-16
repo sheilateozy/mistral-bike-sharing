@@ -93,7 +93,7 @@ function StepDetail({ item, trace, cite }: { item: StepItem; trace: Trace; cite:
     case "note":
       return (
         <>
-          <h3>Note from code</h3>
+          <h3>Message to the agent</h3>
           <p className="prose">{item.note.text}</p>
         </>
       );

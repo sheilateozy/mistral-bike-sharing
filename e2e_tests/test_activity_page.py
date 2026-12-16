@@ -1210,7 +1210,7 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     expect(adds.get_by_role("term")).to_have_text(["Forecast alone", "Forecast + agent"])
     expect(adds.get_by_role("definition")).to_have_text(["52 riders", "55 riders"])
     expect(page.get_by_text(re.compile(r"\bcode\b", re.IGNORECASE))).to_have_count(0)
-    expect(page.get_by_text("One day is too few to say which is better.")).to_be_visible()
+    expect(page.get_by_text("too few to say")).to_have_count(0)
     # The failed facts scroll inside a box of their own, which the keyboard can reach.
     box = page.get_by_role("list", name="Facts not backed by their source")
     expect(box.get_by_role("listitem")).to_have_count(30)
@@ -1278,5 +1278,5 @@ def test_picking_a_day_narrows_the_scores_to_it(
     expect(page).to_have_url(re.compile(r"day=2026-12-05"))
     expect(page.get_by_role("heading", level=1)).to_have_text("Saturday 5 December")
     expect(page.get_by_role("region", name="What the agent adds")).to_contain_text("15 riders")
-    expect(page.get_by_text("One day is too few to say which is better.")).to_be_visible()
+    expect(page.get_by_text("too few to say")).to_have_count(0)
     expect(page.get_by_role("region", name="Day by day")).to_have_count(0)

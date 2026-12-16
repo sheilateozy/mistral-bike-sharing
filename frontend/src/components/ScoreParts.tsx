@@ -169,7 +169,6 @@ function LongBar({ value, scale, who }: { value: number; scale: Scale; who: "age
  * forecast and agent, on one scale.
  */
 export function AddsPart({ saves }: { saves: Saves }) {
-  const days = saves.days.length;
   const scale = scaleOf([saves.agent, saves.code]);
   return (
     <section className="part adds" aria-label="What the agent adds">
@@ -226,13 +225,6 @@ export function AddsPart({ saves }: { saves: Saves }) {
           </dd>
         </div>
       </dl>
-      {days > 0 && days < 5 && (
-        <p className="too-few">
-          {days === 1
-            ? "One day is too few to say which is better."
-            : `${days} days are too few to say which is better.`}
-        </p>
-      )}
     </section>
   );
 }
@@ -544,10 +536,6 @@ export function ForecastPart({
           ))}
         </tbody>
       </table>
-      <p className="footnote">
-        More accurate means a smaller average miss. A miss is how far a forecast lands from the real
-        number.
-      </p>
     </section>
   );
 }

@@ -67,7 +67,7 @@ export function stepsOf(trace: Trace): StepItem[] {
       items.push({
         id: `note-${notes}`,
         kind: "note",
-        title: "Note from code",
+        title: "Message to the agent",
         preview: firstLine(step.text),
         note: step,
       });

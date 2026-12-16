@@ -114,9 +114,7 @@ export function StationCard({
           </p>
         )}
         {decision?.source === "fallback" && (
-          <p className="not-final">
-            Code's move: the agent's run stopped, so code's proposal stands.
-          </p>
+          <p className="not-final">The agent's run stopped, so the proposed move stands.</p>
         )}
         {decision && decision.reason.length > 0 && (
           <p className="reason">

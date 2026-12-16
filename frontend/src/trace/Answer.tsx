@@ -97,7 +97,7 @@ export function Decision({
           {trace.status === "turn_cap"
             ? "The run ran out of turns before an accepted answer."
             : `The run ended without an accepted answer${trace.error ? `: ${trace.error}` : "."}`}{" "}
-          {decision?.source === "fallback" && "Code's own move was saved instead."}
+          {decision?.source === "fallback" && "The proposed move was saved instead."}
         </div>
       )}
       <AnswerParts

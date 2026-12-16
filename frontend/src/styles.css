@@ -1949,11 +1949,6 @@ section.next-note hr {
   background: var(--s-code);
 }
 
-.too-few {
-  margin: 22px 0 0;
-  color: var(--ink-faint);
-}
-
 /* Day by day: one column a day, the forecast alone's tick across it. */
 .day-bars {
   display: flex;
@@ -2234,12 +2229,6 @@ table.gains td.gain i {
   margin-top: 10px;
   border-radius: 0 4px 4px 0;
   background: var(--s-code);
-}
-
-.scores .footnote {
-  margin: 12px 0 0;
-  font-size: 0.84rem;
-  color: var(--ink-faint);
 }
 
 /* The facts that failed: a box of its own that scrolls inside, so the page stays short. */
