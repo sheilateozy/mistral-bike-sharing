@@ -2,6 +2,7 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "reac
 import type { Hour, Station, StationHour } from "../api.ts";
 import paris from "../map/paris.json";
 import { setView } from "../url.ts";
+import { VerdictGlyph } from "./Marks.tsx";
 import { markOf, moveOf, moveTone } from "./moves.ts";
 import { type Item, isClear, leader, type Point, place, type Rect } from "./placement.ts";
 import { DayTotal } from "./Score.tsx";
@@ -47,8 +48,8 @@ function useSize(): {
 
 /**
  * A card's home: one slot per station, kept all day, as wide as a card and as tall as the
- * station's tallest closed card that day. A closed card with no report is 159 pixels tall
- * (its move, the verdict badge's own line, two lines of excerpt), and each report's chip
+ * station's tallest closed card that day. A closed card with no report is 132 pixels tall
+ * (its move with the verdict badge after it, two lines of excerpt), and each report's chip
  * row adds about 45. A card taller than its slot while closed makes the others step aside.
  */
 const SLOT_WIDTH = 268;
@@ -194,7 +195,7 @@ export function ParisMap({
     const ground = { width, height, dots, keep };
     const floats = [...element.querySelectorAll<HTMLElement>(".float")];
     const base =
-      Number.parseFloat(getComputedStyle(element).getPropertyValue("--card-slot")) || 168;
+      Number.parseFloat(getComputedStyle(element).getPropertyValue("--card-slot")) || 140;
     // Every card as it is closed: an open card counts with the size it had closed, so
     // opening or closing it changes no other card's place.
     const items: Item[] = floats.map((float) => {
@@ -522,18 +523,36 @@ function MapKey({ judged }: { judged: boolean }) {
         </li>
       </ul>
       {judged && (
-        <p className="legend-click">
-          <span className="legend-samples" aria-hidden="true">
-            <span className="sound-mark" data-sound="true">
-              <i className="judge-dot" data-sound="true" />
-              Sound reasoning
-            </span>
-            <span className="cite" data-facts="backed">
-              <span className="cite-part">w1</span>
-            </span>
-          </span>
-          Hover to see the LLM judge's evaluation
-        </p>
+        <>
+          {/* The judge's marks, drawn as the real badges, in the same column as above. */}
+          <ul className="legend legend-judge" aria-label="The judge's marks">
+            <li>
+              <span className="sample" aria-hidden="true">
+                <span className="sound-mark sound-badge" data-sound="true">
+                  <VerdictGlyph sound />
+                </span>
+              </span>
+              Sound agent reasoning
+            </li>
+            <li>
+              <span className="sample" aria-hidden="true">
+                <span className="sound-mark sound-badge" data-sound="false">
+                  <VerdictGlyph sound={false} />
+                </span>
+              </span>
+              Weak agent reasoning
+            </li>
+            <li>
+              <span className="sample" aria-hidden="true">
+                <span className="cite" data-facts="backed">
+                  <span className="cite-part">w1</span>
+                </span>
+              </span>
+              Agent citation
+            </li>
+          </ul>
+          <p className="legend-click">Hover to see the LLM judge's evaluation</p>
+        </>
       )}
     </div>
   );

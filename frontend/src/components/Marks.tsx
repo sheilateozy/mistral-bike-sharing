@@ -161,33 +161,65 @@ function Close({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** A tick for sound reasoning, a cross for weak: round-ended strokes in currentColor. */
+export function VerdictGlyph({ sound }: { sound: boolean }) {
+  return (
+    <svg className="verdict-glyph" viewBox="0 0 20 20" aria-hidden="true">
+      <path d={sound ? "M6 10.4l2.8 2.8L14.2 7.4" : "M7 7l6 6M13 7l-6 6"} />
+    </svg>
+  );
+}
+
 /**
- * The trace judge's verdict on a move or a report: "Sound reasoning" (quiet: an outline
- * and a filled cream dot) or "Weak reasoning" (pink, with a ring), or the flag's own
- * words, such as "Missed a report". It opens the judge's reasons as `usePinned` says.
+ * `text` with `mark` glued to its last word, so the mark can never sit on a line of its
+ * own: a long text may wrap, and the mark goes with its last word.
+ */
+export function WithMark({ text, mark }: { text: string; mark: ReactNode }) {
+  const cut = text.lastIndexOf(" ");
+  return (
+    <>
+      {text.slice(0, cut + 1)}
+      <span className="nb">
+        {text.slice(cut + 1)}
+        {mark}
+      </span>
+    </>
+  );
+}
+
+/**
+ * The trace judge's verdict on a move or a report. On a card it is a small round badge
+ * right after the text: a quiet cream tick for sound reasoning, a pink cross for weak.
+ * Where there is room (the trace) it is a pill with the words, "Sound reasoning" or
+ * "Weak reasoning", or the flag's own, such as "Missed a report", the tick or cross
+ * inside it. Either way it opens the judge's reasons as `usePinned` says, and the box
+ * says sound or weak in words, so the symbol is never the only sign.
  */
 export function SoundMark({
   verdict,
   what,
   label,
+  small = false,
 }: {
   verdict: Verdict;
   what: string;
   label?: string;
+  small?: boolean;
 }) {
   const { hide, button, pop } = usePinned();
   const said = label ?? (verdict.sound ? "Sound reasoning" : "Weak reasoning");
+  const agent = verdict.sound ? "sound agent reasoning" : "weak agent reasoning";
   const title = `Why the agent's reasoning is ${verdict.sound ? "sound" : "weak"}`;
   return (
     <span className="sound-mark-wrap">
       <button
         {...button}
-        className="sound-mark"
+        className={small ? "sound-mark sound-badge" : "sound-mark"}
         data-sound={verdict.sound}
-        aria-label={`${what}: ${said.toLowerCase()}. Show the judge's reasons`}
+        aria-label={`${what}: ${label ? said.toLowerCase() : agent}. Show the judge's reasons`}
       >
-        <i className="judge-dot" data-sound={verdict.sound} aria-hidden="true" />
-        {said}
+        <VerdictGlyph sound={verdict.sound} />
+        {!small && said}
       </button>
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: only stops the click reaching the card */}
       <span

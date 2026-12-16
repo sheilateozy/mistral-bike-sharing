@@ -1,7 +1,7 @@
 import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 import type { HourState, Station, StationHour } from "../api.ts";
 import { setView } from "../url.ts";
-import { MissedReport, SoundMark } from "./Marks.tsx";
+import { MissedReport, SoundMark, WithMark } from "./Marks.tsx";
 import { markOf, moveOf, moveText, moveTone } from "./moves.ts";
 import { Passages } from "./Passages.tsx";
 
@@ -104,8 +104,16 @@ export function StationCard({
         </header>
         {move && (
           <p className="move" data-tone={moveTone(move)} data-pending={!decision}>
-            <span className="move-text">{moveText(move, clock)}</span>
-            {decision?.move_verdict && <SoundMark verdict={decision.move_verdict} what="Move" />}
+            <span className="move-text">
+              {decision?.move_verdict ? (
+                <WithMark
+                  text={moveText(move, clock)}
+                  mark={<SoundMark verdict={decision.move_verdict} what="Move" small />}
+                />
+              ) : (
+                moveText(move, clock)
+              )}
+            </span>
             {!decision && (
               <span className="pending">
                 {hourState === "running" ? "pending" : "no answer saved"}
@@ -134,11 +142,14 @@ export function StationCard({
                 data-action={String(report.kind.needs_action)}
               >
                 <p className="report-head">
-                  <span className="report-mark">{report.kind.title}</span>
+                  {/* The label and the judge's badge just after it stay on one line. */}
+                  <span className="report-label">
+                    <span className="report-mark">{report.kind.title}</span>
+                    {decision.reports_verdict && (
+                      <SoundMark verdict={decision.reports_verdict} what="Report decision" small />
+                    )}
+                  </span>
                   {report.to_do && <span className="report-act">{report.to_do}</span>}
-                  {decision.reports_verdict && (
-                    <SoundMark verdict={decision.reports_verdict} what="Report decision" />
-                  )}
                 </p>
                 {report.reason.length > 0 && (
                   <p className="report-reason">

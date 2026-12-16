@@ -541,7 +541,7 @@ export function GroundedPart({ grounded, names }: { grounded: Grounded; names: N
               // biome-ignore lint/suspicious/noArrayIndexKey: a run may state the same claim twice
               <li key={`${claim.agent_run_id}-${index}`}>
                 <p className="fact">“{claim.text}”</p>
-                <p className="why">{claim.why ?? "The agent gave no source."}</p>
+                <p className="why">{claim.why ?? "No agent citation."}</p>
                 <RunLink runId={claim.agent_run_id}>
                   {stationName(claim.station_id, names)}, {hourText(claim.clock, manyDays)}
                 </RunLink>
