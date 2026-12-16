@@ -521,6 +521,28 @@ async def test_the_command_writes_only_the_live_set_when_asked(
     assert len(stored) == 24 + 2
 
 
+async def test_the_command_writes_only_the_replay_label_when_asked(
+    session_factory: SessionFactory,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A development day on the live database: no live row, and no other label's, is written."""
+    await _build(session_factory)
+    live: dict[str, object] = {"run_kind": tables.RunKind.LIVE, "label": None}
+    other: dict[str, object] = {"label": "another-day"}
+    for run_set in (live, other):
+        await save(session_factory, tables.AgentHour, [_hour(run_set | {"clock": T + 3 * HOUR})])
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(evals_command, "development_stations", lambda: [DAY_STATION])
+
+    command = ["--write-scores", "--label", str(RUN_SET.label)]
+    await asyncio.to_thread(evals_command.main, command)
+
+    async with session_factory() as session:
+        stored = list(await session.scalars(sqlalchemy.select(Eval)))
+    assert {(row.run_kind, row.label) for row in stored} == {("replay", RUN_SET.label)}
+
+
 async def test_the_pods_last_step_writes_the_live_running_totals_and_logs_it(
     session_factory: SessionFactory,
     database_url: str,
@@ -551,9 +573,19 @@ async def test_the_pods_last_step_writes_the_live_running_totals_and_logs_it(
     assert len(stored) == 24
 
 
-def test_live_goes_with_write_scores_only() -> None:
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--label", "x", "--out", "/nowhere", "--live"],
+        ["--write-scores", "--live", "--label", "x"],
+        ["--write-scores", "--judge", "--label", "x"],
+        ["--label", "x", "--code-days", "2026-12-08", "2026-12-08", "--out", "/nowhere"],
+        ["--out", "/nowhere"],
+    ],
+)
+def test_options_that_do_not_go_together_are_refused(arguments: list[str]) -> None:
     with pytest.raises(SystemExit) as stopped:
-        evals_command.main(["--label", "x", "--out", "/nowhere", "--live"])
+        evals_command.main(arguments)
     assert stopped.value.code == 2
 
 

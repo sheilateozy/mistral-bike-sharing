@@ -603,3 +603,19 @@ def test_hours_that_make_no_sense_are_refused(
 ) -> None:
     with pytest.raises(ValueError, match=r"replay|hour|label"):
         hourly.clocks(first, last, label, LAST_HOUR + 5 * HOUR)
+
+
+@pytest.mark.parametrize(("label", "code"), [(None, 0), ("dev-day", 1)])
+def test_only_a_missed_replay_fails_the_command(
+    monkeypatch: pytest.MonkeyPatch, label: str | None, code: int
+) -> None:
+    """A missed live hour is already saved as missed: failing would start a pod for nothing."""
+
+    async def missed(*_args: Any, **_options: Any) -> str:
+        return "missed"
+
+    monkeypatch.setattr(hourly, "run_hour", missed)
+    monkeypatch.setattr(forecaster, "load_model", lambda: None)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://nobody@localhost/none")
+    replay_options = ["--replay", label, "--clock", "2026-12-08T10:00Z"] if label else []
+    assert hourly.main(["--commit", "abc", *replay_options]) == code

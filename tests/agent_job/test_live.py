@@ -53,6 +53,7 @@ async def _live_hour(
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
     clock: WallClock,
     models: StationModels,
+    judge_run: run.JudgeRun | None = None,
 ) -> run.HourSummary:
     """Run the scene's clock as the live job does: waiting, with the stop at 35 past."""
     return await run.run_hour(
@@ -63,6 +64,7 @@ async def _live_hour(
             model=models,
             queries=sql.QueryRunner(engine, ("asof",)),
             search_for=lambda _clock: ListedSearch(pages("Nothing on")),
+            judge_run=judge_run,
         ),
         run_set=LIVE,
         now=clock,
@@ -145,6 +147,37 @@ async def test_a_run_still_going_at_35_past_is_stopped_and_gets_the_fallback(
     assert stopped.settings["max_turns"] == 100
     assert stopped.settings["prompt_version"] == PROMPT_VERSION
     assert stopped.settings["tools"] == models.tools[scene.NAMES[scene.FILLS]]
+
+
+async def test_a_pod_stopped_while_the_judges_run_leaves_a_finished_hour_that_never_runs_again(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await scene.build(session_factory, live=True)
+    clock = WallClock(scene.CLOCK + 10 * MINUTE)
+
+    judging = asyncio.Event()
+
+    async def slow_judge(*_: object) -> None:
+        judging.set()
+        await asyncio.Event().wait()
+
+    async with asyncio.timeout(30):
+        pod = asyncio.create_task(
+            _live_hour(session_factory, engine, clock, StationModels(), slow_judge)
+        )
+        await judging.wait()
+        pod.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pod
+    (hour,) = (await _hours(session_factory)).values()
+    assert hour.status == tables.HourStatus.OK
+
+    # The pod that replaces it spends nothing and keeps the answers.
+    models = StationModels()
+    summary = await _live_hour(session_factory, engine, clock, models)
+    assert (summary.status, models.briefs) == (tables.HourStatus.OK, [])
+    (after,) = (await _hours(session_factory)).values()
+    assert after.hour_id == hour.hour_id
 
 
 async def _live_hour_row(

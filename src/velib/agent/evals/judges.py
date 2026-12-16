@@ -2,10 +2,10 @@
 
 Both need only the saved run, so they run in three places, all through `judge_saved`:
 
-- Live, straight after a run: the agent job hands each run whose own answer was just
-  committed to `live_hook`, in the station's own async task. The answer is saved
-  first, so a slow or failed judge never touches it. The job stops the judges with
-  the hour's runs, at 35 past.
+- Live, straight after an hour's runs: the agent job hands each run that ended with the
+  agent's own answer to `live_hook`. The answers are saved and the hour is closed
+  first, so a slow or failed judge never touches them. The hook reads the saved run as the other
+  two do, so every run is judged on the same text. The job stops the judges at 35 past.
 - Live, the catch-up: the job's last step (`python -m velib.agent.evals --write-scores
   --live`) writes the score rows first, then judges every live run of the last 24
   hours that still lacks a row, in the time it has left.
@@ -87,6 +87,7 @@ async def _check(
             else:
                 judged = await trace_judge.judge(run, asker)
                 row, spent = eval_rows.trace_judge(run, judged), judged.usage
+        await store.save_rows(session_factory, [row])
     except claude.CallFailed as failed:
         _not_judged(metric, run, str(failed))
         return None
@@ -97,7 +98,6 @@ async def _check(
         # Its type only, as for an API error: its text can quote the run.
         _not_judged(metric, run, f"failed: {type(error).__name__}")
         return None
-    await store.save_rows(session_factory, [row])
     log.info(
         "run_judged",
         metric=metric,
@@ -119,11 +119,12 @@ async def unjudged(
     label: str | None,
     since: datetime.datetime | None = None,
     redo: bool = False,
+    only: uuid.UUID | None = None,
 ) -> list[Unjudged]:
     """The set's runs that ended with the agent's own answer and lack a row, oldest first.
 
     `label` None is the live set's. `since` keeps runs that finished then or later.
-    With `redo`, every such run, for every metric.
+    With `redo`, every such run, for every metric. `only` names one run.
     """
     run, decision = tables.AgentRun, tables.StationDecision
     query = (
@@ -142,6 +143,8 @@ async def unjudged(
     )
     if since is not None:
         query = query.where(run.finished_at >= since)
+    if only is not None:
+        query = query.where(run.agent_run_id == only)
     async with session_factory() as session:
         found = (await session.execute(query)).all()
         done = await _judged(session, [saved.agent_run_id for saved, *_ in found])
@@ -181,6 +184,7 @@ def _saved(run: tables.AgentRun, made: tables.StationDecision, place: str) -> Sa
         clock=run.clock,
         prompt_version=run.prompt_version,
         messages=run.messages,
+        tools=(run.settings or {}).get("tools"),
         answer={
             "move": {
                 "decision": made.decision,
@@ -235,19 +239,6 @@ async def judge_set(
     return whole
 
 
-async def _place(session_factory: SessionFactory, station_id: int) -> str:
-    """The station as the judges are told it, from public.stations."""
-    async with session_factory() as session:
-        found = (
-            await session.execute(
-                sqlalchemy.select(
-                    Station.name, Station.station_code, Station.latitude, Station.longitude
-                ).where(Station.station_id == station_id)
-            )
-        ).one()
-    return station_place(*found)
-
-
 def live_hook(session_factory: SessionFactory, make: Callable[[], claude.Asker]) -> JudgeRun:
     """The agent job's hook: judge a run whose own answer was just committed.
 
@@ -255,17 +246,13 @@ def live_hook(session_factory: SessionFactory, make: Callable[[], claude.Asker])
     fails the station's judges, which the job logs, and never the hour.
     """
 
-    async def judge(record: RunRecord, run_set: RunSet, station: StationFacts) -> None:
-        run = SavedRun(
-            agent_run_id=record.agent_run_id,
+    async def judge(record: RunRecord, run_set: RunSet, _station: StationFacts) -> None:
+        for found in await unjudged(
+            session_factory,
             run_kind=run_set.run_kind,
             label=run_set.label,
-            clock=station.clock,
-            station_place=await _place(session_factory, station.station_id),
-            prompt_version=record.prompt_version,
-            messages=record.messages,
-            answer=record.answer or {},
-        )
-        await judge_saved(session_factory, make(), run)
+            only=record.agent_run_id,
+        ):
+            await judge_saved(session_factory, make(), found.run, found.missing)
 
     return judge

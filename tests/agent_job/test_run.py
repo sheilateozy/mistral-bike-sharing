@@ -222,14 +222,16 @@ async def test_the_judges_stop_with_the_hours_runs() -> None:
 
     record = types.SimpleNamespace(agent_run_id=uuid.UUID(int=5))
     with structlog.testing.capture_logs() as logs:
-        await run._judge(
-            slow,
-            record,  # ty: ignore[invalid-argument-type] # only its id is read, for the log
-            REPLAY,
-            types.SimpleNamespace(clock=scene.CLOCK),  # ty: ignore[invalid-argument-type] # unread
-            stop_at=NOW + datetime.timedelta(seconds=0.1),
-            now=lambda: NOW,
-        )
+        # Without the stop this test fails instead of hanging.
+        async with asyncio.timeout(20):
+            await run._judge(
+                slow,
+                record,  # ty: ignore[invalid-argument-type] # only its id is read, for the log
+                REPLAY,
+                types.SimpleNamespace(clock=scene.CLOCK),  # ty: ignore[invalid-argument-type] # unread
+                stop_at=NOW + datetime.timedelta(seconds=0.1),
+                now=lambda: NOW,
+            )
 
     assert asyncio.get_running_loop().time() - started < 5
     assert [log["event"] for log in logs] == ["station_judges_stopped"]

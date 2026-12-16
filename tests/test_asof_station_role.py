@@ -160,13 +160,13 @@ def described_tables() -> dict[str, set[str]]:
 def test_the_role_reads_exactly_its_views_and_every_table_the_tool_text_names(
     migrator: sqlalchemy.Engine, station: sqlalchemy.Engine
 ) -> None:
-    views = asof_views(migrator)
     described = set(described_tables())
+    told = described | {"station_weather_point"}  # the weather join's helper
 
-    # The permissions stay as they were: every asof view, and nothing else.
-    assert set(readable_views(station)) == views
-    assert {f"asof.{view}" for view in views} == login.ALLOWED
-    # The text names only tables the role can read, and the weather join's helper too.
+    assert told < asof_views(migrator)
+    # A table it isn't told of can't be read by guessing its name either.
+    assert set(readable_views(station)) == told
+    assert {f"asof.{view}" for view in told} == login.ALLOWED
     assert described == {
         "station_hourly",
         "station_hourly_model",
@@ -177,12 +177,13 @@ def test_the_role_reads_exactly_its_views_and_every_table_the_tool_text_names(
         "calendar_hourly",
         "weather_actuals_hourly",
     }
-    for table in described | {"station_weather_point"}:
-        assert table in views, table
+    for table in told:
         at_clock(station, f"SELECT * FROM {table} LIMIT 1")
 
 
-@pytest.mark.parametrize("name", ["agent.decisions", "agent.agent_runs", "public.station_hourly"])
+@pytest.mark.parametrize(
+    "name", ["agent.decisions", "agent.agent_runs", "public.station_hourly", "asof.decisions"]
+)
 def test_the_tables_under_the_views_are_refused(station: sqlalchemy.Engine, name: str) -> None:
     with pytest.raises(sqlalchemy.exc.ProgrammingError) as refused:
         at_clock(station, f"SELECT * FROM {name} LIMIT 1")
@@ -209,19 +210,19 @@ def test_no_view_the_role_reads_has_a_column_that_tells_a_live_run_from_a_replay
     assert found == []
 
 
-def test_no_value_the_role_reads_names_a_replay_or_its_label(station: sqlalchemy.Engine) -> None:
+def test_no_value_in_any_view_names_a_replay_or_its_label(migrator: sqlalchemy.Engine) -> None:
     tells = re.compile(f"replay|{re.escape(REPLAY_LABEL)}", re.IGNORECASE)
     found = []
     seen = 0
-    for view in readable_views(station):
-        for (row,) in at_clock(station, f"SELECT to_jsonb(v)::text FROM {view} AS v"):
+    for view in asof_views(migrator):
+        for (row,) in at_clock(migrator, f"SELECT to_jsonb(v)::text FROM {view} AS v"):
             seen += 1
             if tells.search(row):
                 found.append((view, row[:120]))
 
     assert found == []
     # The replay's rows were read, so a label in them would have been caught.
-    assert at_clock(station, "SELECT count(*) FROM decisions") == [(1,)]
+    assert at_clock(migrator, "SELECT count(*) FROM decisions") == [(1,)]
     assert seen > 0
 
 
@@ -264,8 +265,8 @@ ONE_WRONG_RIGHT = {
     "test_plus_a_column": "GRANT SELECT (station_id) ON agent.decisions TO test_plus_a_column",
     # Plus USAGE on the raw tables' schema, with no table in it.
     "test_plus_agent": "GRANT USAGE ON SCHEMA agent TO test_plus_agent",
-    # Everything the station role has but the need list.
-    "test_minus_needs": "REVOKE SELECT ON asof.needs FROM test_minus_needs",
+    # Everything the station role has but the trips.
+    "test_minus_trips": "REVOKE SELECT ON asof.flows_15min FROM test_minus_trips",
     # Every view, but no USAGE on their schema, so none can be read.
     "test_minus_asof": "REVOKE USAGE ON SCHEMA asof FROM test_minus_asof",
 }
@@ -474,9 +475,9 @@ async def test_a_cte_reads_under_its_own_name_and_the_runner_still_sets_the_cloc
     # The runner's own set_config calls (clock, search path, limits) never pass the
     # agent's gate: without the clock, any asof view would fail.
     result = await _through_the_gate(
-        gated, "with listed_plans as (select * from decisions) select count(*) from listed_plans"
+        gated, "with listed as (select * from stations limit 0) select count(*) from listed"
     )
-    assert result.rows == [[1]]
+    assert result.rows == [[0]]
 
 
 @pytest.mark.parametrize(

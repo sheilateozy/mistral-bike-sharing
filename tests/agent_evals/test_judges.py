@@ -260,6 +260,13 @@ async def test_redo_judges_every_run_of_the_set_again(session_factory: SessionFa
 
 async def test_the_live_catch_up_looks_back_24_hours(session_factory: SessionFactory) -> None:
     recent = await _saved_run(session_factory, 1, run_kind="live", label=None)
+    day_ago = await _saved_run(
+        session_factory,
+        4,
+        run_kind="live",
+        label=None,
+        clock=T - datetime.timedelta(hours=23),
+    )
     await _saved_run(
         session_factory,
         2,
@@ -277,7 +284,7 @@ async def test_the_live_catch_up_looks_back_24_hours(session_factory: SessionFac
         since=NOW - judges.CATCH_UP,
     )
 
-    assert {run for _, run in await _stored(session_factory)} == {recent}
+    assert {run for _, run in await _stored(session_factory)} == {recent, day_ago}
 
 
 async def test_a_set_stopped_partway_keeps_the_runs_judged_so_far(
@@ -285,9 +292,15 @@ async def test_a_set_stopped_partway_keeps_the_runs_judged_so_far(
 ) -> None:
     await _saved_run(session_factory, 1)
 
-    judged = await judges.judge_set(
-        session_factory, lambda: _Judges(hangs=True), run_kind="replay", label=LABEL, seconds=0.2
-    )
+    # Without the stop this test fails instead of hanging.
+    async with asyncio.timeout(20):
+        judged = await judges.judge_set(
+            session_factory,
+            lambda: _Judges(hangs=True),
+            run_kind="replay",
+            label=LABEL,
+            seconds=0.2,
+        )
 
     assert judged == 0
     # Grounding finished before the stop; the trace judge didn't, and has no row.
@@ -307,7 +320,8 @@ async def test_the_live_hook_judges_the_record_it_is_handed(
         finished_at=T,
         turns=3,
         status="ok",
-        answer=ANSWER,
+        # As submitted: a keep states no move, where the saved decision holds the proposal.
+        answer=ANSWER | {"move": {"decision": "keep", "reason": "As submitted."}},
         error=None,
         input_tokens=1,
         output_tokens=1,
@@ -319,11 +333,20 @@ async def test_the_live_hook_judges_the_record_it_is_handed(
     hook = judges.live_hook(session_factory, lambda: hook_judges)
 
     station = types.SimpleNamespace(clock=T, name="S301", station_id=STATION + 1)
+    by_command = _Judges()
+    (waiting,) = await judges.unjudged(session_factory, run_kind="live", label=None)
+    await judges.judge_saved(session_factory, by_command, waiting.run)
+    async with session_factory.begin() as session:
+        await session.execute(sqlalchemy.delete(Eval))
     await hook(
         record,
         RunSet(tables.RunKind.LIVE, None),
         station,  # ty: ignore[invalid-argument-type] # the hook reads its clock and id only
     )
+    # The judges read the same text whichever way a run reaches them.
+    assert {(r.system, r.user) for r in hook_judges.requests} == {
+        (r.system, r.user) for r in by_command.requests
+    }
     # Grounding is told the station's place from public.stations.
     shown = [request.user for request in hook_judges.requests if "<station>" in request.user]
     assert shown

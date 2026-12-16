@@ -35,6 +35,8 @@ class SavedRun:
     answer: dict[str, Any]
     # The station as the judges are told it: see `station_place`.
     station_place: str
+    # The look-up tools' definitions the run was given, as it saved them; None on a run that saved none.
+    tools: Sequence[dict[str, Any]] | None = None
 
     def reasons(self) -> list[str]:
         """The move's reason, then each report's reason; never the note for the next run."""

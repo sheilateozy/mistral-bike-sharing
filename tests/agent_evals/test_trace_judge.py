@@ -1,5 +1,6 @@
 """Sound: does the run's move and each report follow from what the agent was given and found?"""
 
+import dataclasses
 import hashlib
 import json
 from typing import Any
@@ -88,7 +89,7 @@ async def test_one_call_sends_the_instructions_then_the_runs_own_saved_instructi
     assert request.system == (
         trace_judge.INSTRUCTIONS,
         "<agent_instructions>\nTHE AGENT'S INSTRUCTIONS\n</agent_instructions>\n\n"
-        + trace_judge.AGENT_TOOLS,
+        + trace_judge.agent_tools(_run()),
     )
 
 
@@ -238,8 +239,16 @@ WORDING = {
 
 
 def test_the_judge_reads_what_the_agent_was_told_about_every_table() -> None:
+    """The run's own saved tools, less the one it answers with; today's for a run with none."""
     for tool in LOOKUP_TOOLS:
-        assert tool["function"]["description"] in trace_judge.AGENT_TOOLS
+        assert tool["function"]["description"] in trace_judge.agent_tools(_run())
+
+    then = {"type": "function", "function": {"name": "query_data", "description": "Old tables."}}
+    answer = {"type": "function", "function": {"name": "submit_decision", "description": "Answer."}}
+    old_run = dataclasses.replace(_run(), tools=[then, answer])
+    assert trace_judge.agent_tools(old_run) == (
+        "<agent_tools>\n## query_data\n\nOld tables.\n</agent_tools>"
+    )
 
 
 def test_any_change_to_the_wording_needs_a_new_prompt_version() -> None:

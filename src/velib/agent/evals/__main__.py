@@ -16,6 +16,9 @@ every live run of the last 24 hours that has no row yet, in the time left of its
 the write another budget and `--all-runs` judges every live run still without a
 row: the last write after the live week (deploy/agent-job/final-scores.yaml).
 
+`--write-scores --label L` writes the score rows of that one replay label, and touches
+no other set's: a development day on the live database must not rewrite the live rows.
+
 Or judge a replay label's runs, grounded and sound, and write their rows: `--judge
 --label L`. Runs already judged are skipped; `--redo` judges them all again. This calls
 Claude on the Anthropic key (ANTHROPIC_API_KEY).
@@ -95,9 +98,13 @@ async def _main(
 
 
 async def _write_main(
-    *, live_only: bool, seconds: float = WRITER_SECONDS, all_runs: bool = False
+    *,
+    live_only: bool,
+    label: str | None = None,
+    seconds: float = WRITER_SECONDS,
+    all_runs: bool = False,
 ) -> None:
-    """Score every run set (or the live one alone) and write its rows, on the database the settings name.
+    """Score every run set (or the live one, or one replay label) and write its rows.
 
     Each set is scored whole, every hour so far, so a run that was missed is caught
     up by the next. Live, the judges then catch up the last 24 hours' runs (every
@@ -107,9 +114,12 @@ async def _write_main(
     engine = db.make_engine(DatabaseSettings().database_url)
     try:
         sessions = db.make_session_factory(engine)
-        run_sets = (
-            [RunSet(tables.RunKind.LIVE, None)] if live_only else await write.run_sets(sessions)
-        )
+        if live_only:
+            run_sets = [RunSet(tables.RunKind.LIVE, None)]
+        elif label is not None:
+            run_sets = [RunSet(tables.RunKind.REPLAY, label)]
+        else:
+            run_sets = await write.run_sets(sessions)
         for run_set in run_sets:
             rows = await write.write_scores(sessions, run_set, development_stations())
             log.info(
@@ -165,7 +175,12 @@ async def _forecast_main(days: Sequence[datetime.date], out_dir: pathlib.Path) -
 
 def _check(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     """Stop with a usage error when the arguments don't go together."""
-    if arguments.judge and arguments.label is None:
+    days = arguments.code_days is not None or arguments.forecast_days is not None
+    if arguments.label is None and not (days or arguments.write_scores):
+        parser.error("say what to score: --label, --code-days, --forecast-days or --write-scores")
+    if arguments.label is not None and (days or arguments.live):
+        parser.error("--label doesn't go with --code-days, --forecast-days or --live")
+    if arguments.judge and (arguments.label is None or arguments.write_scores):
         parser.error("--judge goes with --label only")
     if arguments.redo and not arguments.judge:
         parser.error("--redo goes with --judge only")
@@ -185,8 +200,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Replay the days of one label's saved moves.", allow_abbrev=False
     )
-    which = parser.add_mutually_exclusive_group(required=True)
-    which.add_argument("--label", help="the replay label, such as trace-read-a")
+    parser.add_argument("--label", help="the replay label, such as trace-read-a")
+    which = parser.add_mutually_exclusive_group()
     which.add_argument(
         "--code-days",
         nargs=2,
@@ -204,7 +219,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     which.add_argument(
         "--write-scores",
         action="store_true",
-        help="score every run set and write the score rows to agent.evals",
+        help="score every run set, or the one --label names, and write its rows to agent.evals",
     )
     parser.add_argument(
         "--live",
@@ -240,6 +255,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         asyncio.run(
             _write_main(
                 live_only=arguments.live,
+                label=arguments.label,
                 seconds=arguments.seconds or WRITER_SECONDS,
                 all_runs=arguments.all_runs,
             )

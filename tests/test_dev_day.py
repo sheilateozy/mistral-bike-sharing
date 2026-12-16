@@ -67,29 +67,40 @@ def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_scores_and_ju
     del live_pod["containers"][0]["command"]
     # Everything but the command is the live pod's: image, logins, keys, limits, machine.
     assert pod == live_pod
+    # One pod, ever: a second would pay for the same agent runs again.
     assert job["spec"]["backoffLimit"] == 0
+    assert "podFailurePolicy" not in job["spec"]
 
     # What the pod's shell really runs, with a `python` that prints its arguments.
     fake = tmp_path / "pod"
     fake.mkdir()
     (fake / "python").write_text('#!/bin/sh\necho "$*"\n')
     (fake / "python").chmod(0o755)
+    env = {"PATH": f"{fake}:/bin:/usr/bin"}
     ran = subprocess.run(
-        command, capture_output=True, text=True, check=True, env={"PATH": f"{fake}:/bin:/usr/bin"}
+        command, capture_output=True, text=True, check=True, env=env
     ).stdout.splitlines()
     label = "dev-day-2026-12-08"
     hours = ["2026-12-07T23:00Z"] + [f"2026-12-08T{hour:02d}:00Z" for hour in range(23)]
     assert ran == [
         *(f"-m velib.agent.job --replay {label} --clock {hour}" for hour in hours),
-        "-m velib.agent.evals --write-scores",
+        # This day's rows only: the live set's are never written again.
+        f"-m velib.agent.evals --write-scores --label {label}",
         f"-m velib.agent.evals --judge --label {label}",
     ]
 
+    # A failed hour stops the day: no more paid runs on top of it.
+    (fake / "python").write_text('#!/bin/sh\necho "$*"\nexit 1\n')
+    broken = subprocess.run(command, capture_output=True, text=True, check=False, env=env)
+    assert broken.returncode == 1
+    assert len(broken.stdout.splitlines()) == 1
 
+
+@pytest.mark.parametrize(("minute", "minutes_left"), [(15, 48), (25, 38)])
 def test_the_forecasts_are_the_live_pod_for_the_day_and_the_4_hours_before_it(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, minute: int, minutes_left: int
 ) -> None:
-    result, job = start(tmp_path, "forecasts", "2026-12-08", minute=20)
+    result, job = start(tmp_path, "forecasts", "2026-12-08", minute=minute)
 
     assert result.returncode == 0, result.stderr
     assert job is not None
@@ -102,7 +113,7 @@ def test_the_forecasts_are_the_live_pod_for_the_day_and_the_4_hours_before_it(
     ]
     assert pod == live_pod
     # Stopped at 3 past, before the live forecast needs the machine at 8 past.
-    assert job["spec"]["activeDeadlineSeconds"] == 43 * 60
+    assert job["spec"]["activeDeadlineSeconds"] == minutes_left * 60
 
 
 def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
@@ -121,8 +132,8 @@ def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
         pytest.param(("agent", "2026-12-12"), 20, True, id="a day of the take-home week"),
         pytest.param(("forecasts", "2026-12-04"), 20, True, id="a day before the dev days"),
         pytest.param(("agent", "2026-12-08", "24"), 20, True, id="no such hour"),
-        pytest.param(("forecasts", "2026-12-08"), 10, True, id="while the live forecast runs"),
-        pytest.param(("forecasts", "2026-12-08"), 40, True, id="too late to finish"),
+        pytest.param(("forecasts", "2026-12-08"), 14, True, id="while the live forecast runs"),
+        pytest.param(("forecasts", "2026-12-08"), 26, True, id="too late to finish"),
         pytest.param(("agent", "2026-12-08"), 20, False, id="while the live agent is on"),
         pytest.param(("judge", "2026-12-08"), 20, True, id="no such step"),
     ],

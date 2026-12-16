@@ -117,6 +117,15 @@ async def _rows(session: Session, kind: RunKind, label: str | None) -> list[_Row
         .outerjoin(AgentRun, AgentRun.agent_run_id == table.c.agent_run_id)
         .where(
             table.c.metric.in_(METRICS),
+            # A rerun hour replaces its decisions but keeps the old runs: those no longer count.
+            sqlalchemy.or_(
+                table.c.agent_run_id.is_(None),
+                table.c.agent_run_id.in_(
+                    sqlalchemy.select(StationDecision.agent_run_id).where(
+                        StationDecision.agent_run_id.is_not(None)
+                    )
+                ),
+            ),
             evals._same_set(kind, label),
         )
         .order_by(
@@ -345,7 +354,12 @@ def _mixed(runs: list[schemas.Judged], did: Callable[[schemas.Judged], bool]) ->
     take(False, kept, 1)
     take(True, changed, n_changed)
     take(False, kept, n_kept)
-    return [run.agent_run_id for run in picked[True] + picked[False]]
+    return [run.agent_run_id for kind in (True, False) for run in sorted(picked[kind], key=_newest)]
+
+
+def _newest(run: schemas.Judged) -> tuple[float, int]:
+    """Sorts runs newest first, in station order within an hour."""
+    return -run.clock.timestamp(), run.station_id
 
 
 def _one_a_station(ordered: list[schemas.Judged]) -> list[schemas.Judged]:

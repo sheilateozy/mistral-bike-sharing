@@ -32,6 +32,7 @@ from velib.agent.evals import claude
 from velib.agent.evals.saved_runs import SavedRun
 from velib.agent.review.station.answer import strip_citations
 from velib.agent.review.station.prompt import LOOKUP_TOOLS
+from velib.agent.review.station.task import SUBMIT_DECISION
 
 PROMPT_VERSION: Final = "judge-2026-12-17.7"
 EFFORT: Final[claude.Effort] = "high"
@@ -94,16 +95,18 @@ Sound. The station is full in a busy hour. The agent makes two queries and one s
 - reasons: the evidence in the run that decides the verdict, in at most 3 short sentences of plain English. Never write a source label such as [q2] or [w1]: name the evidence in words, such as 'the station's trips since 14:00' or 'a news page about the march'. The reader has never seen these checks: say what went wrong in plain words, and never write a check number, a turn number or the word "code". Call the number the agent was given "the proposed move". If the verdict is "not_sound", start with the mistake that decides it. If the verdict is "sound", say what makes the decision right, in the same plain words."""
 
 
-# What the agent is told about each look-up tool. The table descriptions live there and not
-# in its instructions, and without them the judge can't tell a misread column (check 8).
-AGENT_TOOLS: Final = (
-    "<agent_tools>\n"
-    + "\n\n".join(
+def agent_tools(run: SavedRun) -> str:
+    """What the agent was told about each look-up tool: the run's own, or today's if it saved none.
+
+    The table descriptions live there and not in its instructions, and without them the
+    judge can't tell a misread column (check 8).
+    """
+    told = "\n\n".join(
         f"## {tool['function']['name']}\n\n{tool['function']['description']}"
-        for tool in LOOKUP_TOOLS
+        for tool in run.tools or LOOKUP_TOOLS
+        if tool["function"]["name"] != SUBMIT_DECISION
     )
-    + "\n</agent_tools>"
-)
+    return f"<agent_tools>\n{told}\n</agent_tools>"
 
 
 class Verdict(pydantic.BaseModel):
@@ -152,7 +155,7 @@ async def judge(run: SavedRun, asker: claude.Asker) -> Judgement:
         model=claude.SONNET,
         system=(
             INSTRUCTIONS,
-            f"<agent_instructions>\n{run.messages[0]['content']}\n</agent_instructions>\n\n{AGENT_TOOLS}",
+            f"<agent_instructions>\n{run.messages[0]['content']}\n</agent_instructions>\n\n{agent_tools(run)}",
         ),
         user=_shown(run),
         answer_type=SoundVerdict,

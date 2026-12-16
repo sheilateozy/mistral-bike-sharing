@@ -97,7 +97,7 @@ with the owner's typed go:
    on them). If the plan touches anything outside those three logins, stop.
 3. scripts/check_logins.sh, whose catalog check proves that `llm` and
    `llm_replay` hold no role and no right in schemas agent, asof and public,
-   then scripts/limit_login_connections.py for the two remaining logins.
+   then scripts/limit_login_connections.py for the agent, llm_station and web logins.
 4. In the same session, right after step 3: delete the two abandoned logins
    from the instance (`gcloud sql users delete`) and remove any secret of theirs
    that is left. A login with a working password that nothing manages is not

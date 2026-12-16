@@ -542,12 +542,12 @@ async def test_a_judged_run_says_what_it_decided_and_what_code_proposed(
         "reported": ["Unusual trips: Nothing found"],
     }
     assert decided[str(scene.RUN_G)]["proposed"] is None
-    # A run that saved no decision says nothing of one.
-    assert decided[str(scene.RUN_A_LATER)] is None
-    # The route gives the examples. All four moves are sound: E's change first, then the
-    # newest of the rest, then G, since A's own station is already shown.
+    # A run with no decision, as when its hour ran again, counts in no figure.
+    assert str(scene.RUN_A_LATER) not in decided
+    # The route gives the examples. All three moves are sound: E's change first, then the
+    # kept ones in station order.
     examples = scores["examples"]
-    assert examples["move_sound"] == [str(scene.RUN_E), str(scene.RUN_A_LATER), str(scene.RUN_G)]
+    assert examples["move_sound"] == [str(scene.RUN_E), str(scene.RUN_G), str(scene.RUN_A)]
     assert examples["move_weak"] == []
 
 
@@ -614,6 +614,16 @@ def test_a_station_repeats_only_when_no_other_is_left() -> None:
     assert _ids(examples.move_sound) == [1, 3, 2]
     # Reports keep the old rule: none filed one, so the newest come first.
     assert _ids(examples.reports_sound) == [2, 1, 3]
+
+
+def test_each_kind_is_listed_newest_first_whatever_order_it_was_picked_in() -> None:
+    runs = [
+        _judged(1, 11, 1, decision="change"),
+        # Picked second, since the change already shows its station; still the newer of the two.
+        _judged(2, 10, 1),
+        _judged(3, 9, 2),
+    ]
+    assert _ids(scores_read.examples(runs).move_sound) == [1, 2, 3]
 
 
 def test_each_part_is_picked_by_its_own_verdict_and_its_own_doing() -> None:

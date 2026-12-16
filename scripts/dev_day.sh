@@ -8,7 +8,7 @@
 # cluster has it now, and changes only the command. So a development run has the live
 # run's image, database, logins, keys, settings and machine. Nothing schedules it:
 # each start is this command. The runs are saved as replays under dev-day-DAY, never
-# as live ones.
+# as live ones, and the live agent's login can't read them.
 #
 # `forecasts` asks Timestral for the day's 24 hours and the 4 before it, which the
 # first hours' unusual-trips check reads. Only one forecast machine fits the disk
@@ -16,9 +16,8 @@
 # live forecast. Hours already saved are skipped: run it again to finish a day.
 #
 # `agent` runs the day's hours in order, writes the score rows, then judges each run.
-# It spends API credit. It needs agent-job paused or absent from that hour's schedule:
-# both don't fit next to the forecast. FIRST_HOUR (0 to 23, Paris) picks up a day that
-# stopped part way.
+# It spends API credit. It needs agent-job on the cluster but paused: the two don't fit
+# next to the forecast. FIRST_HOUR (0 to 23, Paris) picks up a day that stopped part way.
 #
 # The agent was changed using the days of 5 to 11 December only, so only those run:
 # the take-home week, 12 to 18 December, stays unseen.
@@ -54,7 +53,7 @@ clock() {
 import datetime, sys
 start = datetime.datetime.fromisoformat(sys.argv[1] + "T00:00+01:00")
 moment = start + datetime.timedelta(hours=int(sys.argv[2]))
-print(moment.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%MZ"))' "$day" "$1"
+print(moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"))' "$day" "$1"
 }
 
 PATH="$(gcloud info --format='value(installation.sdk_root)')/bin:${PATH}"
@@ -88,7 +87,7 @@ else
 for clock in "$@"; do
   python -m velib.agent.job --replay "$label" --clock "$clock" || exit 1
 done
-python -m velib.agent.evals --write-scores && python -m velib.agent.evals --judge --label "$label"'
+python -m velib.agent.evals --write-scores --label "$label" && python -m velib.agent.evals --judge --label "$label"'
   # shellcheck disable=SC2016 # $words is jq's variable
   change='.template.spec.containers[0].command = $words'
   words=(sh -c "$run" dev-day "$label")

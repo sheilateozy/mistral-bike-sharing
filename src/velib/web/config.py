@@ -25,7 +25,7 @@ class WebSettings(pydantic_settings.BaseSettings):
     """
 
     model_config = pydantic_settings.SettingsConfigDict(
-        env_file=".env", env_prefix="WEB_", extra="ignore"
+        env_file=".env", env_prefix="WEB_", extra="ignore", hide_input_in_errors=True
     )
 
     sources: list[SourceName] = ["live"]

@@ -27,6 +27,7 @@ import testcontainers.community.postgres
 import testcontainers.core.config
 
 from tests.conftest import alembic_config
+from velib.agent.job import login
 from velib.agent.review import queries, sql, statement
 from velib.agent.review.station import prompt as station_prompt
 
@@ -268,8 +269,19 @@ def make_login(migrator: sqlalchemy.Engine, name: str, group: str) -> str:
 
 @pytest.fixture(scope="module")
 def replay_url(migrator: sqlalchemy.Engine) -> str:
-    """A login like `llm_station`: a member of `llm_asof_station_ro` and nothing else."""
-    return make_login(migrator, "test_replay", ROLE)
+    """A login that reads every asof view and nothing else.
+
+    `llm_station` reads only some of them (tests/test_asof_station_role.py); the cut at
+    the clock must hold in each one.
+    """
+    with migrator.begin() as connection:
+        for command in (
+            "CREATE ROLE test_every_view NOLOGIN",
+            "GRANT USAGE ON SCHEMA asof TO test_every_view",
+            "GRANT SELECT ON ALL TABLES IN SCHEMA asof TO test_every_view",
+        ):
+            connection.execute(sqlalchemy.text(command))
+    return make_login(migrator, "test_replay", "test_every_view")
 
 
 @pytest.fixture
@@ -659,7 +671,7 @@ def test_no_view_reads_a_view_outside_asof(migrator: sqlalchemy.Engine) -> None:
     assert outside == []
 
 
-def test_the_role_reads_the_views_and_no_table(migrator: sqlalchemy.Engine) -> None:
+def test_the_role_reads_only_views_of_this_schema_and_no_table(migrator: sqlalchemy.Engine) -> None:
     with migrator.connect() as connection:
         tables = connection.execute(
             sqlalchemy.text(
@@ -679,7 +691,7 @@ def test_the_role_reads_the_views_and_no_table(migrator: sqlalchemy.Engine) -> N
             {"role": ROLE},
         )
     readable = {(schema, name) for schema, name, can in tables if can}
-    assert readable == {("asof", name) for name in asof_views(migrator)}
+    assert {f"{schema}.{name}" for schema, name in readable} == login.ALLOWED
     assert agent_schema is False
     assert memberships == 0
 

@@ -219,6 +219,20 @@ async def _hours_never_ran(
     return [start + step * HOUR for step in range(int((clock - start) / HOUR))]
 
 
+async def _finished(sessions: Sessions, clock: datetime.datetime) -> bool:
+    """Whether the live hour `clock` is saved and finished."""
+    hours = tables.AgentHour
+    async with sessions() as session:
+        found = await session.scalar(
+            sqlalchemy.select(hours.hour_id).where(
+                hours.clock == clock,
+                hours.run_kind == tables.RunKind.LIVE,
+                hours.status == tables.HourStatus.OK,
+            )
+        )
+    return found is not None
+
+
 async def _close_hour(
     sessions: Sessions,
     hour_id: uuid.UUID,
@@ -366,10 +380,10 @@ async def _judge(
     stop_at: datetime.datetime | None,
     now: Clock,
 ) -> None:
-    """Judge one saved run in its station's task, stopped with the hour's runs; never raises.
+    """Judge one saved run, stopped when the hour's runs would be; never raises.
 
     The answer is committed before this starts, so a slow or failed judge never touches
-    it, and the other stations' runs carry on while this one waits. A run whose judges
+    it. A run whose judges
     are stopped or fail has no row yet: the job's last step catches it up.
     """
     seconds_left = None if stop_at is None else max((stop_at - now()).total_seconds(), 0.0)
@@ -527,8 +541,10 @@ async def _station_task(
     run_set: RunSet,
     now: Clock,
     stop_at: datetime.datetime | None,
-) -> tuple[str, float]:
-    """One station from start to end: run, save, then the live judges. Never raises.
+) -> tuple[str, float, RunRecord | None]:
+    """One station: run the agent, then save its answer. Never raises.
+
+    Gives where the saved move came from, the cost, and the run when the judges can read it.
 
     If the full record can't be saved, a bare failed run and the fallback are saved instead.
     """
@@ -549,11 +565,9 @@ async def _station_task(
             source = await _save_answer(sessions, hour_id, station, bare, run_set, now)
         except Exception as again:  # noqa: BLE001 - reported instead of cancelling the others
             log_failure("station_not_saved", again, station_id=station.station_id)
-            return "unsaved", record.cost_usd
-    # The answer is committed: what happens below can't touch it.
-    if source == tables.DecisionSource.AGENT and tools.judge_run is not None:
-        await _judge(tools.judge_run, record, run_set, station, stop_at=stop_at, now=now)
-    return source, record.cost_usd
+            return "unsaved", record.cost_usd, None
+    judged = record if source == tables.DecisionSource.AGENT else None
+    return source, record.cost_usd, judged
 
 
 def _no_run_decision(
@@ -809,9 +823,13 @@ async def run_hour(
     `wait` is for live runs: look for the forecast every 15 seconds until 25 past
     and stop agent runs at 35 past. A replay looks once and has no stop. A
     failure before the runs start saves the hour as missed, with why, and raises.
+    A live hour already finished is left as it is; a replayed one is replaced.
     """
     if clock != readers.last_hour_end(clock):
         raise ValueError("the clock must be a whole hour, in UTC")
+    if run_set.live and await _finished(sessions, clock):
+        logger.info("agent_hour_already_finished", clock=clock.isoformat())
+        return HourSummary(clock, tables.HourStatus.OK, [], [], {}, 0.0)
     chosen = await asyncio.to_thread(settings.job_settings)
     ids = list(stations)
     hour_id = await _open_hour(sessions, clock, run_set, now)
@@ -852,8 +870,8 @@ async def run_hour(
         status=tables.HourStatus.OK,
         listed=list(lists.rank),
         anomalies_sent=lists.sent,
-        runs={station: source for station, (source, _) in results.items()},
-        cost_usd=sum(cost for _, cost in results.values()),
+        runs={station: source for station, (source, _, _) in results.items()},
+        cost_usd=sum(cost for _, cost, _ in results.values()),
     )
     logger.info(
         "agent_hour_finished",
@@ -863,4 +881,20 @@ async def run_hour(
         runs=summary.runs,
         cost_usd=round(summary.cost_usd, 4),
     )
+    # After the hour is closed: a pod stopped while the judges run leaves a finished hour,
+    # which its replacement doesn't run, and pay for, again.
+    if tools.judge_run is not None:
+        async with asyncio.TaskGroup() as group:
+            for station, (_, _, record) in results.items():
+                if record is not None:
+                    group.create_task(
+                        _judge(
+                            tools.judge_run,
+                            record,
+                            run_set,
+                            built[station],
+                            stop_at=stop_at,
+                            now=now,
+                        )
+                    )
     return summary

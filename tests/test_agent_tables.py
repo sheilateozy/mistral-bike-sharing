@@ -311,6 +311,10 @@ def forecast(**changed: object) -> Row:
     } | changed
 
 
+# A run saves each tool's whole definition; a name and a description are what readers use.
+TOOLS = [{"type": "function", "function": {"name": "query_data", "description": "Runs SQL."}}]
+
+
 def agent_run(**changed: object) -> Row:
     """A finished station run of the hourly job at `CLOCK`."""
     return {
@@ -331,7 +335,7 @@ def agent_run(**changed: object) -> Row:
         "messages": [{"role": "system", "content": "rules"}, {"role": "user", "content": "brief"}],
         "task": "station",
         "clock": CLOCK,
-        "settings": {"model": "mistral-large", "max_turns": 100, "tools": [{"type": "function"}]},
+        "settings": {"model": "mistral-large", "max_turns": 100, "tools": TOOLS},
         "reply_seconds": [2.5, 0.75, 11.125],
     } | changed
 
@@ -897,8 +901,8 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
         # Each revision's SQL starts with a "-- Running upgrade A -> B" line.
         revisions = sql.split("-- Running ")[1:]
         # The hourly job's 5, the nightly agent's removal, the reply times, the score rows,
-        # then the activity page's role.
-        assert len(revisions) == 9
+        # then the activity page's role and the agent's narrower one.
+        assert len(revisions) == 10
         for revision in revisions:
             first_statement = revision.split("\n", 1)[1].strip().split(";")[0]
             assert first_statement == "SET LOCAL lock_timeout = '5s'", revision

@@ -26,14 +26,14 @@
 # agent-job-keys (scripts/agent_job_secrets.sh).
 #
 # Go-live order, each step only after the one before it worked:
-#   1. the migrations up to 3da93b6ccdc7 on live (c71e4d9a2b58 makes the role
-#      llm_asof_station_ro, which the login must join; 4e7b65011bee takes
-#      asof.forecast_scores away from it, which the job's start-up check requires;
-#      see that revision for its own go-live order; 3da93b6ccdc7 makes agent.evals,
-#      which the score write after each hour needs);
-#   2. the Terraform apply that makes the llm_station login and its Secret Manager
-#      secret (infra/logins.tf), then scripts/check_logins.sh, then
-#      scripts/limit_login_connections.py (caps llm_station at 5 connections);
+#   1. every migration live lacks, in one run (4e7b65011bee says when). Among them:
+#      c71e4d9a2b58 makes the role llm_asof_station_ro, which the login must join;
+#      a7d35c1e9f48 leaves that role the tables the agent is told of and no other,
+#      which the job's start-up check requires; affb63bd59f5 makes the activity
+#      page's role, which the web login of step 2 must join;
+#   2. the Terraform apply that makes the llm_station and web logins and their Secret
+#      Manager secrets (infra/logins.tf), then scripts/check_logins.sh, then
+#      scripts/limit_login_connections.py (caps llm_station at 5 connections, web at 8);
 #   3. scripts/agent_job_secrets.sh, which makes the Kubernetes Secrets;
 #   4. this CronJob.
 # If this CronJob runs with any other query login by mistake (an older copy of this
