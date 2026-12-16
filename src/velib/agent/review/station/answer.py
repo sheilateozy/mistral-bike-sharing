@@ -21,8 +21,13 @@ type Decision = Literal["keep", "change"]
 # What `by_when` holds for a move that must be done straight away.
 NOW: Final = "now"
 
-# One bracket of citation labels, with the spaces before it: " [q1]", " [context, w2]".
-_CITATION: Final = re.compile(rf"\s*\[\s*{checks.LABEL}(?:\s*,\s*{checks.LABEL})*\s*\]")
+# One label, or a range of them ("q2-4"); then what may join two labels in a list: a
+# comma, semicolon, slash, ampersand or dash, "and" or "to", or a space.
+_ITEM: Final = rf"{checks.LABEL}(?:\s*[-\u2013\u2014]\s*\d+)?"
+_JOIN: Final = r"(?:\s*[,;/&\-\u2013\u2014]\s*(?:and\s+)?|\s+(?:and|to)\s+|\s+)"
+# One bracket of citation labels only, with the spaces before it: " [q1]", " [context, w2]",
+# " [Q2 and w1]". A bracket with any other word in it stays.
+_CITATION: Final = re.compile(rf"\s*\[\s*{_ITEM}(?:{_JOIN}{_ITEM})*\s*[,;]?\s*\]", re.IGNORECASE)
 
 
 class ReportAnswer(Arguments):

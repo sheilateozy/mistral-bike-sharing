@@ -17,7 +17,9 @@ class DatabaseSettings(pydantic_settings.BaseSettings):
     cloud identity, through a proxy on localhost.
     """
 
-    model_config = pydantic_settings.SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = pydantic_settings.SettingsConfigDict(
+        env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     database_url: str
 

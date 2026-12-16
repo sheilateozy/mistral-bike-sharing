@@ -41,6 +41,19 @@ STATION = 213688169
 
 # The contract the forecaster and the review code are written against.
 COLUMNS = {
+    "evals": [
+        "eval_id",
+        "metric",
+        "agent_run_id",
+        "run_kind",
+        "label",
+        "paris_day",
+        "clock",
+        "value",
+        "details",
+        "judged_by",
+        "created_at",
+    ],
     "forecast_runs": [
         "forecast_run_id",
         "source",
@@ -169,8 +182,9 @@ COLUMNS = {
 
 # The same contract at revision c71e4d9a2b58, before the nightly design was removed:
 # its three plan tables and forecast scores, and four more columns of agent_runs.
+# The eval's score rows (3da93b6ccdc7) come after the removal, so they aren't here.
 COLUMNS_BEFORE_REMOVAL = {
-    **COLUMNS,
+    **{table: names for table, names in COLUMNS.items() if table != "evals"},
     "forecast_scores": [
         "forecast_run_id",
         "source",
@@ -448,7 +462,7 @@ async def save_parents_of(session_factory: SessionFactory, model: type[Base]) ->
         await save(session_factory, parent, [row])
 
 
-def test_upgrade_head_creates_the_eight_agent_tables_with_the_contract_columns(
+def test_upgrade_head_creates_every_agent_table_with_the_contract_columns(
     database_url: str,
 ) -> None:
     assert agent_columns(database_url) == COLUMNS
@@ -882,7 +896,8 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
     for sql in (upgrade, downgrade):
         # Each revision's SQL starts with a "-- Running upgrade A -> B" line.
         revisions = sql.split("-- Running ")[1:]
-        assert len(revisions) == 7
+        # The hourly job's 5, the nightly agent's removal, the reply times, then the score rows.
+        assert len(revisions) == 8
         for revision in revisions:
             first_statement = revision.split("\n", 1)[1].strip().split(";")[0]
             assert first_statement == "SET LOCAL lock_timeout = '5s'", revision
@@ -1061,7 +1076,10 @@ def test_the_reply_times_revision_can_be_undone_and_applied_again(database_url: 
         alembic.command.downgrade(config, "4e7b65011bee")
         assert "reply_seconds" not in agent_columns(database_url)["agent_runs"]
         alembic.command.upgrade(config, REPLY_TIMES_REVISION)
-        assert agent_columns(database_url) == COLUMNS
+        # The score rows' table comes with the next revision.
+        assert agent_columns(database_url) == {
+            table: names for table, names in COLUMNS.items() if table != "evals"
+        }
         with engine.connect() as connection:
             # A run saved before the column has no times: NULL, not an empty list.
             saved = connection.execute(sqlalchemy.select(AgentRun.reply_seconds)).scalar_one()

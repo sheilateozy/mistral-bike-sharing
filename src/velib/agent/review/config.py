@@ -15,7 +15,9 @@ class ReviewSettings(pydantic_settings.BaseSettings):
     printing the settings shows stars.
     """
 
-    model_config = pydantic_settings.SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = pydantic_settings.SettingsConfigDict(
+        env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     mistral_api_key: pydantic.SecretStr
     exa_api_key: pydantic.SecretStr

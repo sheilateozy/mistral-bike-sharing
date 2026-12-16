@@ -147,3 +147,24 @@ async def test_a_query_login_wider_than_the_station_agent_s_stops_the_hour_befor
     assert [line["error_type"] for line in logs if line["event"] == "agent_hour_failed"] == [
         "QueryLoginTooWide"
     ]
+
+
+@pytest.mark.usefixtures("wiring")
+async def test_only_a_live_hour_judges_its_runs_and_it_starts_without_the_judges_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replays are judged by command. The key is read at the first judged run, not here."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(job_main, "_now", lambda: NOW)
+    hooks: list[object] = []
+
+    async def records(_clock: datetime.datetime, **kwargs: Any) -> None:
+        hooks.append(kwargs["tools"].judge_run)
+
+    monkeypatch.setattr(job_main, "run_hour", records)
+
+    assert await job_main._main(plan(None, None, NOW)) == 0
+    assert await job_main._main(plan(PAST, "dev", NOW)) == 0
+    live, replay = hooks
+    assert callable(live)
+    assert replay is None

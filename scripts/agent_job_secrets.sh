@@ -7,10 +7,12 @@
 #   the agent's own SQL runs under. It is read from Secret Manager
 #   (velib-db-llm_station-password, made by infra/logins.tf). Run this after the
 #   Terraform apply that makes that login, and before the CronJob is applied.
-# - agent-job-keys, keys MISTRAL_API_KEY and EXA_API_KEY: read from ENV_FILE
-#   (the repo's Git-ignored .env, lines KEY=value, quotes and `export` allowed)
-#   when it is given. Without it, from stdin: the Mistral key on the first line
-#   and the Exa key on the second. At a terminal the typing isn't shown.
+# - agent-job-keys, keys MISTRAL_API_KEY, EXA_API_KEY and ANTHROPIC_API_KEY (the
+#   judges' key): read from ENV_FILE (the repo's Git-ignored .env, lines KEY=value,
+#   quotes and `export` allowed) when it is given. Without it, from stdin: the
+#   Mistral key on the first line, the Exa key on the second and the Anthropic key
+#   on the third. At a terminal the typing isn't shown. A Secret made before the
+#   Anthropic key lacks it: it is refused, to be deleted and made again.
 #
 # The agent login's own Secret, velib-db-agent, is scripts/agent_db_secret.sh's.
 # No value is ever printed, put on a command line or written to a file: each goes
@@ -74,9 +76,10 @@ if ! already_there velib-db-llm-station "$password_key"; then
   kube label secret velib-db-llm-station app.kubernetes.io/part-of=velib-agent
 fi
 
-if ! already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY; then
+if ! already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY ANTHROPIC_API_KEY; then
   mistral=""
   exa=""
+  anthropic=""
   if [[ -n "$env_file" ]]; then
     # Read by bash itself, line by line: no value reaches another program's arguments.
     # A later line for the same key wins, as python-dotenv reads it.
@@ -101,26 +104,31 @@ if ! already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY; then
       case "$name" in
         MISTRAL_API_KEY) mistral="$value" ;;
         EXA_API_KEY) exa="$value" ;;
+        ANTHROPIC_API_KEY) anthropic="$value" ;;
       esac
     done <"$env_file"
     unset line value rest
   else
     if [[ -t 0 ]]; then
-      echo "Paste the Mistral API key, then Enter, then the Exa API key, then Enter:" >&2
+      echo "Paste the Mistral API key, then Enter, then the Exa API key, then Enter," \
+        "then the Anthropic API key, then Enter:" >&2
     fi
     IFS= read -rs mistral || true
     IFS= read -rs exa || true
+    IFS= read -rs anthropic || true
     # A key pasted from a Windows file ends in a carriage return: not part of the key.
     mistral="${mistral%$'\r'}"
     exa="${exa%$'\r'}"
+    anthropic="${anthropic%$'\r'}"
   fi
-  if [[ -z "$mistral" || -z "$exa" ]]; then
+  if [[ -z "$mistral" || -z "$exa" || -z "$anthropic" ]]; then
     echo "An API key was empty or missing; agent-job-keys was not made." >&2
     exit 1
   fi
-  # Both keys go to kubectl on one pipe, as an env file; neither is ever an argument.
-  printf 'MISTRAL_API_KEY=%s\nEXA_API_KEY=%s\n' "$mistral" "$exa" \
+  # The keys go to kubectl on one pipe, as an env file; none is ever an argument.
+  printf 'MISTRAL_API_KEY=%s\nEXA_API_KEY=%s\nANTHROPIC_API_KEY=%s\n' \
+    "$mistral" "$exa" "$anthropic" \
     | kube create secret generic agent-job-keys --from-env-file=/dev/stdin
-  unset mistral exa
+  unset mistral exa anthropic
   kube label secret agent-job-keys app.kubernetes.io/part-of=velib-agent
 fi

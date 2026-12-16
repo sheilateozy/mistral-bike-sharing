@@ -5,13 +5,16 @@ list only, BOTH on both and CALM on neither. Each station's model is scripted by
 the station's name in its brief, because the runs go at the same time.
 """
 
+import asyncio
 import datetime
+import types
 import uuid
 from typing import Any
 
 import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
+import structlog
 
 from tests.agent_job import scene
 from tests.agent_job.models import SAVED_NOTE, StationModels
@@ -28,9 +31,12 @@ NOW = scene.CLOCK + datetime.timedelta(minutes=10)
 
 
 async def _hour(
-    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine, models: StationModels
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    models: StationModels,
+    judge_run: run.JudgeRun | None = None,
 ) -> run.HourSummary:
-    """Run the scene's clock as a replay."""
+    """Run the scene's clock as a replay; `judge_run` is the live judges' hook."""
     return await run.run_hour(
         scene.CLOCK,
         stations=scene.STATIONS,
@@ -39,6 +45,7 @@ async def _hour(
             model=models,
             queries=sql.QueryRunner(engine, ("asof",)),
             search_for=lambda _clock: ListedSearch(pages("Nothing on")),
+            judge_run=judge_run,
         ),
         run_set=REPLAY,
         now=lambda: NOW,
@@ -178,32 +185,54 @@ async def test_an_hour_with_no_forecast_made_at_the_clock_is_saved_as_missed(
     assert models.briefs == []
 
 
-async def test_live_evals_run_after_the_answer_is_saved(
-    session_factory: Sessions,
-    engine: sqlalchemy.ext.asyncio.AsyncEngine,
-    monkeypatch: pytest.MonkeyPatch,
+async def test_the_judges_run_after_the_agents_own_answer_is_saved(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory)
     saved_when_called: dict[int, bool] = {}
 
-    async def evals(record: Any, station: Any) -> None:
+    async def judge(record: Any, run_set: run.RunSet, station: Any) -> None:
+        assert (run_set, station.clock) == (REPLAY, scene.CLOCK)
         async with session_factory() as session:
             found = await session.scalar(
                 sqlalchemy.select(tables.StationDecision.station_id).where(
                     tables.StationDecision.agent_run_id == record.agent_run_id
                 )
             )
-        saved_when_called[station.station_id] = found is not None
-        if station.station_id == scene.FILLS:
-            raise RuntimeError("an eval that breaks")
+        assert found is not None
+        assert found == station.station_id
+        saved_when_called[found] = True
+        if found == scene.FILLS:
+            raise RuntimeError("a judge that breaks")
 
-    monkeypatch.setattr(run, "live_evals", evals)
+    summary = await _hour(session_factory, engine, StationModels(), judge)
 
-    summary = await _hour(session_factory, engine, StationModels())
-
-    assert saved_when_called == {scene.FILLS: True, scene.SURGE: True, scene.BOTH: True}
-    # A broken eval touches neither the answer nor the other stations.
+    # BOTH ended with code's move, so it has no answer of the agent's to judge.
+    assert saved_when_called == {scene.FILLS: True, scene.SURGE: True}
+    # A broken judge touches neither the answer nor the other stations.
     assert summary.runs[scene.FILLS] == "agent"
+
+
+async def test_the_judges_stop_with_the_hours_runs() -> None:
+    """Live, a judge still busy at 35 past is stopped; the run is caught up later."""
+    started = asyncio.get_running_loop().time()
+
+    async def slow(*_: object) -> None:
+        await asyncio.Event().wait()
+
+    record = types.SimpleNamespace(agent_run_id=uuid.UUID(int=5))
+    with structlog.testing.capture_logs() as logs:
+        await run._judge(
+            slow,
+            record,  # ty: ignore[invalid-argument-type] # only its id is read, for the log
+            REPLAY,
+            types.SimpleNamespace(clock=scene.CLOCK),  # ty: ignore[invalid-argument-type] # unread
+            stop_at=NOW + datetime.timedelta(seconds=0.1),
+            now=lambda: NOW,
+        )
+
+    assert asyncio.get_running_loop().time() - started < 5
+    assert [log["event"] for log in logs] == ["station_judges_stopped"]
 
 
 async def _earlier_hour(

@@ -1,25 +1,36 @@
-# The hourly agent job: at 8 minutes past every hour (UTC), after the collector
+# The hourly agent job, for the live week only: at 8 minutes past every hour from
+# 00:08 on 12 December to 23:08 on 18 December, Paris time (Paris is a whole hour
+# ahead of UTC in December, so 8 past is 8 past in both), after the collector
 # has written the hour's rows (about 7 min 30 s past), it waits for the forecast
 # made at the hour (until 25 past), works out the need list and the anomaly list, runs
 # the agent once per listed station, and saves everything keyed by the clock.
 #
+# When the agent job has ended, whatever its result, the same pod writes the live
+# set's scores to agent.evals (velib.agent.evals.job_then_scores), on this node,
+# which is already up. The pod's exit code is the agent job's: a score write that
+# fails or runs past its 3 minutes is logged and stopped, and one is not started
+# once the pod is being stopped; the next hour's run writes the same rows.
+#
 # Retries are Kubernetes's, not the code's: a pod that exits with an error, or
 # whose machine dies, is replaced by a new pod that runs the hour from the start
-# (a rerun replaces that clock's rows). The whole Job, retries included, is
-# stopped at 36 past (28 minutes after it starts). The code stops its own agent
-# runs a minute before that and saves code's proposal for any still going.
+# (a rerun replaces that clock's rows). The code stops its own agent runs at 35
+# past and saves code's proposal for any still going. The whole Job, retries
+# included, is stopped at 40 past (32 minutes after it starts): 36 past as before,
+# plus the score write's 3 minutes and a minute of room.
 #
 # It uses two things the collector's release owns: the `collector` service account
 # (its Google identity may reach Cloud SQL) and the `collector-config` settings
-# (INSTANCE_CONNECTION_NAME). It reads three Secrets, none committed:
+# (INSTANCE_CONNECTION_NAME). After the week, final-scores.yaml writes the scores
+# and judges every live run left, once. It reads three Secrets, none committed:
 # velib-db-agent (scripts/agent_db_secret.sh), and velib-db-llm-station and
 # agent-job-keys (scripts/agent_job_secrets.sh).
 #
 # Go-live order, each step only after the one before it worked:
-#   1. the migrations up to 4e7b65011bee on live (c71e4d9a2b58 makes the role
+#   1. the migrations up to 3da93b6ccdc7 on live (c71e4d9a2b58 makes the role
 #      llm_asof_station_ro, which the login must join; 4e7b65011bee takes
 #      asof.forecast_scores away from it, which the job's start-up check requires;
-#      see that revision for its own go-live order);
+#      see that revision for its own go-live order; 3da93b6ccdc7 makes agent.evals,
+#      which the score write after each hour needs);
 #   2. the Terraform apply that makes the llm_station login and its Secret Manager
 #      secret (infra/logins.tf), then scripts/check_logins.sh, then
 #      scripts/limit_login_connections.py (caps llm_station at 5 connections);
@@ -42,12 +53,16 @@ metadata:
     app.kubernetes.io/name: agent-job
     velib/step: agent
 spec:
-  schedule: "8 * * * *"
-  timeZone: Etc/UTC
+  # Days 12 to 18 of December, Paris time. The first clock is 23:00 UTC on the
+  # 11th, 00:00 Paris on the 12th; the last, 23:00 Paris on the 18th.
+  schedule: "8 * 12-18 12 *"
+  timeZone: Europe/Paris
   # An hour never overlaps the next.
   concurrencyPolicy: Forbid
   # If the controller misses 08 past, it may still start up to 15 minutes late:
-  # the job's wait for the forecast ends at 25 past anyway.
+  # the job's wait for the forecast ends at 25 past anyway. Such a late Job is
+  # stopped up to 15 minutes later too (55 past at the latest); its agent runs
+  # still stop at 35 past, so only a hung pod or a late retry runs that long.
   startingDeadlineSeconds: 900
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -58,8 +73,10 @@ spec:
     spec:
       # Up to 2 more tries after a failed pod.
       backoffLimit: 2
-      # 28 minutes from the start at 08 past: stopped at 36 past, retries included.
-      activeDeadlineSeconds: 1680
+      # 32 minutes from the start at 08 past: stopped at 40 past, retries included.
+      # 28 minutes for the agent hour, as before, then the score write's 180 s
+      # (velib.agent.evals.job_then_scores.WRITER_SECONDS) and 60 s of room.
+      activeDeadlineSeconds: 1920
       # A pod pushed off its machine (an Autopilot node upgrade or scale-down) didn't
       # fail: its replacement doesn't use up one of the 2 tries.
       podFailurePolicy:
@@ -131,8 +148,9 @@ spec:
             - name: agent
               # The small image (docker/light.Dockerfile): no model, no PyTorch.
               image: velib-light
-              # No clock given: the job takes the last whole hour, in UTC.
-              command: ["python", "-m", "velib.agent.job"]
+              # No clock given: the job takes the last whole hour, in UTC. The agent
+              # job (python -m velib.agent.job) runs first, then the live score write.
+              command: ["python", "-m", "velib.agent.evals.job_then_scores"]
               env:
                 # The `agent` login (role agent_rw): reads every table, writes only
                 # schema agent. The same Secret the hourly forecast job reads, which
@@ -170,6 +188,13 @@ spec:
                     secretKeyRef:
                       name: agent-job-keys
                       key: EXA_API_KEY
+                # The judges' key (velib.agent.evals.claude): grounded and sound,
+                # after each station's answer and in the score write's catch-up.
+                - name: ANTHROPIC_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: agent-job-keys
+                      key: ANTHROPIC_API_KEY
               # Up to ten agent runs at once, all waiting on the network: little CPU.
               # 150m plus the helper's 100m fits next to the forecast pod. Requests
               # equal limits, as Autopilot wants.
