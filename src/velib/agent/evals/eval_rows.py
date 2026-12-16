@@ -13,8 +13,10 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from velib.agent.evals import report, score, stats
+from velib.agent.evals import claude, report, score, stats
+from velib.agent.evals.grounding import PROMPT_VERSION, Grounding
 from velib.agent.evals.report import Row
+from velib.agent.evals.saved_runs import SavedRun
 from velib.agent.job.run import RunSet
 
 type Metric = Literal[
@@ -29,7 +31,10 @@ type Metric = Literal[
 
 @dataclasses.dataclass(frozen=True)
 class EvalRow:
-    """One row of `agent.evals`: a run's row has `agent_run_id`, a day's `paris_day`, an hour's `clock`."""
+    """One row of `agent.evals`: a run's row has `agent_run_id`, a day's `paris_day`, an hour's `clock`.
+
+    `judged_by` is the model that gave a judged row (grounding, trace_judge); None otherwise.
+    """
 
     metric: Metric
     run_kind: str
@@ -39,6 +44,21 @@ class EvalRow:
     agent_run_id: uuid.UUID | None = None
     paris_day: datetime.date | None = None
     clock: datetime.datetime | None = None
+    judged_by: str | None = None
+
+
+def grounding(run: SavedRun, found: Grounding) -> EvalRow:
+    """One run's grounding row: 1 or 0; each claim with its labels and check; the prompt's version."""
+    return EvalRow(
+        "grounding",
+        run.run_kind,
+        run.label,
+        found.value,
+        {"claims": found.claims, "prompt_version": PROMPT_VERSION},
+        agent_run_id=run.agent_run_id,
+        clock=run.clock,
+        judged_by=claude.HAIKU,
+    )
 
 
 # The series the page shows; `bikes_unclipped` is a development check only.

@@ -6,6 +6,7 @@ description = "Data collector for the Vélib' Métropole bike-share network."
 requires-python = ">=3.14,<3.15"
 dependencies = [
     "alembic>=1.20.1",
+    "anthropic>=2.21.0",
     "google-cloud-storage>=3.18.1",
     "httpx2>=2.18.1",
     "mistralai>=3.11.0",

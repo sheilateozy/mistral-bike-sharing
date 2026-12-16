@@ -182,3 +182,23 @@ async def test_a_live_row_whose_value_changes_is_written_with_a_warning(
         decimal.Decimal("2.5"),
         decimal.Decimal("9.0"),
     ]
+
+
+async def test_a_judged_row_keeps_the_model_that_judged_it(
+    session_factory: SessionFactory,
+) -> None:
+    await save(
+        session_factory,
+        tables.AgentRun,
+        [agent_run(agent_run_id=RUN, task="station", clock=T)],
+    )
+
+    def row(judge: str) -> EvalRow:
+        return EvalRow("grounding", "replay", "set-a", 1, {}, agent_run_id=RUN, judged_by=judge)
+
+    await save_rows(session_factory, [row("claude-haiku-5-0")])
+    await save_rows(session_factory, [row("claude-haiku-5-5")])
+
+    async with session_factory() as session:
+        judges = (await session.execute(sqlalchemy.select(Eval.judged_by))).scalars().all()
+    assert judges == ["claude-haiku-5-5"]
