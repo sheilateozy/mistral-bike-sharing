@@ -32,6 +32,8 @@ METRICS: Final = (
     "forecast_accuracy",
     "grounding",
     "trace_judge",
+    "report_case",
+    "report_held_up",
 )
 RUN_KEY: Final = ("metric", "agent_run_id")
 SET_KEY: Final = ("metric", "run_kind", "label", "paris_day", "clock")

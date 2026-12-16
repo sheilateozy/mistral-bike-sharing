@@ -68,14 +68,17 @@ async def _saved_run(
     label: str | None = LABEL,
     source: str = "agent",
     clock: datetime.datetime = T,
+    station: int | None = None,
+    prompt_version: str = "station-1",
+    **decided: object,
 ) -> uuid.UUID:
-    """A saved run at its own station, its hour and its decision.
+    """A saved run at its own station (STATION + `run_id` by default), its hour and decision.
 
     `source` "fallback" is a run whose answer code's move replaced. Runs of one set
-    and clock share their hour.
+    and clock share their hour. `decided` changes the decision's columns.
     """
     agent_run_id = uuid.UUID(int=run_id)
-    station = STATION + run_id
+    station = STATION + run_id if station is None else station
     finished_at = clock + datetime.timedelta(minutes=3)
     hour_id = uuid.uuid5(uuid.NAMESPACE_URL, f"{run_kind}/{label}/{clock.isoformat()}")
     await save(
@@ -118,6 +121,7 @@ async def _saved_run(
                 finished_at=finished_at,
                 status="ok" if source == "agent" else "failed",
                 messages=MESSAGES,
+                prompt_version=prompt_version,
             )
         ],
     )
@@ -140,7 +144,7 @@ async def _saved_run(
         "reports": ANSWER["reports"] if agent else [],
         "note_for_next_run": ANSWER["note_for_next_run"] if agent else None,
         "saved_at": finished_at,
-    }
+    } | decided
     await save(session_factory, tables.StationDecision, [decision])
     return agent_run_id
 
@@ -364,11 +368,17 @@ async def test_the_live_write_scores_first_then_judges_what_is_left(
         }
         return 0
 
+    async def held_up_rows(*_args: Any) -> int:
+        order.append("held_up")
+        return 0
+
     monkeypatch.setattr(evals_command.write, "write_scores", write_scores)
+    monkeypatch.setattr(evals_command.held_up, "write_held_up_rows", held_up_rows)
     monkeypatch.setattr(evals_command.judges, "judge_set", judge_set)
     monkeypatch.setattr(evals_command, "make_asker", lambda: _Judges())
 
     await asyncio.to_thread(evals_command.main, ["--write-scores", "--live"])
 
-    assert order == ["scores", "judges"]
+    # The score rows first, then the reports that held up, then the judges in the time left.
+    assert order == ["scores", "held_up", "judges"]
     assert run_id is not None
