@@ -44,7 +44,7 @@ KINDS: Final = {
             kind="other",
             title="Needs a look",
             meaning="Something the operator should act on that fits no other kind.",
-            operator_does="Reads the reason and acts on it.",
+            operator_does="Reads the reason and decides what to do.",
             what_to_do=None,
             needs_action=True,
         ),

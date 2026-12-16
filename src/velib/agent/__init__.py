@@ -1,1 +1,1 @@
-"""The nightly agent: forecasts, the stocking plan, the LLM review and their scores."""
+"""The hourly agent: forecasts, the need list, and the LLM's run for each station."""

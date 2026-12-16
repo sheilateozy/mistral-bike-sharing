@@ -58,11 +58,19 @@ repos:
         pass_filenames: false
       - id: tests
         name: "tests pass, with no internet (not e2e_tests/)"
-        entry: "bash -c 'cd . && { [ -n \"$CODING_STOP_HOOK\" ] || [ -z \"$(git ls-files --others --exclude-standard -- \"*.py\")\" ] || { echo \"Untracked Python files that pytest would collect:\"; git ls-files --others --exclude-standard -- \"*.py\"; echo \"Commit them, move them out, or git-ignore them, then commit again.\"; exit 1; }; } && uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost'"
+        entry: "bash -c 'cd . && { [ -n \"$CODING_STOP_HOOK\" ] || [ -z \"$(git ls-files --others --exclude-standard -- \"*.py\")\" ] || { echo \"Untracked Python files that pytest would collect:\"; git ls-files --others --exclude-standard -- \"*.py\"; echo \"Commit them, move them out, or git-ignore them, then commit again.\"; exit 1; }; } && { set --; while IFS= read -r -d \"\" d; do case \"$d\" in __pycache__/|*/__pycache__/) ;; */) set -- \"$@\" \"--ignore=${d%/}\" ;; *.py) set -- \"$@\" \"--ignore=$d\" ;; esac; done < <(git ls-files -z -oi --exclude-standard --directory -- .); uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost --ignore=e2e_tests \"$@\"; }'"
         language: system
         exclude: "^(e2e_tests)/"
         types_or: [python, toml]
         pass_filenames: false
+      - id: merge-full
+        name: "a merge finished with git commit gets the full tests and ty"
+        entry: "bash -c 'g=$(git rev-parse --git-dir); [ -f \"$g/MERGE_HEAD\" ] && [ -f \"$g/MERGE_MSG\" ] || exit 0; cd . && uv run python -m ty check --exclude e2e_tests/ && { set --; while IFS= read -r -d \"\" d; do case \"$d\" in __pycache__/|*/__pycache__/) ;; */) set -- \"$@\" \"--ignore=${d%/}\" ;; *.py) set -- \"$@\" \"--ignore=$d\" ;; esac; done < <(git ls-files -z -oi --exclude-standard --directory -- .); uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost --ignore=e2e_tests \"$@\"; }'"
+        language: system
+        files: "^.*"
+        exclude: "^(e2e_tests)/"
+        pass_filenames: false
+        always_run: true
       - id: uv-lock-e2e_tests
         name: "uv.lock matches pyproject.toml (e2e_tests)"
         entry: "bash -c 'uv lock --check --project e2e_tests || { echo \"e2e_tests/uv.lock is out of date. Run: uv lock --project e2e_tests, then git add e2e_tests/uv.lock\"; exit 1; }'"
@@ -88,13 +96,6 @@ repos:
         files: "^e2e_tests/"
         types_or: [python, pyi]
         pass_filenames: false
-      - id: merge-full
-        name: "a merge finished with git commit gets the full tests and ty"
-        entry: "bash -c 'g=$(git rev-parse --git-dir); [ -f \"$g/MERGE_HEAD\" ] && [ -f \"$g/MERGE_MSG\" ] || exit 0; cd . && uv run python -m ty check --exclude e2e_tests/ && uv run python -m pytest -q --allow-unix-socket --allow-hosts=127.0.0.1,::1,localhost'"
-        language: system
-        files: "^.*"
-        pass_filenames: false
-        always_run: true
       - id: rules
         name: "Python code follows the coding skill's rules"
         entry: "python3 scripts/check_rules.py"

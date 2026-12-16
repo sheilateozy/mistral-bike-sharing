@@ -34,6 +34,8 @@ def _step(number: int) -> StepFacts:
         bikes=ThreeLevels(low=15.2 + number, middle=17.4 + number, high=19.6),
         pickups=ThreeLevels(low=1.0, middle=2.5 + number, high=6.25),
         returns=ThreeLevels(low=3.0, middle=7.75, high=12.5 + number),
+        pickups_average=3.0 + number,
+        returns_average=8.25 + number,
         usual_pickups=[3.1, 2.9, None][number - 1],
         usual_returns=[8.4, 9.2, None][number - 1],
     )

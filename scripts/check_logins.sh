@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Finish and prove the three extra database logins, "agent", "llm" and "llm_replay".
+# Finish and prove the two extra database logins the hourly design uses, "agent" and
+# "llm_station".
 #
 #   scripts/check_logins.sh
 #
@@ -8,11 +9,17 @@
 # database proxy inside a collector pod (the database has no public address),
 # reads each password from Secret Manager, and then:
 #
-#   1. sets the llm and llm_replay logins' own defaults: read-only transactions and a
+#   1. sets the llm_station login's own defaults: read-only transactions and a
 #      30-second limit per statement. PostgreSQL lets a login set these for
 #      itself. They are defaults a session can switch off, not a guard: the
 #      guard is that the login holds no right to write.
-#   2. checks what each login can and cannot do, and prints one line per check.
+#   2. checks what each login can and cannot do, and prints one line per check;
+#      for llm_station, that includes the hourly job's own start-up check.
+#   3. checks, as the agent login and from the catalog alone, that the retired
+#      logins "llm" and "llm_replay" are gone, or are members of no role and
+#      hold no right in schemas agent, asof and public. That is the proof step
+#      between the two go-live steps of revision 4e7b65011bee: its migration,
+#      then deleting those two logins. No password of theirs is read.
 #
 # The one write it makes is a row in agent.forecast_runs that it deletes again
 # in the same transaction. No password is printed or put on a command line:
@@ -69,15 +76,12 @@ if ! grep -q "Forwarding from 127.0.0.1:${port}" "$forward_log"; then
   exit 1
 fi
 
-# Three lines on the pipe: the agent's password, then the llm's, then the llm_replay's.
+# Two lines on the pipe: the agent's password, then the llm_station's.
 {
   gcloud secrets versions access latest --project "$project" \
     --secret "$(jq -r .agent <<<"$secrets")"
   echo
   gcloud secrets versions access latest --project "$project" \
-    --secret "$(jq -r .llm <<<"$secrets")"
-  echo
-  gcloud secrets versions access latest --project "$project" \
-    --secret "$(jq -r .llm_replay <<<"$secrets")"
+    --secret "$(jq -r .llm_station <<<"$secrets")"
   echo
 } | uv run python scripts/check_logins.py --port "$port" --database "$database"

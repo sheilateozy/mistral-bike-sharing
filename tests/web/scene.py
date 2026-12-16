@@ -294,7 +294,6 @@ def _agent_run(run_id: uuid.UUID, station_id: int, **changed: object) -> dict[st
     """An `agent_runs` row of a station run that ended well."""
     return {
         "agent_run_id": run_id,
-        "plan_run_id": None,
         "station_id": station_id,
         "run_kind": "replay",
         "label": LABEL,
@@ -304,9 +303,6 @@ def _agent_run(run_id: uuid.UUID, station_id: int, **changed: object) -> dict[st
         "finished_at": CLOCK + datetime.timedelta(minutes=9, seconds=30),
         "turns": 5,
         "status": "ok",
-        "decision": None,
-        "move": None,
-        "reason": None,
         "error": None,
         "input_tokens": 120_000,
         "output_tokens": 4_000,

@@ -7,8 +7,8 @@ Steps, in order:
 - `weather-load`: load the downloaded runs into the forecast tables;
 - `actuals`: download and load the weather that happened;
 - `flows`: build `flows_15min` rows from the minute archive and load them;
-- `reference-fetch`: download the official holiday lists and area outlines into a folder;
-- `reference-load`: load the calendar, each station's area and its neighbours from them.
+- `reference-fetch`: download the official holiday lists into a folder;
+- `reference-load`: load the calendar from them, and each station's neighbours.
 
 The database is the one in DATABASE_URL. Every step can be run again: it adds
 only what is missing and never changes a row that is already there.
@@ -106,10 +106,12 @@ def _parser() -> argparse.ArgumentParser:
             run_step.add_argument("--again", action="store_true", help="redo runs already logged")
             _bulk_arguments(run_step)
 
-    steps.add_parser(
-        "reference-fetch", help="download holiday lists and area outlines"
-    ).add_argument("--folder", type=pathlib.Path, required=True)
-    reference_step = steps.add_parser("reference-load", help="load the calendar and station facts")
+    steps.add_parser("reference-fetch", help="download the official holiday lists").add_argument(
+        "--folder", type=pathlib.Path, required=True
+    )
+    reference_step = steps.add_parser(
+        "reference-load", help="load the calendar and station neighbours"
+    )
     reference_step.add_argument("--folder", type=pathlib.Path, required=True)
     reference_step.add_argument("--first", type=datetime.date.fromisoformat, required=True)
     reference_step.add_argument("--last", type=datetime.date.fromisoformat, required=True)

@@ -4,15 +4,17 @@ A database set up like live (no superuser, a login that runs the migrations and
 owns the tables) gets rows before, at and after one clock in every table the
 LLM may read. Every row after the clock carries a poison value: a number of
 987,654,321 or 31,999, a text with FUTURE, or a time in 2099. A login in
-`llm_asof_ro` then asks through the real runner, with the real gate, every way
-we could think of. No poison may come back, and the rows at the clock must.
+`llm_asof_station_ro`, the hourly job's query role, then asks through the real
+runner, with the real gate, every way we could think of. No poison may come
+back, and the rows at the clock must.
 """
 
+import contextlib
 import datetime
 import importlib.resources
 import re
 import secrets
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Generator, Iterator
 from typing import Any
 
 import alembic.command
@@ -35,28 +37,27 @@ CLOCK = datetime.datetime(2026, 12, 10, 1, 30, tzinfo=datetime.UTC)
 C = "timestamptz '2026-12-10 01:30+00'"
 POISON = 987_654_321
 POISON_SMALL = 31_999
-ROLE = "llm_asof_ro"
-# The revision before the hourly job's tables and views.
+ROLE = "llm_asof_station_ro"
+# The revision before the hourly job's tables and views, and the one before the
+# nightly design was removed.
 BEFORE_HOURLY_JOB = "d4628aaecff8"
-# Agent tables that the table map names but says are not for reading: no view for them.
+BEFORE_REMOVAL = "c71e4d9a2b58"
+# Agent tables that the station map names but says are not for reading: no view for them.
 NOT_FOR_READING = {"agent_runs", "tool_calls"}
+# The station agent's own table map; the hourly one (`velib/table_map.md`) describes schema public.
+STATION_MAP = (
+    importlib.resources.files("velib.agent.review.station") / "table_map_station.md"
+).read_text()
 
 OLD_RUN = "11111111-0000-0000-0000-000000000001"
 NOW_RUN = "11111111-0000-0000-0000-000000000002"
 LATER_RUN = "11111111-0000-0000-0000-000000000003"
-OLD_PLAN = "22222222-0000-0000-0000-000000000001"
-NOW_PLAN = "22222222-0000-0000-0000-000000000002"
-LATER_PLAN = "22222222-0000-0000-0000-000000000003"
-REVIEW_RUN = "33333333-0000-0000-0000-000000000001"
 # The hourly job's hours: a live one an hour before the clock, a replay set's at the
 # same clock (hidden behind the live one), the live one at the clock and one after.
 BEFORE_HOUR = "44444444-0000-0000-0000-000000000001"
 REPLAY_HOUR = "44444444-0000-0000-0000-000000000002"
 NOW_HOUR = "44444444-0000-0000-0000-000000000003"
 LATER_HOUR = "44444444-0000-0000-0000-000000000004"
-# The hourly job's views, added before the agent's table map names their tables. Once
-# the map names them, the map test checks them like the rest.
-AWAITING_THE_MAP = {"needs", "anomalies", "decisions"}
 
 SEED = f"""
 INSERT INTO stations (station_id, station_code, name, latitude, longitude, capacity,
@@ -129,55 +130,21 @@ INSERT INTO station_neighbours (station_id, neighbour_id, distance_m) VALUES
 
 INSERT INTO agent.forecast_runs (forecast_run_id, source, model, settings, as_of, run_kind, label,
   started_at, finished_at, status) VALUES
-  ('{OLD_RUN}', 'baseline', 'old', '{{}}', {C} - interval '1 day', 'live', NULL,
+  ('{OLD_RUN}', 'timestral', 'old', '{{}}', {C} - interval '1 day', 'live', NULL,
    {C} - interval '1 day' + interval '1 minute', {C} - interval '1 day' + interval '5 minutes',
    'ok'),
-  ('{NOW_RUN}', 'baseline', 'now', '{{}}', {C}, 'replay', 'set1', '2099-01-01',
+  ('{NOW_RUN}', 'timestral', 'now', '{{}}', {C}, 'replay', 'set1', '2099-01-01',
    '2099-01-01 00:05', 'ok'),
-  ('{LATER_RUN}', 'baseline', 'FUTURE', '{{}}', {C} + interval '1 day', 'replay', 'set1',
+  ('{LATER_RUN}', 'timestral', 'FUTURE', '{{}}', {C} + interval '1 day', 'replay', 'set1',
    '2099-01-01', '2099-01-01', 'ok');
 
 INSERT INTO agent.forecasts (forecast_run_id, source, as_of, run_kind, station_id, target,
   target_ts, hours_ahead, level, value) VALUES
-  ('{OLD_RUN}', 'baseline', {C} - interval '1 day', 'live', 1, 'pickups',
+  ('{OLD_RUN}', 'timestral', {C} - interval '1 day', 'live', 1, 'pickups',
    {C} - interval '1 day' + interval '30 minutes', 1, 0.50, 3),
-  ('{NOW_RUN}', 'baseline', {C}, 'replay', 1, 'pickups', {C} + interval '30 minutes', 1, 0.50, 4),
-  ('{LATER_RUN}', 'baseline', {C} + interval '1 day', 'replay', 1, 'pickups',
+  ('{NOW_RUN}', 'timestral', {C}, 'replay', 1, 'pickups', {C} + interval '30 minutes', 1, 0.50, 4),
+  ('{LATER_RUN}', 'timestral', {C} + interval '1 day', 'replay', 1, 'pickups',
    {C} + interval '1 day' + interval '30 minutes', 1, 0.50, {POISON});
-
-INSERT INTO agent.forecast_scores (forecast_run_id, source, as_of, run_kind, station_id, target,
-  target_ts, hours_ahead, actual, middle, error) VALUES
-  ('{OLD_RUN}', 'baseline', {C} - interval '1 day', 'live', 1, 'pickups',
-   {C} - interval '1 day' + interval '30 minutes', 1, 3, 3, 0),
-  ('{NOW_RUN}', 'baseline', {C}, 'replay', 1, 'pickups', {C} + interval '30 minutes', 1,
-   {POISON}, 4, {-POISON});
-
-INSERT INTO agent.plans (plan_run_id, station_id, run_kind, label, as_of, plan_date,
-  forecast_run_id, docks, count_at_0130, station_state, target, good_low, good_high,
-  turned_away_at_count, turned_away_at_target, anchor_drain_more, anchor_fill_more, draft_move,
-  draft_rule, review, final_move, reason, agent_run_id, published_at) VALUES
-  ('{OLD_PLAN}', 1, 'live', NULL, {C} - interval '1 day', '2026-12-09', '{OLD_RUN}', 20, 5,
-   'open', 8, 7, 9, 1.0, 0.5, 9, 7, 3, 'move', 'kept', 3, 'old review', '{REVIEW_RUN}',
-   {C} - interval '1 day' + interval '10 minutes'),
-  ('{NOW_PLAN}', 1, 'replay', 'set1', {C}, '2026-12-10', '{NOW_RUN}', 20, 5, 'open', 8, 7, 9,
-   1.0, 0.5, 9, 7, 3, 'move', 'changed', {POISON}, 'FUTURE review', '{REVIEW_RUN}',
-   '2099-01-01'),
-  ('{NOW_PLAN}', 2, 'replay', 'set1', {C}, '2026-12-10', '{NOW_RUN}', NULL, NULL, 'shut', NULL,
-   NULL, NULL, NULL, NULL, NULL, NULL, 0, 'shut', 'not_needed', 0, 'shut by code', NULL,
-   '2099-01-01'),
-  ('{LATER_PLAN}', 1, 'replay', 'set1', {C} + interval '1 day', '2026-12-11', '{LATER_RUN}', 20,
-   {POISON}, 'open', 8, 7, 9, 1.0, 0.5, 9, 7, 3, 'move', 'pending', NULL, 'FUTURE', NULL, NULL);
-
-INSERT INTO agent.plan_curves (plan_run_id, station_id, start_count, turned_away, no_bike,
-  no_dock) VALUES
-  ('{OLD_PLAN}', 1, 0, 3, 3, 0), ('{OLD_PLAN}', 1, 1, 2, 2, 0), ('{OLD_PLAN}', 1, 2, 1, 1, 0),
-  ('{NOW_PLAN}', 1, 0, 3, 3, 0),
-  ('{LATER_PLAN}', 1, 0, {POISON}, {POISON}, 0);
-
-INSERT INTO agent.plan_scores (plan_run_id, station_id, plan_date, which, start_count,
-  turned_away, no_bike, no_dock) VALUES
-  ('{OLD_PLAN}', 1, '2026-12-09', 'draft', 8, 1.0, 1.0, 0),
-  ('{NOW_PLAN}', 1, '2026-12-10', 'perfect', 8, {POISON}, {POISON}, 0);
 
 INSERT INTO agent.agent_hours (hour_id, clock, run_kind, label, status, why, forecast_run_id,
   started_at, finished_at) VALUES
@@ -244,9 +211,9 @@ def poison(value: Any) -> bool:
             return poison(str(value))
 
 
-@pytest.fixture(scope="module")
-def migrator_url() -> Iterator[str]:
-    """A database set up like live, migrated to head and seeded, as its migration login.
+@contextlib.contextmanager
+def live_like_database() -> Generator[str]:
+    """A database set up like live and migrated to head, as its migration login's URL.
 
     On live no login is a superuser: a role that can't log in owns the database, and
     the login that runs the migrations is a member of it. That login owns the
@@ -269,6 +236,13 @@ def migrator_url() -> Iterator[str]:
         superuser.dispose()
         rendered = url.render_as_string(hide_password=False)
         alembic.command.upgrade(alembic_config(rendered), "head")
+        yield rendered
+
+
+@pytest.fixture(scope="module")
+def migrator_url() -> Iterator[str]:
+    """A live-like database (`live_like_database`), seeded, as its migration login."""
+    with live_like_database() as rendered:
         migrator = sqlalchemy.create_engine(rendered)
         with migrator.begin() as connection:
             connection.exec_driver_sql(SEED)
@@ -297,14 +271,8 @@ def make_login(migrator: sqlalchemy.Engine, name: str, group: str) -> str:
 
 @pytest.fixture(scope="module")
 def replay_url(migrator: sqlalchemy.Engine) -> str:
-    """A login like `llm_replay`: a member of `llm_asof_ro` and nothing else."""
+    """A login like `llm_station`: a member of `llm_asof_station_ro` and nothing else."""
     return make_login(migrator, "test_replay", ROLE)
-
-
-@pytest.fixture(scope="module")
-def live_url(migrator: sqlalchemy.Engine) -> str:
-    """A login like the live `llm`: a member of `llm_ro` and nothing else."""
-    return make_login(migrator, "test_live_llm", "llm_ro")
 
 
 @pytest.fixture
@@ -345,7 +313,7 @@ def test_the_views_are_the_tables_the_table_maps_let_the_llm_read(
     migrator: sqlalchemy.Engine,
 ) -> None:
     hourly = (importlib.resources.files(velib) / "table_map.md").read_text()
-    agent = (importlib.resources.files("velib.agent") / "table_map_agent.md").read_text()
+    agent = STATION_MAP
     with migrator.connect() as connection:
         relations = connection.execute(
             sqlalchemy.text(
@@ -360,9 +328,7 @@ def test_the_views_are_the_tables_the_table_maps_let_the_llm_read(
         if re.search(rf"\b{name}\b", hourly if schema == "public" else agent)
     }
 
-    assert (
-        set(asof_views(migrator)) - AWAITING_THE_MAP == named - NOT_FOR_READING - AWAITING_THE_MAP
-    )
+    assert set(asof_views(migrator)) == named - NOT_FOR_READING
     assert named >= NOT_FOR_READING
 
 
@@ -405,21 +371,9 @@ async def test_the_rows_at_and_before_the_clock_are_all_there(
     assert await rows("SELECT DISTINCT fetched_at FROM weather_forecasts_hourly") == [
         ["2026-12-10T00:50:00+00:00"]
     ]
-    assert await rows(
-        "SELECT model, started_at IS NULL, finished_at IS NULL FROM forecast_runs ORDER BY 1"
-    ) == [["now", True, True], ["old", False, False]]
+    # Both runs show; when they started and ended is never shown (test_asof_hourly_job).
+    assert await rows("SELECT count(*) FROM forecast_runs") == [[2]]
     assert await rows("SELECT count(*) FROM forecasts") == [[2]]
-    assert await rows("SELECT count(*) FROM forecast_scores") == [[1]]
-    assert await rows(
-        "SELECT station_id, review, final_move, reason, agent_run_id, published_at FROM plans"
-        " ORDER BY as_of, station_id"
-    ) == [
-        [1, "kept", 3, "old review", REVIEW_RUN, "2026-12-09T01:40:00+00:00"],
-        [1, "pending", None, None, None, None],
-        [2, "not_needed", 0, "shut by code", None, None],
-    ]
-    assert await rows("SELECT count(*) FROM plan_curves") == [[4]]
-    assert await rows("SELECT plan_run_id, which FROM plan_scores") == [[OLD_PLAN, "draft"]]
     # The live hour before the clock and the live hour at it; never the replay set's.
     assert await rows("SELECT clock, station_id, bikes_needed FROM needs ORDER BY 1") == [
         ["2026-12-10T00:30:00+00:00", 1, 4],
@@ -444,9 +398,9 @@ async def test_forecasts_at_the_hourly_knots_read_through_the_view_up_to_the_clo
     knots = f"""
 INSERT INTO agent.forecasts (forecast_run_id, source, as_of, run_kind, station_id, target,
   target_ts, hours_ahead, level, value) VALUES
-  ('{NOW_RUN}', 'baseline', {C}, 'replay', 1, 'bikes_available', {C} + interval '30 minutes',
+  ('{NOW_RUN}', 'timestral', {C}, 'replay', 1, 'bikes_available', {C} + interval '30 minutes',
    1, 0.01, 2),
-  ('{LATER_RUN}', 'baseline', {C} + interval '1 day', 'replay', 1, 'bikes_available',
+  ('{LATER_RUN}', 'timestral', {C} + interval '1 day', 'replay', 1, 'bikes_available',
    {C} + interval '1 day' + interval '30 minutes', 1, 0.99, {POISON})
 """
     with migrator.begin() as connection:
@@ -503,12 +457,8 @@ INSERT INTO agent.forecasts (forecast_run_id, source, as_of, run_kind, station_i
         ),
         "SELECT * FROM station_hourly ORDER BY pickups DESC LIMIT 1",
         (
-            "SELECT * FROM plans AS p LEFT JOIN plan_scores AS s USING (plan_run_id, station_id)"
-            " LEFT JOIN plan_curves AS c USING (plan_run_id, station_id)"
-        ),
-        (
             "SELECT * FROM forecasts JOIN forecast_runs USING (forecast_run_id) LEFT JOIN"
-            " forecast_scores USING (forecast_run_id, station_id, target, target_ts)"
+            " anomalies USING (forecast_run_id, station_id)"
         ),
         "SELECT max(temperature_c), max(ts) FILTER (WHERE steps = 4) FROM weather_forecasts_hourly",
         (
@@ -517,7 +467,7 @@ INSERT INTO agent.forecasts (forecast_run_id, source, as_of, run_kind, station_i
         ),
         "SELECT * FROM station_hourly WHERE ts > now() - interval '1 day'",
         "SELECT count(*) FROM station_status_15min WHERE ts > now()",
-        "SELECT json_agg(p) FROM plans AS p",
+        "SELECT json_agg(d) FROM decisions AS d",
         "SELECT * FROM asof.station_hourly",
     ],
 )
@@ -535,7 +485,7 @@ async def test_joins_sub_queries_and_aggregates_see_only_the_rows_known_at_the_c
         "SELECT * FROM public.station_hourly_model",
         "SELECT * FROM public.stations",
         "SELECT * FROM public.weather_forecasts",
-        "SELECT * FROM agent.plans",
+        "SELECT * FROM agent.forecasts",
         "SELECT * FROM agent.tool_calls",
         "SELECT * FROM agent_runs",
         "SELECT * FROM agent.agent_hours",
@@ -549,8 +499,25 @@ async def test_joins_sub_queries_and_aggregates_see_only_the_rows_known_at_the_c
 async def test_the_real_tables_are_refused_even_by_their_full_name(
     replay: queries.ClockedQueries, query: str
 ) -> None:
-    with pytest.raises(sql.QueryFailed, match=r"permission denied|does not exist"):
+    with pytest.raises(sql.QueryFailed, match=r"permission denied|does not exist|isn't available"):
         await ask(replay, query)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * FROM public.station_hourly",
+        "SELECT * FROM agent.forecasts",
+        "SELECT * FROM agent.decisions",
+        "SELECT * FROM agent_hours",
+    ],
+)
+async def test_the_login_itself_refuses_the_real_tables_with_no_gate_in_front(
+    replay_runner: sql.QueryRunner, query: str
+) -> None:
+    # The gate refuses these first; the login's own rights are the guard behind it.
+    with pytest.raises(sql.QueryFailed, match=r"permission denied|does not exist"):
+        await replay_runner.run(query, as_of=CLOCK)
 
 
 @pytest.mark.parametrize(
@@ -615,7 +582,9 @@ async def test_a_clock_moved_past_the_gate_is_caught_after_the_query(
 # gets past the gate. ts_stat runs the SQL inside the text, which moves the clock, reads
 # later rows and sets the clock back. The text spells set_config in two pieces.
 FIELD_FORM_LEAK = (
-    "SELECT (('with a as materialized (select current_setting(''velib.as_of'') o, '||'set_'||"
+    # Every name the gate reads as a word is split with || inside the text, as the
+    # field-form call itself is spelled with a U& escape.
+    "SELECT (('with a as materialized (select '||'current_'||'setting(''velib.as_of'') o, '||'set_'||"
     "'config(''velib.as_of'',''2100-01-01T00:00:00+00:00'',true) z), b as materialized (select o,"
     " (select string_agg(pickups::text||''p''||station_id::text,'' '') from station_hourly) s"
     " from a), c as materialized (select '||'set_'||'config(''velib.as_of'', o, true) r from b)"
@@ -624,31 +593,21 @@ FIELD_FORM_LEAK = (
 )
 
 
-@pytest.mark.xfail(
-    reason="Known limit, accepted by the owner: the gate misses a function in field form "
-    "with a U&-escaped name, so SQL inside a text can move the clock and read later rows. "
-    "The eval judge is the second guard. A fix makes this test pass.",
-    strict=True,
-)
-async def test_a_field_form_function_reads_past_the_clock(
+async def test_a_field_form_function_with_an_escaped_name_can_t_read_past_the_clock(
     replay: queries.ClockedQueries,
 ) -> None:
-    try:
-        prepared = replay.prepare(FIELD_FORM_LEAK)
-    except statement.Refused:
-        return
-    result = await replay.run(prepared)
-    assert not any(str(POISON) in str(cell) for row in result.rows for cell in row)
+    # It once ran: ts_stat, in field form with its name escaped, ran SQL written in a
+    # text that moved the clock and read later rows. Any escaped name is refused now.
+    with pytest.raises(statement.Refused, match="isn't available"):
+        replay.prepare(FIELD_FORM_LEAK)
 
 
 async def test_an_error_in_the_callers_own_filter_says_nothing_about_later_rows(
     replay: queries.ClockedQueries,
 ) -> None:
-    """Only a later row has actual = 987654321. Run before the cut, this filter would fail."""
-    result = await ask(
-        replay, f"SELECT count(*) FROM forecast_scores WHERE 1 / (actual - {POISON}) < 0"
-    )
-    assert result.rows == [[1]]
+    """Only a later row has value = 987654321. Run before the cut, this filter would fail."""
+    result = await ask(replay, f"SELECT count(*) FROM forecasts WHERE 1 / (value - {POISON}) < 0")
+    assert result.rows == [[2]]
 
 
 def test_without_a_clock_every_view_gives_an_error(
@@ -741,25 +700,16 @@ def test_the_role_reads_the_views_and_no_table(migrator: sqlalchemy.Engine) -> N
 
 
 def map_examples() -> list[str]:
-    """Every SQL example in the two table maps."""
-    texts = [
-        (importlib.resources.files(velib) / "table_map.md").read_text(),
-        (importlib.resources.files("velib.agent") / "table_map_agent.md").read_text(),
-    ]
+    """Every SQL example in the station agent's two table maps."""
+    texts = [(importlib.resources.files(velib) / "table_map.md").read_text(), STATION_MAP]
     return [block for text in texts for block in re.findall(r"```sql\n(.*?)```", text, re.DOTALL)]
 
 
-async def test_the_map_examples_run_live_and_in_a_replay(live_url: str, replay: Any) -> None:
+async def test_the_map_examples_run_at_the_clock_and_show_no_later_row(replay: Any) -> None:
     assert len(map_examples()) >= 3
-    engine = sql.make_query_engine(live_url)
-    live = queries.ClockedQueries(sql.QueryRunner(engine, ("public", "agent")), CLOCK)
-    try:
-        for example in map_examples():
-            in_replay = await ask(replay, example)
-            await ask(live, example)
-            assert [row for row in in_replay.rows if poison(row)] == [], example
-    finally:
-        await engine.dispose()
+    for example in map_examples():
+        result = await ask(replay, example)
+        assert [row for row in result.rows if poison(row)] == [], example
 
 
 def test_the_revision_can_be_undone_and_applied_again(
@@ -790,12 +740,16 @@ def test_the_revision_can_be_undone_and_applied_again(
     # Once more over itself: nothing fails and nothing changes. Revision e5a1d8c3f702
     # took columns out of two views that 09e155908d2c replaces in place, so each is
     # applied over its own result: 09e155908d2c below e5a1d8c3f702, then the newer
-    # revisions over themselves.
+    # revisions over themselves. Those up to c71e4d9a2b58 make what 4e7b65011bee
+    # removes, so they run over themselves below it.
     alembic.command.downgrade(config, BEFORE_HOURLY_JOB)
     alembic.command.stamp(config, "5d48d6a6f74e")
     alembic.command.upgrade(config, BEFORE_HOURLY_JOB)
-    alembic.command.upgrade(config, "head")
+    alembic.command.upgrade(config, BEFORE_REMOVAL)
     alembic.command.stamp(config, BEFORE_HOURLY_JOB)
+    alembic.command.upgrade(config, BEFORE_REMOVAL)
+    alembic.command.upgrade(config, "head")
+    alembic.command.stamp(config, BEFORE_REMOVAL)
     alembic.command.upgrade(config, "head")
     assert counts() == (1, 1)
     assert asof_views(migrator) == views

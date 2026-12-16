@@ -16,6 +16,7 @@ import sqlalchemy.ext.asyncio
 
 from tests.agent_rows import SessionFactory, utc
 from tests.web import scene
+from velib.agent.evals.table import Eval
 from velib.agent.tables import AgentHour, RunKind
 from velib.web import schemas, trace
 from velib.web.config import WebSettings, get_settings
@@ -491,38 +492,20 @@ def test_a_given_note_that_ends_the_context_is_read_whole() -> None:
     )
 
 
-# The eval build owns agent.evals and its migration, which aren't on this branch yet.
-# These tests make the table from the spec's own column list, so the page's reader is
-# checked against the spec, not against itself, then drop it: every other test runs
-# with no table, as today's databases are.
-EVALS = sqlalchemy.Table(
-    "evals",
-    sqlalchemy.MetaData(schema="agent"),
-    sqlalchemy.Column("metric", sqlalchemy.Text, nullable=False),
-    sqlalchemy.Column("agent_run_id", sqlalchemy.Uuid, nullable=True),
-    sqlalchemy.Column("run_kind", sqlalchemy.Text, nullable=False),
-    sqlalchemy.Column("label", sqlalchemy.Text, nullable=True),
-    sqlalchemy.Column("paris_day", sqlalchemy.Date, nullable=True),
-    sqlalchemy.Column("clock", sqlalchemy.DateTime(timezone=True), nullable=True),
-    sqlalchemy.Column("value", sqlalchemy.Numeric, nullable=True),
-    sqlalchemy.Column("details", sqlalchemy.dialects.postgresql.JSONB, nullable=False),
-    sqlalchemy.Column("judged_by", sqlalchemy.Text, nullable=True),
-    sqlalchemy.Column("created_at", sqlalchemy.DateTime(timezone=True), nullable=False),
-)
+# agent.evals comes from the eval build's migration, so these tests write into the real
+# table, under its real keys: a re-run replaces a row, never adds a second.
 
 
 @pytest.fixture
 async def evals(
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
 ) -> AsyncIterator[sqlalchemy.ext.asyncio.AsyncEngine]:
-    """A stand-in agent.evals, dropped again afterwards."""
-    async with engine.begin() as connection:
-        await connection.run_sync(EVALS.create)
+    """The engine, with agent.evals emptied again afterwards."""
     try:
         yield engine
     finally:
         async with engine.begin() as connection:
-            await connection.run_sync(EVALS.drop)
+            await connection.execute(sqlalchemy.delete(Eval))
 
 
 def _eval(metric: str, value: str | None, **changed: object) -> dict[str, Any]:
@@ -543,7 +526,7 @@ def _eval(metric: str, value: str | None, **changed: object) -> dict[str, Any]:
 
 async def _save_evals(engine: sqlalchemy.ext.asyncio.AsyncEngine, rows: list[dict]) -> None:
     async with engine.begin() as connection:
-        await connection.execute(sqlalchemy.insert(EVALS), rows)
+        await connection.execute(sqlalchemy.insert(Eval), rows)
 
 
 def _move_saves(run_id: object, value: str | None, **fields: object) -> dict[str, Any]:
@@ -559,10 +542,8 @@ async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
         evals,
         [
             _move_saves(scene.RUN_A, "6", outcome="empty", outcome_at="2026-12-04T10:15:00+00:00"),
-            # E's move cost riders and no trouble came. An older row for the same run
-            # was written over: the newest counts.
+            # E's move cost riders and no trouble came.
             _move_saves(scene.RUN_E, "-2", outcome=None, created_at=utc(12, 4, 13)),
-            _move_saves(scene.RUN_E, "9", outcome="full", created_at=utc(12, 4, 11)),
             # B's hour couldn't be scored: no score at all, not a zero.
             _move_saves(scene.RUN_B, None, outcome=None, unscored="few_flow_marks"),
             # C's run failed and code's fallback was saved: scored like any other.
@@ -582,7 +563,13 @@ async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
                 label=scene.OLDER_LABEL,
                 created_at=utc(12, 4, 13),
             ),
-            _eval("day_saves_so_far", "41", clock=utc(12, 4, 10), created_at=utc(12, 4, 13)),
+            _eval(
+                "day_saves_so_far",
+                "41",
+                clock=utc(12, 4, 10),
+                paris_day=datetime.date(2026, 12, 4),
+                created_at=utc(12, 4, 13),
+            ),
             # 10:00's newest total couldn't be worked out: no total, not the older 41.
             _eval("day_saves_so_far", None, clock=utc(12, 4, 10), created_at=utc(12, 4, 14)),
             # A newer row of another metric for run A is not its score.
@@ -617,6 +604,19 @@ async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
     assert _get(client, f"/api/sources/scratch/runs/{scene.RUN_B}")["score"] is None
 
 
+@pytest.fixture
+async def no_evals_table(engine: sqlalchemy.ext.asyncio.AsyncEngine) -> AsyncIterator[None]:
+    """A database migrated before the eval build: agent.evals is hidden for one test."""
+    async with engine.begin() as connection:
+        await connection.exec_driver_sql("ALTER TABLE agent.evals RENAME TO evals_hidden")  # noqa: SQL001 - a rename has no SQLAlchemy construct
+    try:
+        yield
+    finally:
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql("ALTER TABLE agent.evals_hidden RENAME TO evals")  # noqa: SQL001 - a rename has no SQLAlchemy construct
+
+
+@pytest.mark.usefixtures("no_evals_table")
 def test_with_no_evals_table_the_page_shows_no_scores_and_still_works(
     client: fastapi.testclient.TestClient,
 ) -> None:
@@ -644,8 +644,6 @@ async def test_live_reads_only_live_score_rows(
                 created_at=utc(12, 4, 14),
             ),
             _move_saves(scene.RUN_A_LIVE, "3", run_kind="live", label=None),
-            # A replay row naming the live run is not the live run's score.
-            _move_saves(scene.RUN_A_LIVE, "8", created_at=utc(12, 4, 14)),
         ],
     )
     live = _get(both, "/api/sources/live/hours/2026-12-04T08:00:00Z")
@@ -692,20 +690,6 @@ async def test_score_details_that_are_not_an_object_keep_the_number_and_drop_the
     await _save_evals(evals, [_eval("move_saves", "6", agent_run_id=scene.RUN_A, details=details)])
     hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
     assert _station(hour, scene.A)["score"] == {"saves": 6, "outcome": None, "outcome_at": None}
-
-
-async def test_a_run_whose_newest_score_row_has_no_number_has_no_score(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    await _save_evals(
-        evals,
-        [
-            _move_saves(scene.RUN_A, "5", outcome=None, created_at=utc(12, 4, 11)),
-            _move_saves(scene.RUN_A, None, outcome=None, unscored="few_flow_marks"),
-        ],
-    )
-    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
-    assert _station(hour, scene.A)["score"] is None
 
 
 async def test_a_login_that_may_not_read_agent_evals_sees_no_scores_not_an_error(

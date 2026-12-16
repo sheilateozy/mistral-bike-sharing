@@ -11,16 +11,17 @@
 # (fill 582 of 599, empty 510 of 517); 5% caught 974, under the bar.
 threshold = "0.01"
 threshold_chosen_on = "2026-11-20 to 2026-12-11"
-# How many candidates make the list.
-length = 5
-# How candidates are sorted before the first `length` are taken.
-# chance_times_riders: chance of full or empty times riders expected, highest first;
-# ties to the higher chance, then the lower station id. On the 528 development clocks
-# its picks turned away an estimated 8,504 riders against 8,214 for sorting by chance.
+# The list is every candidate whose bikes needed is above 0, with no limit on its
+# length. The order sets each listed station's rank.
+# chance_times_riders: chance of full or empty times riders expected (level 0.50),
+# highest first; ties to the higher chance, then the lower station id.
 # chance: chance, then riders expected, then the lower id; kept to rerun the old order.
 order = "chance_times_riders"
-# Pick-ups and returns at level 0.50, played hour by hour for 3 hours.
-sizing_rule = "middle_flows"
+# Pick-ups and returns per hour, each the weighted average of Timestral's 21 levels
+# (0.03 for 0.01 and 0.99, 0.045 for 0.05 and 0.95, 0.05 for the rest), played hour
+# by hour for 3 hours. On the development days this list, with this sizing, saved
+# 1,207 riders against 1,069 for the 5 stations most at risk (the spec's figures).
+sizing_rule = "weighted_mean_flows"
 
 [web_search]
 # What the agent is shown of one search: the first `results` pages, each cut to

@@ -18,6 +18,7 @@ import sqlalchemy.ext.asyncio
 
 from velib import db
 from velib.agent import readers, tables
+from velib.agent.job import login
 from velib.agent.job import settings as settings_file
 from velib.agent.job.run import RunSet, Tools, log_failure, run_hour
 from velib.agent.review import model, search, sql
@@ -98,6 +99,8 @@ async def _main(asked: Plan) -> int:
                 review_settings.llm_database_url.get_secret_value()
             )
             cleanup.push_async_callback(query_engine.dispose)
+            # Before any run: a login that can see the run set stops the hour here.
+            await login.check_query_login(query_engine)
             exa = search.make_exa_client(review_settings.exa_api_key)
             cleanup.push_async_callback(exa.aclose)
             mistral = model.make_mistral_client(review_settings.mistral_api_key)

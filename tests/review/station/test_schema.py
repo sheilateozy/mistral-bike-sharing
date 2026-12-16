@@ -143,6 +143,7 @@ def test_a_good_answer_passes_and_keeps_its_values() -> None:
         ({}, [{"kind": "ordinary", "faulty_bikes_count": None, "reason": "x"}]),  # anomaly only
         ({}, [{"kind": "faulty_bikes", "faulty_bikes_count": -2, "reason": "x"}]),
         ({}, [{"kind": "other", "reason": "x"}]),  # a field left out
+        ({}, [{"kind": "other", "faulty_bikes_count": None, "reason": ""}]),  # an empty reason
     ],
 )
 def test_an_answer_the_schema_forbids_is_refused(
@@ -174,8 +175,16 @@ def test_the_reasons_carry_their_length_limits_and_reports_are_only_for_action()
     move = schema["properties"]["move"]["properties"]
     reports = schema["properties"]["reports"]
     assert "At most 3 sentences and 60 words" in move["reason"]["description"]
+    # With a report, the move's reason is one short sentence, as the prompt says.
+    assert "With a report: one sentence of at most 25 words" in move["reason"]["description"]
     report_reason = reports["items"]["properties"]["reason"]["description"]
     assert "At most 4 sentences and 80 words" in report_reason
+    # What is wrong and the evidence; the page adds the operator's action from the kind.
+    assert "what is wrong and the evidence for it." in report_reason
+    assert "It never says what the operator should do; the page adds that from the kind." in (
+        report_reason
+    )
+    assert "what it means for the operator" not in report_reason
     assert "how the count was estimated" in report_reason
     assert "act on" in reports["description"]
     assert "usual case" in reports["description"]

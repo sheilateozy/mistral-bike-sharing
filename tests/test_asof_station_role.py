@@ -1,0 +1,499 @@
+"""The station agent's role: exactly the asof views its two table maps describe, nothing more.
+
+The hourly job's LLM must never be able to tell a live run from a replay, nor read
+past its clock. So it reads through its own role, `llm_asof_station_ro`, granted
+view by view, and the job refuses to start on any login that reads other than
+those views. Every test here runs as a password login that is a member of that
+role only, on a database set up like live (no superuser).
+"""
+
+import datetime
+import importlib.resources
+import importlib.util
+import pathlib
+import re
+import types
+from collections.abc import AsyncIterator, Iterator
+from typing import Any
+
+import psycopg.errors
+import pytest
+import sqlalchemy
+import sqlalchemy.exc
+
+import velib
+from tests.test_agent_tables import agent_run
+from tests.test_asof import live_like_database, make_login
+from tests.test_asof_hourly_job import (
+    anomaly,
+    decision,
+    forecast,
+    forecast_run,
+    hour,
+    need,
+)
+from velib.agent.job import login
+from velib.agent.review import queries, sql, statement
+from velib.agent.tables import (
+    AgentHour,
+    AgentRun,
+    Anomaly,
+    Forecast,
+    ForecastRun,
+    Need,
+    StationDecision,
+)
+
+# ruff: noqa: S608 - every statement here is built from view names read from the database
+
+REPO = pathlib.Path(__file__).resolve().parents[1]
+STATION_ROLE = "llm_asof_station_ro"
+CLOCK = datetime.datetime(2026, 12, 12, 14, tzinfo=datetime.UTC)
+HOUR = datetime.timedelta(hours=1)
+REPLAY_LABEL = "backfill-nov"
+# Column names no view the station agent reads may have: the run set, run ids that
+# lead to it, and wall-clock times, which in a replay fall days after the clock.
+TELLS = {
+    "run_kind",
+    "label",
+    "hour_id",
+    "agent_run_id",
+    "saved_at",
+    "model",
+    "settings",
+    "started_at",
+    "finished_at",
+    "published_at",
+}
+
+type Row = dict[str, Any]
+
+
+def _map(*parts: str) -> str:
+    """One of the table maps the station agent's prompt ends with."""
+    return importlib.resources.files(velib).joinpath(*parts).read_text(encoding="utf-8")
+
+
+HOURLY_MAP = _map("table_map.md")
+STATION_MAP = _map("agent", "review", "station", "table_map_station.md")
+
+
+def _replay_rows() -> list[tuple[type, list[Row]]]:
+    """A labelled replay set in every agent table behind schema asof."""
+    replay = {"run_kind": "replay", "label": REPLAY_LABEL}
+    run = forecast_run(1, as_of=CLOCK - 24 * HOUR, **replay)
+    earlier = hour(1, CLOCK - 2 * HOUR, **replay)
+    return [
+        (ForecastRun, [run]),
+        (Forecast, [forecast(run, 3.0)]),
+        (AgentRun, [agent_run(**replay)]),
+        (AgentHour, [earlier]),
+        (Need, [need(earlier, 1)]),
+        (Anomaly, [anomaly(earlier, 1, run["forecast_run_id"])]),
+        (StationDecision, [decision(earlier, 1)]),
+    ]
+
+
+@pytest.fixture(scope="module")
+def migrator() -> Iterator[sqlalchemy.Engine]:
+    """The migration login of a live-like database, holding one replay set everywhere."""
+    with live_like_database() as url:
+        engine = sqlalchemy.create_engine(url)
+        with engine.begin() as connection:
+            for model, rows in _replay_rows():
+                connection.execute(sqlalchemy.insert(model), rows)
+        yield engine
+        engine.dispose()
+
+
+@pytest.fixture(scope="module")
+def station(migrator: sqlalchemy.Engine) -> Iterator[sqlalchemy.Engine]:
+    """A login like the hourly job's query login: a member of the station role only."""
+    engine = sqlalchemy.create_engine(make_login(migrator, "test_station", STATION_ROLE))
+    yield engine
+    engine.dispose()
+
+
+def at_clock(engine: sqlalchemy.Engine, query: str) -> list[tuple[Any, ...]]:
+    """The rows of `query` with the clock set and only schema asof searched, as the job runs."""
+    with engine.begin() as connection:
+        connection.execute(
+            sqlalchemy.text("SELECT set_config('velib.as_of', :clock, true)"),
+            {"clock": (CLOCK + 3 * 24 * HOUR).isoformat()},
+        )
+        connection.execute(sqlalchemy.text("SELECT set_config('search_path', 'asof', true)"))
+        return [tuple(row) for row in connection.execute(sqlalchemy.text(query))]
+
+
+def readable_views(station: sqlalchemy.Engine) -> list[str]:
+    """The asof views the station login can read, as information_schema shows them to it."""
+    return [
+        name
+        for (name,) in at_clock(
+            station,
+            "SELECT table_name FROM information_schema.tables"
+            " WHERE table_schema = 'asof' ORDER BY 1",
+        )
+    ]
+
+
+def asof_views(migrator: sqlalchemy.Engine) -> set[str]:
+    """Every view of schema asof."""
+    return {
+        name
+        for (name,) in at_clock(migrator, "SELECT viewname FROM pg_views WHERE schemaname = 'asof'")
+    }
+
+
+def map_views(views: set[str]) -> set[str]:
+    """The asof views the two maps name: as a section heading or in backticks."""
+    text = HOURLY_MAP + STATION_MAP
+    named = set(re.findall(r"`([a-z_0-9]+)", text)) | set(
+        re.findall(r"^## ([a-z_0-9]+)", text, flags=re.MULTILINE)
+    )
+    return named & views
+
+
+def test_the_role_reads_exactly_the_views_the_maps_describe(
+    migrator: sqlalchemy.Engine, station: sqlalchemy.Engine
+) -> None:
+    views = asof_views(migrator)
+    described = map_views(views)
+
+    assert set(readable_views(station)) == described
+    assert described == views
+    assert {f"asof.{view}" for view in described} == login.ALLOWED
+    for view in described:
+        at_clock(station, f"SELECT * FROM {view} LIMIT 1")
+
+
+@pytest.mark.parametrize("name", ["agent.decisions", "agent.agent_runs", "public.station_hourly"])
+def test_the_tables_under_the_views_are_refused(station: sqlalchemy.Engine, name: str) -> None:
+    with pytest.raises(sqlalchemy.exc.ProgrammingError) as refused:
+        at_clock(station, f"SELECT * FROM {name} LIMIT 1")
+    assert isinstance(refused.value.orig, psycopg.errors.InsufficientPrivilege)
+
+
+def test_the_role_is_handed_no_view_made_later(migrator: sqlalchemy.Engine) -> None:
+    # Only a grant made on purpose lets it read a new view: no default privilege names it.
+    assert at_clock(
+        migrator,
+        "SELECT count(*) FROM pg_default_acl, aclexplode(defaclacl) AS acl"
+        f" WHERE acl.grantee = '{STATION_ROLE}'::regrole",
+    ) == [(0,)]
+
+
+def test_no_view_the_role_reads_has_a_column_that_tells_a_live_run_from_a_replay(
+    station: sqlalchemy.Engine,
+) -> None:
+    found = at_clock(
+        station,
+        "SELECT table_name, column_name FROM information_schema.columns"
+        f" WHERE table_schema = 'asof' AND column_name IN ({', '.join(repr(t) for t in sorted(TELLS))})",
+    )
+    assert found == []
+
+
+def test_no_value_the_role_reads_names_a_replay_or_its_label(station: sqlalchemy.Engine) -> None:
+    tells = re.compile(f"replay|{re.escape(REPLAY_LABEL)}", re.IGNORECASE)
+    found = []
+    seen = 0
+    for view in readable_views(station):
+        for (row,) in at_clock(station, f"SELECT to_jsonb(v)::text FROM {view} AS v"):
+            seen += 1
+            if tells.search(row):
+                found.append((view, row[:120]))
+
+    assert found == []
+    # The replay's rows were read, so a label in them would have been caught.
+    assert at_clock(station, "SELECT count(*) FROM decisions") == [(1,)]
+    assert seen > 0
+
+
+def _station_map_columns() -> dict[str, set[str]]:
+    """Each table the station map describes: the columns its rows and its key name."""
+    described = {}
+    for section in re.split(r"^## ", STATION_MAP, flags=re.MULTILINE)[1:]:
+        rows = [line for line in section.splitlines() if line.startswith("| `")]
+        if not rows:
+            continue
+        name = section.split(":", 1)[0].strip()
+        key = re.search(r"Key: `([^`]*)`", section)
+        columns = set(re.findall(r"[a-z_0-9]+", key.group(1))) if key else set()
+        for row in rows:
+            columns |= set(re.findall(r"`([a-z_0-9]+)`", row.split("|")[1]))
+        described[name] = columns
+    return described
+
+
+def test_the_station_map_lists_exactly_each_view_s_columns(station: sqlalchemy.Engine) -> None:
+    described = _station_map_columns()
+    assert set(described) == {
+        "forecast_runs",
+        "forecasts",
+        "needs",
+        "anomalies",
+        "decisions",
+    }
+    for view, columns in described.items():
+        shown = {
+            name
+            for (name,) in at_clock(
+                station,
+                "SELECT column_name FROM information_schema.columns"
+                f" WHERE table_schema = 'asof' AND table_name = '{view}'",
+            )
+        }
+        assert columns == shown, view
+
+
+# Groups that each break one rule of the start-up check, and nothing else.
+ONE_WRONG_RIGHT = {
+    # Everything the station role has, plus one uncut table or view of another schema.
+    "test_plus_hourly": "GRANT SELECT ON public.station_hourly TO test_plus_hourly",
+    "test_plus_weather": "GRANT SELECT ON public.weather_actuals_hourly TO test_plus_weather",
+    # Plus one column of a raw table: a column grant is a way in too.
+    "test_plus_a_column": "GRANT SELECT (station_id) ON agent.decisions TO test_plus_a_column",
+    # Plus USAGE on the raw tables' schema, with no table in it.
+    "test_plus_agent": "GRANT USAGE ON SCHEMA agent TO test_plus_agent",
+    # Everything the station role has but the need list.
+    "test_minus_needs": "REVOKE SELECT ON asof.needs FROM test_minus_needs",
+    # Every view, but no USAGE on their schema, so none can be read.
+    "test_minus_asof": "REVOKE USAGE ON SCHEMA asof FROM test_minus_asof",
+}
+
+
+def _group_like_the_station_role_but(migrator: sqlalchemy.Engine, name: str) -> str:
+    """A group with the station role's rights, then the one change ONE_WRONG_RIGHT names.
+
+    Made once per database: a second test that asks for it gets the same group.
+    """
+    with migrator.begin() as connection:
+        made = connection.scalar(
+            sqlalchemy.text("SELECT count(*) FROM pg_roles WHERE rolname = :name"),
+            {"name": name},
+        )
+        if made:
+            return name
+        connection.execute(sqlalchemy.text(f"CREATE ROLE {name} NOLOGIN"))
+        connection.execute(sqlalchemy.text(f"GRANT USAGE ON SCHEMA asof TO {name}"))
+        for (view,) in connection.execute(
+            sqlalchemy.text(
+                "SELECT table_name FROM information_schema.role_table_grants"
+                f" WHERE grantee = '{STATION_ROLE}' AND privilege_type = 'SELECT'"
+            )
+        ):
+            connection.execute(sqlalchemy.text(f"GRANT SELECT ON asof.{view} TO {name}"))
+        connection.execute(sqlalchemy.text(ONE_WRONG_RIGHT[name]))
+    return name
+
+
+@pytest.mark.parametrize(
+    ("group", "too_wide"),
+    [
+        (STATION_ROLE, False),
+        ("agent_rw", True),
+        *((name, True) for name in ONE_WRONG_RIGHT),
+    ],
+)
+async def test_the_job_starts_only_on_a_query_login_that_reads_exactly_the_allowed_views(
+    migrator: sqlalchemy.Engine, group: str, *, too_wide: bool
+) -> None:
+    if group in ONE_WRONG_RIGHT:
+        group = _group_like_the_station_role_but(migrator, group)
+    engine = sql.make_query_engine(make_login(migrator, f"test_start_{group}", group))
+    try:
+        if too_wide:
+            with pytest.raises(login.QueryLoginTooWide):
+                await login.check_query_login(engine)
+        else:
+            await login.check_query_login(engine)
+    finally:
+        await engine.dispose()
+
+
+def _check_logins() -> types.ModuleType:
+    """scripts/check_logins.py, which is a script, not a package module."""
+    spec = importlib.util.spec_from_file_location("check_logins", REPO / "scripts/check_logins.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("group", "station_like"), [(STATION_ROLE, True), ("test_plus_a_column", False)]
+)
+def test_check_logins_passes_the_station_login_and_fails_one_that_reads_more(
+    migrator: sqlalchemy.Engine, group: str, *, station_like: bool
+) -> None:
+    check_logins = _check_logins()
+    if group in ONE_WRONG_RIGHT:
+        group = _group_like_the_station_role_but(migrator, group)
+    url = sqlalchemy.make_url(make_login(migrator, "llm_station", group))
+    with psycopg.connect(
+        url.set(drivername="postgresql").render_as_string(hide_password=False)
+    ) as login:
+        check_logins.set_defaults(login)
+    with psycopg.connect(
+        url.set(drivername="postgresql").render_as_string(hide_password=False)
+    ) as login:
+        results = dict(check_logins.asof_checks(login, "llm_station", STATION_ROLE))
+
+    # This database has no reading in the last day, so that one check can't pass here.
+    del results["llm_station reads asof.station_status_15min up to the clock and not past it"]
+    member = "llm_station is a member of llm_asof_station_ro only, with no admin flag"
+    assert results.pop(member) == station_like
+    assert all(results.values()), results
+    assert check_logins.passes_the_start_up_check(url) == station_like
+
+
+# How a retired login is set up in each case below, and whether check_logins passes it.
+RETIRED_CASES = {
+    "gone": (None, True),
+    "bare": ("", True),
+    "member": ("IN ROLE agent_rw", False),
+    # A role with no rights at all: the membership alone must fail the check.
+    "empty_group": ("IN ROLE test_retired_group", False),
+    "column": ("GRANT SELECT (station_id) ON agent.decisions TO {login}", False),
+    "write": ("GRANT INSERT ON public.stations TO {login}", False),
+    "view": ("GRANT SELECT ON asof.needs TO {login}", False),
+    # Rights only a whole table carries: no column grant stands in for them.
+    "delete": ("GRANT DELETE ON agent.decisions TO {login}", False),
+    "truncate": ("GRANT TRUNCATE ON public.stations TO {login}", False),
+    # Write paths outside tables and views.
+    "sequence": ("GRANT UPDATE ON SEQUENCE public.backfill_log_id_seq TO {login}", False),
+    "create": ("GRANT CREATE ON SCHEMA agent TO {login}", False),
+}
+
+
+@pytest.mark.parametrize(("case", "passes"), [(c, ok) for c, (_, ok) in RETIRED_CASES.items()])
+def test_check_logins_passes_a_retired_login_only_with_no_role_and_no_privilege(
+    migrator: sqlalchemy.Engine, case: str, *, passes: bool
+) -> None:
+    check_logins = _check_logins()
+    retired = f"test_retired_{case}"
+    setup = RETIRED_CASES[case][0]
+    with migrator.begin() as connection:
+        connection.execute(sqlalchemy.text(f"DROP ROLE IF EXISTS {retired}"))
+        if not connection.scalar(
+            sqlalchemy.text("SELECT count(*) FROM pg_roles WHERE rolname = 'test_retired_group'")
+        ):
+            connection.execute(sqlalchemy.text("CREATE ROLE test_retired_group NOLOGIN"))
+        if setup is not None:
+            member_of = setup if setup.startswith("IN ROLE") else ""
+            connection.execute(sqlalchemy.text(f"CREATE ROLE {retired} LOGIN {member_of}"))
+            if setup.startswith("GRANT"):
+                connection.execute(sqlalchemy.text(setup.format(login=retired)))
+    # Asked as a login like `agent`, the one check_logins already connects as.
+    url = sqlalchemy.make_url(make_login(migrator, "test_retired_checker", "agent_rw"))
+    try:
+        with psycopg.connect(
+            url.set(drivername="postgresql").render_as_string(hide_password=False)
+        ) as checker:
+            results = check_logins.retired_login_checks(checker, (retired,))
+    finally:
+        with migrator.begin() as connection:
+            connection.execute(sqlalchemy.text("DROP ROLE IF EXISTS test_retired_checker"))
+            if setup is not None and setup.startswith("GRANT"):
+                revoke = setup.replace("GRANT", "REVOKE", 1).replace(" TO ", " FROM ")
+                connection.execute(sqlalchemy.text(revoke.format(login=retired)))
+            connection.execute(sqlalchemy.text(f"DROP ROLE IF EXISTS {retired}"))
+
+    assert results
+    assert all(retired in name for name, _ in results)
+    assert all(ok for _, ok in results) == passes, results
+
+
+def test_check_logins_checks_the_two_retired_logins_by_default() -> None:
+    assert _check_logins().RETIRED_LOGINS == ("llm", "llm_replay")
+
+
+def _all_map_examples() -> dict[str, list[str]]:
+    """Every SQL example in the two maps, by map."""
+    maps = {"hourly": HOURLY_MAP, "station": STATION_MAP}
+    return {name: re.findall(r"```sql\n(.*?)```", text, re.DOTALL) for name, text in maps.items()}
+
+
+@pytest.fixture
+async def gated(station: sqlalchemy.Engine) -> AsyncIterator[queries.ClockedQueries]:
+    """The station agent's queries, as the job makes them: the station login, schema asof."""
+    engine = sql.make_query_engine(station.url.render_as_string(hide_password=False))
+    yield queries.ClockedQueries(sql.QueryRunner(engine, ("asof",)), CLOCK + 3 * 24 * HOUR)
+    await engine.dispose()
+
+
+async def _through_the_gate(gated: queries.ClockedQueries, query: str) -> sql.QueryResult:
+    return await gated.run(gated.prepare(query))
+
+
+async def test_every_station_and_hourly_map_example_passes_the_gate_as_the_station_login(
+    gated: queries.ClockedQueries,
+) -> None:
+    examples = _all_map_examples()
+    assert examples["station"]
+    assert examples["hourly"]
+    for example in examples["station"] + examples["hourly"]:
+        await _through_the_gate(gated, example)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select * from agent_runs",
+        "select n.* from needs n join agent.tool_calls t on true",
+        "select * from needs where exists (select 1 from agent.agent_runs)",
+        "with p as (select * from public.station_hourly) select * from p",
+        # A CTE named after a view it may read: its own body reads a table it may not.
+        "with decisions as (select * from agent.decisions) select * from decisions",
+        # A schema the runner isn't fenced to, even one whose table the login can't read.
+        "select * from agent.decisions",
+        "select * from public.station_hourly",
+        "select * from no_such_table",
+    ],
+)
+async def test_a_relation_off_the_runner_s_list_is_refused_before_the_database_sees_it(
+    gated: queries.ClockedQueries, query: str
+) -> None:
+    with pytest.raises(statement.Refused) as refused:
+        await _through_the_gate(gated, query)
+    assert str(refused.value).endswith(statement.NOT_IN_MAP.format(what="").strip())
+    assert "permission" not in str(refused.value)
+
+
+async def test_a_cte_reads_under_its_own_name_and_the_runner_still_sets_the_clock_itself(
+    gated: queries.ClockedQueries,
+) -> None:
+    # The runner's own set_config calls (clock, search path, limits) never pass the
+    # agent's gate: without the clock, any asof view would fail.
+    result = await _through_the_gate(
+        gated, "with listed_plans as (select * from decisions) select count(*) from listed_plans"
+    )
+    assert result.rows == [[1]]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select table_to_xml('pg_views', true, false, '')::text",
+        "select table_to_xml('agent.decisions', true, false, '')::text",
+        "select database_to_xml(true, false, '')::text",
+    ],
+)
+async def test_no_xml_function_shows_the_station_login_a_view_body_or_a_name(
+    gated: queries.ClockedQueries, query: str
+) -> None:
+    with pytest.raises(statement.Refused, match="isn't available"):
+        await _through_the_gate(gated, query)
+
+
+async def test_an_unreachable_database_is_a_retry_message_even_for_the_first_query() -> None:
+    # Nothing listens on port 1: the catalog read that comes first fails to connect.
+    engine = sql.make_query_engine("postgresql+psycopg://nobody:x@127.0.0.1:1/none")
+    try:
+        gated = queries.ClockedQueries(sql.QueryRunner(engine, ("asof",)), CLOCK)
+        with pytest.raises(sql.QueryFailed, match="could not be reached"):
+            await _through_the_gate(gated, "select 1 from needs")
+    finally:
+        await engine.dispose()

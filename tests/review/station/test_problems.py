@@ -181,8 +181,9 @@ def _words(count: int) -> str:
     return "Bikes [context] " + " ".join(["pile"] * (count - 1)) + " [q1, w2]."
 
 
-# The agent is told 150, 60 and 80 words; code refuses only above 170, 70 and 92,
-# since a model can't count its own words exactly. A refusal names the told limit.
+# The agent is told 150 words for the note; code refuses only above 170, since a model
+# can't count its own words exactly. A refusal names the told limit. A reason's length
+# is an instruction only: code refuses none (owner, 16 Dec 2026).
 
 
 def test_the_note_is_refused_only_above_170_words() -> None:
@@ -193,16 +194,8 @@ def test_the_note_is_refused_only_above_170_words() -> None:
     assert "at most 150" in found
 
 
-def test_the_move_s_reason_is_refused_only_above_70_words_without_its_labels() -> None:
-    assert problems(reason=_words(70)) == []
-    (found,) = problems(reason=_words(71))
-    assert "move.reason has 71 words" in found
-    assert "at most 60" in found
-
-
-def test_a_report_s_reason_is_refused_only_above_92_words_without_its_labels() -> None:
-    long = report("other") | {"reason": _words(93)}
-    assert problems([report("other") | {"reason": _words(92)}]) == []
-    (found,) = problems([report("other"), long])
-    assert "Report 2's reason has 93 words" in found
-    assert "at most 80" in found
+def test_no_reason_is_refused_for_its_length_with_or_without_a_report() -> None:
+    long = report("other") | {"reason": _words(500)}
+    assert problems(reason=_words(500)) == []
+    assert problems([report("other")], reason=_words(500)) == []
+    assert problems([report("other"), long], reason=_words(33)) == []

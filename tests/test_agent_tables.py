@@ -24,11 +24,7 @@ from velib.agent.tables import (
     Anomaly,
     Forecast,
     ForecastRun,
-    ForecastScore,
     Need,
-    Plan,
-    PlanCurve,
-    PlanScore,
     StationDecision,
     ToolCall,
 )
@@ -36,6 +32,8 @@ from velib.models import Base
 
 UTC = datetime.UTC
 AGENT_REVISION = "8a3eed4069b1"
+# The last revision before the nightly design's tables and columns were removed.
+BEFORE_REMOVAL = "c71e4d9a2b58"
 AS_OF = datetime.datetime(2026, 12, 12, 0, 30, tzinfo=UTC)
 # The hourly job's clock: the end of the last whole hour.
 CLOCK = datetime.datetime(2026, 12, 12, 14, tzinfo=UTC)
@@ -43,6 +41,19 @@ STATION = 213688169
 
 # The contract the forecaster and the review code are written against.
 COLUMNS = {
+    "evals": [
+        "eval_id",
+        "metric",
+        "agent_run_id",
+        "run_kind",
+        "label",
+        "paris_day",
+        "clock",
+        "value",
+        "details",
+        "judged_by",
+        "created_at",
+    ],
     "forecast_runs": [
         "forecast_run_id",
         "source",
@@ -67,66 +78,8 @@ COLUMNS = {
         "level",
         "value",
     ],
-    "forecast_scores": [
-        "forecast_run_id",
-        "source",
-        "as_of",
-        "run_kind",
-        "station_id",
-        "target",
-        "target_ts",
-        "hours_ahead",
-        "actual",
-        "middle",
-        "error",
-    ],
-    "plans": [
-        "plan_run_id",
-        "station_id",
-        "run_kind",
-        "label",
-        "as_of",
-        "plan_date",
-        "forecast_run_id",
-        "docks",
-        "count_at_0130",
-        "station_state",
-        "target",
-        "good_low",
-        "good_high",
-        "turned_away_at_count",
-        "turned_away_at_target",
-        "anchor_drain_more",
-        "anchor_fill_more",
-        "draft_move",
-        "draft_rule",
-        "review",
-        "final_move",
-        "reason",
-        "agent_run_id",
-        "published_at",
-    ],
-    "plan_curves": [
-        "plan_run_id",
-        "station_id",
-        "start_count",
-        "turned_away",
-        "no_bike",
-        "no_dock",
-    ],
-    "plan_scores": [
-        "plan_run_id",
-        "station_id",
-        "plan_date",
-        "which",
-        "start_count",
-        "turned_away",
-        "no_bike",
-        "no_dock",
-    ],
     "agent_runs": [
         "agent_run_id",
-        "plan_run_id",
         "station_id",
         "run_kind",
         "label",
@@ -136,9 +89,6 @@ COLUMNS = {
         "finished_at",
         "turns",
         "status",
-        "decision",
-        "move",
-        "reason",
         "error",
         "input_tokens",
         "output_tokens",
@@ -229,6 +179,80 @@ COLUMNS = {
     ],
 }
 
+# The same contract at revision c71e4d9a2b58, before the nightly design was removed:
+# its three plan tables and forecast scores, and four more columns of agent_runs.
+# The eval's score rows (3da93b6ccdc7) come after the removal, so they aren't here.
+COLUMNS_BEFORE_REMOVAL = {
+    **{table: names for table, names in COLUMNS.items() if table != "evals"},
+    "forecast_scores": [
+        "forecast_run_id",
+        "source",
+        "as_of",
+        "run_kind",
+        "station_id",
+        "target",
+        "target_ts",
+        "hours_ahead",
+        "actual",
+        "middle",
+        "error",
+    ],
+    "plans": [
+        "plan_run_id",
+        "station_id",
+        "run_kind",
+        "label",
+        "as_of",
+        "plan_date",
+        "forecast_run_id",
+        "docks",
+        "count_at_0130",
+        "station_state",
+        "target",
+        "good_low",
+        "good_high",
+        "turned_away_at_count",
+        "turned_away_at_target",
+        "anchor_drain_more",
+        "anchor_fill_more",
+        "draft_move",
+        "draft_rule",
+        "review",
+        "final_move",
+        "reason",
+        "agent_run_id",
+        "published_at",
+    ],
+    "plan_curves": [
+        "plan_run_id",
+        "station_id",
+        "start_count",
+        "turned_away",
+        "no_bike",
+        "no_dock",
+    ],
+    "plan_scores": [
+        "plan_run_id",
+        "station_id",
+        "plan_date",
+        "which",
+        "start_count",
+        "turned_away",
+        "no_bike",
+        "no_dock",
+    ],
+    "agent_runs": [
+        "agent_run_id",
+        "plan_run_id",
+        *COLUMNS["agent_runs"][1:10],
+        "decision",
+        "move",
+        "reason",
+        *COLUMNS["agent_runs"][10:],
+    ],
+}
+
+
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 type Row = dict[str, Any]
 
@@ -255,12 +279,12 @@ def before_agent(config: alembic.config.Config) -> str:
 
 
 def forecast_run(**changed: object) -> Row:
-    """A finished live baseline run."""
+    """A finished live Timestral run."""
     return {
         "forecast_run_id": uuid.UUID(int=1),
-        "source": "baseline",
-        "model": "hour_and_day_kind_mean",
-        "settings": {"history_days": "all"},
+        "source": "timestral",
+        "model": "timestral-small",
+        "settings": {"context_hours": 672},
         "as_of": AS_OF,
         "run_kind": "live",
         "label": None,
@@ -274,7 +298,7 @@ def forecast(**changed: object) -> Row:
     """The middle forecast of pickups for the hour that ends at 06:00 UTC, from `forecast_run()`."""
     return {
         "forecast_run_id": uuid.UUID(int=1),
-        "source": "baseline",
+        "source": "timestral",
         "as_of": AS_OF,
         "run_kind": "live",
         "station_id": STATION,
@@ -286,84 +310,10 @@ def forecast(**changed: object) -> Row:
     } | changed
 
 
-def forecast_score(**changed: object) -> Row:
-    """The score of `forecast()` once its hour has happened."""
-    return {
-        "forecast_run_id": uuid.UUID(int=1),
-        "source": "baseline",
-        "as_of": AS_OF,
-        "run_kind": "live",
-        "station_id": STATION,
-        "target": "pickups",
-        "target_ts": datetime.datetime(2026, 12, 12, 6, tzinfo=UTC),
-        "hours_ahead": 6,
-        "actual": 9.0,
-        "middle": 7.25,
-        "error": -1.75,
-    } | changed
-
-
-def plan(**changed: object) -> Row:
-    """A drafted plan for one open station, before any review."""
-    return {
-        "plan_run_id": uuid.UUID(int=2),
-        "station_id": STATION,
-        "run_kind": "live",
-        "label": None,
-        "as_of": AS_OF,
-        "plan_date": datetime.date(2026, 12, 12),
-        "forecast_run_id": uuid.UUID(int=1),
-        "docks": 25,
-        "count_at_0130": 23,
-        "station_state": "open",
-        "target": 3,
-        "good_low": 2,
-        "good_high": 4,
-        "turned_away_at_count": 59.5,
-        "turned_away_at_target": 39.25,
-        "anchor_drain_more": 8,
-        "anchor_fill_more": 1,
-        "draft_move": -20,
-        "draft_rule": "move",
-        "review": "pending",
-        "final_move": None,
-        "reason": None,
-        "agent_run_id": None,
-        "published_at": None,
-    } | changed
-
-
-def plan_curve(**changed: object) -> Row:
-    """One point of the turned-away curve of `plan()`."""
-    return {
-        "plan_run_id": uuid.UUID(int=2),
-        "station_id": STATION,
-        "start_count": 3,
-        "turned_away": 39.25,
-        "no_bike": 0.5,
-        "no_dock": 38.75,
-    } | changed
-
-
-def plan_score(**changed: object) -> Row:
-    """The real day replayed from the draft's starting count of `plan()`."""
-    return {
-        "plan_run_id": uuid.UUID(int=2),
-        "station_id": STATION,
-        "plan_date": datetime.date(2026, 12, 12),
-        "which": "draft",
-        "start_count": 3,
-        "turned_away": 41.0,
-        "no_bike": 1.0,
-        "no_dock": 40.0,
-    } | changed
-
-
 def agent_run(**changed: object) -> Row:
-    """A finished review of `plan()` that changed the move."""
+    """A finished station run of the hourly job at `CLOCK`."""
     return {
         "agent_run_id": uuid.UUID(int=3),
-        "plan_run_id": uuid.UUID(int=2),
         "station_id": STATION,
         "run_kind": "live",
         "label": None,
@@ -373,16 +323,13 @@ def agent_run(**changed: object) -> Row:
         "finished_at": AS_OF + datetime.timedelta(minutes=3),
         "turns": 7,
         "status": "ok",
-        "decision": "change",
-        "move": -22,
-        "reason": "A march passes here tomorrow [w1].",
         "error": None,
         "input_tokens": 12_000,
         "output_tokens": 800,
         "cost_usd": decimal.Decimal("0.031250"),
         "messages": [{"role": "system", "content": "rules"}, {"role": "user", "content": "brief"}],
-        "task": "plan_review",
-        "clock": None,
+        "task": "station",
+        "clock": CLOCK,
         "settings": {"model": "mistral-large", "max_turns": 100, "tools": [{"type": "function"}]},
     } | changed
 
@@ -490,10 +437,6 @@ def station_decision(**changed: object) -> Row:
 ONE_OF_EACH: list[tuple[type[Base], Row]] = [
     (ForecastRun, forecast_run()),
     (Forecast, forecast()),
-    (ForecastScore, forecast_score()),
-    (Plan, plan()),
-    (PlanCurve, plan_curve()),
-    (PlanScore, plan_score()),
     (AgentRun, agent_run()),
     (ToolCall, tool_call()),
     (AgentHour, agent_hour()),
@@ -517,7 +460,7 @@ async def save_parents_of(session_factory: SessionFactory, model: type[Base]) ->
         await save(session_factory, parent, [row])
 
 
-def test_upgrade_head_creates_the_twelve_agent_tables_with_the_contract_columns(
+def test_upgrade_head_creates_every_agent_table_with_the_contract_columns(
     database_url: str,
 ) -> None:
     assert agent_columns(database_url) == COLUMNS
@@ -547,21 +490,12 @@ async def test_one_row_of_each_table_reads_back_as_it_was_saved(
         (Forecast, forecast(hours_ahead=0)),
         (Forecast, forecast(hours_ahead=25)),
         (Forecast, forecast(level=decimal.Decimal("0.33"))),
-        (ForecastScore, forecast_score(source="guess")),
-        (ForecastScore, forecast_score(run_kind="test")),
-        (ForecastScore, forecast_score(target="trips")),
-        (ForecastScore, forecast_score(hours_ahead=0)),
-        (ForecastScore, forecast_score(hours_ahead=25)),
-        (Plan, plan(run_kind="test")),
-        (Plan, plan(station_state="closed")),
-        (Plan, plan(draft_rule="skip")),
-        (Plan, plan(review="done")),
-        (PlanCurve, plan_curve(start_count=-1)),
-        (PlanScore, plan_score(which="llm")),
-        (PlanScore, plan_score(start_count=-1)),
+        (ForecastRun, forecast_run(source="baseline")),
+        (Forecast, forecast(source="baseline")),
         (AgentRun, agent_run(run_kind="test")),
         (AgentRun, agent_run(status="running")),
-        (AgentRun, agent_run(decision="maybe")),
+        (AgentRun, agent_run(task="plan_review")),
+        (AgentRun, agent_run(task="anomaly_triage")),
         (AgentHour, agent_hour(run_kind="test")),
         (AgentHour, agent_hour(status="failed")),
         (AgentHour, agent_hour(label="set1")),
@@ -569,7 +503,6 @@ async def test_one_row_of_each_table_reads_back_as_it_was_saved(
         (Need, need(status="skipped")),
         (Need, need(direction="move_bikes")),
         (Need, need(rank=0)),
-        (Need, need(rank=6)),
         (Need, need(bikes_needed=-1)),
         (Need, need(rank=None)),
         (Need, need(direction=None)),
@@ -599,28 +532,16 @@ async def test_a_value_outside_the_contract_is_refused(
 
 # Every value the contract allows, per table and column, written out a second time here.
 ALLOWED: list[tuple[type[Base], Any, str, list[Any]]] = [
-    (ForecastRun, forecast_run, "source", ["timestral", "baseline"]),
+    (ForecastRun, forecast_run, "source", ["timestral"]),
     (ForecastRun, forecast_run, "run_kind", ["live", "replay"]),
     (ForecastRun, forecast_run, "status", ["running", "ok", "failed"]),
-    (Forecast, forecast, "source", ["timestral", "baseline"]),
+    (Forecast, forecast, "source", ["timestral"]),
     (Forecast, forecast, "run_kind", ["live", "replay"]),
     (Forecast, forecast, "target", ["pickups", "returns", "bikes_available"]),
     (Forecast, forecast, "hours_ahead", [1, 24]),
-    (ForecastScore, forecast_score, "source", ["timestral", "baseline"]),
-    (ForecastScore, forecast_score, "run_kind", ["live", "replay"]),
-    (ForecastScore, forecast_score, "target", ["pickups", "returns", "bikes_available"]),
-    (ForecastScore, forecast_score, "hours_ahead", [1, 24]),
-    (Plan, plan, "run_kind", ["live", "replay"]),
-    (Plan, plan, "station_state", ["open", "shut", "silent"]),
-    (Plan, plan, "draft_rule", ["move", "in_good_range", "shut", "silent"]),
-    (Plan, plan, "review", ["pending", "kept", "changed", "not_reviewed", "not_needed"]),
-    (PlanCurve, plan_curve, "start_count", [0]),
-    (PlanScore, plan_score, "which", ["as_it_was", "draft", "final", "perfect"]),
-    (PlanScore, plan_score, "start_count", [0]),
     (AgentRun, agent_run, "run_kind", ["live", "replay"]),
     (AgentRun, agent_run, "status", ["ok", "failed", "turn_cap"]),
-    (AgentRun, agent_run, "decision", ["keep", "change", None]),
-    (AgentRun, agent_run, "task", ["plan_review", "anomaly_triage", "station"]),
+    (AgentRun, agent_run, "task", ["station"]),
     (AgentHour, agent_hour, "status", ["running", "ok", "missed"]),
     (Need, need, "rank", [1, 5]),
     (Need, need, "direction", ["add_bikes", "remove_bikes"]),
@@ -657,10 +578,6 @@ def test_the_value_lists_in_python_are_the_contract_ones() -> None:
             tables.RunKind,
             tables.ForecastRunStatus,
             tables.Target,
-            tables.StationState,
-            tables.DraftRule,
-            tables.Review,
-            tables.Which,
             tables.AgentRunStatus,
             tables.Decision,
             tables.Task,
@@ -673,17 +590,13 @@ def test_the_value_lists_in_python_are_the_contract_ones() -> None:
             tables.DecisionSource,
         )
     ] == [
-        ["timestral", "baseline"],
+        ["timestral"],
         ["live", "replay"],
         ["running", "ok", "failed"],
         ["pickups", "returns", "bikes_available"],
-        ["open", "shut", "silent"],
-        ["move", "in_good_range", "shut", "silent"],
-        ["pending", "kept", "changed", "not_reviewed", "not_needed"],
-        ["as_it_was", "draft", "final", "perfect"],
         ["ok", "failed", "turn_cap"],
         ["keep", "change"],
-        ["plan_review", "anomaly_triage", "station"],
+        ["station"],
         ["running", "ok", "missed"],
         ["listed", "no_reading", "no_forecast"],
         ["add_bikes", "remove_bikes"],
@@ -692,8 +605,7 @@ def test_the_value_lists_in_python_are_the_contract_ones() -> None:
         ["explained", "not_explained"],
         ["agent", "fallback"],
     ]
-    assert [str(level) for level in tables.LEVELS] == ["0.10", "0.25", "0.50", "0.75", "0.90"]
-    assert tables.MIDDLE in tables.LEVELS
+    assert tables.MIDDLE in tables.KNOTS
     assert tables.MAX_HOURS_AHEAD == 24
 
 
@@ -733,12 +645,6 @@ async def test_a_required_json_column_refuses_none(
     ("model", "row"),
     [
         (Forecast, forecast(forecast_run_id=uuid.UUID(int=99))),
-        (ForecastScore, forecast_score(forecast_run_id=uuid.UUID(int=99))),
-        (Plan, plan(forecast_run_id=uuid.UUID(int=99))),
-        (PlanCurve, plan_curve(plan_run_id=uuid.UUID(int=99))),
-        (PlanCurve, plan_curve(station_id=STATION + 1)),
-        (PlanScore, plan_score(plan_run_id=uuid.UUID(int=99))),
-        (AgentRun, agent_run(plan_run_id=uuid.UUID(int=99))),
         (ToolCall, tool_call(agent_run_id=uuid.UUID(int=99))),
         (AgentHour, agent_hour(forecast_run_id=uuid.UUID(int=99))),
         (Need, need(hour_id=uuid.UUID(int=99))),
@@ -757,35 +663,14 @@ async def test_a_row_whose_parent_does_not_exist_is_refused(
         await save(session_factory, model, [row])
 
 
-async def test_an_anomaly_triage_run_saves_with_no_plan_and_a_plan_review_never_does(
-    session_factory: SessionFactory,
-) -> None:
-    triage = agent_run(task="anomaly_triage", plan_run_id=None, decision=None, move=None)
-
-    # No plan row exists at all: a triage run needs none.
-    await save(session_factory, AgentRun, [triage])
-
-    async with session_factory() as session:
-        saved = await session.get_one(AgentRun, triage["agent_run_id"])
-    assert (saved.task, saved.plan_run_id) == ("anomaly_triage", None)
-    with pytest.raises(sqlalchemy.exc.IntegrityError, match="plan_review_has_a_plan"):
-        await save(session_factory, AgentRun, [agent_run(plan_run_id=None)])
-    with pytest.raises(sqlalchemy.exc.IntegrityError, match="task_known"):
-        await save(session_factory, AgentRun, [agent_run(task="chat")])
-
-
-async def test_a_run_saved_without_a_task_is_a_plan_review(
-    session_factory: SessionFactory,
-) -> None:
+async def test_a_run_saved_without_a_task_is_refused(session_factory: SessionFactory) -> None:
     await save_parents_of(session_factory, AgentRun)
     row = agent_run()
     del row["task"]
 
-    async with session_factory() as session, session.begin():
-        await session.execute(sqlalchemy.insert(AgentRun).values(row))
-
-    async with session_factory() as session:
-        assert (await session.get_one(AgentRun, row["agent_run_id"])).task == "plan_review"
+    with pytest.raises(sqlalchemy.exc.IntegrityError, match="violates not-null constraint"):
+        async with session_factory() as session, session.begin():
+            await session.execute(sqlalchemy.insert(AgentRun).values(row))
 
 
 def test_the_task_revision_can_be_undone_and_applied_again(database_url: str) -> None:
@@ -906,16 +791,14 @@ async def test_deleting_an_hour_deletes_its_lists_and_decisions_and_nothing_else
         assert await session.get(ForecastRun, uuid.UUID(int=1)) is not None
 
 
-async def test_a_station_run_saves_with_its_clock_and_no_plan(
-    session_factory: SessionFactory,
-) -> None:
-    station_run = agent_run(task="station", plan_run_id=None, clock=CLOCK)
+async def test_a_station_run_saves_with_its_clock(session_factory: SessionFactory) -> None:
+    station_run = agent_run()
 
     await save(session_factory, AgentRun, [station_run])
 
     async with session_factory() as session:
         saved = await session.get_one(AgentRun, station_run["agent_run_id"])
-    assert (saved.task, saved.plan_run_id, saved.clock) == ("station", None, CLOCK)
+    assert (saved.task, saved.clock) == ("station", CLOCK)
 
 
 def empty_the_agent_tables(database_url: str) -> None:
@@ -942,7 +825,12 @@ def test_the_hourly_job_revision_can_be_undone_and_applied_again(database_url: s
     alembic.command.downgrade(config, BEFORE_HOURLY_JOB)
     try:
         found = agent_columns(database_url)
-        assert set(found) == set(COLUMNS) - {"agent_hours", "needs", "anomalies", "decisions"}
+        assert set(found) == set(COLUMNS_BEFORE_REMOVAL) - {
+            "agent_hours",
+            "needs",
+            "anomalies",
+            "decisions",
+        }
         assert found["tool_calls"] == [
             "explanation" if name == "objective" else name for name in COLUMNS["tool_calls"]
         ]
@@ -951,8 +839,21 @@ def test_the_hourly_job_revision_can_be_undone_and_applied_again(database_url: s
         alembic.command.upgrade(config, "head")
     assert agent_columns(database_url) == COLUMNS
 
-    # Once more over itself: nothing fails and nothing changes.
-    alembic.command.stamp(config, BEFORE_HOURLY_JOB)
+    # Once more over itself: nothing fails and nothing changes. The revisions up to
+    # c71e4d9a2b58 make the plan tables and views that 4e7b65011bee removes, so they
+    # run over themselves below it, and 4e7b65011bee over itself at the end.
+    alembic.command.downgrade(config, BEFORE_REMOVAL)
+    try:
+        alembic.command.stamp(config, BEFORE_HOURLY_JOB)
+        alembic.command.upgrade(config, BEFORE_REMOVAL)
+        # Going back puts the removed columns at the end of their table.
+        found = agent_columns(database_url)
+        assert {table: sorted(names) for table, names in found.items()} == {
+            table: sorted(names) for table, names in COLUMNS_BEFORE_REMOVAL.items()
+        }
+    finally:
+        alembic.command.upgrade(config, "head")
+    alembic.command.stamp(config, BEFORE_REMOVAL)
     alembic.command.upgrade(config, "head")
     assert agent_columns(database_url) == COLUMNS
 
@@ -963,7 +864,7 @@ def test_the_hourly_job_revision_is_not_undone_while_a_station_run_exists(
     config = alembic_config(database_url)
     empty_the_agent_tables(database_url)
     engine = sqlalchemy.create_engine(database_url)
-    station_run = agent_run(task="station", plan_run_id=None, clock=CLOCK)
+    station_run = agent_run()
     with engine.begin() as connection:
         connection.execute(sqlalchemy.insert(AgentRun).values(station_run))
     try:
@@ -993,7 +894,169 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
     for sql in (upgrade, downgrade):
         # Each revision's SQL starts with a "-- Running upgrade A -> B" line.
         revisions = sql.split("-- Running ")[1:]
-        assert len(revisions) == 2
+        # The hourly job's 5, the nightly agent's removal, then the eval's score rows.
+        assert len(revisions) == 7
         for revision in revisions:
             first_statement = revision.split("\n", 1)[1].strip().split(";")[0]
             assert first_statement == "SET LOCAL lock_timeout = '5s'", revision
+
+
+FORECAST_VIEWS_OF_THE_JOB = ("forecast_runs", "forecasts")
+
+
+def asof_forecast_views(database_url: str) -> dict[str, tuple[Any, ...]]:
+    """Each forecast view of schema asof: its query, options, grants and columns."""
+    engine = sqlalchemy.create_engine(database_url)
+    with engine.connect() as connection:
+        found = {
+            name: tuple(
+                connection.execute(
+                    sqlalchemy.text(
+                        "SELECT pg_get_viewdef(c.oid), c.reloptions, c.relacl::text,"
+                        " (SELECT array_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod)"
+                        "  ORDER BY a.attnum) FROM pg_attribute a"
+                        "  WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)"
+                        " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+                        " WHERE n.nspname = 'asof' AND c.relname = :name"
+                    ),
+                    {"name": name},
+                ).one()
+            )
+            for name in FORECAST_VIEWS_OF_THE_JOB
+        }
+    engine.dispose()
+    return found
+
+
+def test_undoing_the_run_details_revision_puts_the_forecast_views_back_as_they_were(
+    database_url: str,
+) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    alembic.command.downgrade(config, "b7e2c4a91f30")
+    try:
+        alembic.command.upgrade(config, "e5a1d8c3f702")
+        made = asof_forecast_views(database_url)
+        alembic.command.upgrade(config, "head")
+        assert asof_forecast_views(database_url) != made
+
+        alembic.command.downgrade(config, "e5a1d8c3f702")
+
+        assert asof_forecast_views(database_url) == made
+    finally:
+        alembic.command.upgrade(config, "head")
+
+
+def needs_checks(database_url: str) -> dict[str, str]:
+    """The CHECK constraints of agent.needs, by name."""
+    engine = sqlalchemy.create_engine(database_url)
+    with engine.connect() as connection:
+        found = dict(
+            connection.execute(
+                sqlalchemy.text(
+                    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
+                    " WHERE conrelid = 'agent.needs'::regclass AND contype = 'c'"
+                )
+            ).all()
+        )
+    engine.dispose()
+    return found
+
+
+def listed_need(rank: int) -> Row:
+    """A listed station of a saved hour at `rank`."""
+    return {
+        "hour_id": uuid.UUID(int=900),
+        "clock": CLOCK,
+        "station_id": STATION,
+        "status": "listed",
+        "rank": rank,
+        "direction": "add_bikes",
+        "bikes_needed": 3,
+        "chance": 0.4,
+        "threshold": decimal.Decimal("0.01"),
+        "sizing_rule": "weighted_mean_flows",
+    }
+
+
+def test_a_need_list_may_rank_past_five_but_never_below_one(database_url: str) -> None:
+    empty_the_agent_tables(database_url)
+    engine = sqlalchemy.create_engine(database_url)
+    the_hour = {
+        "hour_id": uuid.UUID(int=900),
+        "clock": CLOCK,
+        "run_kind": "live",
+        "label": None,
+        "status": "ok",
+        "why": None,
+        "forecast_run_id": None,
+        "started_at": CLOCK,
+        "finished_at": CLOCK,
+    }
+    try:
+        with engine.begin() as connection:
+            connection.execute(sqlalchemy.insert(AgentHour).values(the_hour))
+            connection.execute(sqlalchemy.insert(Need).values(listed_need(rank=8)))
+        with (
+            pytest.raises(sqlalchemy.exc.IntegrityError, match="rank_from_one"),
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                sqlalchemy.update(Need).values(rank=0).where(Need.hour_id == the_hour["hour_id"])
+            )
+    finally:
+        engine.dispose()
+        empty_the_agent_tables(database_url)
+
+
+# The rank check as revision b7e2c4a91f30 made it, as PostgreSQL prints it back.
+RANK_ONE_TO_FIVE = "CHECK (((rank >= 1) AND (rank <= 5)))"
+
+
+def test_undoing_the_uncapped_list_revision_puts_the_rank_check_back(database_url: str) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    try:
+        assert needs_checks(database_url)["ck_needs_rank_from_one"] == "CHECK ((rank >= 1))"
+
+        alembic.command.downgrade(config, "adeb005ed167")
+
+        checks = needs_checks(database_url)
+        assert checks["ck_needs_rank_range"] == RANK_ONE_TO_FIVE
+        assert "ck_needs_rank_from_one" not in checks
+    finally:
+        alembic.command.upgrade(config, "head")
+
+
+def test_undoing_the_uncapped_list_revision_fails_while_a_rank_above_five_is_saved(
+    database_url: str,
+) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    engine = sqlalchemy.create_engine(database_url)
+    the_hour = {
+        "hour_id": uuid.UUID(int=900),
+        "clock": CLOCK,
+        "run_kind": "live",
+        "label": None,
+        "status": "ok",
+        "why": None,
+        "forecast_run_id": None,
+        "started_at": CLOCK,
+        "finished_at": CLOCK,
+    }
+    try:
+        with engine.begin() as connection:
+            connection.execute(sqlalchemy.insert(AgentHour).values(the_hour))
+            connection.execute(sqlalchemy.insert(Need).values(listed_need(rank=6)))
+
+        with pytest.raises(sqlalchemy.exc.IntegrityError, match="ck_needs_rank_range"):
+            alembic.command.downgrade(config, "adeb005ed167")
+
+        with engine.connect() as connection:
+            assert connection.scalar(sqlalchemy.select(Need.rank)) == 6
+        assert needs_checks(database_url)["ck_needs_rank_from_one"] == "CHECK ((rank >= 1))"
+    finally:
+        engine.dispose()
+        empty_the_agent_tables(database_url)
+        alembic.command.upgrade(config, "head")

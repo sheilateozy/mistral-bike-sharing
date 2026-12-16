@@ -1,12 +1,19 @@
-"""Set the two LLM logins' defaults and check what the agent, llm and llm_replay logins can do.
+"""Set the llm_station login's defaults and check what the agent and llm_station logins can do.
 
 Run by scripts/check_logins.sh, which opens the tunnel to the database and pipes
-in the three passwords, one per line: the agent's, the llm's, the llm_replay's.
+in the two passwords, one per line: the agent's, then the llm_station's.
 Prints one line per check and exits 0 only if every check came out as expected.
 The only row it writes is deleted again in the same transaction.
+
+It also checks, as the agent login and from the catalog alone, that the two
+retired logins `llm` and `llm_replay` hold no role and no privilege on any
+table or view in schemas agent, asof and public. Revision 4e7b65011bee dropped
+their roles, but the logins can still connect until they are deleted from the
+instance; once deleted, they pass as gone.
 """
 
 import argparse
+import asyncio
 import datetime
 import sys
 from typing import LiteralString
@@ -14,14 +21,48 @@ from typing import LiteralString
 import psycopg
 import psycopg.errors
 import psycopg.sql
+import sqlalchemy
+
+from velib.agent.job import login as query_login
+from velib.agent.review import sql
 
 CONNECT_SECONDS = 15
-# What the two LLM logins get as their own defaults (see the shell script for why).
+# What the LLM's login gets as its own defaults (see the shell script for why).
 LLM_DEFAULTS = {"default_transaction_read_only": "on", "statement_timeout": "30s"}
+# The logins of the removed nightly design: kept by Terraform until deleted, with no rights.
+RETIRED_LOGINS = ("llm", "llm_replay")
+# A login's memberships, and what it holds any right on in schemas agent, asof and public:
+# a table or view (any right of the whole relation, or any of the four a single column can
+# carry), a sequence (reading or moving it), or the schema itself (CREATE). USAGE on a
+# schema alone reads nothing, and every login has it on public, so it is left out.
+# Functions are left out too: every role may run them, by PostgreSQL's default and
+# revision 5d48d6a6f74e. Rights through PUBLIC or a member role count: the login has them.
+RETIRED_LOGIN_FACTS = """
+    SELECT (SELECT coalesce(string_agg(g.rolname, ',' ORDER BY g.rolname), '')
+            FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+            WHERE m.member = r.oid),
+           (SELECT coalesce(string_agg(what, ', ' ORDER BY what), '')
+            FROM (SELECT n.nspname || '.' || c.relname AS what
+                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname IN ('agent', 'asof', 'public')
+                    AND ((c.relkind IN ('r', 'v', 'm', 'p', 'f')
+                          AND (has_table_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE,
+                                                   DELETE, TRUNCATE, REFERENCES, TRIGGER,
+                                                   MAINTAIN')
+                               OR has_any_column_privilege(r.oid, c.oid,
+                                                           'SELECT, INSERT, UPDATE, REFERENCES')))
+                         OR (c.relkind = 'S'
+                             AND has_sequence_privilege(r.oid, c.oid, 'USAGE, SELECT, UPDATE')))
+                  UNION ALL
+                  SELECT 'schema ' || n.nspname FROM pg_namespace n
+                  WHERE n.nspname IN ('agent', 'asof', 'public')
+                    AND has_schema_privilege(r.oid, n.oid, 'CREATE')) AS held)
+    FROM pg_roles r WHERE r.rolname = %s
+"""
 INSERT_A_RUN = """
     INSERT INTO agent.forecast_runs
       (forecast_run_id, source, model, settings, as_of, run_kind, started_at, status)
-    VALUES (gen_random_uuid(), 'baseline', 'login check', '{}', now(), 'replay', now(), 'ok')
+    VALUES (gen_random_uuid(), 'timestral', 'login check', '{}', now(), 'replay', now(), 'ok')
 """
 
 
@@ -87,55 +128,94 @@ def fails_with(
     return False
 
 
-def replay_checks(replay: psycopg.Connection) -> list[tuple[str, bool]]:
-    """What the llm_replay login can and cannot do, one check per line."""
-    facts = role_facts(replay)
-    sys.stdout.write(f"llm_replay: {facts}\n")
+def passes_the_start_up_check(url: sqlalchemy.URL) -> bool:
+    """Whether the login at `url` passes the hourly job's own start-up check on its query login."""
+
+    async def check() -> bool:
+        engine = sql.make_query_engine(url.render_as_string(hide_password=False))
+        try:
+            await query_login.check_query_login(engine)
+        except query_login.QueryLoginTooWide:
+            return False
+        finally:
+            await engine.dispose()
+        return True
+
+    return asyncio.run(check())
+
+
+def retired_login_checks(
+    connection: psycopg.Connection, logins: tuple[str, ...] = RETIRED_LOGINS
+) -> list[tuple[str, bool]]:
+    """Whether each retired login is gone, or holds no role and no right on a table or view."""
+    results: list[tuple[str, bool]] = []
+    for login in logins:
+        row = connection.execute(RETIRED_LOGIN_FACTS, (login,)).fetchone()
+        connection.rollback()
+        if row is None:
+            results.append((f"{login} is gone from the database", True))
+            continue
+        member_of, rights_on = row
+        sys.stdout.write(f"{login}: member_of=[{member_of}] rights_on=[{rights_on}]\n")
+        results += [
+            (f"{login} (retired) is a member of no role", member_of == ""),
+            (
+                f"{login} (retired) holds no right in schemas agent, asof or public",
+                rights_on == "",
+            ),
+        ]
+    return results
+
+
+def asof_checks(login: psycopg.Connection, user: str, role: str) -> list[tuple[str, bool]]:
+    """What the login of schema asof (llm_station) can and cannot do, one check per line."""
+    facts = role_facts(login)
+    sys.stdout.write(f"{user}: {facts}\n")
     # A clock a day back, so rows after it exist: the views must hide them.
     clock = datetime.datetime.now(datetime.UTC).replace(microsecond=0) - datetime.timedelta(days=1)
-    replay.execute("SELECT set_config('velib.as_of', %s, true)", (clock.isoformat(),))
-    newest = replay.execute(
+    login.execute("SELECT set_config('velib.as_of', %s, true)", (clock.isoformat(),))
+    newest = login.execute(
         "SELECT max(ts) FROM asof.station_status_15min WHERE ts > %s",
         (clock - datetime.timedelta(hours=1),),
     ).fetchone()
-    replay.rollback()
+    login.rollback()
     newest_ts = None if newest is None else newest[0]
     # The defaults are switched off first, so it is the privileges that refuse.
-    replay.execute("SET default_transaction_read_only = off")
-    replay.commit()
+    login.execute("SET default_transaction_read_only = off")
+    login.commit()
     return [
         (
-            "llm_replay is a member of llm_asof_ro only, with no admin flag",
-            "member_of=[llm_asof_ro]" in facts and "True" not in facts,
+            f"{user} is a member of {role} only, with no admin flag",
+            f"member_of=[{role}]" in facts and "True" not in facts,
         ),
         (
-            "llm_replay has its two defaults",
+            f"{user} has its two defaults",
             all(f"{k}={v}" in facts for k, v in LLM_DEFAULTS.items()),
         ),
         (
-            "llm_replay reads asof.station_status_15min up to the clock and not past it",
+            f"{user} reads asof.station_status_15min up to the clock and not past it",
             newest_ts is not None and clock - datetime.timedelta(hours=1) < newest_ts <= clock,
         ),
         (
-            "llm_replay gets an error from a view when no clock is set",
+            f"{user} gets an error from a view when no clock is set",
             # Never set in this session, or set earlier and now '' (not a time).
             fails_with(
-                replay,
+                login,
                 "SELECT 1 FROM asof.station_hourly LIMIT 1",
                 (psycopg.errors.UndefinedObject, psycopg.errors.InvalidDatetimeFormat),
             ),
         ),
         (
-            "llm_replay is refused the real table public.station_hourly",
-            refused(replay, "SELECT 1 FROM public.station_hourly LIMIT 1"),
+            f"{user} is refused the real table public.station_hourly",
+            refused(login, "SELECT 1 FROM public.station_hourly LIMIT 1"),
         ),
         (
-            "llm_replay is refused schema agent",
-            refused(replay, "SELECT 1 FROM agent.plans LIMIT 1"),
+            f"{user} is refused schema agent",
+            refused(login, "SELECT 1 FROM agent.decisions LIMIT 1"),
         ),
         (
-            "llm_replay is refused CREATE TEMP TABLE",
-            refused(replay, "CREATE TEMP TABLE made_by_llm_replay (n int)"),
+            f"{user} is refused CREATE TEMP TABLE",
+            refused(login, f"CREATE TEMP TABLE made_by_{user} (n int)"),
         ),
     ]
 
@@ -146,8 +226,19 @@ def main() -> int:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--database", required=True)
     args = parser.parse_args()
-    agent_password, llm_password, replay_password = sys.stdin.read().split()
+    agent_password, station_password = sys.stdin.read().split()
     results: list[tuple[str, bool]] = []
+
+    def url(user: str, password: str) -> sqlalchemy.URL:
+        return sqlalchemy.URL.create(
+            "postgresql+psycopg",
+            username=user,
+            password=password,
+            host="127.0.0.1",
+            port=args.port,
+            database=args.database,
+            query={"connect_timeout": str(CONNECT_SECONDS)},
+        )
 
     def connect(user: str, password: str) -> psycopg.Connection:
         return psycopg.connect(
@@ -159,52 +250,19 @@ def main() -> int:
             connect_timeout=CONNECT_SECONDS,
         )
 
-    for user, password in (("llm", llm_password), ("llm_replay", replay_password)):
-        with connect(user, password) as login:
-            set_defaults(login)
+    with connect("llm_station", station_password) as station:
+        set_defaults(station)
     # A new session, so the defaults just set are the ones in force.
-    with connect("llm", llm_password) as llm:
-        facts = role_facts(llm)
-        sys.stdout.write(f"llm:   {facts}\n")
-        results += [
-            (
-                "llm is a member of llm_ro only, with no admin flag",
-                "member_of=[llm_ro]" in facts and "True" not in facts,
-            ),
-            ("llm has its two defaults", all(f"{k}={v}" in facts for k, v in LLM_DEFAULTS.items())),
-            (
-                "llm can SELECT from station_hourly_model",
-                llm.execute(
-                    "SELECT count(*) FROM (SELECT 1 FROM station_hourly_model LIMIT 1) one"
-                ).fetchone()
-                is not None,
-            ),
-        ]
-        llm.rollback()
-        # The defaults are switched off first, so it is the privileges that refuse.
-        llm.execute("SET default_transaction_read_only = off")
-        llm.commit()
-        results += [
-            (
-                "llm is refused an INSERT",
-                refused(llm, "INSERT INTO stations (station_id) VALUES (-1)"),
-            ),
-            ("llm is refused an INSERT in schema agent", refused(llm, INSERT_A_RUN)),
-            ("llm is refused CREATE TABLE", refused(llm, "CREATE TABLE made_by_llm (n int)")),
-            (
-                "llm is refused CREATE TEMP TABLE",
-                refused(llm, "CREATE TEMP TABLE made_by_llm (n int)"),
-            ),
-            (
-                "llm is refused a collected table off its list",
-                refused(llm, "SELECT 1 FROM fetch_log LIMIT 1"),
-            ),
-        ]
-
-    with connect("llm_replay", replay_password) as replay:
-        results += replay_checks(replay)
+    with connect("llm_station", station_password) as station:
+        results += asof_checks(station, "llm_station", "llm_asof_station_ro")
+    start_up = (
+        "llm_station passes the hourly job's start-up check: it reads exactly"
+        f" the {len(query_login.ALLOWED)} allowed views and has no access to schema agent"
+    )
+    results.append((start_up, passes_the_start_up_check(url("llm_station", station_password))))
 
     with connect("agent", agent_password) as agent:
+        results += retired_login_checks(agent)
         facts = role_facts(agent)
         sys.stdout.write(f"agent: {facts}\n")
         results += [

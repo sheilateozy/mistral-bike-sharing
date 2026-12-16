@@ -1,7 +1,10 @@
-"""The two extra database roles: what a login in `agent_rw` or `llm_ro` can and cannot do."""
+"""The extra database roles: what a login in `agent_rw` or in the LLM's query role can and cannot do.
 
-import pathlib
-import re
+The LLM's SQL runs as a login in `llm_asof_station_ro`, which reads only the
+views of schema `asof` (tests/test_asof_station_role.py checks which). Here it
+must write nothing, create nothing, and see no table made later.
+"""
+
 import secrets
 from collections.abc import Iterator
 
@@ -13,13 +16,14 @@ import sqlalchemy
 import sqlalchemy.exc
 import testcontainers.community.postgres
 
-import velib
 from tests.conftest import alembic_config
 
 BEFORE_ROLES = "3ef84ff0b581"
 BEFORE_HOURLY_JOB = "d4628aaecff8"
-# What the LLM's login may read in the default schema: the table map's tables and views.
-LLM_READS = (
+BEFORE_REMOVAL = "c71e4d9a2b58"
+QUERY_ROLE = "llm_asof_station_ro"
+# The tables and views of the default schema that the table map names.
+MAPPED = (
     "station_hourly",
     "station_hourly_model",
     "network_hourly",
@@ -33,8 +37,8 @@ LLM_READS = (
     "station_status_15min",
     "station_neighbours",
 )
-# Collected tables the table map never names: the LLM's login must not read them.
-LLM_HIDDEN = (
+# Collected tables the table map never names.
+UNMAPPED = (
     "fetch_log",
     "backfill_log",
     "weather_forecasts",
@@ -45,12 +49,12 @@ LLM_HIDDEN = (
 AGENT_TABLES = (
     "forecast_runs",
     "forecasts",
-    "forecast_scores",
-    "plans",
-    "plan_curves",
-    "plan_scores",
     "agent_runs",
     "tool_calls",
+    "agent_hours",
+    "needs",
+    "anomalies",
+    "decisions",
 )
 DENIED = psycopg.errors.InsufficientPrivilege
 
@@ -109,38 +113,15 @@ def agent(owner: sqlalchemy.Engine) -> Iterator[sqlalchemy.Engine]:
 
 @pytest.fixture
 def llm(owner: sqlalchemy.Engine) -> Iterator[sqlalchemy.Engine]:
-    """A login in `llm_ro`, like the one the LLM's SQL runs as."""
-    yield from login(owner, "test_llm_login", "llm_ro")
+    """A login in the query role, like `llm_station`, which the LLM's SQL runs as."""
+    yield from login(owner, "test_llm_login", QUERY_ROLE)
 
 
-def test_the_llm_login_reads_the_table_map_and_the_agent_tables_and_nothing_else(
-    llm: sqlalchemy.Engine,
-) -> None:
-    for name in LLM_READS:
-        run(llm, f"SELECT * FROM {name} LIMIT 1")
+def test_the_llm_login_reads_no_table(llm: sqlalchemy.Engine) -> None:
+    for name in (*MAPPED, *UNMAPPED):
+        assert refused(llm, f"SELECT * FROM public.{name} LIMIT 1"), name
     for name in AGENT_TABLES:
-        run(llm, f"SELECT * FROM agent.{name} LIMIT 1")
-    for name in LLM_HIDDEN:
-        assert refused(llm, f"SELECT * FROM {name} LIMIT 1"), name
-
-
-def test_the_llm_login_reads_exactly_the_tables_the_table_map_names(
-    owner: sqlalchemy.Engine,
-) -> None:
-    table_map = (pathlib.Path(velib.__file__).parent / "table_map.md").read_text()
-    with owner.connect() as connection:
-        rows = connection.execute(
-            sqlalchemy.text(
-                "SELECT relname, has_table_privilege('llm_ro', oid, 'SELECT') FROM pg_class"
-                " WHERE relnamespace = 'public'::regnamespace"
-                " AND relkind IN ('r', 'v', 'm', 'p')"
-            )
-        ).all()
-    readable = {row[0]: row[1] for row in rows}
-    named = {name for name in readable if re.search(rf"\b{name}\b", table_map)}
-
-    assert named == set(LLM_READS)
-    assert {name for name, can_read in readable.items() if can_read} == named
+        assert refused(llm, f"SELECT * FROM agent.{name} LIMIT 1"), name
 
 
 def test_the_llm_login_can_write_nothing_and_create_nothing(llm: sqlalchemy.Engine) -> None:
@@ -181,7 +162,7 @@ def test_a_read_only_transaction_stops_what_privileges_cannot(llm: sqlalchemy.En
 def test_the_agent_login_reads_everything_but_writes_only_its_own_schema(
     agent: sqlalchemy.Engine,
 ) -> None:
-    for name in (*LLM_READS, *LLM_HIDDEN):
+    for name in (*MAPPED, *UNMAPPED):
         run(agent, f"SELECT * FROM {name} LIMIT 1")
     for statement in (
         "INSERT INTO stations (station_id) VALUES (1)",
@@ -192,7 +173,7 @@ def test_the_agent_login_reads_everything_but_writes_only_its_own_schema(
         "CREATE TABLE agent.made_by_agent (n int)",
         "CREATE TEMP TABLE made_by_agent (n int)",
         "DROP TABLE agent.tool_calls",
-        "ALTER TABLE agent.plans ADD COLUMN n int",
+        "ALTER TABLE agent.needs ADD COLUMN n int",
         "CREATE ROLE made_by_agent",
     ):
         assert refused(agent, statement), statement
@@ -205,7 +186,7 @@ def test_the_agent_login_reads_everything_but_writes_only_its_own_schema(
         connection.execute(
             sqlalchemy.text(
                 "INSERT INTO agent.forecast_runs (forecast_run_id, source, model, settings, as_of,"
-                " run_kind, started_at, status) VALUES (gen_random_uuid(), 'baseline', 'm',"
+                " run_kind, started_at, status) VALUES (gen_random_uuid(), 'timestral', 'm',"
                 " '{}', now(), 'replay', now(), 'ok')"
             )
         )
@@ -231,9 +212,9 @@ def test_tables_and_functions_made_later_get_the_same_rules(
             )
         )
     try:
-        run(llm, "SELECT * FROM agent.later")
+        # A new table, the agent's or a collected one, stays hidden from the LLM.
+        assert refused(llm, "SELECT * FROM agent.later")
         assert refused(llm, "INSERT INTO agent.later DEFAULT VALUES")
-        # A new collected table stays hidden from the LLM until someone grants it.
         assert refused(llm, "SELECT * FROM later_collected")
         assert refused(llm, "SELECT later_function()")
         run(agent, "INSERT INTO agent.later DEFAULT VALUES")
@@ -250,11 +231,16 @@ def apply_again_over_itself(config: alembic.config.Config) -> None:
 
     Revision e5a1d8c3f702 took columns out of two views that 09e155908d2c replaces
     in place, so the revisions below it run again only with the database below it.
+    Those up to c71e4d9a2b58 make what 4e7b65011bee removes, so they run again
+    only below it.
     """
     alembic.command.downgrade(config, BEFORE_HOURLY_JOB)
     alembic.command.stamp(config, BEFORE_ROLES)
-    alembic.command.upgrade(config, "head")
+    alembic.command.upgrade(config, BEFORE_REMOVAL)
     alembic.command.stamp(config, BEFORE_HOURLY_JOB)
+    alembic.command.upgrade(config, BEFORE_REMOVAL)
+    alembic.command.upgrade(config, "head")
+    alembic.command.stamp(config, BEFORE_REMOVAL)
     alembic.command.upgrade(config, "head")
 
 
@@ -283,11 +269,11 @@ def test_the_roles_revision_can_be_undone_and_applied_again(
     finally:
         alembic.command.upgrade(config, "head")
 
-    assert group_roles() == ["agent_rw", "llm_ro"]
+    assert group_roles() == ["agent_rw"]
     assert refused(llm, "CREATE TEMP TABLE refused_again (n int)")
     # Applying it once more over itself changes nothing and fails on nothing.
     apply_again_over_itself(config)
-    assert group_roles() == ["agent_rw", "llm_ro"]
+    assert group_roles() == ["agent_rw"]
 
 
 @pytest.fixture(scope="module")
@@ -324,7 +310,7 @@ def test_the_roles_revision_can_be_undone_by_a_login_like_the_live_one(live_like
     try:
         with migrator.begin() as connection:
             # A member login, as Terraform makes on live.
-            connection.execute(sqlalchemy.text("CREATE ROLE member LOGIN IN ROLE llm_ro"))
+            connection.execute(sqlalchemy.text(f"CREATE ROLE member LOGIN IN ROLE {QUERY_ROLE}"))
 
         alembic.command.downgrade(config, BEFORE_ROLES)
 
@@ -332,7 +318,8 @@ def test_the_roles_revision_can_be_undone_by_a_login_like_the_live_one(live_like
             left = connection.scalars(
                 sqlalchemy.text(
                     "SELECT rolname FROM pg_roles"
-                    " WHERE rolname IN ('agent_rw', 'llm_ro', 'member') ORDER BY 1"
+                    " WHERE rolname IN ('agent_rw', 'llm_ro', 'llm_asof_station_ro', 'member')"
+                    " ORDER BY 1"
                 )
             ).all()
             temporary = connection.scalar(

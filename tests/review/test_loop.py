@@ -7,18 +7,18 @@ from typing import Any
 
 import pytest
 
-from tests.review.fakes import ListedSearch, ScriptedModel, call, pages, says
-from velib.agent.review import loop, model, queries, search, sql
-from velib.agent.review.plan_review.decision import (
+from tests.review.draft_task import (
     SUBMIT_DECISION_TOOL,
-    PlanReviewTask,
+    DraftTask,
     StationDraft,
 )
+from tests.review.fakes import ListedSearch, ScriptedModel, call, pages, says
+from velib.agent.review import loop, model, queries, search, sql
 from velib.agent.review.tools import LOOKUP_TOOLS
 
 RUN_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
 # 24 bikes in 25 docks; the draft takes 4 away.
-STATION = StationDraft(station_id=7, docks=25, count_at_0130=24, draft_move=-4)
+STATION = StationDraft(station_id=7, docks=25, bikes_now=24, draft_move=-4)
 SYSTEM = "You review one station's draft."
 BRIEF = "Station 7: 25 docks, 24 bikes at 01:30. Draft: take 4 away."
 BALANCE = "select sum(pickups) as total from rides where station_id = 7 limit 1"
@@ -36,7 +36,7 @@ async def run(
 ) -> loop.RunRecord:
     """Review the station above with `scripted` as the model."""
     return await loop.run_task(
-        PlanReviewTask(STATION, BRIEF, system_prompt=SYSTEM, prompt_version="test-1"),
+        DraftTask(STATION, BRIEF, system_prompt=SYSTEM, prompt_version="test-1"),
         agent_run_id=RUN_ID,
         model=scripted,
         queries=queries.ClockedQueries(runner, T0),
@@ -82,7 +82,7 @@ async def test_a_run_searches_queries_and_keeps_the_draft(runner: sql.QueryRunne
         answered(record, "reason")
         == "A march starts at 14h [w1]. Pick-ups total 60 [q1], so 4 away stands."
     )
-    assert (record.agent_run_id, record.task) == (RUN_ID, "plan_review")
+    assert (record.agent_run_id, record.task) == (RUN_ID, "draft_review")
     assert (record.model, record.prompt_version, record.turns) == ("scripted-model", "test-1", 3)
     assert (record.started_at, record.finished_at) == (T0, T0 + datetime.timedelta(minutes=1))
     # Three calls of 1,000 input tokens (100 of them cached) and 50 output tokens, plus one search.
@@ -203,7 +203,7 @@ async def test_a_failed_query_gets_no_label(runner: sql.QueryRunner) -> None:
     record = await run(scripted, runner)
     assert [c.ok for c in record.tool_calls] == [False, False, True]
     assert record.tool_calls[0].result_id is None
-    assert 'relation "nowhere" does not exist' in (record.tool_calls[0].error or "")
+    assert (record.tool_calls[0].error or "").startswith("nowhere isn't available in query_data.")
     assert record.tool_calls[1].error == "[q1] is not a result of this run."
 
 

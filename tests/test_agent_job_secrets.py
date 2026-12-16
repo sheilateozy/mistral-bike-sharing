@@ -1,7 +1,9 @@
-"""scripts/agent_job_secrets.sh: the replay login's password and the API keys go into Secrets, or nothing does."""
+"""scripts/agent_job_secrets.sh: the station login's password and the API keys go into Secrets, or nothing does."""
 
+import importlib.util
 import os
 import pathlib
+import re
 import secrets
 import subprocess
 import textwrap
@@ -30,7 +32,7 @@ FAKE_KUBECTL = """\
 echo "$*" >>"$FAKE_LOG"
 name=""
 for word in "$@"; do
-  case "$word" in velib-db-llm-replay | agent-job-keys) name="$word" ;; esac
+  case "$word" in velib-db-llm-station | agent-job-keys) name="$word" ;; esac
 done
 case " $* " in
   *" get secret "*"-o name"*)
@@ -99,12 +101,12 @@ def test_both_secrets_are_made_through_stdin_and_nothing_is_printed(
 
     assert result.returncode == 0, result.stderr
     assert created(tmp_path) == {
-        "velib-db-llm-replay": password,
+        "velib-db-llm-station": password,
         "agent-job-keys": f"MISTRAL_API_KEY={mistral}\nEXA_API_KEY={exa}\n",
     }
     shown = result.stdout + result.stderr + calls(tmp_path)
     assert not any(value in shown for value in (password, mistral, exa))
-    assert "--secret velib-db-llm_replay-password" in calls(tmp_path)
+    assert "--secret velib-db-llm_station-password" in calls(tmp_path)
     assert "--context the-context -n velib create secret generic agent-job-keys" in calls(tmp_path)
 
 
@@ -125,7 +127,7 @@ def test_nothing_is_made_when_the_password_cannot_be_read(
 
 @pytest.mark.parametrize("keys", ["", "only-mistral\n", "\nonly-exa\n"])
 def test_the_keys_secret_is_not_made_from_an_empty_key(tmp_path: pathlib.Path, keys: str) -> None:
-    result = run(tmp_path, keys=keys, FAKE_HAS="velib-db-llm-replay", FAKE_STORED_password="YWJj")
+    result = run(tmp_path, keys=keys, FAKE_HAS="velib-db-llm-station", FAKE_STORED_password="YWJj")
 
     assert result.returncode != 0
     assert " create " not in calls(tmp_path)
@@ -134,7 +136,7 @@ def test_the_keys_secret_is_not_made_from_an_empty_key(tmp_path: pathlib.Path, k
 def test_secrets_that_hold_every_key_are_kept(tmp_path: pathlib.Path) -> None:
     result = run(
         tmp_path,
-        FAKE_HAS="velib-db-llm-replay agent-job-keys",
+        FAKE_HAS="velib-db-llm-station agent-job-keys",
         FAKE_STORED_password="YWJj",
         FAKE_STORED_MISTRAL_API_KEY="bQ==",
         FAKE_STORED_EXA_API_KEY="ZQ==",
@@ -150,7 +152,7 @@ def test_a_secret_with_an_empty_key_is_refused_not_kept(tmp_path: pathlib.Path) 
     result = run(
         tmp_path,
         keys="m\ne\n",
-        FAKE_HAS="velib-db-llm-replay agent-job-keys",
+        FAKE_HAS="velib-db-llm-station agent-job-keys",
         FAKE_STORED_password="YWJj",
         FAKE_STORED_MISTRAL_API_KEY="bQ==",
     )
@@ -191,7 +193,7 @@ def test_the_keys_can_come_from_a_dot_env_file_with_nothing_typed(
         tmp_path,
         keys="typed-mistral\ntyped-exa\n",
         env_file=env_file,
-        FAKE_HAS="velib-db-llm-replay",
+        FAKE_HAS="velib-db-llm-station",
         FAKE_STORED_password="YWJj",
     )
 
@@ -215,7 +217,7 @@ def test_a_dot_env_file_missing_a_key_makes_nothing(tmp_path: pathlib.Path, text
         tmp_path,
         keys="typed-mistral\ntyped-exa\n",
         env_file=_env_file(tmp_path, text),
-        FAKE_HAS="velib-db-llm-replay",
+        FAKE_HAS="velib-db-llm-station",
         FAKE_STORED_password="YWJj",
     )
 
@@ -238,7 +240,7 @@ def test_a_key_pasted_with_windows_line_ends_is_stored_without_them(tmp_path: pa
     result = run(
         tmp_path,
         keys=f"{mistral}\r\n{exa}\r\n",
-        FAKE_HAS="velib-db-llm-replay",
+        FAKE_HAS="velib-db-llm-station",
         FAKE_STORED_password="YWJj",
     )
 
@@ -259,11 +261,66 @@ def test_the_cronjob_reads_the_secrets_this_script_and_agent_db_secret_make() ->
     }
     assert read == {
         ("velib-db-agent", "password"),
-        ("velib-db-llm-replay", "password"),
+        ("velib-db-llm-station", "password"),
         ("agent-job-keys", "MISTRAL_API_KEY"),
         ("agent-job-keys", "EXA_API_KEY"),
     }
     script = SCRIPT.read_text()
-    assert 'already_there velib-db-llm-replay "$password_key"' in script
+    assert 'already_there velib-db-llm-station "$password_key"' in script
     assert "already_there agent-job-keys MISTRAL_API_KEY EXA_API_KEY" in script
     assert "velib-db-agent" in (REPO / "scripts/agent_db_secret.sh").read_text()
+
+
+def test_the_agent_s_sql_runs_as_llm_station_which_terraform_makes_in_the_station_role() -> None:
+    manifest = yaml.safe_load((REPO / "deploy/agent-job/cronjob.yaml").read_text())
+    (agent,) = manifest["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+    env = {item["name"]: item for item in agent["env"]}
+    assert env["LLM_DATABASE_URL"]["value"].startswith(
+        "postgresql+psycopg://llm_station:$(LLM_STATION_DB_PASSWORD)@"
+    )
+    assert env["LLM_STATION_DB_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == (
+        "velib-db-llm-station"
+    )
+    assert "llm_replay" not in yaml.safe_dump(agent)
+    logins = (REPO / "infra/logins.tf").read_text()
+    assert re.search(r'^\s*llm_station\s*=\s*"llm_asof_station_ro"$', logins, re.MULTILINE)
+    # Terraform names the secret after the login; this script reads that name.
+    assert 'secret_id = "velib-db-${each.key}-password"' in logins
+    assert "--secret velib-db-llm_station-password" in SCRIPT.read_text()
+
+
+def test_check_logins_reads_the_station_password_and_checks_the_station_login() -> None:
+    # main() itself needs the live tunnel; tests/test_asof_station_role.py runs its checks.
+    shell = (REPO / "scripts/check_logins.sh").read_text()
+    python = (REPO / "scripts/check_logins.py").read_text()
+    assert '--secret "$(jq -r .llm_station <<<"$secrets")"' in shell
+    # The two logins the hourly design dropped are neither read nor checked any more.
+    assert ".llm <<<" not in shell
+    assert ".llm_replay <<<" not in shell
+    assert "agent_password, station_password = sys.stdin.read().split()" in python
+    assert 'asof_checks(station, "llm_station", "llm_asof_station_ro")' in python
+    assert 'passes_the_start_up_check(url("llm_station", station_password))' in python
+    # The retired logins are checked from the catalog, as the agent login: no password.
+    assert "results += retired_login_checks(agent)" in python
+
+
+def test_every_login_terraform_makes_gets_a_connection_cap() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "limit_login_connections", REPO / "scripts/limit_login_connections.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    block = re.search(
+        r"password_logins = \{(.*?)\}", (REPO / "infra/logins.tf").read_text(), re.DOTALL
+    )
+    assert block is not None
+    logins = set(re.findall(r"^\s*(\w+)\s*=", block.group(1), re.MULTILINE))
+    assert set(module.LIMITS) == logins
+    # The read-back lists the same logins, so a missing cap shows as a mismatch.
+    listed = re.search(
+        r"WHERE rolname IN \(([^)]*)\)", (REPO / "scripts/limit_login_connections.py").read_text()
+    )
+    assert listed is not None
+    assert set(re.findall(r"'(\w+)'", listed.group(1))) == logins
