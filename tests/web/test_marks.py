@@ -25,6 +25,21 @@ def test_a_claim_rests_on_the_next_bracket_of_its_own_sentence(
     assert marks.bracket_of(claim, REASON) == expected
 
 
+@pytest.mark.parametrize(
+    ("reason", "claim", "bracket"),
+    [
+        # Between two brackets of one sentence: the one after it, not the one before.
+        ("Riders left [q1] and returns rose [q2].", "returns rose", "[q2]"),
+        # A full stop inside a number doesn't end the sentence.
+        ("It holds 3.5 bikes on average [q1].", "It holds 3", "[q1]"),
+    ],
+)
+def test_a_bracket_between_or_a_decimal_point_keeps_the_eval_s_rule(
+    reason: str, claim: str, bracket: str
+) -> None:
+    assert marks.bracket_of(claim, reason) == reason.index(bracket)
+
+
 def test_with_no_bracket_after_it_a_claim_rests_on_the_one_before_it() -> None:
     reason = "Returns rose [q1] after the match ended. Then it rained."
     assert marks.bracket_of("after the match ended", reason) == reason.index("[q1]")
@@ -89,3 +104,21 @@ def test_a_context_bracket_shows_only_when_a_fact_resting_on_it_failed() -> None
         ),
         schemas.Passage(text=". It is near a school.", citations=[]),
     ]
+
+
+def test_a_report_repeating_a_phrase_the_move_cited_keeps_its_own_fact() -> None:
+    move = "The station is empty [q1]. Riders will come back at 18:00 [q2]."
+    report = "The station is empty [q1], and 4 bikes never left it [q1]."
+    in_move = _claim("The station is empty", ["q1"], True)
+    back = _claim("Riders will come back at 18:00", ["q2"], True)
+    in_report = _claim("The station is empty", ["q1"], False)
+    bikes = _claim("4 bikes never left it", ["q1"], False)
+    placed = marks.place([move, report], [in_move, back, in_report, bikes])
+    assert placed[0].on == {
+        move.index("[q1]"): [_fact(in_move)],
+        move.index("[q2]"): [_fact(back)],
+    }
+    assert placed[1].on == {
+        report.index("[q1]"): [_fact(in_report)],
+        report.rindex("[q1]"): [_fact(bikes)],
+    }

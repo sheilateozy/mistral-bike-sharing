@@ -103,22 +103,33 @@ def _spot(claim: Claim, reason: str) -> tuple[str, int] | None:
 
 
 def place(reasons: Sequence[str | None], claims: Sequence[Claim]) -> list[Placed]:
-    """Each reason's facts, placed. The claims come in the reasons' order (the move's,
-    then each report's), so each goes to the first reason, from the last one used, where
-    its text and labels fit. A fact that fits none is left out, not guessed at."""
+    """Each reason's facts, placed. A fact that fits no reason is left out, not guessed at.
+
+    The claims come in the reasons' order (the move's, then each report's) and, within a
+    reason, in the order they come in its text. So a fact goes to the reason the last one
+    went to while it comes after that one there. A fact found at or before it belongs to
+    a later reason, such as a report repeating a phrase the move cited, if one fits.
+    """
     placed = [Placed() for _ in reasons]
+    last = [-1] * len(reasons)
     current = 0
     for claim in claims:
-        for index in range(current, len(reasons)):
-            spot = _spot(claim, reasons[index] or "")
-            if spot is None:
-                continue
-            current = index
-            fact = schemas.Fact(text=claim.text, supported=claim.supported, why=claim.why)
-            where, at = spot
-            target = placed[index].on if where == "on" else placed[index].unsourced
-            target.setdefault(at, []).append(fact)
-            break
+        texts = [reason or "" for reason in reasons]
+        fits = {i: spot for i in range(current, len(texts)) if (spot := _spot(claim, texts[i]))}
+        at = {i: texts[i].find(claim.text) for i in fits}
+        later = [i for i in fits if i > current]
+        if current in fits and (at[current] > last[current] or not later):
+            index = current
+        elif later:
+            index = later[0]
+        else:
+            continue
+        current = index
+        last[index] = max(last[index], at[index])
+        fact = schemas.Fact(text=claim.text, supported=claim.supported, why=claim.why)
+        where, spot_at = fits[index]
+        target = placed[index].on if where == "on" else placed[index].unsourced
+        target.setdefault(spot_at, []).append(fact)
     return placed
 
 

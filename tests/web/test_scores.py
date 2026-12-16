@@ -455,14 +455,29 @@ async def test_a_judged_run_shows_its_verdicts_and_each_fact_on_its_bracket(
         assert decision["reports"][0]["reason"][0]["facts"] == [fact[2]]
 
 
-async def test_an_unjudged_run_and_an_odd_row_show_no_marks(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+@pytest.mark.parametrize(
+    ("metric", "details"),
+    [
+        ("grounding", {"claims": "not a list"}),
+        ("grounding", {"claims": [{"text": "x", "labels": [], "supported": 5, "why": None}]}),
+        ("trace_judge", {}),
+        ("trace_judge", {"move": {"verdict": "maybe", "reasons": "?"}}),
+    ],
+)
+async def test_an_odd_row_shows_no_marks_and_never_fails_a_route(
+    client: fastapi.testclient.TestClient,
+    evals: sqlalchemy.ext.asyncio.AsyncEngine,
+    metric: str,
+    details: dict[str, Any],
 ) -> None:
-    await _save(evals, [_row("grounding", "1", {"claims": "not a list"}, agent_run_id=scene.RUN_A)])
-    run = client.get(f"/api/sources/development/runs/{scene.RUN_A}").json()
-    decision = run["decision"]
-    assert (decision["move_verdict"], decision["reports_verdict"]) == (None, None)
-    assert all(p["facts"] is None for p in decision["reason"])
+    await _save(evals, [_row(metric, "1", details, agent_run_id=scene.RUN_A)])
+    hour = client.get("/api/sources/development/hours/2026-12-04T08:00:00Z?label=trial")
+    run = client.get(f"/api/sources/development/runs/{scene.RUN_A}")
+    assert (hour.status_code, run.status_code) == (200, 200)
+    (card,) = [s for s in hour.json()["stations"] if s["station_id"] == A]
+    for decision in (card["decision"], run.json()["decision"]):
+        assert (decision["move_verdict"], decision["reports_verdict"]) == (None, None)
+        assert all(p["facts"] is None for p in decision["reason"])
 
 
 @pytest.mark.parametrize(
