@@ -395,7 +395,8 @@ class StationSaves(pydantic.BaseModel):
     """One station's riders saved over the set's days, with the agent and with code alone."""
 
     station_id: int
-    name: str
+    # None when the eval build didn't know the name; the page then uses its own.
+    name: str | None
     agent: float
     code: float
 
@@ -413,7 +414,7 @@ class Saves(pydantic.BaseModel):
 
 
 class Change(pydantic.BaseModel):
-    """One move the agent changed: code's move (None when code listed the station not) and its own."""
+    """One move the agent changed: code's listed move (None when code didn't list the station), and its own."""
 
     clock: datetime.datetime
     station_id: int
@@ -483,9 +484,12 @@ class AccuracyRow(pydantic.BaseModel):
 
 
 class ForecastAccuracy(pydantic.BaseModel):
-    """Timestral against the baseline over the set's days."""
+    """Timestral against the baseline: every replay set shows the development days' row."""
 
     days: int
+    # The Paris days the row covers, when it names them.
+    first_day: datetime.date | None
+    last_day: datetime.date | None
     rows: list[AccuracyRow]
 
 

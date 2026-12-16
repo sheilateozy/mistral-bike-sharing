@@ -32,8 +32,10 @@ METRICS: Final = (
     "trace_judge",
     "grounding",
     "report_key",
-    "forecast_accuracy",
 )
+# Every replay set shows the development days' forecast accuracy, one row written with
+# this label prefix ("forecast-days 2026-11-20 to 2026-12-11"); live has its own row.
+FORECAST_DAYS: Final = "forecast-days "
 SERIES: Final = ("bikes", "pickups", "returns")
 STEPS: Final = ("1", "2", "3")
 
@@ -73,6 +75,11 @@ def _text(value: object) -> str:
     return value
 
 
+def _maybe_text(value: object) -> str | None:
+    """A string or None from a row's details, or `_Odd`."""
+    return None if value is None else _text(value)
+
+
 def _mapping(value: object) -> Mapping[str, Any]:
     """A JSON object from a row's details, or `_Odd`."""
     if not isinstance(value, Mapping):
@@ -93,7 +100,7 @@ def _kept[T](rows: Iterable[_Row], read: Callable[[_Row], T]) -> list[T]:
     for row in rows:
         try:
             kept.append(read(row))
-        except (_Odd, KeyError, pydantic.ValidationError) as error:
+        except (_Odd, KeyError, ValueError, TypeError, OverflowError) as error:
             logger.warning("Left out a %s row of another shape: %s", row.metric, error)
     return kept
 
@@ -114,8 +121,7 @@ async def _rows(session: Session, kind: RunKind, label: str | None) -> list[_Row
         .outerjoin(AgentRun, AgentRun.agent_run_id == table.c.agent_run_id)
         .where(
             table.c.metric.in_(METRICS),
-            table.c.run_kind == kind,
-            table.c.label.is_(None) if label is None else table.c.label == label,
+            evals._same_set(kind, label),
         )
         .order_by(
             table.c.metric,
@@ -146,7 +152,7 @@ def _day(row: _Row) -> tuple[schemas.DaySaves, list[schemas.StationSaves]]:
     stations = [
         schemas.StationSaves(
             station_id=int(_number(station["station_id"])),
-            name=_text(station["name"]),
+            name=_maybe_text(station.get("name")),
             agent=_number(station["agent"]),
             code=_number(station["code"]),
         )
@@ -179,7 +185,11 @@ def saves(rows: list[_Row]) -> schemas.Saves | None:
                 station
                 if held is None
                 else held.model_copy(
-                    update={"agent": held.agent + station.agent, "code": held.code + station.code}
+                    update={
+                        "name": held.name or station.name,
+                        "agent": held.agent + station.agent,
+                        "code": held.code + station.code,
+                    }
                 )
             )
     agent, code = (
@@ -283,8 +293,11 @@ def reports(rows: list[_Row]) -> list[schemas.ReportCheck] | None:
 def _forecast(row: _Row) -> schemas.ForecastAccuracy:
     """The forecast_accuracy row: more_accurate for each series, 1 to 3 hours ahead."""
     details = _mapping(row.details)
+    first, last = details.get("first_day"), details.get("last_day")
     return schemas.ForecastAccuracy(
         days=int(_number(details["days"])),
+        first_day=None if first is None else datetime.date.fromisoformat(_text(first)),
+        last_day=None if last is None else datetime.date.fromisoformat(_text(last)),
         rows=[
             schemas.AccuracyRow(
                 series=series,
@@ -336,11 +349,45 @@ async def _changes(session: Session, kind: RunKind, label: str | None) -> schema
     )
 
 
+async def _forecast_row(session: Session, kind: RunKind) -> list[_Row]:
+    """The newest forecast_accuracy row a set of `kind` shows: live's own, or the development days'."""
+    table = evals.EVALS
+    found = (
+        await session.execute(
+            sqlalchemy.select(table.c.details)
+            .where(
+                table.c.metric == "forecast_accuracy",
+                table.c.run_kind == kind,
+                table.c.label.is_(None)
+                if kind == RunKind.LIVE
+                else table.c.label.startswith(FORECAST_DAYS, autoescape=True),
+            )
+            .order_by(table.c.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if found is None:
+        return []
+    return [
+        _Row(
+            metric="forecast_accuracy",
+            agent_run_id=None,
+            paris_day=None,
+            clock=None,
+            value=None,
+            details=found.details,
+            station_id=None,
+        )
+    ]
+
+
 async def scores(session: Session, kind: RunKind, label: str | None) -> schemas.Scores:
     """Everything the Scores view shows for run set (`kind`, `label`)."""
-    rows = await _rows(session, kind, label) if await evals.present(session) else []
+    present = await evals.present(session)
+    rows = await _rows(session, kind, label) if present else []
     sound = _kept((r for r in rows if r.metric == "trace_judge"), _judged)
-    forecast = _kept((r for r in rows if r.metric == "forecast_accuracy"), _forecast)
+    forecast_rows = await _forecast_row(session, kind) if present else []
+    forecast = _kept(forecast_rows, _forecast)
     return schemas.Scores(
         run_kind=kind,
         label=label,

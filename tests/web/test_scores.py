@@ -15,6 +15,7 @@ from tests.agent_rows import SessionFactory, utc
 from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client
 from velib.agent.evals.table import Eval
+from velib.agent.tables import Need, StationDecision
 from velib.web.config import WebSettings
 
 PATH = f"/api/sources/development/scores?label={scene.LABEL}"
@@ -146,7 +147,8 @@ async def test_riders_saved_come_from_the_day_rows_with_each_station_summed_over
     await _save(
         evals,
         [
-            _day(DAY_ONE, "10", 6.0, [_station(A, 7, 5), _station(B, 3, 1)]),
+            # The eval build may not know a station's name: the day still counts.
+            _day(DAY_ONE, "10", 6.0, [_station(A, 7, 5), _station(B, 3, 1) | {"name": None}]),
             _day(DAY_TWO, "-2", 4.0, [_station(A, -2, 3), _station(B, 0, 1)]),
             # Another set's day: never mixed in.
             _day(DAY_ONE, "500", 500.0, [_station(A, 500, 500)], label=scene.OLDER_LABEL),
@@ -267,31 +269,71 @@ async def test_reports_list_each_checked_report_and_each_missed_problem(
     assert reports[1]["why"] == "A rush."
 
 
-async def test_forecast_accuracy_gives_each_series_three_steps_ahead(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
+def _accuracy(bikes: float, days: int, first: str, last: str) -> dict:
+    """A forecast_accuracy row's details: `bikes` 1 hour ahead, with fixed figures elsewhere."""
+
     def steps(*values: float | None) -> dict:
         return {
             str(step): {"timestral": 1.0, "averages": 1.1, "more_accurate": value}
             for step, value in enumerate(values, start=1)
         }
 
-    details = {
-        "bikes": steps(5.2, 7.0, 9.4),
+    return {
+        "bikes": steps(bikes, 7.0, 9.4),
         "pickups": steps(11.0, None, 11.0),
-        "returns": steps(10.6, 12.1, 11.0),
-        "days": 3,
+        "returns": steps(-3.0, 12.1, 11.0),
+        "days": days,
+        "first_day": first,
+        "last_day": last,
     }
-    await _save(evals, [_row("forecast_accuracy", None, details)])
-    forecast = _scores(client)["forecast"]
-    assert forecast == {
-        "days": 3,
+
+
+async def test_every_replay_set_shows_the_newest_development_days_forecast_accuracy(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save(
+        evals,
+        [
+            _row(
+                "forecast_accuracy",
+                None,
+                _accuracy(4.0, 20, "2026-11-20", "2026-12-09"),
+                label="forecast-days 2026-11-20 to 2026-12-09",
+                created_at=utc(12, 6, 9),
+            ),
+            _row(
+                "forecast_accuracy",
+                None,
+                _accuracy(5.2, 22, "2026-11-20", "2026-12-11"),
+                label="forecast-days 2026-11-20 to 2026-12-11",
+            ),
+            # The set's own row and live's row are not the development days' figure.
+            _row("forecast_accuracy", None, _accuracy(99.0, 1, "2026-12-04", "2026-12-04")),
+            _row(
+                "forecast_accuracy",
+                None,
+                _accuracy(98.0, 7, "2026-12-12", "2026-12-18"),
+                run_kind="live",
+                label=None,
+                created_at=utc(12, 6, 13),
+            ),
+        ],
+    )
+    expected = {
+        "days": 22,
+        "first_day": "2026-11-20",
+        "last_day": "2026-12-11",
         "rows": [
             {"series": "bikes", "more_accurate": [5.2, 7.0, 9.4]},
             {"series": "pickups", "more_accurate": [11.0, None, 11.0]},
-            {"series": "returns", "more_accurate": [10.6, 12.1, 11.0]},
+            {"series": "returns", "more_accurate": [-3.0, 12.1, 11.0]},
         ],
     }
+    assert _scores(client)["forecast"] == expected
+    assert (
+        _scores(client, f"/api/sources/development/scores?label={scene.OLDER_LABEL}")["forecast"]
+        == expected
+    )
 
 
 async def test_a_row_with_another_shape_is_left_out_not_a_failure(
@@ -309,6 +351,63 @@ async def test_a_row_with_another_shape_is_left_out_not_a_failure(
     assert scores["saves"] is None
     assert scores["forecast"] is None
     assert scores["sound"] is None
+
+
+async def test_changes_count_only_this_set_and_code_s_move_only_when_listed(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    async with evals.begin() as connection:
+        # Changes in another replay set and in the live week: never counted here.
+        await connection.execute(
+            sqlalchemy.insert(StationDecision),
+            [
+                scene._decision(A, None, hour_id=scene.OLDER_HOUR_ID, decision="change"),
+                scene._decision(C, None, hour_id=scene.LIVE_HOUR_ID, decision="change"),
+            ],
+        )
+        # Code judged E this hour but couldn't list it: that is not a move of code's.
+        await connection.execute(
+            sqlalchemy.insert(Need), [scene._need(E, 0) | {"rank": None, "status": "no_reading"}]
+        )
+    changes = _scores(client)["changes"]
+    assert changes["moves"] == 7
+    assert [(c["station_id"], c["code_move"]) for c in changes["changed"]] == [(E, None)]
+
+
+async def test_the_live_week_s_rows_never_show_on_a_replay_set(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save(
+        evals,
+        [
+            _day(DAY_ONE, "500", 500.0, [], run_kind="live", label=None),
+            # A live row wrongly given a replay set's label is still live.
+            _day(DAY_TWO, "500", 500.0, [], run_kind="live"),
+        ],
+    )
+    assert _scores(client)["saves"] is None
+
+
+@pytest.fixture
+async def both_weeks(
+    database_url: str, session_factory: SessionFactory
+) -> AsyncIterator[fastapi.testclient.TestClient]:
+    """The app with the scene offered as both weeks."""
+    await scene.build(session_factory)
+    settings = WebSettings(
+        _env_file=None,
+        sources=["development", "live"],
+        development_database_url=database_url,
+        live_database_url=database_url,
+    )
+    with _client(settings, utc(12, 4, 12, 20)) as test_client:
+        yield test_client
+
+
+def test_live_takes_no_label(both_weeks: fastapi.testclient.TestClient) -> None:
+    assert both_weeks.get("/api/sources/live/scores?label=trial").status_code == 404
+    scores = _scores(both_weeks, "/api/sources/live/scores")
+    assert (scores["run_kind"], scores["label"], scores["changes"]) == ("live", None, None)
 
 
 def test_live_takes_no_label_and_development_needs_one(
