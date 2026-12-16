@@ -14,7 +14,7 @@ import { HourStepper } from "./HourStepper.tsx";
 import { ParisMap } from "./ParisMap.tsx";
 import { isBuiltExample } from "./runSets.ts";
 import { Failure, Loading } from "./States.tsx";
-import { DevControls } from "./TopBar.tsx";
+import { DevControls, ViewLinks } from "./TopBar.tsx";
 
 /** Left and right arrow keys step one hour, while no trace is open over the page. */
 function useHourKeys(runSet: RunSet, clock: string | null, traceOpen: boolean) {
@@ -114,6 +114,7 @@ export function HourView({
 
   const controls = (
     <div className="topline">
+      <ViewLinks page="hours" />
       <DevControls sources={sources} current={current} sets={sets} runSet={runSet} />
     </div>
   );

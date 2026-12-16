@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getOverview, getSources, type RunSet, type Source } from "./api.ts";
 import { HourView } from "./components/HourView.tsx";
 import { defaultSet } from "./components/runSets.ts";
+import { ScoresView } from "./components/ScoresView.tsx";
 import { Failure, Loading } from "./components/States.tsx";
 import { DevControls } from "./components/TopBar.tsx";
 import { TracePanel } from "./trace/TracePanel.tsx";
@@ -78,15 +79,25 @@ function SourceView({ sources, source, view }: { sources: Source[]; source: Sour
 
   return (
     <>
-      <HourView
-        sources={sources}
-        current={source}
-        sets={sets}
-        runSet={runSet}
-        clock={clock}
-        stations={overview.data.stations}
-        traceOpen={Boolean(view.run)}
-      />
+      {view.page === "scores" ? (
+        <ScoresView
+          sources={sources}
+          current={source}
+          sets={sets}
+          runSet={runSet}
+          stations={overview.data.stations}
+        />
+      ) : (
+        <HourView
+          sources={sources}
+          current={source}
+          sets={sets}
+          runSet={runSet}
+          clock={clock}
+          stations={overview.data.stations}
+          traceOpen={Boolean(view.run)}
+        />
+      )}
       {view.run && (
         <TracePanel
           source={source.name}

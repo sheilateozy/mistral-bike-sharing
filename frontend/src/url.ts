@@ -1,12 +1,14 @@
 /**
  * The page's state lives in the address bar, so any view can be shared as a link:
  * `?source=development&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<id>&step=answer&cite=q3`.
+ * `page=scores` shows the run set's scores instead of its hours.
  * Live has one run set; development names its set by `label`. `cite` opens one cited tool call.
  * An old link's `source=scratch` reads as development.
  */
 import { useSyncExternalStore } from "react";
 
 export interface View {
+  page: string | null;
   source: string | null;
   label: string | null;
   hour: string | null;
@@ -15,7 +17,7 @@ export interface View {
   cite: string | null;
 }
 
-const KEYS: (keyof View)[] = ["source", "label", "hour", "run", "step", "cite"];
+const KEYS: (keyof View)[] = ["page", "source", "label", "hour", "run", "step", "cite"];
 const CHANGED = "view-changed";
 
 function read(): string {

@@ -1141,3 +1141,60 @@ def test_a_failed_call_reads_input_then_its_error_as_output(
     steps = page.get_by_role("navigation", name="Steps of the run")
     step = steps.get_by_role("button").filter(has_text="query_data, failed").first
     expect(step).to_have_css("box-shadow", "none")
+
+
+def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    # The view's own answer, fixed here so the test doesn't depend on which rows exist.
+    clock = "2026-12-04T07:00:00Z"
+    move = {"direction": "add_bikes", "bikes_needed": 2, "by_when": "now"}
+    cells = [5.2, -3.4, 12.0]
+    scores = {
+        "run_kind": "replay",
+        "label": SET,
+        "saves": {
+            "agent": 55.3,
+            "code": 52.3,
+            "days": [{"paris_day": "2026-12-04", "agent": 55.3, "code": 52.3}],
+            "stations": [{"station_id": 1, "name": "Haies - Réunion", "agent": 14, "code": 11}],
+        },
+        "changes": {
+            "moves": 1,
+            "changed": [
+                {
+                    "clock": clock,
+                    "station_id": 1,
+                    "code_move": move,
+                    "agent_move": move | {"bikes_needed": 5},
+                    "agent_run_id": None,
+                }
+            ],
+        },
+        "sound": None,
+        "grounded": None,
+        "reports": None,
+        "forecast": {
+            "days": 22,
+            "first_day": "2026-11-20",
+            "last_day": "2026-12-11",
+            "rows": [
+                {"series": s, "more_accurate": cells} for s in ("bikes", "pickups", "returns")
+            ],
+        },
+    }
+    page.route("**/api/sources/development/scores?*", lambda route: route.fulfill(json=scores))
+    page.goto(f"{base_url}/{PAGE}")
+    page.get_by_role("link", name="Scores").click()
+
+    expect(page.get_by_role("link", name="Scores")).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("region", name="Riders saved")).to_contain_text("riders on 4 December")
+    expect(page.get_by_text("One day is too few to say which is better.")).to_be_visible()
+    expect(page.get_by_role("heading", name="The agent changed 1 of 1 move")).to_be_visible()
+    expect(page.get_by_role("cell", name="Add 5 bikes now")).to_be_visible()
+    forecast = page.get_by_role("region", name="Timestral's forecast accuracy")
+    expect(forecast).to_contain_text(re.compile(r"between\s*3% less and 12% more"))
+    expect(page.get_by_text("20 November to 11 December")).to_be_visible()
+    # No rows, no part: one day has no day-by-day chart, and nothing was judged.
+    for gone in ("Day by day", "Sound", "Grounded", "Reports"):
+        expect(page.get_by_role("region", name=gone, exact=True)).to_have_count(0)

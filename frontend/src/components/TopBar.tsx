@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { RunSet, Source, SourceName } from "../api.ts";
-import { setView } from "../url.ts";
+import { setView, viewHref } from "../url.ts";
 import { SetPicker } from "./SetPicker.tsx";
 
 /** The days each week covers, said after its name in a quieter weight. */
@@ -103,5 +103,38 @@ function AboutWeeks() {
         </span>
       </span>
     </span>
+  );
+}
+
+/**
+ * The two views of the chosen run set, top left: its hours and its scores. Both keep
+ * the week and run set; the current one is marked.
+ */
+export function ViewLinks({ page }: { page: "hours" | "scores" }) {
+  const links = [
+    { name: "hours", text: "Hour by hour", changes: { page: null } },
+    {
+      name: "scores",
+      text: "Scores",
+      changes: { page: "scores", run: null, step: null, cite: null },
+    },
+  ] as const;
+  return (
+    <nav className="view-links" aria-label="Views">
+      {links.map((link) => (
+        <a
+          key={link.name}
+          href={viewHref(link.changes)}
+          aria-current={link.name === page ? "page" : undefined}
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+            event.preventDefault();
+            setView(link.changes);
+          }}
+        >
+          {link.text}
+        </a>
+      ))}
+    </nav>
   );
 }
