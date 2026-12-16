@@ -280,3 +280,22 @@ def test_one_hour_has_from_equal_to_until_and_visible_from_may_be_null() -> None
     )
 
     assert (one.from_hour, one.until_hour, one.visible_from) == ("09:00", "09:00", None)
+
+
+async def test_a_held_out_week_is_named_in_the_task_when_given() -> None:
+    held = answer_key.StationDay(
+        station_id=129025451,
+        name="Douai - Bruxelles",
+        day=DAY,
+        held_out_from=datetime.date(2026, 12, 12),
+    )
+    client, messages = _client([_turn(_text("Done."), stop_reason="end_turn")], _key())
+
+    await answer_key.judge(client, _Tools(), held)
+
+    asked = messages.created[0]["messages"][0]["content"]
+    assert "from Saturday 12 December 2026 on are held out" in asked
+    # With none given, the task names none.
+    client, messages = _client([_turn(_text("Done."), stop_reason="end_turn")], _key())
+    await answer_key.judge(client, _Tools(), STATION)
+    assert "held out" not in messages.created[0]["messages"][0]["content"]

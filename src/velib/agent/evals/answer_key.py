@@ -92,6 +92,8 @@ class StationDay:
     station_id: int
     name: str
     day: datetime.date
+    # The first day of a held-out week the data reaches into, which the judge must not read.
+    held_out_from: datetime.date | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -314,10 +316,21 @@ def _task(station: StationDay) -> str:
     utc = lambda moment: moment.astimezone(datetime.UTC).strftime("%Y-%m-%d %H:%M+00")
     return (
         f"The station: {station.name}, station_id {station.station_id}.\n"
-        f"The day: {station.day:%A} {station.day.day} {station.day:%B %Y}, Paris time, "
+        f"The day: {_named(station.day)}, Paris time, "
         f"from 00:00 to 24:00, which is {utc(start)} to {utc(end)} in UTC.\n"
         "Find its real problems that day, then give the answer key."
+        + (
+            ""
+            if station.held_out_from is None
+            else f"\nThe data and the pages from {_named(station.held_out_from)} on are held "
+            "out: don't read them, and don't use them."
+        )
     )
+
+
+def _named(day: datetime.date) -> str:
+    """`day` as Saturday 12 December 2026."""
+    return f"{day:%A} {day.day} {day:%B %Y}"
 
 
 @dataclasses.dataclass
