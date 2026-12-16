@@ -17,12 +17,13 @@ from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client
 from velib.agent import tables
 from velib.agent.evals.table import Eval
+from velib.agent.tables import Need
 from velib.web import schemas
 from velib.web import scores as scores_read
 from velib.web.config import WebSettings
 
 PATH = f"/api/sources/development/scores?label={scene.LABEL}"
-A, B, C, D, E = scene.STATIONS[:5]
+A, B, C, D, E, F, G = scene.STATIONS[:7]
 DAY_ONE = datetime.date(2026, 12, 4)
 DAY_TWO = datetime.date(2026, 12, 5)
 
@@ -107,7 +108,7 @@ def test_a_set_with_no_score_rows_shows_no_part(
     client: fastapi.testclient.TestClient,
 ) -> None:
     scores = _scores(client)
-    for part in ("saves", "sound", "grounded", "forecast"):
+    for part in ("saves", "sound", "examples", "grounded", "forecast"):
         assert part in scores
         assert scores[part] is None
     # Reports are judged on Sound alone now: nothing reads report_key.
@@ -505,14 +506,26 @@ async def test_a_judged_run_says_what_it_decided_and_what_code_proposed(
         "move": {"verdict": "sound", "reasons": "Fine."},
         "reports": {"verdict": "sound", "reasons": "Fine."},
     }
+    async with evals.begin() as connection:
+        await connection.execute(
+            sqlalchemy.insert(Need),
+            [
+                # Code listed E in another hour of the set: not E's proposal at 08:00.
+                scene._need(E, 1, hour_id=scene.MISSED_HOUR_ID, bikes_needed=9),
+                # G had a need row at 08:00, but code didn't list it: no proposal either.
+                scene._need(G, 1)
+                | {"status": "no_reading", "rank": None, "direction": None, "bikes_needed": None},
+            ],
+        )
     await _save(
         evals,
         [
             _row("trace_judge", "1", details, agent_run_id=run)
-            for run in (scene.RUN_A, scene.RUN_E, scene.RUN_A_LATER)
+            for run in (scene.RUN_A, scene.RUN_E, scene.RUN_G, scene.RUN_A_LATER)
         ],
     )
-    decided = {s["agent_run_id"]: s["decided"] for s in _scores(client)["sound"]}
+    scores = _scores(client)
+    decided = {s["agent_run_id"]: s["decided"] for s in scores["sound"]}
     add = {"direction": "add_bikes", "by_when": "now"}
     # A kept code's move and filed a faulty-bikes report, which the page names by its title.
     assert decided[str(scene.RUN_A)] == {
@@ -528,8 +541,14 @@ async def test_a_judged_run_says_what_it_decided_and_what_code_proposed(
         "proposed": None,
         "reported": ["Unusual trips: Nothing found"],
     }
+    assert decided[str(scene.RUN_G)]["proposed"] is None
     # A run that saved no decision says nothing of one.
     assert decided[str(scene.RUN_A_LATER)] is None
+    # The route gives the examples. All four moves are sound: E's change first, then the
+    # newest of the rest, then G, since A's own station is already shown.
+    examples = scores["examples"]
+    assert examples["move_sound"] == [str(scene.RUN_E), str(scene.RUN_A_LATER), str(scene.RUN_G)]
+    assert examples["move_weak"] == []
 
 
 def _judged(
@@ -593,6 +612,20 @@ def test_a_station_repeats_only_when_no_other_is_left() -> None:
     examples = scores_read.examples(runs)
     # One run a station while one's left; then the rest by the same order, three at most.
     assert _ids(examples.move_sound) == [1, 3, 4]
+
+
+def test_each_part_is_picked_by_its_own_verdict_and_its_own_doing() -> None:
+    runs = [
+        # Newest, but it filed nothing and changed nothing.
+        _judged(1, 12, 1, reports=False),
+        # Older, at another station: it filed a report, so it comes first among reports.
+        _judged(2, 9, 2, move=False, reports=False, reported=("Station fault",)),
+    ]
+    examples = scores_read.examples(runs)
+    assert _ids(examples.reports_weak) == [2, 1]
+    # The move's verdict alone splits the moves: run 2's move was weak, run 1's sound.
+    assert _ids(examples.move_sound) == [1]
+    assert _ids(examples.move_weak) == [2]
     # Runs judged under the older shape have no report verdict, so they give no example.
     older = runs[0].model_copy(update={"reports": None})
     assert _ids(scores_read.examples([older]).reports_sound) == []
