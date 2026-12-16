@@ -10,6 +10,7 @@ import datetime
 import logging
 import math
 import uuid
+import zoneinfo
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Final
 
@@ -33,6 +34,7 @@ METRICS: Final = (
     "report_key",
     "forecast_accuracy",
 )
+PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 SERIES: Final = ("bikes", "pickups", "returns")
 STEPS: Final = ("1", "2", "3")
 
@@ -266,15 +268,45 @@ def _forecast(row: _Row) -> schemas.ForecastAccuracy:
     )
 
 
-async def scores(session: Session, kind: RunKind, label: str | None) -> schemas.Scores:
-    """Everything the Scores view shows for run set (`kind`, `label`)."""
+def _paris_day(row: _Row) -> datetime.date | None:
+    """The Paris day a row is for: its own day, or its run's hour's, as the hour view names it."""
+    if row.paris_day is not None:
+        return row.paris_day
+    return None if row.clock is None else row.clock.astimezone(PARIS).date()
+
+
+def _on(rows: list[_Row], day: datetime.date) -> list[_Row]:
+    """The rows of one Paris day; a period row covers several days, so it is left out.
+
+    The forecast row stays: it is the set's one figure, with no day of its own.
+    """
+    return [
+        row
+        for row in rows
+        if row.metric == "forecast_accuracy"
+        or (row.metric != "period_saves" and _paris_day(row) == day)
+    ]
+
+
+async def scores(
+    session: Session, kind: RunKind, label: str | None, day: datetime.date | None = None
+) -> schemas.Scores:
+    """Everything the Scores view shows for run set (`kind`, `label`), or for one of its days."""
     rows = await _rows(session, kind, label) if await evals.present(session) else []
+    # A day is finished once its whole-day row is written, after its last hour is built.
+    finished = sorted(
+        {d.paris_day for d in _kept((r for r in rows if r.metric == "day_saves"), _day)}
+    )
+    if day is not None:
+        rows = _on(rows, day)
     sound = _kept((r for r in rows if r.metric == "trace_judge"), _judged)
     # The set's own row: every figure on the view is for the set's own days.
     forecast = _kept((r for r in rows if r.metric == "forecast_accuracy"), _forecast)
     return schemas.Scores(
         run_kind=kind,
         label=label,
+        day=day,
+        finished_days=finished,
         saves=saves(rows),
         sound=sound or None,
         grounded=grounded(rows),

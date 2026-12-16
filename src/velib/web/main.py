@@ -163,14 +163,15 @@ async def scores(
     name: schemas.SourceName,
     sources: ReadyDep,
     label: Annotated[str | None, fastapi.Query(max_length=200)] = None,
+    day: datetime.date | None = None,
 ) -> schemas.Scores:
-    """The Scores view of the live set, or of replay set `label`."""
+    """The Scores view of the live set, or of replay set `label`; of its Paris `day` alone if given."""
     kind = reading.KIND_OF_SOURCE[name]
     # Live shows the live set only (no label); development shows replay sets only (a label).
     if (kind == RunKind.LIVE) != (label is None):
         raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
     async with sources.session(name) as session:
-        return await scores_read.scores(session, kind, label)
+        return await scores_read.scores(session, kind, label, day)
 
 
 @api.get("/sources/{name}/runs/{agent_run_id}")

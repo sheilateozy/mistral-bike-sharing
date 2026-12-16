@@ -43,6 +43,7 @@ export function DevControls({
               setView({
                 source: source.name,
                 label: null,
+                day: null,
                 hour: null,
                 run: null,
                 step: null,
@@ -112,7 +113,7 @@ function AboutWeeks() {
  */
 export function ViewLinks({ page }: { page: "hours" | "scores" }) {
   const links = [
-    { name: "hours", text: "Hour by hour", changes: { page: null } },
+    { name: "hours", text: "Hour by hour", changes: { page: null, day: null } },
     {
       name: "scores",
       text: "Scores",

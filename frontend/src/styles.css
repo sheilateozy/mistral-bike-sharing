@@ -2081,9 +2081,8 @@ section.next-note hr {
 
 .day-bars .tip {
   position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+  top: 0;
+  left: calc(100% + 8px);
   z-index: 2;
   padding: 8px 12px;
   border-radius: 8px;
@@ -2380,4 +2379,30 @@ table.gains td.gain i {
   font-size: 1rem;
   font-weight: 500;
   color: var(--ink);
+}
+
+/* The day choices above the Scores title: "All days", then each finished day. */
+.day-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 22px 0 0;
+}
+
+.day-choices a {
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+
+.day-choices a:hover {
+  color: var(--ink);
+  background: var(--raise);
+}
+
+.day-choices a[aria-current="page"] {
+  color: var(--ground-deep);
+  background: var(--ink);
 }

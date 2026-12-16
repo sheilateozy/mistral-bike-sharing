@@ -477,6 +477,10 @@ class Scores(pydantic.BaseModel):
 
     run_kind: RunKind
     label: str | None
+    # The one Paris day every part is for, or None for all the set's days.
+    day: datetime.date | None
+    # The set's days with a whole-day row, oldest first: the choices above the headline.
+    finished_days: list[datetime.date]
     saves: Saves | None
     sound: list[Judged] | None
     grounded: Grounded | None

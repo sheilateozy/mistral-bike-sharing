@@ -373,6 +373,10 @@ export interface ForecastAccuracy {
 export interface Scores {
   run_kind: RunKind;
   label: string | null;
+  /** The one Paris day every part is for, or null for all the set's days. */
+  day: string | null;
+  /** The set's days with a whole-day row, oldest first. */
+  finished_days: string[];
   saves: Saves | null;
   sound: Judged[] | null;
   grounded: Grounded | null;
@@ -380,8 +384,15 @@ export interface Scores {
   forecast: ForecastAccuracy | null;
 }
 
-/** The Scores view of the live set, or of replay set `label`. */
-export function getScores(source: SourceName, label: string | null): Promise<Scores> {
-  const query = label === null ? "" : `?label=${encodeURIComponent(label)}`;
+/** The Scores view of the live set, or of replay set `label`; of one Paris `day` if given. */
+export function getScores(
+  source: SourceName,
+  label: string | null,
+  day: string | null,
+): Promise<Scores> {
+  const params = new URLSearchParams();
+  if (label !== null) params.set("label", label);
+  if (day !== null) params.set("day", day);
+  const query = params.size > 0 ? `?${params.toString()}` : "";
   return getJson(`/api/sources/${source}/scores${query}`);
 }

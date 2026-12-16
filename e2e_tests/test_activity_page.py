@@ -10,6 +10,7 @@ import datetime
 import re
 import zoneinfo
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import playwright.sync_api
 import pytest
@@ -1162,6 +1163,8 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     scores = {
         "run_kind": "replay",
         "label": SET,
+        "day": None,
+        "finished_days": ["2026-12-04"],
         "saves": {
             "agent": 55.3,
             "code": 52.3,
@@ -1209,6 +1212,8 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     expect(forecast).to_contain_text(re.compile(r"between\s*3% less and 12% more"))
     expect(page.get_by_text("20 November to 11 December")).to_be_visible()
     # No rows, no part: one day has no day-by-day chart, and nothing was judged.
+    # One finished day: nothing to choose between, so no day choices.
+    expect(page.get_by_role("navigation", name="Days")).to_have_count(0)
     # The move and the reports judged apart: two rows of dots, each with its own count.
     sound = page.get_by_role("region", name="Sound")
     expect(sound.get_by_role("heading", name="1 of 2 moves was sound")).to_be_visible()
@@ -1218,3 +1223,49 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     )
     for gone in ("Day by day", "Reports", "Station by station", "How riders are counted"):
         expect(page.get_by_role("region", name=gone, exact=True)).to_have_count(0)
+
+
+def test_picking_a_day_narrows_the_scores_to_it(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    days: list[dict[str, Any]] = [
+        {"paris_day": "2026-12-04", "agent": 40.0, "code": 35.0},
+        {"paris_day": "2026-12-05", "agent": 15.0, "code": 20.0},
+    ]
+
+    def answer(route: playwright.sync_api.Route) -> None:
+        # The view's answer, fixed here: the whole set, or the one day asked for.
+        day = parse_qs(urlparse(route.request.url).query).get("day", [None])[0]
+        shown = [d for d in days if day is None or d["paris_day"] == day]
+        route.fulfill(
+            json={
+                "run_kind": "replay",
+                "label": SET,
+                "day": day,
+                "finished_days": [d["paris_day"] for d in days],
+                "saves": {
+                    "agent": sum(d["agent"] for d in shown),
+                    "code": sum(d["code"] for d in shown),
+                    "days": shown,
+                },
+                "sound": None,
+                "grounded": None,
+                "reports": None,
+                "forecast": None,
+            }
+        )
+
+    page.route("**/api/sources/development/scores?*", answer)
+    page.goto(f"{base_url}/{PAGE}&page=scores")
+    choices = page.get_by_role("navigation", name="Days")
+    expect(choices.get_by_role("link")).to_have_text(["All days", "Fri 4 Dec", "Sat 5 Dec"])
+    expect(choices.get_by_role("link", name="All days")).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("region", name="Riders saved")).to_contain_text("55")
+    expect(page.get_by_role("region", name="Day by day")).to_be_visible()
+
+    choices.get_by_role("link", name="Sat 5 Dec").click()
+    expect(page).to_have_url(re.compile(r"day=2026-12-05"))
+    expect(page.get_by_role("heading", level=1)).to_have_text("Saturday 5 December")
+    expect(page.get_by_role("region", name="Riders saved")).to_contain_text("15")
+    expect(page.get_by_text("One day is too few to say which is better.")).to_be_visible()
+    expect(page.get_by_role("region", name="Day by day")).to_have_count(0)
