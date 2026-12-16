@@ -254,9 +254,9 @@ def test_an_hour_shows_each_station_with_its_move_reports_and_citations(
     assert report["kind"]["operator_does"] == "Sends a repair crew for about that many bikes."
     assert report["kind"]["needs_action"] is True
     assert report["faulty_bikes_count"] == 3
-    assert report["heading"] == "Faulty bikes \u2014 Send a repair crew for about 3 bikes"
+    assert report["heading"] == "Faulty bikes \u2014 Send repair crew for 3 bikes"
     # The card sets what to do beside the kind's badge, so it comes on its own too.
-    assert report["to_do"] == "Send a repair crew for about 3 bikes"
+    assert report["to_do"] == "Send repair crew for 3 bikes"
     assert report["reason"] == [
         {"text": "3 bikes never left", "citations": [{"label": "q1", "seq": 1}]},
         {"text": ".", "citations": []},

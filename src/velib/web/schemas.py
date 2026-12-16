@@ -153,7 +153,7 @@ class ReportKind(pydantic.BaseModel):
     title: str
     meaning: str
     operator_does: str
-    # The same as an instruction to the operator, such as "Send a technician"; None when
+    # The same as an instruction to the operator, such as "Send technician"; None when
     # there is nothing to do or the report's own reason says what to do.
     what_to_do: str | None
     # True for kinds the operator acts on; False for the anomaly kinds that need nothing.
@@ -165,9 +165,9 @@ class Report(pydantic.BaseModel):
 
     kind: ReportKind
     faulty_bikes_count: int | None
-    # The kind and what the operator does, such as "Station fault — Send a technician".
+    # The kind and what the operator does, such as "Station fault — Send technician".
     heading: str
-    # What the operator does, on its own, such as "Send a technician"; None for a kind
+    # What the operator does, on its own, such as "Send technician"; None for a kind
     # whose reason says it all. The card sets it beside the kind's badge.
     to_do: str | None
     reason: list[Passage]

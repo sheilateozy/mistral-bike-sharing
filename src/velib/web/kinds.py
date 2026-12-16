@@ -21,7 +21,7 @@ KINDS: Final = {
             title="Station fault",
             meaning="The station itself isn't working.",
             operator_does="Sends a technician.",
-            what_to_do="Send a technician",
+            what_to_do="Send technician",
             needs_action=True,
         ),
         ReportKind(
@@ -29,7 +29,7 @@ KINDS: Final = {
             title="Faulty bikes",
             meaning="The station shows bikes, but riders don't take them. Likely broken bikes.",
             operator_does="Sends a repair crew for about that many bikes.",
-            what_to_do="Send a repair crew",
+            what_to_do="Send repair crew",
             needs_action=True,
         ),
         ReportKind(
@@ -66,7 +66,7 @@ KINDS: Final = {
         ),
         ReportKind(
             kind="unexplained",
-            title="Unusual trips: No cause found",
+            title="Unusual trips: Cause unknown",
             meaning="The agent looked and couldn't find the cause.",
             operator_does="Nothing yet.",
             what_to_do=None,
@@ -92,20 +92,20 @@ def to_do(kind: ReportKind, faulty_bikes_count: int | None) -> str | None:
     """What the operator does about one report, or None when the reason says it all.
 
     A faulty-bikes report names how many bikes the crew is for, when the agent counted
-    them: "Send a repair crew for about 3 bikes".
+    them: "Send repair crew for 3 bikes".
     """
     if kind.what_to_do is None:
         return None
     if kind.kind == "faulty_bikes" and faulty_bikes_count is not None:
         bikes = "bike" if faulty_bikes_count == 1 else "bikes"
-        return f"{kind.what_to_do} for about {faulty_bikes_count} {bikes}"
+        return f"{kind.what_to_do} for {faulty_bikes_count} {bikes}"
     return kind.what_to_do
 
 
 def heading(kind: ReportKind, faulty_bikes_count: int | None) -> str:
     """A report's heading: the kind, then what the operator does, or the kind alone.
 
-    Such as "Station fault — Send a technician".
+    Such as "Station fault — Send technician".
     """
     todo = to_do(kind, faulty_bikes_count)
     return kind.title if todo is None else f"{kind.title} — {todo}"

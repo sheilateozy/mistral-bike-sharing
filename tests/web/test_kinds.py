@@ -35,8 +35,8 @@ def test_only_the_anomaly_kinds_need_nothing_from_the_operator() -> None:
 def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
     todo = {kind.kind: kind.what_to_do for kind in KINDS.values()}
     assert todo == {
-        "station_fault": "Send a technician",
-        "faulty_bikes": "Send a repair crew",
+        "station_fault": "Send technician",
+        "faulty_bikes": "Send repair crew",
         "access_blocked": "Keep trucks away until it reopens",
         # The reason itself says what to do; a line that only says "read it" is filler.
         "other": None,
@@ -50,15 +50,15 @@ def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
 @pytest.mark.parametrize(
     ("kind", "count", "expected"),
     [
-        ("station_fault", None, "Station fault \u2014 Send a technician"),
-        ("faulty_bikes", 4, "Faulty bikes \u2014 Send a repair crew for about 4 bikes"),
-        ("faulty_bikes", 1, "Faulty bikes \u2014 Send a repair crew for about 1 bike"),
-        ("faulty_bikes", None, "Faulty bikes \u2014 Send a repair crew"),
+        ("station_fault", None, "Station fault \u2014 Send technician"),
+        ("faulty_bikes", 4, "Faulty bikes \u2014 Send repair crew for 4 bikes"),
+        ("faulty_bikes", 1, "Faulty bikes \u2014 Send repair crew for 1 bike"),
+        ("faulty_bikes", None, "Faulty bikes \u2014 Send repair crew"),
         ("access_blocked", None, "Access blocked \u2014 Keep trucks away until it reopens"),
         ("other", None, "Needs a look"),
         ("unusual_demand", None, "Unusual trips: Event found"),
         ("ordinary", None, "Unusual trips: Nothing found"),
-        ("unexplained", None, "Unusual trips: No cause found"),
+        ("unexplained", None, "Unusual trips: Cause unknown"),
         ("made_up", None, "made_up"),
     ],
 )
