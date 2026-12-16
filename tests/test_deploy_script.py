@@ -37,13 +37,15 @@ if [[ "$*" == *"info --format"* ]]; then echo "$FAKE_SDK"; fi
 
 FAKE_KUBECTL = """\
 #!/usr/bin/env bash
-# Logs each call; the migrate Job reports FAKE_JOB (Complete by default); nothing else prints.
+# Logs each call; the migrate Job reports FAKE_JOB (Complete by default); a collector is
+# already there; nothing else prints.
 echo "kubectl $*" >>"$FAKE_LOG"
 case " $* " in
   *" kustomize "*) cat "${!#}/kustomization.yaml" ;;
   *" config current-context "*) echo fake-context ;;
   *" get job "*) echo "${FAKE_JOB:-Complete} " ;;
   *" get namespace "*) echo namespace/velib ;;
+  *" get deployment collector "*) echo deployment.apps/collector ;;
 esac
 """
 
@@ -127,8 +129,8 @@ def deploy(tmp_path: pathlib.Path, *args: str, **env: str) -> Deployed:
 
 
 def collector_section(calls: list[str]) -> int:
-    """Where the full deploy's collector step starts: its first call naming that step."""
-    return next(number for number, call in enumerate(calls) if "velib/step=run" in call)
+    """Where the full deploy's collector step starts: its look at the Deployment already there."""
+    return next(number for number, call in enumerate(calls) if " get deployment collector " in call)
 
 
 def test_a_full_deploy_builds_migrates_and_rolls_out_the_collector(
@@ -151,6 +153,7 @@ def test_a_full_deploy_builds_migrates_and_rolls_out_the_collector(
     collector = collector_section(calls)
     assert migrate < collector
     assert calls[collector:] == [
+        "kubectl --context fake-context -n velib get deployment collector --ignore-not-found -o name",
         "kubectl --context fake-context apply -k deploy/overlays/live -l velib/step=run --dry-run=server",
         "kubectl --context fake-context diff -k deploy/overlays/live -l velib/step=run",
         "kubectl --context fake-context apply -k deploy/overlays/live -l velib/step=run",

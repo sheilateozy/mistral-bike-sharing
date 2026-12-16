@@ -1,0 +1,117 @@
+# Stops the collectors when the take-home week ends, with nobody's laptop involved:
+# at 01:15 Paris time on Saturday 19 December 2026 (00:15 UTC) this job sets the
+# collector Deployment to 0 copies. Not at midnight: the collectors build Friday's
+# last hour at 00:07:30 and build it again at 01:07:30.
+#
+# It does the same at 02:15, 03:15, 04:15, 05:15 and 06:15, in case a try can't
+# start or fails. Setting 0 copies when there are none changes nothing.
+#
+# The stop lasts: collector.yaml sets no copy count, so applying these files again
+# leaves the count at 0. The PodDisruptionBudget doesn't hold the stop back: it
+# limits evictions (such as Google draining a machine), not a change of the count
+# (https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
+#
+# To keep the collectors running past the date, do this before it:
+#   kubectl -n velib delete cronjob collector-stop
+# To start them again after it (delete the job too if its tries aren't over):
+#   kubectl -n velib scale deployment/collector --replicas=2
+# A cron schedule has no year: delete the job if the cluster is still there in
+# December 2027.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: collector-stop
+  labels:
+    velib/step: run
+---
+# All this identity may do: read the one Deployment and change its copy count.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: collector-stop
+  labels:
+    velib/step: run
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["collector"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["collector"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: collector-stop
+  labels:
+    velib/step: run
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: collector-stop
+subjects:
+  - kind: ServiceAccount
+    name: collector-stop
+    namespace: velib
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: collector-stop
+  labels:
+    app.kubernetes.io/name: collector-stop
+    velib/step: run
+spec:
+  schedule: "15 1-6 19 12 *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 6
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: collector-stop
+    spec:
+      backoffLimit: 3
+      # Ends a stuck try well before the next one is due.
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: collector-stop
+        spec:
+          restartPolicy: Never
+          serviceAccountName: collector-stop
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: stop
+              # The Kubernetes project's own kubectl image, in the cluster's version.
+              image: registry.k8s.io/kubectl:v1.36.2@sha256:b0d792e0d8dfb9bb1b922b78b23137e2a34bb6f9667640353a9d2aadd1fd7761
+              # No --request-timeout: with it, kubectl ignores the pod's own login to the
+              # cluster and tries localhost:8080. activeDeadlineSeconds ends a stuck call.
+              args:
+                - --namespace=velib
+                - scale
+                - deployment/collector
+                - --replicas=0
+              # Small enough for the room left on the machines already running: the
+              # disk quota can't hold another default one (deploy/forecast-hourly/README.md).
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 50m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]

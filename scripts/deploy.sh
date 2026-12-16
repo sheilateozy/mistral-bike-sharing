@@ -206,8 +206,14 @@ if [[ "$skip_collector" == true ]]; then
 fi
 
 echo "==> Collector"
+# collector.yaml names no copy count (its comment says why), so a new Deployment
+# would start with Kubernetes' default of one. Later releases keep the count.
+deployed="$(kube -n velib get deployment collector --ignore-not-found -o name)"
 preview_step run
 apply_step run
+if [[ -z "$deployed" ]]; then
+  kube -n velib scale deployment/collector --replicas=2
+fi
 if ! kube -n velib rollout status deployment/collector --timeout=900s; then
   echo "The collector didn't come up. Its pods and their latest events:" >&2
   kube -n velib get pods -l app.kubernetes.io/name=collector -o wide >&2 || true
