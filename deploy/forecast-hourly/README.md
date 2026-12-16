@@ -1,10 +1,15 @@
 # Live hourly forecast on the cluster
 
 This folder runs the live hourly forecast (`velib.agent.timestral.hourly`) as a
-Kubernetes CronJob. At 8 minutes past every hour (UTC), one pod forecasts the
+Kubernetes CronJob. At 8 minutes past every hour, one pod forecasts the
 development ten for the hour that has just ended: bikes available, pick-ups and
 returns, 3 hours ahead, at all 21 levels. It saves one live run in
 `agent.forecast_runs` and its 1,890 rows in `agent.forecasts`.
+
+The schedule ends with the take-home week: the last run starts at 23:08 Paris time
+on Friday 18 December 2026. To run longer, widen the days in `cronjob.yaml`. The
+collectors stop two hours later (`deploy/base/collector-stop.yaml`), and without
+them there are no new hours to forecast.
 
 ## One hour, step by step
 

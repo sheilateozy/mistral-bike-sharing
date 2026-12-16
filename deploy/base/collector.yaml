@@ -1,4 +1,5 @@
-# The collector: two copies, always running, in two different zones.
+# The collector: two copies, always running, in two different zones, until
+# collector-stop.yaml stops them at the end of the take-home week.
 # Both fetch every minute. That is safe because a raw file is saved under the
 # feed's own timestamp and the bucket refuses a second save of the same name.
 apiVersion: apps/v1
@@ -9,7 +10,9 @@ metadata:
     app.kubernetes.io/name: collector
     velib/step: run
 spec:
-  replicas: 2
+  # No `replicas` here, on purpose: applying this file then keeps the count the
+  # cluster has, so it can't start the collectors again after collector-stop.yaml
+  # set it to 0. scripts/deploy.sh sets 2 on the first release.
   selector:
     matchLabels:
       app.kubernetes.io/name: collector

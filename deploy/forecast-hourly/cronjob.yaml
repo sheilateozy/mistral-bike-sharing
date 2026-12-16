@@ -1,4 +1,5 @@
-# The live hourly forecast: at 8 minutes past every hour (UTC), one pod forecasts
+# The live hourly forecast: at 8 minutes past every hour, until 23:08 Paris time on
+# Friday 18 December 2026 (the end of the take-home week), one pod forecasts
 # the development ten for the hour that has just ended and saves the run in
 # agent.forecasts (velib.agent.timestral.hourly says how).
 #
@@ -18,8 +19,11 @@ metadata:
     app.kubernetes.io/name: forecast-hourly
     velib/step: forecast-hourly
 spec:
-  schedule: "8 * * * *"
-  timeZone: Etc/UTC
+  # 12 to 18 December, Paris days. Paris is a whole hour ahead of UTC, so 8 past is
+  # the same minute in both. A cron schedule has no year: delete this CronJob if the
+  # cluster is still there in December 2027.
+  schedule: "8 * 12-18 12 *"
+  timeZone: Europe/Paris
   # An hour never overlaps the next: a start due while a run is still going is skipped.
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
