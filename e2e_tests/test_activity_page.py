@@ -1432,10 +1432,10 @@ def test_each_verdict_badge_sits_just_after_its_move_on_one_line_in_the_busiest_
         # The same page, made narrower without a reload, as a reader drags the window.
         page.set_viewport_size({"width": 1280, "height": 800})
         page.wait_for_function(
-            """() => [...document.querySelectorAll(".float")].every((f) => {
-                const r = f.getBoundingClientRect();
-                return r.right <= innerWidth && f.dataset.glide !== "true";
-            })"""
+            # Every card inside the window, and none still gliding to its new place.
+            """() => document.getAnimations().length === 0
+                && [...document.querySelectorAll(".float")].every(
+                    (f) => f.getBoundingClientRect().right <= innerWidth)"""
         )
         _badges_on_their_lines(page, "10:00 after a resize", 8)
 
