@@ -154,7 +154,7 @@ export function HourView({
   const column = (list: Station[], side: string) => (
     <ul className="slots" aria-label={`Stations ${side}`}>
       {list.map((place) => {
-        // A station with nothing to do this hour shows nothing here; its dot stays on the map.
+        // A station with nothing to read this hour shows nothing here; its dot stays on the map.
         const station = byId.get(place.station_id);
         if (!station || station.display !== "card" || !data) return null;
         return (

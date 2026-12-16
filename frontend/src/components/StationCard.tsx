@@ -62,8 +62,8 @@ function fit(main: HTMLElement): boolean {
 }
 
 /**
- * A station with something to do this hour, for the operator: the move, the agent's
- * reason, each report in its own block, and, once scored, what the move would save.
+ * A station with something for the operator to read this hour: the move, the agent's
+ * reason and each report in its own block.
  * Only the agent's own words describe the problem.
  */
 export function StationCard({
