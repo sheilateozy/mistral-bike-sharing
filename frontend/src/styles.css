@@ -984,16 +984,6 @@ a.cite:hover {
   color: var(--ink-soft);
 }
 
-.credit {
-  position: absolute;
-  right: var(--side);
-  bottom: 12px;
-  font-size: 0.62rem;
-  color: var(--ink-faint);
-  opacity: 0.75;
-  pointer-events: none;
-}
-
 /* A card floats beside its station's dot, joined to it by a thin line. */
 .floats {
   margin: 0;

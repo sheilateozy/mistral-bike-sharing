@@ -97,8 +97,7 @@ function keyOf(width: number, height: number, keep: Rect[], items: Item[]): stri
 }
 
 /**
- * What no card may cover, the same every hour of a day: the map key and the credit as
- * drawn, and room for the day total (top left) and for the hour's notice (top centre),
+ * What no card may cover, the same every hour of a day: the map key as drawn, and room for the day total (top left) and for the hour's notice (top centre),
  * whatever their text this hour.
  */
 function keepClear(stage: HTMLElement, width: number): Rect[] {
@@ -349,8 +348,6 @@ export function ParisMap({
       </div>
       {notice}
       <MapKey />
-      {/* The map data's licence (ODbL) asks for this credit wherever the map is shown. */}
-      <small className="credit keep-clear">{paris.credit}</small>
       <ul className="floats" aria-label="Stations with something to read">
         {cards.map((placeOf) => {
           const station = byId.get(placeOf.station_id) as StationHour;

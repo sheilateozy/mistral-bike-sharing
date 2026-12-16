@@ -118,8 +118,9 @@ def _layout(page: playwright.sync_api.Page) -> dict[str, Any]:
     # A card stays hidden until it is placed.
     cards = page.get_by_role("list", name="Stations with something to read")
     expect(cards.get_by_role("article").first).to_be_visible()
+    # A function, not a bare expression: the page's Content-Security-Policy refuses eval.
     page.wait_for_function(
-        "[...document.querySelectorAll('.float')].every(e => e.getAnimations().length === 0)"
+        "() => [...document.querySelectorAll('.float')].every(e => e.getAnimations().length === 0)"
     )
     return page.evaluate(
         """() => {
@@ -593,9 +594,8 @@ def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
     expect(key.get_by_role("listitem")).to_have_text(
         ["Add bikes", "Remove bikes", "1Urgency rank", "!Unusual trips"]
     )
-    # Where the map data comes from is only the small credit on the map, never in the key.
-    expect(key).not_to_contain_text("Map data")
-    expect(page.get_by_text("Ville de Paris, ODbL")).to_be_visible()
+    # The page names no map data source anywhere.
+    expect(page.get_by_text(re.compile("Map data|ODbL"))).to_have_count(0)
 
 
 def _call_view(where: playwright.sync_api.Locator) -> dict[str, Any]:
