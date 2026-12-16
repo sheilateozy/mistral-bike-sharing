@@ -277,3 +277,85 @@ def test_passages_that_fill_the_limit_exactly_leave_no_room_for_the_next() -> No
 def test_a_page_never_shows_more_than_its_limit(highlights: list[str]) -> None:
     shown = search.cut(_page(1, *highlights), search.SearchLimits(results=5, chars_per_result=1500))
     assert sum(len(passage) for passage in shown.highlights) <= 1500
+
+
+def dated(*dates: str | None) -> httpx2.Response:
+    """Exa's 200 answer with one page per date, each page's url naming its date."""
+    pages = [
+        {"url": f"https://example.org/{number}", "publishedDate": date, "highlights": ["x"]}
+        for number, date in enumerate(dates)
+    ]
+    return httpx2.Response(200, json={"results": pages, "costDollars": {"total": 0.007}})
+
+
+SAME_DAY = (
+    "2026-12-10T00:00:00.000Z",  # the cutoff's day, time unknown: dropped
+    "2026-12-10T00:00:00Z",  # the same, written another way: dropped
+    "2026-12-10T09:15:00.000Z",  # a real time before the cutoff: kept
+    "2026-12-09T00:00:00.000Z",  # the day before, time unknown: kept
+    None,  # no date at all: kept
+)
+
+
+async def test_a_replay_drops_pages_dated_only_by_the_cutoff_s_day_and_logs_how_many() -> None:
+    # 16:00 UTC on 10 December: Exa lets in a page dated 10 December at 00:00 UTC, the
+    # day with no time, though it may be from 18:33 that day.
+    exa = Exa(dated(*SAME_DAY))
+    cutoff = datetime.datetime(2026, 12, 10, 16, tzinfo=datetime.UTC)
+    backend = search.ExaSearch(
+        search.make_exa_client(KEY, httpx2.MockTransport(exa)), published_before=cutoff
+    )
+
+    with structlog.testing.capture_logs() as logs:
+        found = await backend.search("ligne 3 interrompue", "Is line 3 running?")
+
+    assert [page.url for page in found.results] == [
+        "https://example.org/2",
+        "https://example.org/3",
+        "https://example.org/4",
+    ]
+    assert found.cost_usd == 0.007
+    # Nothing tells the model; the log counts the drops.
+    assert found.notices == []
+    (dropped,) = [log for log in logs if log["event"] == "review_search_day_only_pages_dropped"]
+    assert dropped["dropped"] == 2
+
+
+async def test_a_cutoff_just_after_paris_midnight_drops_both_days_midnights() -> None:
+    # 00:30 Paris on 11 December is 23:30 UTC on 10 December: the Paris day is the 11th,
+    # the UTC day the 10th. A page dated either day with no time may come after the cutoff.
+    exa = Exa(
+        dated("2026-12-10T00:00:00.000Z", "2026-12-11T00:00:00.000Z", "2026-12-09T00:00:00.000Z")
+    )
+    cutoff = datetime.datetime(2026, 12, 10, 23, 30, tzinfo=datetime.UTC)
+    backend = search.ExaSearch(
+        search.make_exa_client(KEY, httpx2.MockTransport(exa)), published_before=cutoff
+    )
+
+    found = await backend.search("grève", "Any strike?")
+
+    assert [page.url for page in found.results] == ["https://example.org/2"]
+
+
+async def test_a_live_search_keeps_every_page_as_exa_gave_it() -> None:
+    exa = Exa(dated(*SAME_DAY, "not a date"))
+
+    with structlog.testing.capture_logs() as logs:
+        found = await exa_search(exa).search("ligne 3 interrompue", "Is line 3 running?")
+
+    assert [page.publishedDate for page in found.results] == [*SAME_DAY, "not a date"]
+    assert "endPublishedDate" not in json.loads(exa.requests[0].content)
+    assert not [log for log in logs if "dropped" in log["event"]]
+
+
+async def test_a_page_whose_date_cannot_be_read_is_kept_in_a_replay() -> None:
+    exa = Exa(dated("not a date", "2026-12-10"))
+    cutoff = datetime.datetime(2026, 12, 10, 16, tzinfo=datetime.UTC)
+    backend = search.ExaSearch(
+        search.make_exa_client(KEY, httpx2.MockTransport(exa)), published_before=cutoff
+    )
+
+    found = await backend.search("x", "y")
+
+    # A bare day, without a time, is a day with no time too.
+    assert [page.url for page in found.results] == ["https://example.org/0"]

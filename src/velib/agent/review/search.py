@@ -8,6 +8,7 @@ the same code, so the LLM sees the same fields either way.
 import asyncio
 import datetime
 import pathlib
+import zoneinfo
 from typing import Any, Final, Protocol
 
 import httpx2
@@ -19,6 +20,7 @@ logger = structlog.get_logger()
 
 # Exa's search endpoint (https://exa.ai/docs/reference/search, read 14 Dec 2026).
 EXA_SEARCH_URL: Final = "https://api.exa.ai/search"
+_PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 # One try at a search may take this long. Exa's `auto` search usually answers in a few seconds.
 TRY_SECONDS: Final = 30.0
 # Statuses a retry can outlast: "slow down", and any server-side error.
@@ -150,6 +152,34 @@ def _exa_error(response: httpx2.Response) -> str:
     return str(said)[:300] if said else "no reason given"
 
 
+def _day_only(published: str | None) -> datetime.date | None:
+    """The day of a date Exa gave with no time of day (exactly midnight UTC); else None."""
+    if published is None:
+        return None
+    try:
+        moment = datetime.datetime.fromisoformat(published)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:  # Exa gives UTC; a bare day such as "2026-12-10" has no zone
+        moment = moment.replace(tzinfo=datetime.UTC)
+    moment = moment.astimezone(datetime.UTC)
+    return moment.date() if moment.timetz().replace(tzinfo=None) == datetime.time() else None
+
+
+def _drop_day_only_pages(found: SearchResponse, cutoff: datetime.datetime) -> SearchResponse:
+    """`found` without the pages dated only by the cutoff's own day, UTC or Paris.
+
+    Exa writes a date it knows only to the day as midnight UTC, so such a page
+    passes a cutoff later that day though it may come after it. An undated page is
+    kept: most event listings have none. The drops are logged, never shown.
+    """
+    days = {cutoff.astimezone(datetime.UTC).date(), cutoff.astimezone(_PARIS).date()}
+    kept = [page for page in found.results if _day_only(page.publishedDate) not in days]
+    if len(kept) < len(found.results):
+        logger.info("review_search_day_only_pages_dropped", dropped=len(found.results) - len(kept))
+    return found.model_copy(update={"results": kept})
+
+
 class ExaSearch:
     """The live back end: each search is one request to Exa."""
 
@@ -159,8 +189,8 @@ class ExaSearch:
         """`client` comes from `make_exa_client`; the caller closes it.
 
         `published_before` is a cutoff for recording a past night's results: Exa then
-        drops every page published after it. Only backend code can set it. A live
-        run sets none.
+        drops every page published after it, and this drops the pages dated only by
+        the cutoff's own day. Only backend code can set it. A live run sets none.
         """
         if published_before is not None and published_before.tzinfo is None:
             raise ValueError("published_before needs a time zone, or the cutoff could move")
@@ -195,7 +225,10 @@ class ExaSearch:
             raise SearchFailed(
                 f"The search service could not be reached ({type(error).__name__})."
             ) from error
-        return read_exa_response(body)
+        found = read_exa_response(body)
+        if self._published_before is None:
+            return found
+        return _drop_day_only_pages(found, self._published_before)
 
 
 class SavedSearch:

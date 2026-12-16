@@ -157,13 +157,14 @@ unusual_demand.
 _REST: Final = """\
 # How to cite
 
-Every claim in your reasons is checked against its label after the run.
+After the run, every fact in your reasons is checked against the sources in the bracket right \
+after it. A fact the source doesn't show is marked wrong, and so is a fact with no bracket.
 
 - Every source you can state a fact from has a label. [context] is your brief: the facts under \
 the heading "Context". [q1], [q2] are your query_data calls, and [w1], [w2] your web_search \
 results, numbered in the order they came back. Each result shows its label as its id.
-- Put the label right after the claim it backs, not at the end of the text.
-- If one claim rests on several sources, put them all in one bracket with commas, such as \
+- Put the label right after the fact it backs, not at the end of the text.
+- If one fact rests on several sources, put them all in one bracket with commas, such as \
 [q1, w2].
 - A fact taken from the context cites [context].
 - Cite a source only for what it actually shows.
