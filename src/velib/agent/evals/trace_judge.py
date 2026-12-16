@@ -29,7 +29,7 @@ import pydantic
 from velib.agent.evals import claude
 from velib.agent.evals.saved_runs import SavedRun
 
-PROMPT_VERSION: Final = "judge-2026-12-16.2"
+PROMPT_VERSION: Final = "judge-2026-12-16.3"
 EFFORT: Final[claude.Effort] = "high"
 MAX_TOKENS: Final = 16_000
 
@@ -46,7 +46,7 @@ Decide one thing: do the move and the reports follow from what the agent was giv
 
 1. New. The change rests on at least one fact the forecast could not know, such as an event, a strike or a closed street. These are not new, because code's proposal already used them: the bikes there now, the forecast and how wide it is, and the trips of recent hours. Something that has run for weeks, or happens every week, is not new either.
 2. In range. That fact applies to this station, on this date, during the next 3 hours. An event that is far away, over, or starts later does not count.
-3. Right way, sensible size. First say which way the fact moves bikes: whether it brings bikes to this station or takes them away, and in which of the 3 hours. Riders arriving on bikes bring them; riders leaving on bikes take them away. Then compare that with the change: a fact that takes bikes away supports adding bikes or removing fewer, and one that brings bikes supports removing bikes or adding fewer. A change the other way fails. The size of the change fits the size of the fact: a small workshop does not justify doubling a move. Do not work out the exact number yourself. Fail it only when the size is clearly out of proportion, or no link is given at all.
+3. Right way, sensible size. First say which way the fact moves bikes: whether it brings bikes to this station or takes them away, and in which of the 3 hours. Work it out from where riders start and end, not from the agent's own account: people leaving a place near the station take bikes from it, and people arriving at a place near the station return bikes to it. Then compare that with the change: a fact that takes bikes away supports adding bikes or removing fewer, and one that brings bikes supports removing bikes or adding fewer. A change the other way fails. The size of the change fits the size of the fact: a small workshop does not justify doubling a move. Do not work out the exact number yourself. Fail it only when the size is clearly out of proportion, or no link is given at all.
 4. Deadline. If the agent changed the deadline, a fact with a time supports the new one.
 
 # Check for a kept move

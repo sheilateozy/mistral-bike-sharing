@@ -169,4 +169,7 @@ def test_check_3_asks_for_the_facts_direction_first_then_compares_it_with_the_ch
         "Then compare"
     )
     assert "in which of the 3 hours" in check
-    assert trace_judge.PROMPT_VERSION == "judge-2026-12-16.2"
+    # Worked out from where riders start and end, not taken from the agent's own words.
+    assert "people leaving a place near the station take bikes from it" in check
+    assert "not from the agent's own account" in check
+    assert trace_judge.PROMPT_VERSION == "judge-2026-12-16.3"
