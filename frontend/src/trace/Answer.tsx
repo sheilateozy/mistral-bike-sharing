@@ -110,6 +110,8 @@ export function Decision({
         runId={runId}
         savedInstead={savedInstead}
         onCite={onCite}
+        moveVerdict={decision?.move_verdict ?? null}
+        reportsVerdict={decision?.reports_verdict ?? null}
       />
       {cited.length > 0 && (
         <section className="cited" aria-label="Cited tool calls">

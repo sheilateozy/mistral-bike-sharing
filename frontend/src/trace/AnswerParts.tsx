@@ -1,4 +1,5 @@
-import type { Move, Passage, Report } from "../api.ts";
+import type { Move, Passage, Report, Verdict } from "../api.ts";
+import { MissedReport, SoundMark } from "../components/Marks.tsx";
 import { moveText, moveTone } from "../components/moves.ts";
 import { Passages } from "../components/Passages.tsx";
 
@@ -20,6 +21,8 @@ export function AnswerParts({
   runId,
   savedInstead = null,
   onCite,
+  moveVerdict = null,
+  reportsVerdict = null,
 }: {
   decision: "keep" | "change" | null;
   move: Move | null;
@@ -30,6 +33,9 @@ export function AnswerParts({
   runId: string;
   savedInstead?: Move | null;
   onCite?: (label: string) => void;
+  /** The trace judge's verdicts, for the saved decision only. */
+  moveVerdict?: Verdict | null;
+  reportsVerdict?: Verdict | null;
 }) {
   const shown = decision === "keep" ? (proposal ?? move) : move;
   return (
@@ -37,6 +43,7 @@ export function AnswerParts({
       {shown && (
         <p className="decision-move" data-tone={moveTone(shown)}>
           {moveText(shown, clock)}
+          {moveVerdict && <SoundMark verdict={moveVerdict} what="Move" />}
         </p>
       )}
       {savedInstead && <p className="quiet">Saved instead: {moveText(savedInstead, clock)}</p>}
@@ -44,6 +51,9 @@ export function AnswerParts({
         <p className="prose">
           <Passages passages={reason} runId={runId} onCite={onCite} />
         </p>
+      )}
+      {reportsVerdict && !reportsVerdict.sound && reports.length === 0 && (
+        <MissedReport verdict={reportsVerdict} />
       )}
       {reports.length > 0 && (
         <ul className="reports answer-reports">
@@ -57,6 +67,7 @@ export function AnswerParts({
               <p className="report-head">
                 <span className="report-mark">{report.kind.title}</span>
                 {report.to_do && <span className="report-act">{report.to_do}</span>}
+                {reportsVerdict && <SoundMark verdict={reportsVerdict} what="Report decision" />}
               </p>
               <p className="report-reason">
                 <Passages passages={report.reason} runId={runId} onCite={onCite} />

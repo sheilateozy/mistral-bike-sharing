@@ -1,6 +1,7 @@
 import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 import type { HourState, Station, StationHour } from "../api.ts";
 import { setView } from "../url.ts";
+import { MissedReport, SoundMark } from "./Marks.tsx";
 import { markOf, moveOf, moveText, moveTone } from "./moves.ts";
 import { Passages } from "./Passages.tsx";
 
@@ -104,6 +105,7 @@ export function StationCard({
         {move && (
           <p className="move" data-tone={moveTone(move)} data-pending={!decision}>
             {moveText(move, clock)}
+            {decision?.move_verdict && <SoundMark verdict={decision.move_verdict} what="Move" />}
             {!decision && (
               <span className="pending">
                 {hourState === "running" ? "pending" : "no answer saved"}
@@ -121,6 +123,9 @@ export function StationCard({
             <Passages passages={decision.reason} runId={runId} />
           </p>
         )}
+        {decision?.reports_verdict &&
+          !decision.reports_verdict.sound &&
+          decision.reports.length === 0 && <MissedReport verdict={decision.reports_verdict} />}
         {decision && decision.reports.length > 0 && (
           <ul className="reports">
             {decision.reports.map((report, index) => (
@@ -133,6 +138,9 @@ export function StationCard({
                 <p className="report-head">
                   <span className="report-mark">{report.kind.title}</span>
                   {report.to_do && <span className="report-act">{report.to_do}</span>}
+                  {decision.reports_verdict && (
+                    <SoundMark verdict={decision.reports_verdict} what="Report decision" />
+                  )}
                 </p>
                 {report.reason.length > 0 && (
                   <p className="report-reason">

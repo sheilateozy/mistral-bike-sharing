@@ -60,10 +60,21 @@ export interface Citation {
   seq: number | null;
 }
 
-/** A stretch of a reason's text, then the labels cited right after it. */
+/** One fact a reason states, as the grounding judge read it. */
+export interface Fact {
+  text: string;
+  supported: boolean;
+  why: string | null;
+}
+
+/**
+ * A stretch of a reason's text, then the labels cited right after it. `facts` rest on
+ * those labels (null when no judge read the run); with no labels, they cite nothing.
+ */
 export interface Passage {
   text: string;
   citations: Citation[];
+  facts: Fact[] | null;
 }
 
 /** One kind of report, as the agent's instructions define it. */
@@ -122,6 +133,9 @@ export interface Decision {
   agent_run_id: string | null;
   on_need_list: boolean;
   anomaly_fired: boolean;
+  /** The trace judge on the move and on the reports; null when it hasn't read the run. */
+  move_verdict: Verdict | null;
+  reports_verdict: Verdict | null;
 }
 
 /** One station in one hour. */

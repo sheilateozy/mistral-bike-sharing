@@ -2406,3 +2406,189 @@ table.gains td.gain i {
   color: var(--ground-deep);
   background: var(--ink);
 }
+
+/* ---------- The judges' marks on a card and in the trace ---------- */
+
+/* Sound: a small dot and a word after the move and each report; a click shows why. */
+.sound-mark-wrap {
+  display: inline;
+}
+
+.sound-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 12px;
+  padding: 2px 8px 2px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-soft);
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.4;
+  vertical-align: 0.3em;
+  cursor: pointer;
+}
+
+.report-head .sound-mark {
+  margin-left: auto;
+  vertical-align: baseline;
+}
+
+.sound-mark[data-sound="false"] {
+  color: var(--alert);
+}
+
+.sound-mark:hover,
+.sound-mark:focus-visible {
+  background: var(--raise-2);
+}
+
+.sound-mark .judge-dot,
+.mark-pop .judge-dot {
+  width: 9px;
+  height: 9px;
+  cursor: inherit;
+}
+
+.sound-mark .judge-dot[data-sound="false"],
+.mark-pop .judge-dot[data-sound="false"] {
+  box-shadow: inset 0 0 0 1.75px var(--alert);
+}
+
+.missed-report {
+  margin: 10px 0 0;
+  color: var(--alert);
+  font-size: 0.92rem;
+}
+
+.missed-report .sound-mark {
+  margin-left: 6px;
+  vertical-align: baseline;
+}
+
+/* The pop-ups sit in the browser's top layer; script places them by their button. */
+.mark-pop,
+.fact-tip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raise);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 0.88rem;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  /* A badge keeps to its word with nowrap; the box inside it must wrap again. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 12px 32px rgb(5 10 25 / 45%);
+}
+
+.mark-pop {
+  width: min(360px, calc(100vw - 16px));
+  padding: 14px 40px 16px 16px;
+}
+
+.mark-pop:popover-open,
+.fact-tip:popover-open {
+  display: block;
+}
+
+.mark-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.mark-pop-body {
+  display: block;
+  color: var(--ink-soft);
+}
+
+.mark-pop-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mark-pop-close:hover {
+  background: var(--raise-2);
+  color: var(--ink);
+}
+
+/* Grounded: a badge in the colour of the facts resting on it. */
+.cite[data-facts="backed"] {
+  color: var(--ground-deep);
+  background: color-mix(in oklab, var(--s-agent) 85%, transparent);
+}
+
+.cite[data-facts="unbacked"] {
+  color: var(--ground-deep);
+  background: var(--alert);
+}
+
+a.cite[data-facts]:hover {
+  color: var(--ground-deep);
+  filter: brightness(1.08);
+}
+
+span.cite[data-facts] {
+  cursor: default;
+}
+
+.cite-missing[data-facts] .missing {
+  color: var(--ground-deep);
+}
+
+.fact-tip {
+  width: min(380px, calc(100vw - 16px));
+  padding: 6px 14px;
+}
+
+.fact-tip-row {
+  display: block;
+  padding: 8px 0;
+}
+
+.fact-tip-row + .fact-tip-row {
+  border-top: 1px solid color-mix(in oklab, var(--line) 60%, transparent);
+}
+
+.fact-tip-verdict {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--s-agent);
+}
+
+.fact-tip-row[data-supported="false"] .fact-tip-verdict {
+  color: var(--alert);
+}
+
+.fact-tip-text {
+  display: block;
+  font-family: var(--serif);
+}
+
+.fact-tip-why {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-soft);
+}
