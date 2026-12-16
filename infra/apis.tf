@@ -11,6 +11,7 @@ locals {
     "iamcredentials.googleapis.com",    # lets a pod act as its Google service account
     "logging.googleapis.com",           # logs
     "monitoring.googleapis.com",        # alerts
+    "run.googleapis.com",               # Cloud Run: the activity page (web.tf)
     "secretmanager.googleapis.com",     # keeps the two database passwords
     "servicenetworking.googleapis.com", # the private link between the cluster and the database
     "sqladmin.googleapis.com",          # Cloud SQL (Postgres)

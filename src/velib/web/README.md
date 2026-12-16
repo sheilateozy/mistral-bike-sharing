@@ -36,7 +36,12 @@ For work on the page itself, run `uv run fastapi dev` and `npm --prefix frontend
 | `WEB_DEVELOPMENT_DATABASE_URL` | The database the development week (5 to 11 December) is read from: its replay sets. Unset means "isn't set up here". |
 | `WEB_LIVE_DATABASE_URL` | The database the live week (12 to 18 December) is read from: the live job's runs. Unset means "isn't set up here". |
 
-The two URLs may be the same database, as in the cloud: the development week shows only replay runs and the live week only live runs, whatever database each reads.
+| `WEB_DATABASE_HOST`, `WEB_DATABASE_PORT`, `WEB_DATABASE_NAME`, `WEB_DATABASE_USER`, `WEB_DATABASE_PASSWORD` | Instead of the URLs: one database named by its parts, which every week without a URL of its own reads. The password comes alone, so in the cloud it comes straight from Secret Manager and sits in no plain variable. All four (the port defaults to 5432) or none. |
+| `WEB_FRONTEND_BUILD` | Where the built page is. The default is `frontend/dist`; the image sets its own. |
+
+The two URLs may be the same database, as in the cloud: the development week shows only replay runs and the live week only live runs, whatever database each reads. Weeks on the same database share one pool. However many weeks it reads, one copy of the server holds at most 4 connections (`MAX_CONNECTIONS` in `sources.py`).
+
+Every response carries the usual security headers (`SECURITY_HEADERS` in `main.py`) and `X-Robots-Tag: noindex`, and the page has a robots meta tag: search engines don't list it. `/api/health` answers without touching the database.
 
 The settings can also go in `.env`.
 
@@ -64,3 +69,23 @@ Reasoning effort, the turn limit and the tool definitions aren't saved on the `a
 ## Map
 
 `frontend/src/map/paris.json` is drawn from Paris open data (districts, and the Seine and canals), credited "Ville de Paris, ODbL". `scripts/build_paris_map.py` rebuilds it. No map service or account is needed.
+
+## In the cloud
+
+`infra/web.tf` runs the page on Cloud Run in Paris: one service, 1 to 2 copies, private until `web_public` is set. Its image is `docker/web.Dockerfile`; Google's Auth Proxy runs beside it, because the database takes no other connections. Both weeks read the live database as the `web` login, whose role `web_ro` reads the eight tables the page shows and nothing else. It costs about $9 for 14 days, nearly all of it the one copy kept warm. Nothing in it expires: it stays until someone removes it.
+
+Set it up in this order. Each step that changes the cloud needs the owner's go.
+
+1. **The role.** Release the collector with `scripts/deploy.sh`, which applies migration `affb63bd59f5` (role `web_ro`).
+2. **The image.** `scripts/web_image.sh` builds it in Cloud Build and writes its digest to `infra/web_image.auto.tfvars` (Git ignores it).
+3. **The service, private.** `terraform -chdir=infra plan -out=web.tfplan`, read it, then `terraform -chdir=infra apply web.tfplan`. This adds the `web` login and its password, the page's service account, the `velib-web` subnet, the Cloud Run API and the service.
+4. **The connection cap.** Rerun `scripts/limit_login_connections.py` as its docstring says, so `web` may hold at most 8 connections.
+5. **Check it,** still private: `gcloud run services proxy velib-web --region europe-west9 --port 8081`, then open <http://127.0.0.1:8081>. Both weeks load, and `curl -sI http://127.0.0.1:8081/api/health` shows `200` with `x-robots-tag: noindex, nofollow`. The service's logs show no errors from either container.
+6. **Public,** after the owner's separate go: set `web_public = true` in `infra/terraform.tfvars`, plan and apply as in step 3. `terraform -chdir=infra output -raw web_url` is the address to share.
+
+To undo:
+
+- **Private again:** set `web_public = false` (or remove the line), plan and apply.
+- **A bad image:** run step 2 from a good commit, then step 3. Cloud Run keeps the old revision serving until the new one passes its health check.
+- **Remove the page:** delete `infra/web_image.auto.tfvars`, plan and apply: the service goes. The subnet can be removed 1 to 2 hours later, once Cloud Run has let go of its addresses. Removing the login and its role takes `web` out of `logins.tf`, then a migration downgrade below `affb63bd59f5`.
+
