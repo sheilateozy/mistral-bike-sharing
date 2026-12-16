@@ -40,9 +40,7 @@ NOTE_REFUSED_ABOVE: Final = 170
 REPORT_KINDS: Final = ("station_fault", "access_blocked", "other")
 ANOMALY_REPORT_KINDS: Final = ("unusual_demand", "ordinary", "unexplained")
 
-_KEEP_NULL: Final = (
-    "With keep, leave direction, bikes_needed and by_when null; the proposed move stands."
-)
+_KEEP_NULL: Final = "With keep, leave direction, bikes_needed and by_when null; the proposed move is filled in for you."
 _CITE: Final = "Put a label right after each fact, such as [context], [q1] or [q1, w2]."
 
 

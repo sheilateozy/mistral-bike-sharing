@@ -1,10 +1,12 @@
-"""The station run's brief: every fact code hands it, under the heading "Context".
+"""The station run's brief: every fact the run is given, under the heading "Context".
 
 Times are Paris times only. An hour is written by its Paris start and end, such as
 "14:00-15:00". Forecast numbers are shown to one decimal; chances as whole percents.
 """
 
+import zoneinfo
 from collections.abc import Sequence
+from typing import Final
 
 from velib.agent.review.station.facts import (
     AnomalyFacts,
@@ -15,6 +17,8 @@ from velib.agent.review.station.facts import (
     WeatherHour,
 )
 
+_PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
+_DID: Final = {"keep": "You kept the proposed move.", "change": "You changed the proposed move."}
 _DIRECTION_WORDS: dict[Direction, tuple[str, str]] = {
     "add_bikes": ("add", "add bikes"),
     "remove_bikes": ("remove", "remove bikes"),
@@ -64,16 +68,6 @@ def _move_words(direction: Direction | None, bikes_needed: int, by_when: str | N
     return f"{_DIRECTION_WORDS[direction][0]} {bikes_needed} bikes {when}"
 
 
-def _why(facts: StationFacts) -> str:
-    """Why the station got a run."""
-    reasons = []
-    if facts.on_need_list:
-        reasons.append("it is on the need list")
-    if facts.anomaly_fired:
-        reasons.append("an anomaly fired here")
-    return ", and ".join(reasons)
-
-
 def _steps(facts: StationFacts) -> str:
     """Timestral's chances and forecasts for the next 3 hours, and the usual riders."""
     chances = _table(
@@ -97,7 +91,7 @@ def _steps(facts: StationFacts) -> str:
             for step in facts.steps
         ],
     )
-    # The averages are what code sized its move on: shown only when it proposed one.
+    # The averages are what the proposed move was sized on: shown only when there is one.
     sized = facts.on_need_list
     riders = _table(
         [
@@ -130,9 +124,8 @@ def _steps(facts: StationFacts) -> str:
             for step in facts.steps
         ],
     )
-    average = (
-        ", and the average over all 21 levels that the proposed move was sized on" if sized else ""
-    )
+    average = ", and the average over all 21 levels, which the proposed move was sized on"
+    average = average if sized else ""
     return (
         "## The next 3 hours\n\n"
         "Timestral's chance that the station is full, and that it is empty, at the end of each "
@@ -179,29 +172,41 @@ def _weather(weather: Sequence[WeatherHour]) -> str:
 
 
 def _earlier(earlier: Sequence[EarlierAnswer]) -> str:
-    """Every answer saved for the station in the last 6 hours, oldest first."""
+    """Every answer saved for the station in the last 6 hours, oldest first, without notes."""
+    heading = "## Your earlier answers for this station\n\n"
     if not earlier:
-        return "## Earlier answers for this station\n\nNone in the last 6 hours."
+        return heading + "None in the last 6 hours."
     blocks = []
     for answer in earlier:
         move = _move_words(answer.direction, answer.bikes_needed, answer.by_when)
         lines = [
             f"### {answer.paris_time}",
             "",
-            f"- Move: {answer.decision}: {move}",
+            f"- Move: {move}. {_DID[answer.decision]}",
             f"- Reason: {answer.reason}",
         ]
         lines += [f"- Report: {report.kind}: {report.reason}" for report in answer.reports]
         blocks.append("\n".join(lines))
-    # Only the newest answer's note: each run rewrites the note from the one before.
-    newest = earlier[-1]
-    if newest.note_for_next_run:
-        blocks.append(f"Your note from {newest.paris_time}: {newest.note_for_next_run}")
     return (
-        "## Earlier answers for this station\n\n"
-        "Every answer saved for this station in the last 6 hours, oldest first, then the note "
-        "you left yourself in the newest one. With keep, the move shown is the proposed move then. You "
-        "can't see what the operator did with this advice.\n\n" + "\n\n".join(blocks)
+        heading + "What you advised the operator here in the last 6 hours, oldest first. You "
+        "can't see what the operator did with it.\n\n" + "\n\n".join(blocks)
+    )
+
+
+def _note(facts: StationFacts) -> str | None:
+    """The newest answer's note, headed by its run's Paris time; None if it left none.
+
+    The time is the clock of the run that wrote it. Each run rewrites the note from the one
+    before, so an older note is never shown. A note from an earlier Paris day gives that day.
+    """
+    if not facts.earlier or not facts.earlier[-1].note_for_next_run:
+        return None
+    newest = facts.earlier[-1]
+    day, clock = newest.paris_time.rsplit(" ", 1)
+    now = facts.clock.astimezone(_PARIS)
+    when = clock if day == f"{now:%a} {now.day} {now:%b}" else f"{clock} on {day}"
+    return (
+        f"## Your note to yourself from your previous run, at {when}\n\n{newest.note_for_next_run}"
     )
 
 
@@ -272,8 +277,13 @@ def _where(facts: StationFacts) -> list[str]:
     return lines
 
 
+def _sentence(words: str) -> str:
+    """Words as a sentence: "add 3 bikes now" becomes "Add 3 bikes now."."""
+    return f"{words[0].upper()}{words[1:]}."
+
+
 def proposal_words(facts: StationFacts) -> str:
-    """Code's proposal in words, such as "remove 6 bikes by 15:00"; "no move" for an anomaly only."""
+    """The proposed move in words, such as "remove 6 bikes by 15:00"; "no move" for an anomaly only."""
     if not facts.on_need_list:
         return "no move"
     proposal = facts.proposal
@@ -295,14 +305,16 @@ def render_brief(facts: StationFacts) -> str:
     sections = [
         "# Context",
         f"It is {facts.paris_time} in Paris on {facts.paris_date}, a {facts.day_kind}.",
-        f"Why this station has a run: {_why(facts)}.",
         station,
-        f"## The proposed move\n\nThe proposed move: {proposal_words(facts)}.",
+        f"## The proposed move\n\n{_sentence(proposal_words(facts))}",
         _steps(facts),
         _state(facts.state),
         _weather(facts.weather),
-        _earlier(facts.earlier),
     ]
     if facts.anomaly is not None:
         sections.append(_anomaly(facts.anomaly))
+    sections.append(_earlier(facts.earlier))
+    note = _note(facts)
+    if note is not None:
+        sections.append(note)  # always the last section
     return "\n\n".join(sections) + "\n"

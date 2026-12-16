@@ -118,7 +118,7 @@ class EarlierReport(_Fact):
 class EarlierAnswer(_Fact):
     """One answer the agent gave for this station in the last 6 hours, brackets stripped.
 
-    The move is the one that was saved: with "keep", code's own proposal.
+    The move is the one that was saved: with "keep", the proposed move then.
     """
 
     paris_time: str  # such as "Mon 1 Dec 14:00", the Paris time of that answer's clock

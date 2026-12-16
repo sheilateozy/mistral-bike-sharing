@@ -35,7 +35,7 @@ Key: `(forecast_run_id, station_id, target, target_ts, level)`.
 | `value` | The forecast number, in riders or bikes. |
 | `source`, `as_of` | Copied from the run. |
 
-## needs: what each station needs, as worked out each hour
+## needs: what each station needs, worked out from the forecast
 
 Key: `(clock, station_id)`. Each hour, every station of the job is checked. Every station that may fill or empty and needs bikes moved is `listed`. A station that couldn't be worked out is kept too, with a status that says why.
 
@@ -45,7 +45,7 @@ Key: `(clock, station_id)`. Each hour, every station of the job is checked. Ever
 | `rank` | The station's place on the need list, from 1: by `chance` times `riders_expected`, highest first. NULL unless listed. |
 | `name`, `bikes_now`, `docks` | The station's name, its bikes at the end of the hour, and its docks (bikes plus free docks then). |
 | `direction` | `add_bikes` (it could empty) or `remove_bikes` (it could fill). |
-| `bikes_needed` | The bikes the proposed move takes away or brings, always above 0. NULL unless listed. |
+| `bikes_needed` | The bikes in the proposed move, always above 0. NULL unless listed. |
 | `by_when` | When the move must be done by: `now`, or a Paris clock time such as `14:00`, the start of an hour. |
 | `deadline_ts` | The same moment, in UTC. |
 | `chance` | The chance of filling (for `remove_bikes`) or emptying (for `add_bikes`) in the next 3 hours, 0 to 1. |
@@ -78,7 +78,7 @@ Key: `(clock, station_id)`. One row for each station on either list that hour. A
 | `source` | `agent` (an answer that passed the checks) or `fallback` (the proposed move, saved when no valid answer came). |
 | `on_need_list`, `anomaly_fired` | Why the station got a run. |
 | `decision` | `keep` (the proposed move stands) or `change`. NULL for a fallback. |
-| `direction`, `bikes_needed`, `by_when`, `deadline_ts` | The move that was saved, as in `needs`. With `keep`, the proposed move. `direction` and `by_when` are NULL when `bikes_needed` is 0. |
+| `direction`, `bikes_needed`, `by_when`, `deadline_ts` | The move that was saved, as in `needs`. With `keep`, the proposed move itself. `direction` and `by_when` are NULL when `bikes_needed` is 0. |
 | `reason` | Why. Labels such as [q2] in it belong to that run and mean nothing in yours. |
 | `reports` | What the operator was told, as a JSON list of objects with `kind` and `reason`. |
 | `note_for_next_run` | What that run left for the next run at the station: facts it checked, with their hours or dates. Never shown to the operator. |

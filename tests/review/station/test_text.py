@@ -75,9 +75,9 @@ def test_the_prompt_gives_every_instruction_and_the_anomaly_one_only_when_it_fir
     ):
         assert topic in NEED.system_prompt
         assert topic in BOTH.system_prompt
-    assert "An anomaly fired at this station" not in NEED.system_prompt
-    assert "An anomaly fired at this station" in BOTH.system_prompt
-    assert "An anomaly fired at this station" in ANOMALY_ONLY.system_prompt
+    assert "**An anomaly fired here.**" not in NEED.system_prompt
+    assert "**An anomaly fired here.**" in BOTH.system_prompt
+    assert "**An anomaly fired here.**" in ANOMALY_ONLY.system_prompt
 
 
 def test_the_kinds_of_report_carry_what_to_check_and_what_the_operator_does() -> None:
@@ -110,7 +110,7 @@ def test_the_instructions_carry_the_rules_learned_from_the_first_traces() -> Non
     prompt = NEED.system_prompt
     # Reports only when the operator should act; most runs have none.
     assert 'If the honest ending is "no action needed", it isn\'t a report' in prompt
-    assert "Most runs have no report" in prompt
+    assert "Most runs have nothing to report" in prompt
     # A fact the note holds for the 3 hours is not looked up again; what can change is.
     assert "is not looked up again" in prompt
     # The agent can't see what the operator did.
@@ -179,7 +179,7 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
     # Moved on whenever the prompt, the tools or the station map changes.
-    assert PROMPT_VERSION == "station-2026-12-16.20"
+    assert PROMPT_VERSION == "station-2026-12-16.21"
     assert NEED.name == "station"
 
 
@@ -196,25 +196,14 @@ def test_the_brief_gives_the_time_in_paris_and_the_kind_of_day() -> None:
     assert "working day" in brief
 
 
-@pytest.mark.parametrize(
-    ("task", "why"),
-    [
-        (NEED, "it is on the need list"),
-        (BOTH, "it is on the need list, and an anomaly fired here"),
-        (ANOMALY_ONLY, "an anomaly fired here"),
-    ],
-)
-def test_the_brief_says_why_the_station_got_a_run(task: StationTask, why: str) -> None:
-    assert f"Why this station has a run: {why}." in task.brief
-
-
 def test_the_brief_gives_the_station_and_the_proposed_move() -> None:
     brief = NEED.brief
     assert "213688169" in brief
     assert "Godard - Rivoli" in brief
     assert "Bikes now: 18" in brief
     assert "Docks: 20" in brief
-    assert "## The proposed move\n\nThe proposed move: remove 6 bikes by 15:00." in brief
+    assert "## The proposed move\n\nRemove 6 bikes by 15:00.\n" in brief
+    assert "Why this station has a run" not in brief
 
 
 def test_the_brief_says_where_the_station_is() -> None:
@@ -236,21 +225,21 @@ def test_a_station_with_no_known_place_says_neither() -> None:
 
 
 def test_an_anomaly_only_station_has_no_move_proposed() -> None:
-    assert "The proposed move: no move." in ANOMALY_ONLY.brief
+    assert "## The proposed move\n\nNo move.\n" in ANOMALY_ONLY.brief
 
 
 def test_a_proposal_of_zero_bikes_says_so_with_its_direction() -> None:
     task = StationTask(
         station_facts(proposal={"direction": "add_bikes", "bikes_needed": 0, "by_when": None})
     )
-    assert "The proposed move: no move (add bikes, but no number of bikes helps)." in task.brief
+    assert "\n\nNo move (add bikes, but no number of bikes helps).\n" in task.brief
 
 
 def test_a_proposal_for_now_says_now() -> None:
     task = StationTask(
         station_facts(proposal={"direction": "remove_bikes", "bikes_needed": 3, "by_when": "now"})
     )
-    assert "The proposed move: remove 3 bikes now." in task.brief
+    assert "## The proposed move\n\nRemove 3 bikes now.\n" in task.brief
 
 
 def test_the_brief_gives_chances_and_the_forecast_per_hour_with_paris_hour_labels() -> None:
@@ -267,7 +256,7 @@ def test_the_brief_gives_chances_and_the_forecast_per_hour_with_paris_hour_label
         in brief
     )
     assert "| Pick-ups high | Pick-ups average | Returns low |" in brief
-    assert "and the average over all 21 levels that the proposed move was sized on" in brief
+    assert "and the average over all 21 levels, which the proposed move was sized on" in brief
 
 
 def test_an_anomaly_only_brief_has_no_averages_since_code_sized_no_move() -> None:
@@ -311,10 +300,17 @@ def test_unknown_state_and_missing_weather_are_said_plainly() -> None:
 def test_the_brief_gives_each_earlier_answer_with_its_time_move_reason_and_reports() -> None:
     brief = NEED.brief
     assert "Tue 1 Dec 12:00" in brief
-    assert "change: remove 4 bikes by 13:00" in brief
+    assert (
+        "## Your earlier answers for this station\n\nWhat you advised the operator here in "
+        in brief
+    )
+    assert "- Move: remove 4 bikes by 13:00. You changed the proposed move.\n" in brief
     assert "A market fills the square on Tuesdays." in brief
     assert "- Report: station_fault: Its count has not moved since 09:00." in brief
-    assert "Your note from Tue 1 Dec 12:00: No transport strike today. Market until 13:30." in brief
+    assert brief.endswith(
+        "## Your note to yourself from your previous run, at 12:00\n\n"
+        "No transport strike today. Market until 13:30.\n"
+    )
     assert "None in the last 6 hours." in StationTask(station_facts(earlier=[])).brief
 
 
@@ -358,20 +354,21 @@ def test_only_the_newest_earlier_note_is_shown_with_its_time() -> None:
         update={"paris_time": "Tue 1 Dec 13:00", "note_for_next_run": "Strike ends at 15:00."}
     )
     brief = StationTask(station_facts(earlier=[older, newer])).brief
-    assert "Your note from Tue 1 Dec 13:00: Strike ends at 15:00." in brief
+    assert brief.endswith(
+        "## Your note to yourself from your previous run, at 13:00\n\nStrike ends at 15:00.\n"
+    )
     assert "Older note" not in brief
     # A newest answer that left no note shows none, not an older one.
     silent = newer.model_copy(update={"note_for_next_run": None})
     brief = StationTask(station_facts(earlier=[older, silent])).brief
-    assert "Your note from" not in brief
+    assert "## Your note to yourself" not in brief
     assert "Older note" not in brief
 
 
 def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     prompt = NEED.system_prompt
-    note_row = prompt[prompt.index("**The note for the next run.**") :].split("\n\n")[0]
+    note_row = prompt[prompt.index("## The note for the next run\n\n") :].split("\n\n")[1]
     # Why there is a note is said once, in "Your job", before the note is first named.
-    assert "you start each run knowing nothing" not in note_row
     assert "you start each run knowing nothing" in prompt[: prompt.index("# What to do")]
     assert "Only the newest note is shown to you" in note_row
     assert "copy forward what still holds" in note_row
@@ -397,8 +394,8 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
         "move because of it."
     ) in flat
     assert (
-        "**The earlier answers.** You can't see what the operator did with earlier advice, so "
-        "never say whether it was carried out. The bikes now in the context is the real count: "
+        "**The earlier answers.** The context shows what you advised here in the last 6 hours. "
+        "You can't see what the operator did with it, so never say whether it was carried out. The bikes now in the context is the real count: "
         "work from it, and never subtract bikes you advised before."
     ) in flat
     assert (
@@ -487,7 +484,7 @@ def test_facts_in_a_reason_follows_how_to_write_a_reason(task: StationTask) -> N
     after = flat.index(FACTS_IN_A_REASON)
     assert flat.index("**How to write a reason.**") < after
     if task.facts.anomaly_fired:
-        assert after < flat.index("**Only when an anomaly fired.**")
+        assert flat.index("**An anomaly fired here.**") < after
 
 
 AGENT_TIMES = (
@@ -532,9 +529,7 @@ NOTE_NO_LABELS = (
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
 def test_the_note_holds_no_labels_and_nothing_asks_for_them(task: StationTask) -> None:
     flat = _flat(task.system_prompt)
-    row = flat[
-        flat.index("**The note for the next run.**") : flat.index("**How to write a reason.**")
-    ]
+    row = flat[flat.index("## The note for the next run") : flat.index("# How to cite")]
     assert row.strip().endswith(NOTE_NO_LABELS)
     cite = flat[flat.index("# How to cite") : flat.index("# Your tools")]
     assert "These rules are for your reasons. The note for the next run holds no labels." in cite
@@ -547,129 +542,56 @@ def test_the_note_holds_no_labels_and_nothing_asks_for_them(task: StationTask) -
     assert "every label in your reasons exists" in checks
 
 
-# --- The owner's wording batch: no trucks, no code as an actor, the job at the top ---
-
-JOB_PARAGRAPHS = [
-    (
-        "A rider is turned away when they find no bike to take, or no free dock to "
-        "return to. To stop that, the operator adds bikes to a station or removes them. "
-        "For this station, the operator needs to know how many bikes, by when, and why."
-    ),
-    (
-        "Timestral, a forecasting model, forecasts the station's bike count, pick-ups "
-        "and returns for the next 3 hours, as a range. From that forecast, a "
-        "calculation gives a proposed move: the direction (add or remove bikes), how "
-        "many bikes, and by when. It tries every number of bikes and keeps the one that "
-        'should turn away the fewest riders. Your brief, under the heading "Context", '
-        "gives the proposed move and the facts about this station."
-    ),
-    (
-        "You answer two questions about the station: what bikes to move, and what the "
-        "operator should know about it. You keep the proposed move or change it, and "
-        "you report anything the operator should know."
-    ),
-    (
-        "You run for this station again whenever it is listed, often every hour, and "
-        "you start each run knowing nothing. So you also leave a note for the next run: "
-        "a short text to yourself that saves that run from finding out again what you "
-        "already know."
-    ),
-    (
-        "Each look-up you make has a label, such as [q1] for a query or [w1] for a web "
-        "page. You put these labels in your reasons, to show where each fact comes "
-        'from. "How to cite" has the rules.'
-    ),
-    ("You end the run by calling submit_decision."),
-]
-
-FORECAST_KNOWS = (
-    "**What the forecast knows.** The forecast learns from past hours. It is given "
-    "this station's bikes, pick-ups and returns, hour by hour over the past weeks, "
-    "up to the last full hour; how busy the whole network was; how long the "
-    "stations nearby were empty or full; whether this station or those nearby were "
-    "shut; the weather, past and forecast; and which days are weekends, public "
-    "holidays and school holidays. So it already counts on what repeats, such as "
-    "the rush hour or a weekly market, and on what the last hours' trips show. It "
-    "reads no news. It can't know what is different about this hour or this day, "
-    "such as a concert tonight or a metro line that has just closed."
-)
-
-THE_DEFAULT = (
-    "**The default.** Keep the proposed move. It comes from the forecast, and the "
-    "forecast is right in an ordinary hour. The reason then says what is happening "
-    "at the station that calls for the move. What you checked and found clear goes "
-    "in the note for the next run."
-)
-
-CHANGE_NUMBER = (
-    "**When to change the number.** When you've found something different about "
-    "this hour or this day that the forecast can't know, and that changes how many "
-    "riders will come: a match, a concert, a march, a strike, a closed metro line, "
-    "a closed street nearby. Before you change a move, say which way the fact "
-    "pushes riders: does it bring bikes to this station or take them away, and "
-    "during which of the 3 hours? Change the number only when what you found is big "
-    "next to the station's usual riders. If you can't say roughly how many riders "
-    "it adds or removes here, keep the proposed move."
-)
-
-NOTE_ROW = (
-    "**The note for the next run.** Only the newest note is shown to you, so write "
-    "it afresh each time: copy forward what still holds from the note you were "
-    "given, with the time it was checked, drop what has passed, and add what you "
-    "found. A fact in your note that holds for the whole 3 hours, such as a market "
-    "open daily or a station closed for weeks, is not looked up again. Search only "
-    "for what could have changed since the note's check time, such as a strike, a "
-    "march or a line incident, and for what the note doesn't cover; check one of "
-    "those again before you change a move because of it. Events later today that "
-    "could matter go here, not in a report. Put no source labels in it, such as "
-    "[q2] or [w1]: your next run numbers its own look-ups afresh, so they point at "
-    "nothing there."
-)
-
-WIDE = (
-    "**When the forecast is wide.** The context gives the count forecast at three "
-    "levels. A big gap between the low and the high one means Timestral is unsure. "
-    "That alone doesn't justify a different number. Take it as a cue to look harder "
-    "before you keep the proposed move."
-)
-
-WRITE_REASON = (
-    "**How to write a reason.** The operator reads a reason on a small card, next "
-    "to the move itself, and knows nothing about how you work. A reason explains; "
-    "it never tells the operator what to do. For the move, give only what drives "
-    "it: what is happening at the station, and the one or two facts behind the "
-    "number and the time. Short sentences, plain words. Don't restate the move. "
-    "Don't say whether you kept or changed the proposed move, and don't mention the "
-    "calculation, the forecast model, levels, tables or columns. Don't list what "
-    "you checked and found clear: that goes in the note for the next run. Don't "
-    "repeat these instructions. The move's reason may have at most 60 words and a "
-    "report's reason at most 80, not counting the labels."
-)
-
-
-def test_the_job_text_is_the_spec_s_under_the_two_opening_lines() -> None:
-    prompt = NEED.system_prompt
-    assert prompt.startswith(
-        "You advise the operator of Vélib', the bike-share network of Paris, about one station, "
-        "this hour. You are one step of a job that runs every hour for each station that needs "
-        "a look.\n\n# Your job\n\n"
-    )
-    job = prompt[prompt.index("# Your job\n") : prompt.index("# What to do\n")]
-    said = [_flat(paragraph) for paragraph in job.split("\n\n")[1:] if paragraph.strip()]
-    assert said == JOB_PARAGRAPHS
+# --- The owner's restructured text: two decisions first, no trucks, no code as an actor ---
 
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
-def test_what_the_forecast_knows_comes_first_and_the_rows_follow_the_spec(
-    task: StationTask,
-) -> None:
-    flat = _flat(task.system_prompt)
-    assert "# What to do " + FORECAST_KNOWS in flat
-    for row in (THE_DEFAULT, CHANGE_NUMBER, NOTE_ROW, WIDE, WRITE_REASON):
-        assert row in flat
-    assert "a false alarm wastes the operator's time." in flat
-    assert "| `access_blocked` |" in flat
-    assert "| Plans no moves here until it reopens. |" in flat
+def test_the_two_decisions_come_first_under_what_to_do(task: StationTask) -> None:
+    prompt = task.system_prompt
+    assert prompt.startswith(
+        "You advise the operator of Vélib', the bike-share network of Paris, about one station, "
+        "this hour."
+    )
+    what_to_do = prompt[prompt.index("# What to do\n\n") :]
+    assert what_to_do.startswith(
+        "# What to do\n\nYou make two decisions about this station:\n\n"
+        "1. **The bike move.** Keep the proposed move, or change it.\n"
+        "2. **Reports.**"
+    )
+    headings = re.findall(r"^#{1,2} .+$", prompt[: prompt.index("# Times\n")], re.MULTILINE)
+    assert headings == [
+        "# Your job",
+        "# What to do",
+        "## What to look up",
+        "## Decision 1: the bike move",
+        "## Decision 2: reports",
+        "## The reasons you write",
+        "## The note for the next run",
+        "# How to cite",
+        "# Your tools",
+    ]
+    move = prompt[prompt.index("## Decision 1") : prompt.index("## Decision 2")]
+    assert move.index("**What the forecast knows.**") < move.index("**The default.**")
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_no_anomaly_marker_ever_reaches_the_agent(task: StationTask) -> None:
+    assert "<!--" not in task.system_prompt
+    assert "(anomaly)" not in task.system_prompt
+    assert "\n\n\n" not in task.system_prompt.split("# The tables you can query")[0]
+
+
+def test_the_anomaly_parts_go_in_only_when_an_anomaly_fired() -> None:
+    for part in (
+        "**An anomaly fired here.**",
+        "| `unusual_demand` |",
+        "| `ordinary` |",
+        "| `unexplained` |",
+        "The test that separates station_fault",
+    ):
+        assert part not in NEED.system_prompt
+        assert part in BOTH.system_prompt
+        assert part in ANOMALY_ONLY.system_prompt
 
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
@@ -678,8 +600,10 @@ def test_nothing_the_agent_reads_names_trucks_or_code_as_an_actor(task: StationT
     hourly, station = prompt_module._table_maps()
     outside_maps = prompt.removesuffix(hourly + "\n" + station)
     tools = json.dumps([*LOOKUP_TOOLS, task.final_tool])
-    read = f"{outside_maps} {task.brief} {tools}".lower()
+    hourly_ours = [line for line in hourly.splitlines() if "truck_in" in line]
+    read = f"{outside_maps} {task.brief} {tools} {' '.join(hourly_ours)}".lower()
     assert "truck" not in re.sub(r"truck_(in|out)", "", read)
+    assert re.findall(r"\bvans?\b", read) == []
     everything = f"{prompt} {task.brief} {tools}".lower()
     assert "code's" not in everything
     # "Code" as an actor: any "code" but a station's or the weather's.
@@ -699,3 +623,42 @@ def test_a_keep_with_other_numbers_names_the_proposed_move() -> None:
     (found,) = task.problems(answer)
     assert "differ from the proposed move (remove 6 bikes by 15:00)" in found
     assert "code" not in found.lower()
+
+
+def test_the_note_is_the_brief_s_last_section_and_absent_without_one() -> None:
+    for task in (NEED, BOTH):
+        last = task.brief.split("\n## ")[-1]
+        assert last.startswith("Your note to yourself from your previous run, at 12:00\n\n")
+    silent = EARLIER.model_copy(update={"note_for_next_run": None})
+    without = StationTask(station_facts(earlier=[silent]))
+    assert "## Your note to yourself" not in without.brief
+    assert without.brief.split("\n## ")[-1].startswith("Your earlier answers for this station")
+    anomaly_without = StationTask(anomaly_facts(anomaly_fired=True, earlier=[silent]))
+    assert "## Your note to yourself" not in anomaly_without.brief
+    order = [line for line in BOTH.brief.splitlines() if line.startswith("## ")]
+    assert order == [
+        "## The station",
+        "## The proposed move",
+        "## The next 3 hours",
+        "## The station's state",
+        "## The weather",
+        "## The anomaly",
+        "## Your earlier answers for this station",
+        "## Your note to yourself from your previous run, at 12:00",
+    ]
+
+
+def test_a_note_from_an_earlier_paris_day_gives_its_day() -> None:
+    night = EARLIER.model_copy(update={"paris_time": "Mon 30 Nov 23:00"})
+    brief = StationTask(station_facts(earlier=[night])).brief
+    assert "## Your note to yourself from your previous run, at 23:00 on Mon 30 Nov\n\n" in brief
+
+
+def test_the_brief_never_says_keep_or_change_bare() -> None:
+    kept = EARLIER.model_copy(
+        update={"decision": "keep", "direction": None, "bikes_needed": 0, "by_when": None}
+    )
+    brief = StationTask(station_facts(earlier=[kept, EARLIER])).brief
+    assert "- Move: no move. You kept the proposed move.\n" in brief
+    assert "With keep" not in brief
+    assert re.findall(r"\b(keep|change)\b", brief.lower()) == []

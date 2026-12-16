@@ -63,7 +63,7 @@ class StationModels:
         if any(name in brief for name in self._hang):
             await asyncio.Event().wait()
         reports = []
-        if "an anomaly fired here" in brief:
+        if "## The anomaly\n" in brief:
             reports = [
                 {
                     "kind": self._anomaly_kind,

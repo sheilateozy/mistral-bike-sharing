@@ -18,7 +18,7 @@ Key: `(station_id, ts)`. About 1,527 rows per hour, from `2026-10-27 10:00+00`.
 |---|---|
 | `pickups` | Bikes riders took in the hour. A lower bound. 0 can mean "no bike to take": see `station_hourly_model`. |
 | `returns` | Bikes riders brought back. 0 can mean "no free dock". |
-| `truck_in`, `truck_out` | Bikes the operator's vans added and removed. Not in `pickups` or `returns`. |
+| `truck_in`, `truck_out` | Bikes the operator added and removed. Not in `pickups` or `returns`. |
 | `flow_marks` | How many of the hour's four 15-minute flow rows exist (0 to 4). At 0 the four counts above are NULL. |
 | `readings_got` | Minute readings of the station in the hour, about 60. One reading stands for about one minute. |
 | `readings_empty` | Readings that showed 0 bikes: about the minutes the station was empty. |

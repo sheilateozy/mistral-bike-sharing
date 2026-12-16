@@ -71,7 +71,7 @@ def test_every_field_has_a_description() -> None:
 def test_the_tool_and_the_three_move_fields_say_to_leave_them_null_with_keep() -> None:
     function = StationTask(station_facts()).final_tool["function"]
     move = function["parameters"]["properties"]["move"]["properties"]
-    said = "With keep, leave direction, bikes_needed and by_when null; the proposed move stands."
+    said = "With keep, leave direction, bikes_needed and by_when null; the proposed move is filled in for you."
     assert said in function["description"]
     for field in ("direction", "bikes_needed", "by_when"):
         assert said in move[field]["description"]
