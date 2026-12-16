@@ -426,7 +426,7 @@ def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     cited = _call_view(region)
     assert cited["name"] == "query_data"
     expect(region.get_by_role("heading", level=4).get_by_text(label, exact=True)).to_have_count(0)
-    detail.get_by_role("button", name="Go to this call in the steps").click()
+    detail.get_by_role("button", name="Go to this tool call in the trace").click()
     expect(page).to_have_url(re.compile("step=call-"))
     title = detail.get_by_role("heading", level=3).first
     expect(title.get_by_text("query_data", exact=True)).to_be_visible()

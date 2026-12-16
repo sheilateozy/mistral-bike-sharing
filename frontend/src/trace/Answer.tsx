@@ -143,7 +143,7 @@ export function Decision({
                       className="link"
                       onClick={() => setView({ step: `call-${source.seq}`, cite: null }, false)}
                     >
-                      Go to this call in the steps
+                      Go to this tool call in the trace
                     </button>
                   </div>
                 )}
