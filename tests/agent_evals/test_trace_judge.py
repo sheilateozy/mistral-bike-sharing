@@ -160,3 +160,13 @@ def test_the_verdict_comes_before_the_reasons_and_both_are_required() -> None:
     assert list(schema["properties"]) == ["verdict", "reasons"]
     assert schema["required"] == ["verdict", "reasons"]
     assert schema["properties"]["verdict"]["enum"] == ["sound", "not_sound"]
+
+
+def test_check_3_asks_for_the_facts_direction_first_then_compares_it_with_the_change() -> None:
+    check = next(line for line in trace_judge.INSTRUCTIONS.splitlines() if line.startswith("3. "))
+
+    assert check.index("brings bikes to this station or takes them away") < check.index(
+        "Then compare"
+    )
+    assert "in which of the 3 hours" in check
+    assert trace_judge.PROMPT_VERSION == "judge-2026-12-16.2"

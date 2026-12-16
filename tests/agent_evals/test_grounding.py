@@ -337,3 +337,30 @@ def test_step_2_reads_times_by_the_rules_the_agent_was_given() -> None:
         "15-minute row",
     ):
         assert rule in " ".join(grounding.CHECK_INSTRUCTIONS.split())
+
+
+def test_step_2_quotes_the_agents_own_words_for_readings_and_its_earlier_note() -> None:
+    """The checker reads readings as minutes, and a lasting fact from the brief as cited, in
+    the words the agent was given, so the two can't disagree."""
+    agent = " ".join(system_prompt(anomaly_facts()).split())
+    checker = " ".join(grounding.CHECK_INSTRUCTIONS.split())
+
+    for quoted in (grounding.AGENT_READINGS, grounding.AGENT_NOTE):
+        assert quoted in agent
+        assert quoted in checker
+    for rule in ("END of that hour", "after rounding", "every hour", "showed none"):
+        assert rule in checker
+
+
+def test_step_1_lists_only_whole_facts_not_causes_meanings_or_scene_words() -> None:
+    lister = " ".join(grounding.LIST_INSTRUCTIONS.split())
+
+    for rule in (
+        "what caused something",
+        "what it means",
+        "what will follow",
+        "a subject and what is said about it",
+        "set the scene",
+    ):
+        assert rule in lister
+    assert grounding.PROMPT_VERSION == "grounding-2026-12-16.4"
