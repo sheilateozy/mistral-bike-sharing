@@ -11,6 +11,7 @@ Two replay hours and one live hour, on the job's ten stations:
   - station D: an anomaly held back as a repeat, so no run.
   - station E: only an anomaly fired; the agent found it ordinary but moved bikes.
   - station F: only an anomaly fired; the agent failed, so the fallback moved nothing.
+  - station H: on the need list, the agent moved nothing; its anomaly was held back.
 - Replay `trial`, 4 Dec 10:00 UTC: missed, with a reason. 09:00 has no row.
 - Live, 4 Dec 08:00 UTC: running; code listed station B, whose run hasn't answered yet.
 """
@@ -371,6 +372,7 @@ async def build(session_factory: SessionFactory) -> None:
             _anomaly(E),
             _anomaly(F, explained="not_explained"),
             _anomaly(G, kind="quiet"),
+            _anomaly(H, outcome="held_back", explained=None),
         ],
     )
     await save(

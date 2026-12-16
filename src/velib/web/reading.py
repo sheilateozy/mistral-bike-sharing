@@ -197,21 +197,26 @@ def _decision(row: StationDecision, labels: dict[str, int]) -> schemas.Decision:
 
 
 def _display(
-    proposal: schemas.Proposal | None, decision: schemas.Decision | None
+    proposal: schemas.Proposal | None,
+    anomaly: schemas.Anomaly | None,
+    decision: schemas.Decision | None,
 ) -> schemas.Display:
     """How a station shows: a card, folded under the map, or not at all.
 
-    A card only when the operator has something to do: the saved move (the agent's,
-    or code's fallback) moves bikes, or a report asks a person to act. A station code
-    listed whose run hasn't answered yet also gets one, with code's move, pending.
-    Every other station that ran folds under the map, its run one click away.
+    A card when the operator has something to read: the saved move (the agent's, or
+    code's fallback) moves bikes, a report asks a person to act, or an anomaly went to
+    the agent, whatever it decided. A station code listed whose run hasn't answered
+    yet also gets one, with code's move, pending. Every other station that ran folds
+    under the map, its run one click away. An anomaly held back as a repeat had no run.
     """
     if decision is None:
         return schemas.Display.CARD if proposal else schemas.Display.NONE
-    something_to_do = decision.move.bikes_needed > 0 or any(
-        report.kind.needs_action for report in decision.reports
+    something_to_read = (
+        decision.move.bikes_needed > 0
+        or any(report.kind.needs_action for report in decision.reports)
+        or (anomaly is not None and anomaly.outcome == AnomalyOutcome.SENT)
     )
-    return schemas.Display.CARD if something_to_do else schemas.Display.CHECKED
+    return schemas.Display.CARD if something_to_read else schemas.Display.CHECKED
 
 
 def _score_of(
@@ -279,7 +284,9 @@ async def hour(session: Session, clock: datetime.datetime, label: str | None) ->
     stations = [
         schemas.StationHour(
             station_id=station_id,
-            display=_display(proposals.get(station_id), decisions.get(station_id)),
+            display=_display(
+                proposals.get(station_id), anomalies.get(station_id), decisions.get(station_id)
+            ),
             proposal=proposals.get(station_id),
             anomaly=anomalies.get(station_id),
             decision=decisions.get(station_id),

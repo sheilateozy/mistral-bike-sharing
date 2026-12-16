@@ -263,29 +263,32 @@ def test_an_hour_shows_each_station_with_its_move_reports_and_citations(
     ]
 
 
-def test_only_a_station_with_something_to_do_gets_a_card_the_rest_fold_under_the_map(
+def test_a_card_for_each_move_report_to_act_on_or_anomaly_sent_to_the_agent(
     client: fastapi.testclient.TestClient,
 ) -> None:
     hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
+    # An anomaly the agent looked at gets a card, even when it moved nothing.
     b = _station(hour, scene.B)
-    assert b["display"] == "checked"
+    assert (b["display"], b["decision"]["move"]["bikes_needed"]) == ("card", 0)
     assert b["anomaly"]["kind"] == "surge"
     assert b["decision"]["reports"][0]["kind"]["operator_does"] == "Nothing."
     # A move of bikes is worth a card, whatever brought the station here.
     assert _station(hour, scene.E)["display"] == "card"
-    # A failed run whose fallback moves nothing has nothing to do: it folds.
+    # So does one whose run failed and whose fallback moves nothing: it was still sent.
     f = _station(hour, scene.F)
     assert (f["display"], f["decision"]["source"], f["decision"]["move"]["bikes_needed"]) == (
-        "checked",
+        "card",
         "fallback",
         0,
     )
+    # An anomaly held back as a repeat had no run: no card.
     d = _station(hour, scene.D)
     assert (d["display"], d["anomaly"]["outcome"], d["decision"]) == ("none", "held_back", None)
     # Nothing to move still needs a card when a person must act.
     g = _station(hour, scene.G)
     assert (g["display"], g["decision"]["reports"][0]["kind"]["kind"]) == ("card", "station_fault")
-    # Code listed H, but the agent moved no bikes and reported nothing: it folds.
+    # Code listed H, but the agent moved no bikes and reported nothing, and H's
+    # anomaly was held back, not sent: it folds.
     h = _station(hour, scene.H)
     assert (h["display"], h["proposal"]["rank"], h["decision"]["move"]["bikes_needed"]) == (
         "checked",

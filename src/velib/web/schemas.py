@@ -55,10 +55,10 @@ class HourState(enum.StrEnum):
 class Display(enum.StrEnum):
     """How a station shows in one hour.
 
-    `card` is a station with something for the operator to do: a move of bikes, a
-    report a person acts on, or code's move while its run is pending. `checked` is a
-    station that ran and left nothing to do: it folds under the map. `none` is a
-    station with no run and nothing listed.
+    `card` is a station with something for the operator to read: a move of bikes, a
+    report a person acts on, an anomaly sent to the agent, or code's move while its
+    run is pending. `checked` is a station that ran and left nothing to read: it shows
+    no card. `none` is a station with no run and nothing listed.
     """
 
     CARD = "card"
