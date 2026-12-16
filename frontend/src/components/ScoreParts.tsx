@@ -5,20 +5,9 @@
  * More is better everywhere.
  */
 import { type ReactNode, useState } from "react";
-import type {
-  Change,
-  Changes,
-  DaySaves,
-  ForecastAccuracy,
-  Grounded,
-  Judged,
-  ReportCheck,
-  Saves,
-  StationSaves,
-} from "../api.ts";
+import type { DaySaves, ForecastAccuracy, Grounded, Judged, ReportCheck, Saves } from "../api.ts";
 import { dateInParis, dayMonthInParis, timeInParis } from "../time.ts";
 import { setView, viewHref } from "../url.ts";
-import { moveText, moveTone } from "./moves.ts";
 import { wholeRiders } from "./scores.ts";
 
 type Names = Map<number, string>;
@@ -39,11 +28,6 @@ function was(n: number): string {
 function riders(n: number): string {
   const whole = wholeRiders(n);
   return whole < 0 ? `−${Math.abs(whole).toLocaleString("en-GB")}` : whole.toLocaleString("en-GB");
-}
-
-/** "+3", "−2". */
-function signed(n: number): string {
-  return n < 0 ? `−${Math.abs(n)}` : `+${n}`;
 }
 
 const dayMonth = new Intl.DateTimeFormat("en-GB", {
@@ -114,25 +98,14 @@ function at(value: number, scale: Scale): number {
   return ((value - scale.lo) / (scale.hi - scale.lo)) * 100;
 }
 
-/** One bar on a track, from zero to `value`, with an optional tick for code alone. */
-function Track({
-  value,
-  tick,
-  scale,
-  who,
-}: {
-  value: number;
-  tick?: number;
-  scale: Scale;
-  who: "agent" | "code";
-}) {
+/** One bar on a track, from zero to `value`. */
+function Track({ value, scale, who }: { value: number; scale: Scale; who: "agent" | "code" }) {
   const start = at(Math.min(0, value), scale);
   const end = at(Math.max(0, value), scale);
   return (
     <span className="track" aria-hidden="true">
       {scale.lo < 0 && <i className="zero" style={{ left: `${at(0, scale)}%` }} />}
       <i className="bar" data-who={who} style={{ left: `${start}%`, width: `${end - start}%` }} />
-      {tick !== undefined && <i className="tick" style={{ left: `${at(tick, scale)}%` }} />}
     </span>
   );
 }
@@ -237,113 +210,12 @@ export function DaysPart({ days }: { days: DaySaves[] }) {
   );
 }
 
-// ---------- Station by station ----------
+// ---------- Sound ----------
 
-export function StationsPart({ stations, names }: { stations: StationSaves[]; names: Names }) {
-  const scale = scaleOf(stations.flatMap((s) => [s.agent, s.code]));
-  const top = stations[0];
-  const best = top ? wholeRiders(top.agent) : 0;
-  return (
-    <section className="part" aria-label="Station by station">
-      <h2>
-        {top && best > 0
-          ? `The agent saved the most at ${stationName(top.station_id, names, top.name)}: ${count(best, "rider", "riders")}`
-          : "Station by station"}
-      </h2>
-      <Key />
-      <table className="plain stations">
-        <tbody>
-          {stations.map((station) => {
-            const gap = wholeRiders(station.agent) - wholeRiders(station.code);
-            return (
-              <tr key={station.station_id}>
-                <th scope="row">{stationName(station.station_id, names, station.name)}</th>
-                <td className="chart">
-                  <Track value={station.agent} tick={station.code} scale={scale} who="agent" />
-                </td>
-                <td className="num">{riders(station.agent)}</td>
-                <td className="num gap">
-                  {gap !== 0 && <span title="Against code alone">{signed(gap)}</span>}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </section>
-  );
-}
-
-// ---------- What the agent changed ----------
-
+/** A run's hour as the hour view names it: "06:00", or "10 Dec, 06:00" over several days. */
 function hourText(clock: string, manyDays: boolean): string {
   return manyDays ? `${dayMonthInParis(clock)}, ${timeInParis(clock)}` : timeInParis(clock);
 }
-
-function ChangeRow({
-  change,
-  names,
-  manyDays,
-}: {
-  change: Change;
-  names: Names;
-  manyDays: boolean;
-}) {
-  const runId = change.agent_run_id;
-  const name = stationName(change.station_id, names);
-  return (
-    <tr onClick={runId ? () => openRun(runId) : undefined} data-opens={Boolean(runId)}>
-      <td className="when">{hourText(change.clock, manyDays)}</td>
-      <td className="st">{runId ? <RunLink runId={runId}>{name}</RunLink> : name}</td>
-      <td data-tone={change.code_move ? moveTone(change.code_move) : "still"}>
-        {change.code_move ? moveText(change.code_move, change.clock) : "Not on code's list"}
-      </td>
-      <td className="change-arrow">
-        <span aria-hidden="true">→</span>
-      </td>
-      <td data-tone={moveTone(change.agent_move)}>{moveText(change.agent_move, change.clock)}</td>
-    </tr>
-  );
-}
-
-export function ChangesPart({ changes, names }: { changes: Changes; names: Names }) {
-  const n = changes.changed.length;
-  const manyDays = new Set(changes.changed.map((c) => dateInParis(c.clock))).size > 1;
-  return (
-    <section className="part" aria-label="What the agent changed">
-      <h2>
-        The agent changed {n} of {count(changes.moves, "move", "moves")}
-      </h2>
-      {n > 0 && (
-        <table className="plain changed">
-          <thead>
-            <tr>
-              <th>Hour</th>
-              <th>Station</th>
-              <th>Code's move</th>
-              <th>
-                <span className="visually-hidden">Changed to</span>
-              </th>
-              <th>The agent's move</th>
-            </tr>
-          </thead>
-          <tbody>
-            {changes.changed.map((change) => (
-              <ChangeRow
-                key={`${change.clock}-${change.station_id}`}
-                change={change}
-                names={names}
-                manyDays={manyDays}
-              />
-            ))}
-          </tbody>
-        </table>
-      )}
-    </section>
-  );
-}
-
-// ---------- Sound ----------
 
 export function SoundPart({ judged, names }: { judged: Judged[]; names: Names }) {
   const [shown, setShown] = useState<number | null>(null);
@@ -418,20 +290,18 @@ export function GroundedPart({ grounded, names }: { grounded: Grounded; names: N
         {failed > 0 && <span data-bad="true">{failed.toLocaleString("en-GB")} not backed</span>}
       </p>
       {grounded.failed.length > 0 && (
-        <details className="failed">
-          <summary>See them</summary>
-          <ul>
-            {grounded.failed.map((fact) => (
-              <li key={`${fact.agent_run_id}-${fact.text}`}>
-                <p className="fact">{fact.text}</p>
-                {fact.why && <p className="why">{fact.why}</p>}
-                <RunLink runId={fact.agent_run_id}>
-                  {stationName(fact.station_id, names)}, {hourText(fact.clock, manyDays)}
-                </RunLink>
-              </li>
-            ))}
-          </ul>
-        </details>
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the box scrolls, so the keyboard must reach it
+        <ul className="failed" tabIndex={0} aria-label="Facts not backed by their source">
+          {grounded.failed.map((fact) => (
+            <li key={`${fact.agent_run_id}-${fact.text}`}>
+              <p className="fact">{fact.text}</p>
+              {fact.why && <p className="why">{fact.why}</p>}
+              <RunLink runId={fact.agent_run_id}>
+                {stationName(fact.station_id, names)}, {hourText(fact.clock, manyDays)}
+              </RunLink>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );
@@ -624,33 +494,6 @@ export function ForecastPart({
       <p className="footnote">
         More accurate means a smaller average miss. A miss is how far a forecast lands from the real
         number.
-      </p>
-    </section>
-  );
-}
-
-// ---------- How riders are counted ----------
-
-export function MethodPart() {
-  return (
-    <section className="part method" aria-label="How riders are counted">
-      <h2>How riders are counted</h2>
-      <p className="sub">
-        Each move is replayed against the real day. A rider is saved when the move gives them a bike
-        or a dock that wasn't there. <cite>O'Mahony and Shmoys</cite>, AAAI 2015.
-      </p>
-      <p className="sum">
-        <span>
-          <b>12</b>pick-ups an hour, usually
-        </span>
-        <i>×</i>
-        <span>
-          <b>20</b>minutes the move keeps it from empty
-        </span>
-        <i>=</i>
-        <span>
-          <b>4</b>riders saved
-        </span>
       </p>
     </section>
   );

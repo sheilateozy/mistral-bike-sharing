@@ -307,34 +307,11 @@ export interface DaySaves {
   code: number;
 }
 
-/** One station's riders saved over the set's days; `name` is null when the scores didn't know it. */
-export interface StationSaves {
-  station_id: number;
-  name: string | null;
-  agent: number;
-  code: number;
-}
-
-/** Riders saved over the set: totals, each day (oldest first), each station (most first). */
+/** Riders saved over the set: totals, and each day (oldest first). */
 export interface Saves {
   agent: number;
   code: number;
   days: DaySaves[];
-  stations: StationSaves[];
-}
-
-/** One move the agent changed: code's listed move (null when code didn't list it), and its own. */
-export interface Change {
-  clock: string;
-  station_id: number;
-  code_move: Move | null;
-  agent_move: Move;
-  agent_run_id: string | null;
-}
-
-export interface Changes {
-  moves: number;
-  changed: Change[];
 }
 
 /** One run the trace judge read. */
@@ -391,7 +368,6 @@ export interface Scores {
   run_kind: RunKind;
   label: string | null;
   saves: Saves | null;
-  changes: Changes | null;
   sound: Judged[] | null;
   grounded: Grounded | null;
   reports: ReportCheck[] | null;

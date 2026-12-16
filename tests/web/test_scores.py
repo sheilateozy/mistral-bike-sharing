@@ -15,7 +15,6 @@ from tests.agent_rows import SessionFactory, utc
 from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client
 from velib.agent.evals.table import Eval
-from velib.agent.tables import Need, StationDecision
 from velib.web.config import WebSettings
 
 PATH = f"/api/sources/development/scores?label={scene.LABEL}"
@@ -100,54 +99,21 @@ def _scores(client: fastapi.testclient.TestClient, path: str = PATH) -> dict[str
     return response.json()
 
 
-def test_a_set_with_no_score_rows_shows_only_what_the_agent_changed(
+def test_a_set_with_no_score_rows_shows_no_part(
     client: fastapi.testclient.TestClient,
 ) -> None:
     scores = _scores(client)
-    assert scores["saves"] is None
-    assert scores["sound"] is None
-    assert scores["grounded"] is None
-    assert scores["reports"] is None
-    assert scores["forecast"] is None
-    # The trial set's 7 saved decisions; the agent changed one, E, which code didn't list.
-    changes = scores["changes"]
-    assert changes["moves"] == 7
-    assert [(c["station_id"], c["agent_run_id"]) for c in changes["changed"]] == [
-        (E, str(scene.RUN_E))
-    ]
-    change = changes["changed"][0]
-    assert change["code_move"] is None
-    assert change["agent_move"] == {"direction": "add_bikes", "bikes_needed": 3, "by_when": "now"}
-    assert change["clock"] == "2026-12-04T08:00:00Z"
+    for part in ("saves", "sound", "grounded", "reports", "forecast"):
+        assert scores[part] is None
 
 
-async def test_code_s_move_is_its_listed_proposal_for_that_station_and_hour(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    async with evals.begin() as connection:
-        await connection.execute(
-            sqlalchemy.text(
-                "UPDATE agent.decisions SET decision = 'change', bikes_needed = 9"
-                " WHERE station_id = :station AND hour_id = :hour"
-            ),
-            {"station": A, "hour": scene.HOUR_ID},
-        )
-    changed = {c["station_id"]: c for c in _scores(client)["changes"]["changed"]}
-    assert changed[A]["code_move"] == {
-        "direction": "add_bikes",
-        "bikes_needed": 4,
-        "by_when": "now",
-    }
-    assert changed[A]["agent_move"]["bikes_needed"] == 9
-
-
-async def test_riders_saved_come_from_the_day_rows_with_each_station_summed_over_the_days(
+async def test_riders_saved_come_from_the_day_rows_of_this_set_alone(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await _save(
         evals,
         [
-            # The eval build may not know a station's name: the day still counts.
+            # A row's station list is not read; a missing name never drops the day.
             _day(DAY_ONE, "10", 6.0, [_station(A, 7, 5), _station(B, 3, 1) | {"name": None}]),
             _day(DAY_TWO, "-2", 4.0, [_station(A, -2, 3), _station(B, 0, 1)]),
             # Another set's day: never mixed in.
@@ -160,11 +126,6 @@ async def test_riders_saved_come_from_the_day_rows_with_each_station_summed_over
     assert saves["days"] == [
         {"paris_day": "2026-12-04", "agent": 10, "code": 6},
         {"paris_day": "2026-12-05", "agent": -2, "code": 4},
-    ]
-    # Most riders saved first.
-    assert saves["stations"] == [
-        {"station_id": A, "name": f"Station {A}", "agent": 5, "code": 8},
-        {"station_id": B, "name": f"Station {B}", "agent": 3, "code": 2},
     ]
 
 
@@ -381,27 +342,6 @@ async def test_a_row_with_another_shape_is_left_out_not_a_failure(
     assert scores["sound"] is None
 
 
-async def test_changes_count_only_this_set_and_code_s_move_only_when_listed(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    async with evals.begin() as connection:
-        # Changes in another replay set and in the live week: never counted here.
-        await connection.execute(
-            sqlalchemy.insert(StationDecision),
-            [
-                scene._decision(A, None, hour_id=scene.OLDER_HOUR_ID, decision="change"),
-                scene._decision(C, None, hour_id=scene.LIVE_HOUR_ID, decision="change"),
-            ],
-        )
-        # Code judged E this hour but couldn't list it: that is not a move of code's.
-        await connection.execute(
-            sqlalchemy.insert(Need), [scene._need(E, 0) | {"rank": None, "status": "no_reading"}]
-        )
-    changes = _scores(client)["changes"]
-    assert changes["moves"] == 7
-    assert [(c["station_id"], c["code_move"]) for c in changes["changed"]] == [(E, None)]
-
-
 async def test_the_live_week_s_rows_never_show_on_a_replay_set(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
@@ -435,7 +375,7 @@ async def both_weeks(
 def test_live_takes_no_label(both_weeks: fastapi.testclient.TestClient) -> None:
     assert both_weeks.get("/api/sources/live/scores?label=trial").status_code == 404
     scores = _scores(both_weeks, "/api/sources/live/scores")
-    assert (scores["run_kind"], scores["label"], scores["changes"]) == ("live", None, None)
+    assert (scores["run_kind"], scores["label"], scores["saves"]) == ("live", None, None)
 
 
 def test_live_takes_no_label_and_development_needs_one(

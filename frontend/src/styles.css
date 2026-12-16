@@ -1904,17 +1904,6 @@ section.next-note hr {
   background: var(--s-code);
 }
 
-.track .tick {
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 3px;
-  margin-left: -1.5px;
-  border-radius: 2px;
-  background: var(--s-code);
-  box-shadow: 0 0 0 2px var(--ground);
-}
-
 .track .zero {
   position: absolute;
   top: -6px;
@@ -2154,71 +2143,9 @@ table.plain .num {
   text-align: right;
 }
 
-/* Station by station. */
-.stations tbody th {
-  font-weight: 400;
-  color: var(--ink);
-  font-size: 1rem;
-  width: 15rem;
-  white-space: normal;
-}
-
-.stations td.chart {
-  vertical-align: middle;
-}
-
-.stations td.num {
-  width: 3.5rem;
-  font-family: var(--serif);
-  font-size: 1.15rem;
-}
-
-.stations td.gap {
-  width: 3.5rem;
-  font-family: var(--sans);
-  font-size: 0.9rem;
-  color: var(--ink-soft);
-  text-align: left;
-}
-
-/* What the agent changed: a row opens the run. */
-.changed tbody tr[data-opens="true"] {
-  cursor: pointer;
-}
-
-.changed tbody tr[data-opens="true"]:hover td {
-  background: color-mix(in oklab, var(--ink) 4%, transparent);
-}
-
-.changed .when,
 .report-checks .when {
   color: var(--ink-soft);
   white-space: nowrap;
-}
-
-.changed .st a {
-  text-decoration: underline;
-  text-decoration-color: color-mix(in oklab, var(--ink-faint) 60%, transparent);
-  text-underline-offset: 3px;
-}
-
-.changed td[data-tone="add"] {
-  color: var(--add);
-}
-
-.changed td[data-tone="remove"] {
-  color: var(--remove);
-}
-
-.changed td[data-tone="still"] {
-  color: var(--ink-faint);
-}
-
-.changed .change-arrow {
-  width: 3rem;
-  padding-right: 0;
-  text-align: center;
-  color: var(--ink-soft);
 }
 
 /* Sound: a filled dot for a sound run, a rose ring for one that wasn't. */
@@ -2309,44 +2236,6 @@ button.judge-dot:hover {
 
 .split-key [data-bad="true"] {
   color: var(--alert);
-}
-
-.failed {
-  margin-top: 22px;
-  max-width: 760px;
-}
-
-.failed summary {
-  cursor: pointer;
-  color: var(--ink-soft);
-}
-
-.failed ul {
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.failed li {
-  padding: 12px 0;
-  border-bottom: 1px solid color-mix(in oklab, var(--line) 50%, transparent);
-}
-
-.failed .fact {
-  margin: 0;
-  font-family: var(--serif);
-  font-size: 1.05rem;
-}
-
-.failed .why {
-  margin: 4px 0 6px;
-  color: var(--ink-soft);
-  font-size: 0.9rem;
-}
-
-.failed a {
-  font-size: 0.84rem;
-  color: var(--ink-faint);
 }
 
 /* Reports: a mark and a word for each verdict. */
@@ -2460,46 +2349,40 @@ table.gains td.gain i {
   color: var(--ink-faint);
 }
 
-/* How riders are counted, as in the mock-up. */
-.method .sub {
-  max-width: 66ch;
-  font-size: 1.02rem;
-  line-height: 1.6;
-}
-
-.method cite {
-  font-style: normal;
-  color: var(--ink);
-}
-
-.sum {
-  display: flex;
-  align-items: flex-start;
-  gap: 26px;
+/* The facts that failed: a box of its own that scrolls inside, so the page stays short. */
+.failed {
+  max-height: 320px;
+  overflow-y: auto;
+  max-width: 760px;
   margin: 22px 0 0;
+  padding: 4px 18px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 
-.sum span {
-  display: grid;
-  gap: 4px;
-  max-width: 17ch;
-  font-size: 0.86rem;
+.failed li {
+  padding: 12px 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 50%, transparent);
+}
+
+.failed li:last-child {
+  border-bottom: 0;
+}
+
+.failed .fact {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.05rem;
+}
+
+.failed .why {
+  margin: 4px 0 6px;
   color: var(--ink-soft);
+  font-size: 0.92rem;
 }
 
-.sum b {
-  font-family: var(--serif);
-  font-weight: 500;
-  font-size: 2.6rem;
-  line-height: 1;
-  color: var(--ink);
-  font-variant-numeric: lining-nums;
-}
-
-.sum i {
-  font-style: normal;
-  font-family: var(--serif);
-  font-size: 1.8rem;
-  line-height: 1.45;
-  color: var(--ink-faint);
+.failed a {
+  font-size: 0.9rem;
+  color: var(--ink-soft);
 }

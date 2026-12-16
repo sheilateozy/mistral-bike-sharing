@@ -1148,7 +1148,16 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
 ) -> None:
     # The view's own answer, fixed here so the test doesn't depend on which rows exist.
     clock = "2026-12-04T07:00:00Z"
-    move = {"direction": "add_bikes", "bikes_needed": 2, "by_when": "now"}
+    failed = [
+        {
+            "agent_run_id": f"00000000-0000-0000-0000-{n:012d}",
+            "clock": clock,
+            "station_id": 1,
+            "text": f"Fact {n}",
+            "why": "The rows say otherwise.",
+        }
+        for n in range(30)
+    ]
     cells = [5.2, -3.4, 12.0]
     scores = {
         "run_kind": "replay",
@@ -1157,22 +1166,9 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
             "agent": 55.3,
             "code": 52.3,
             "days": [{"paris_day": "2026-12-04", "agent": 55.3, "code": 52.3}],
-            "stations": [{"station_id": 1, "name": "Haies - Réunion", "agent": 14, "code": 11}],
-        },
-        "changes": {
-            "moves": 1,
-            "changed": [
-                {
-                    "clock": clock,
-                    "station_id": 1,
-                    "code_move": move,
-                    "agent_move": move | {"bikes_needed": 5},
-                    "agent_run_id": None,
-                }
-            ],
         },
         "sound": None,
-        "grounded": None,
+        "grounded": {"claims": 100, "supported": 70, "failed": failed},
         "reports": None,
         "forecast": {
             "days": 22,
@@ -1192,11 +1188,17 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     expect(riders).to_contain_text("55riders")
     expect(riders).not_to_contain_text("December")
     expect(page.get_by_text("One day is too few to say which is better.")).to_be_visible()
-    expect(page.get_by_role("heading", name="The agent changed 1 of 1 move")).to_be_visible()
-    expect(page.get_by_role("cell", name="Add 5 bikes now")).to_be_visible()
+    # The failed facts scroll inside a box of their own, which the keyboard can reach.
+    box = page.get_by_role("list", name="Facts not backed by their source")
+    expect(box.get_by_role("listitem")).to_have_count(30)
+    expect(box).to_have_attribute("tabindex", "0")
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight && e.clientHeight <= 330")
+    box.focus()
+    page.keyboard.press("PageDown")
+    page.wait_for_function("b => b.scrollTop > 0", arg=box.element_handle())
     forecast = page.get_by_role("region", name="Timestral's forecast accuracy")
     expect(forecast).to_contain_text(re.compile(r"between\s*3% less and 12% more"))
     expect(page.get_by_text("20 November to 11 December")).to_be_visible()
     # No rows, no part: one day has no day-by-day chart, and nothing was judged.
-    for gone in ("Day by day", "Sound", "Grounded", "Reports"):
+    for gone in ("Day by day", "Sound", "Reports", "Station by station", "How riders are counted"):
         expect(page.get_by_role("region", name=gone, exact=True)).to_have_count(0)

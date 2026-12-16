@@ -391,43 +391,15 @@ class DaySaves(pydantic.BaseModel):
     code: float
 
 
-class StationSaves(pydantic.BaseModel):
-    """One station's riders saved over the set's days, with the agent and with code alone."""
-
-    station_id: int
-    # None when the eval build didn't know the name; the page then uses its own.
-    name: str | None
-    agent: float
-    code: float
-
-
 class Saves(pydantic.BaseModel):
-    """Riders saved over the set: the totals, each day (oldest first), each station (most first).
+    """Riders saved over the set: the totals, and each day (oldest first).
 
-    `days` and `stations` are empty when the set has only its period row.
+    `days` is empty when the set has only its period row.
     """
 
     agent: float
     code: float
     days: list[DaySaves]
-    stations: list[StationSaves]
-
-
-class Change(pydantic.BaseModel):
-    """One move the agent changed: code's listed move (None when code didn't list the station), and its own."""
-
-    clock: datetime.datetime
-    station_id: int
-    code_move: Move | None
-    agent_move: Move
-    agent_run_id: uuid.UUID | None
-
-
-class Changes(pydantic.BaseModel):
-    """How many moves the set saved, and the ones the agent changed, in hour order."""
-
-    moves: int
-    changed: list[Change]
 
 
 class Judged(pydantic.BaseModel):
@@ -499,7 +471,6 @@ class Scores(pydantic.BaseModel):
     run_kind: RunKind
     label: str | None
     saves: Saves | None
-    changes: Changes | None
     sound: list[Judged] | None
     grounded: Grounded | None
     reports: list[ReportCheck] | None

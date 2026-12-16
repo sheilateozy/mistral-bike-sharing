@@ -2,15 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { getScores, type RunSet, type Scores, type Source, type Station } from "../api.ts";
 import { dateInParis, dayInParis } from "../time.ts";
 import {
-  ChangesPart,
   DaysPart,
   ForecastPart,
   GroundedPart,
-  MethodPart,
   ReportsPart,
   RidersPart,
   SoundPart,
-  StationsPart,
 } from "./ScoreParts.tsx";
 import { Failure, Loading } from "./States.tsx";
 import { DevControls, ViewLinks } from "./TopBar.tsx";
@@ -32,14 +29,9 @@ function setDays(runSet: RunSet): string {
 }
 
 function hasAny(scores: Scores): boolean {
-  return [
-    scores.saves,
-    scores.changes,
-    scores.sound,
-    scores.grounded,
-    scores.reports,
-    scores.forecast,
-  ].some((part) => part !== null);
+  return [scores.saves, scores.sound, scores.grounded, scores.reports, scores.forecast].some(
+    (part) => part !== null,
+  );
 }
 
 /**
@@ -90,12 +82,8 @@ export function ScoresView({
               <>
                 <RidersPart saves={data.saves} />
                 {data.saves.days.length >= 2 && <DaysPart days={data.saves.days} />}
-                {data.saves.stations.length > 0 && (
-                  <StationsPart stations={data.saves.stations} names={names} />
-                )}
               </>
             )}
-            {data.changes && <ChangesPart changes={data.changes} names={names} />}
             {data.sound && <SoundPart judged={data.sound} names={names} />}
             {data.grounded && <GroundedPart grounded={data.grounded} names={names} />}
             {data.reports && <ReportsPart reports={data.reports} />}
@@ -106,7 +94,6 @@ export function ScoresView({
                 setDay={runSet.first_clock ? dateInParis(runSet.first_clock) : null}
               />
             )}
-            {data.saves && <MethodPart />}
           </div>
         )}
       </div>
