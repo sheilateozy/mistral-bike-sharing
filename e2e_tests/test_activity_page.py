@@ -80,8 +80,10 @@ def test_the_switch_names_the_two_weeks_and_the_i_says_what_each_is(
     note = page.get_by_role("tooltip")
     expect(note).to_be_hidden()
     about.hover()
-    expect(note).to_contain_text("Development week, 5 to 11 December. The days we tuned")
-    expect(note).to_contain_text("Live week, 12 to 18 December. The take-home week.")
+    expect(note).to_have_text(
+        "Development week: the days used to improve the agent."
+        "Live week: the take-home week, where the agent ran live."
+    )
     page.keyboard.press("Escape")
     expect(note).to_be_hidden()
     page.mouse.move(0, 0)

@@ -96,12 +96,10 @@ function AboutWeeks() {
       </button>
       <span id={note} role="tooltip" className="about-note" hidden={!open}>
         <span>
-          <strong>Development week</strong>, 5 to 11 December. The days we tuned the agent on. It
-          ran on these hours afterwards, not at the time.
+          <strong>Development week</strong>: the days used to improve the agent.
         </span>
         <span>
-          <strong>Live week</strong>, 12 to 18 December. The take-home week. The agent runs every
-          hour as it happens, and nothing was tuned on these days.
+          <strong>Live week</strong>: the take-home week, where the agent ran live.
         </span>
       </span>
     </span>
