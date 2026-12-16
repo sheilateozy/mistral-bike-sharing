@@ -1193,9 +1193,11 @@ def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
     }
     page.route("**/api/sources/development/scores?*", lambda route: route.fulfill(json=scores))
     page.goto(f"{base_url}/{PAGE}")
-    page.get_by_role("link", name="Scores").click()
+    page.get_by_role("link", name="Evaluation scores").click()
 
-    expect(page.get_by_role("link", name="Scores")).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("link", name="Evaluation scores")).to_have_attribute(
+        "aria-current", "page"
+    )
     adds = page.get_by_role("region", name="What the agent adds")
     expect(
         adds.get_by_text("The agent saved 6% more riders than the forecast alone.")

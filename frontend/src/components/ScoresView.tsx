@@ -54,7 +54,7 @@ function DayChoices({ days, picked }: { days: string[]; picked: string | null })
 function setDays(runSet: RunSet): string {
   const first = runSet.first_clock;
   const last = runSet.last_clock;
-  if (first === null || last === null) return "Scores";
+  if (first === null || last === null) return "Evaluation scores";
   const [a, b] = [dayInParis(first), dayInParis(last)];
   if (a === b) return a;
   // "Friday 4 December" to "Thursday 10 December": the weekday only reads well on one day.

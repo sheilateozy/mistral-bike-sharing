@@ -116,7 +116,7 @@ export function ViewLinks({ page }: { page: "hours" | "scores" }) {
     { name: "hours", text: "Hour by hour", changes: { page: null, day: null } },
     {
       name: "scores",
-      text: "Scores",
+      text: "Evaluation scores",
       changes: { page: "scores", run: null, step: null, cite: null },
     },
   ] as const;

@@ -90,7 +90,7 @@ a {
 .page {
   max-width: 1480px;
   margin: 0 auto;
-  padding: 16px clamp(20px, 2.6vw, 40px) 32px;
+  padding: 20px clamp(20px, 2.6vw, 40px) 32px;
 }
 
 /* ---------- Headline, stepper and development controls ---------- */
@@ -865,7 +865,8 @@ a.cite:hover {
 .page:has(.hour-main) {
   max-width: none;
   height: 100dvh;
-  padding-top: 0;
+  /* The same 20px above the header as the Scores view; the map below gives up the height. */
+  padding-top: 20px;
   padding-bottom: 0;
   display: flex;
   flex-direction: column;
@@ -885,11 +886,11 @@ a.cite:hover {
   align-items: center;
   justify-content: space-between;
   min-height: 8px;
-  padding-top: 6px;
 }
 
-.topline:empty {
-  padding-top: 0;
+/* 24px between the header's two rows, on both sides; the Scores column keeps the same. */
+.topline + .headline {
+  margin-top: 24px;
 }
 
 .headline .stepper .arrow {
@@ -908,7 +909,7 @@ a.cite:hover {
   isolation: isolate;
   flex: 1;
   min-height: 420px;
-  margin: 8px calc(-1 * clamp(20px, 2.6vw, 40px)) 0;
+  margin: 20px calc(-1 * clamp(20px, 2.6vw, 40px)) 0;
   overflow: hidden;
   --side: clamp(20px, 2.6vw, 40px);
 }
@@ -1855,14 +1856,14 @@ section.next-note hr {
   padding-bottom: 96px;
 }
 
-.scores-main .headline {
+.scores-main .day-choices + .headline {
   margin-top: 18px;
 }
 
 /* One centred column, one left edge for the title and every part. */
 .scores-column {
   max-width: 1040px;
-  margin: 0 auto;
+  margin: 24px auto 0;
 }
 
 .scores .part {
@@ -2258,7 +2259,7 @@ table.gains td.gain i {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 22px 0 0;
+  margin: 0;
 }
 
 .day-choices a {
