@@ -322,6 +322,51 @@ async def test_an_hour_unfit_at_its_first_build_writes_nothing_until_the_rebuild
     assert newest - HOUR in _so_far(second)
 
 
+OTHER_STATION = 24
+
+
+async def test_a_replayed_station_with_no_decision_unfit_at_first_build_holds_the_total(
+    session_factory: SessionFactory,
+) -> None:
+    """The day total sums every replayed station, most of which have no decision. One
+    such station's newest hour is first built unfit: that hour's total waits for the
+    rebuild, while move A's card, at a fit station, is written at the first build."""
+    await _save_gap_moves(session_factory)
+    newest = T + 3 * HOUR
+    await _save_hours(session_factory, [hour for ts, hour in _gap_hours().items() if ts <= newest])
+    await _save_hours(
+        session_factory,
+        [
+            hour | {"station_id": OTHER_STATION} | ({"flow_marks": 3} if ts == newest else {})
+            for ts, hour in _gap_hours().items()
+            if ts <= newest
+        ],
+    )
+    written = await write_scores(session_factory, RUN_SET, [OTHER_STATION])
+
+    assert _cards(await _stored(session_factory)).get(uuid.UUID(int=201)) is not None
+    assert max(clock for clock in _so_far(written) if clock is not None) == newest - 2 * HOUR
+
+
+async def test_an_hour_is_unfit_by_its_quarters_not_its_hourly_row(
+    session_factory: SessionFactory,
+) -> None:
+    """The main estimate plays 15-minute slices. The newest hour's hourly row is whole,
+    but one of its quarters has no status row: move A's card, ending there, waits."""
+    await _save_gap_moves(session_factory)
+    newest = T + 3 * HOUR
+    await _save_hours(session_factory, [hour for ts, hour in _gap_hours().items() if ts <= newest])
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            sqlalchemy.delete(StationStatus).where(
+                StationStatus.station_id == GAP_STATION, StationStatus.ts == newest - HOUR / 2
+            )
+        )
+    await write_scores(session_factory, RUN_SET, [])
+
+    assert uuid.UUID(int=201) not in _cards(await _stored(session_factory))
+
+
 async def test_an_hour_still_unfit_after_the_rebuild_is_written_once_a_later_hour_is_built(
     session_factory: SessionFactory,
 ) -> None:

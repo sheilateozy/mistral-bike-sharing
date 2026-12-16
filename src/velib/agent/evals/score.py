@@ -437,8 +437,9 @@ def _unfit(station_id: int, end: datetime.datetime, world: World) -> bool:
     """Whether the station's rows for the hour ending at `end` can't be played (main estimate).
 
     Only the rows the collector builds count: the calendar is never rebuilt, so an
-    hour it lacks is already final. Only asked of an hour some row ends in, so its
-    rows were read into `world`.
+    hour it lacks is already final. The answer only matters when some row ends at
+    `end`, and then the hour's rows were read into `world`; for any other hour a
+    station can read as unfit, which holds nothing.
     """
     return isinstance(_slices(station_id, end, FILLS[0], world), str)
 

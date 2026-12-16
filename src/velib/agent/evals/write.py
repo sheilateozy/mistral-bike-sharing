@@ -5,8 +5,10 @@ day and hour of the set's days); the other metrics wait for the eval design.
 
 Every write scores the set again from the decisions that exist now and replaces its
 rows, so a score always matches the decision shown next to it. An hour is written
-at its first build and written again after the collector's one rebuild of it
-(`score.score_run_set`); after that, more station data never changes a written row.
+at its first build and written again by each later write: the collector rebuilds
+the newest hour until a later one is built, picking up a raw file that landed late
+(`score.score_run_set`). Once a later hour is built, more station data never changes
+a written row.
 Apart from that rebuild, a written row of the live set stays as it is on two
 assumptions about its decisions:
 
