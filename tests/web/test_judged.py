@@ -14,6 +14,9 @@ from velib.web import judged
         ),
         ("Bikes were low [q2]. The count says so [context].", "Bikes were low. The count says so."),
         ("Odd spacing [ q2 ,w3 ] here.", "Odd spacing here."),
+        # A range of labels is labels too, with a hyphen or an en dash.
+        ("Nothing in the searches [w16-w25] says so.", "Nothing in the searches says so."),
+        ("Seen [w1\u2013w5, q2] here.", "Seen here."),
         # Brackets that hold anything else, and the rest of the text, stay as written.
         ("A range [2, 4] and [see above] stay.", "A range [2, 4] and [see above] stay."),
         ("No labels at all.", "No labels at all."),

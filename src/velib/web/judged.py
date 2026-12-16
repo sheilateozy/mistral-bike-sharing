@@ -15,9 +15,11 @@ from typing import Any, Final
 from velib.agent.review.checks import LABEL
 from velib.web import schemas
 
+# One label, or a range of them: "w1", "w16-w25", "w1\u2013w5".
+_ITEM: Final = rf"{LABEL}(?:\s*[-\u2013]\s*{LABEL})?"
 # A bracket of labels alone, with the space before it on its own line (a line break
-# stays): "[w1, w5, w13]", "[q2]", "[context]".
-_LABELS: Final = re.compile(rf"[ \t]*\[\s*{LABEL}(?:\s*,\s*{LABEL})*\s*\]")
+# stays): "[w1, w5, w13]", "[q2]", "[context]", "[w16-w25]".
+_LABELS: Final = re.compile(rf"[ \t]*\[\s*{_ITEM}(?:\s*,\s*{_ITEM})*\s*\]")
 
 VERDICTS = {"sound": True, "not_sound": False}
 
