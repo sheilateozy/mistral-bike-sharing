@@ -37,7 +37,7 @@ export function SetPicker({ sets, runSet }: { sets: RunSet[]; runSet: RunSet }) 
     setOpen(false);
     button.current?.focus();
     if (set.label === runSet.label) return;
-    setView({ label: set.label, day: null, hour: null, run: null, step: null, cite: null });
+    setView({ label: set.label, hour: null, run: null, step: null, cite: null });
   };
 
   return (

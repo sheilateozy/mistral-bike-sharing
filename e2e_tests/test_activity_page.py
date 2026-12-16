@@ -10,7 +10,6 @@ import datetime
 import re
 import zoneinfo
 from typing import Any
-from urllib.parse import parse_qs, urlparse
 
 import playwright.sync_api
 import pytest
@@ -1150,138 +1149,221 @@ def test_a_failed_call_reads_input_then_its_error_as_output(
     expect(step).to_have_css("box-shadow", "none")
 
 
-def test_the_scores_view_shows_each_part_whose_rows_exist_and_no_other(
-    page: playwright.sync_api.Page, base_url: str
-) -> None:
-    # The view's own answer, fixed here so the test doesn't depend on which rows exist.
+def _decided(decision: str, bikes: int, proposed: int | None, reported: list[str]) -> dict:
+    """What a judged run decided, as the Scores view's answer gives it."""
+
+    def move(n: int) -> dict:
+        return {"direction": "add_bikes", "bikes_needed": n, "by_when": "now"}
+
+    return {
+        "decision": decision,
+        "move": move(bikes),
+        "proposed": None if proposed is None else move(proposed),
+        "reported": reported,
+    }
+
+
+def _scores_answer(**changed: object) -> dict:
+    """The Scores view's answer, fixed here so a test doesn't depend on which rows exist."""
     clock = "2026-12-04T07:00:00Z"
+    run = "00000000-0000-0000-0001-{:012d}".format
+    decided = [
+        _decided("change", 5, 1, ["Faulty bikes"]),
+        _decided("keep", 2, 2, []),
+        _decided("change", 3, None, ["Unusual trips: Event found"]),
+    ]
+    sound = [
+        {
+            "agent_run_id": run(n),
+            "clock": clock,
+            "station_id": 1,
+            "move": {"sound": n != 2, "reasons": f"Move reasons {n}."},
+            "reports": {"sound": True, "reasons": f"Report reasons {n}."},
+            "decided": decided[n],
+        }
+        for n in range(3)
+    ]
     failed = [
         {
             "agent_run_id": f"00000000-0000-0000-0000-{n:012d}",
             "clock": clock,
             "station_id": 1,
-            "text": f"Fact {n}",
-            "why": "The rows say otherwise.",
+            "text": f"Claim {n}",
+            "why": None if n == 0 else "The rows say otherwise.",
         }
         for n in range(30)
     ]
-    cells = [5.2, -3.4, 12.0]
-    scores = {
+    return {
         "run_kind": "replay",
         "label": SET,
-        "day": None,
-        "finished_days": ["2026-12-04"],
         "saves": {
             "agent": 55.3,
             "code": 52.3,
             "days": [{"paris_day": "2026-12-04", "agent": 55.3, "code": 52.3}],
-            "result": "The agent saved 6% more riders than the forecast alone.",
+            "result": "The agent saves 6% more riders than the forecast alone.",
         },
-        "sound": [
-            {
-                "agent_run_id": f"00000000-0000-0000-0001-{n:012d}",
-                "clock": clock,
-                "station_id": 1,
-                "move": {"sound": n == 0, "reasons": "Why."},
-                "reports": {"sound": True, "reasons": "Why."},
-            }
-            for n in range(2)
-        ],
+        "sound": sound,
+        "examples": {
+            "move_sound": [run(0), run(1)],
+            "move_weak": [run(2)],
+            "reports_sound": [run(0), run(2), run(1)],
+            "reports_weak": [],
+        },
         "grounded": {"claims": 100, "supported": 70, "failed": failed},
         "forecast": {
             "days": 22,
             "first_day": "2026-11-20",
             "last_day": "2026-12-11",
             "rows": [
-                {"series": s, "more_accurate": cells} for s in ("bikes", "pickups", "returns")
+                {"series": s, "more_accurate": [5.2, -3.4, 12.0]}
+                for s in ("bikes", "pickups", "returns")
             ],
         },
-    }
+    } | changed
+
+
+def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    scores = _scores_answer()
     page.route("**/api/sources/development/scores?*", lambda route: route.fulfill(json=scores))
     page.goto(f"{base_url}/{PAGE}")
     page.get_by_role("link", name="Evaluation scores").click()
-
     expect(page.get_by_role("link", name="Evaluation scores")).to_have_attribute(
         "aria-current", "page"
     )
-    adds = page.get_by_role("region", name="What the agent adds")
+    # Every figure is the set's: no date title and no choice of day.
+    expect(page.get_by_role("heading", level=1)).to_have_text(["The agent", "The forecast"])
+    expect(page.get_by_role("navigation", name="Days")).to_have_count(0)
+    expect(page.get_by_role("table", name="The live data the agent checks")).to_be_visible()
+
+    riders = page.get_by_role("region", name="Riders saved")
     expect(
-        adds.get_by_text("The agent saved 6% more riders than the forecast alone.")
+        riders.get_by_text(
+            re.compile(r"^The agent saves\s*6%\s*more riders than the forecast alone$")
+        )
     ).to_be_visible()
-    # Each bar names its side and holds its figure; never "code" for this comparison.
-    expect(adds.get_by_role("term")).to_have_text(["Forecast alone", "Forecast + agent"])
-    expect(adds.get_by_role("definition")).to_have_text(["52 riders", "55 riders"])
+    expect(riders.get_by_role("term")).to_have_text(["Forecast alone", "Forecast + Agent"])
+    expect(riders.get_by_role("definition")).to_have_text(["52 riders", "55 riders"])
+    # One day: no daily chart.
+    expect(riders.get_by_role("heading", name="Riders saved each day")).to_have_count(0)
     expect(page.get_by_text(re.compile(r"\bcode\b", re.IGNORECASE))).to_have_count(0)
-    expect(page.get_by_text("too few to say")).to_have_count(0)
-    # The failed facts scroll inside a box of their own, which the keyboard can reach.
-    box = page.get_by_role("list", name="Facts not backed by their source")
+
+    judgement = page.get_by_role("region", name="Agent judgement")
+    expect(judgement).to_contain_text("2 of 3bike move decisions have sound reasoning")
+    expect(judgement).to_contain_text("3 of 3report decisions have sound reasoning")
+    expect(judgement.get_by_role("list")).to_have_count(0)
+    weak = judgement.get_by_role("button", name=re.compile("^1 weak reasoning"))
+    weak.click()
+    shown = judgement.get_by_role(
+        "list", name="Examples of bike move decisions with weak reasoning"
+    )
+    expect(shown.get_by_role("listitem")).to_have_text(
+        [re.compile(r"^Changed “No move needed” to “Add 3 bikes now”\s*Move reasons 2\.")]
+    )
+    expect(weak).to_have_attribute("aria-expanded", "true")
+    expect(weak).to_contain_text("Hide 1 example")
+    # One panel at a time for each type: the sound ones replace the weak ones.
+    judgement.get_by_role("button", name=re.compile("^2 sound reasoning")).click()
+    expect(shown).to_be_hidden()
+    expect(
+        judgement.get_by_role(
+            "list", name="Examples of bike move decisions with sound reasoning"
+        ).get_by_role("listitem")
+    ).to_have_text(
+        [
+            re.compile(r"^Changed “Add 1 bike now” to “Add 5 bikes now”"),
+            re.compile(r"^Kept “Add 2 bikes now”"),
+        ]
+    )
+    reports = judgement.get_by_role("button", name=re.compile("^3 sound reasoning"))
+    reports.click()
+    expect(
+        judgement.get_by_role(
+            "list", name="Examples of report decisions with sound reasoning"
+        ).get_by_role("listitem")
+    ).to_have_text(
+        [
+            re.compile(r"^Reported: faulty bikes\s*Report reasons 0\."),
+            re.compile(r"^Reported: unusual trips: event found"),
+            re.compile(r"^Reported nothing"),
+        ]
+    )
+    # No weak report decisions: plain words, not a link.
+    expect(judgement.get_by_role("button", name=re.compile("^0 weak"))).to_have_count(0)
+    expect(judgement.get_by_text("0 weak reasoning")).to_be_visible()
+    # Each example opens the run's trace.
+    judgement.get_by_role("link").first.click()
+    expect(page).to_have_url(re.compile(r"run=00000000-0000-0000-0001-000000000000&step=answer"))
+    page.go_back()
+
+    grounded = page.get_by_role("region", name="Groundedness")
+    expect(
+        grounded.get_by_text(re.compile(r"^70%\s*of claims are backed by their source$"))
+    ).to_be_visible()
+    expect(grounded.get_by_text("70 backed", exact=True)).to_be_visible()
+    expect(grounded.get_by_text("30 not backed", exact=True)).to_be_visible()
+    # The claims not backed scroll inside a panel of fixed height, which the keyboard reaches.
+    box = grounded.get_by_role("list", name="The 30 claims that are not backed")
     expect(box.get_by_role("listitem")).to_have_count(30)
-    expect(box).to_have_attribute("tabindex", "0")
-    assert box.evaluate("e => e.scrollHeight > e.clientHeight && e.clientHeight <= 330")
+    expect(box.get_by_role("listitem").first).to_contain_text("“Claim 0”The agent gave no source.")
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight && e.clientHeight <= 380")
     box.focus()
     page.keyboard.press("PageDown")
     page.wait_for_function("b => b.scrollTop > 0", arg=box.element_handle())
-    forecast = page.get_by_role("region", name="Timestral's forecast accuracy")
-    expect(forecast).to_contain_text(re.compile(r"between\s*3% less and 12% more"))
-    expect(page.get_by_text("20 November to 11 December")).to_be_visible()
-    # No rows, no part: one day has no day-by-day chart, and nothing was judged.
-    # One finished day: nothing to choose between, so no day choices.
-    expect(page.get_by_role("navigation", name="Days")).to_have_count(0)
-    # The move and the reports judged apart: two rows of dots, each with its own count.
-    sound = page.get_by_role("region", name="Sound")
-    expect(sound.get_by_role("heading", name="1 of 2 bike moves was sound")).to_be_visible()
-    expect(sound.get_by_role("heading", name="2 of 2 report decisions were sound")).to_be_visible()
-    expect(sound.get_by_role("list", name="Report decisions").get_by_role("button")).to_have_count(
-        2
-    )
-    for gone in ("Day by day", "Reports", "Station by station", "How riders are counted"):
-        expect(page.get_by_role("region", name=gone, exact=True)).to_have_count(0)
+
+    accuracy = page.get_by_role("region", name="Accuracy")
+    expect(
+        accuracy.get_by_text(
+            re.compile(
+                r"^Timestral is between\s*3% less and 12% more\s*accurate than the baseline$"
+            )
+        )
+    ).to_be_visible()
+    expect(accuracy.get_by_role("row")).to_have_count(4)
 
 
-def test_picking_a_day_narrows_the_scores_to_it(
+def test_riders_saved_each_day_shows_two_bars_a_day_on_one_scale_from_zero(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    days: list[dict[str, Any]] = [
-        {"paris_day": "2026-12-04", "agent": 40.0, "code": 35.0},
-        {"paris_day": "2026-12-05", "agent": 15.0, "code": 20.0},
+    days = [
+        {"paris_day": "2026-12-12", "agent": 55.0, "code": 52.0},
+        {"paris_day": "2026-12-13", "agent": -4.0, "code": 6.0},
+        {"paris_day": "2026-12-14", "agent": 163.0, "code": 148.0},
     ]
-
-    def answer(route: playwright.sync_api.Route) -> None:
-        # The view's answer, fixed here: the whole set, or the one day asked for.
-        day = parse_qs(urlparse(route.request.url).query).get("day", [None])[0]
-        shown = [d for d in days if day is None or d["paris_day"] == day]
-        route.fulfill(
-            json={
-                "run_kind": "replay",
-                "label": SET,
-                "day": day,
-                "finished_days": [d["paris_day"] for d in days],
-                "saves": {
-                    "agent": sum(d["agent"] for d in shown),
-                    "code": sum(d["code"] for d in shown),
-                    "days": shown,
-                    "result": None,
-                },
-                "sound": None,
-                "grounded": None,
-                "forecast": None,
-            }
-        )
-
-    page.route("**/api/sources/development/scores?*", answer)
+    saves = {"agent": 214.0, "code": 206.0, "days": days, "result": None}
+    scores = _scores_answer(saves=saves, sound=None, examples=None, grounded=None, forecast=None)
+    page.route("**/api/sources/development/scores?*", lambda route: route.fulfill(json=scores))
     page.goto(f"{base_url}/{PAGE}&page=scores")
-    choices = page.get_by_role("navigation", name="Days")
-    expect(choices.get_by_role("link")).to_have_text(["All days", "Fri 4 Dec", "Sat 5 Dec"])
-    expect(choices.get_by_role("link", name="All days")).to_have_attribute("aria-current", "page")
-    expect(page.get_by_role("region", name="What the agent adds")).to_contain_text("55 riders")
-    expect(page.get_by_role("region", name="Day by day")).to_be_visible()
-
-    choices.get_by_role("link", name="Sat 5 Dec").click()
-    expect(page).to_have_url(re.compile(r"day=2026-12-05"))
-    expect(page.get_by_role("heading", level=1)).to_have_text("Saturday 5 December")
-    expect(page.get_by_role("region", name="What the agent adds")).to_contain_text("15 riders")
-    expect(page.get_by_text("too few to say")).to_have_count(0)
-    expect(page.get_by_role("region", name="Day by day")).to_have_count(0)
+    chart = page.get_by_role("figure", name="Riders saved each day")
+    expect(chart.get_by_role("listitem")).to_have_count(3)
+    labels = chart.get_by_role("listitem").evaluate_all("days => days.map(d => d.ariaLabel)")
+    assert labels == [
+        "Sat 12: forecast alone 52, forecast + agent 55",
+        "Sun 13: forecast alone 6, forecast + agent \N{MINUS SIGN}4",
+        "Mon 14: forecast alone 148, forecast + agent 163",
+    ]
+    expect(chart.get_by_text("Mon 14", exact=True)).to_be_visible()
+    # Each bar's top and bottom, and the zero line's, as the chart draws them.
+    drawn = chart.evaluate(
+        """f => ({
+            bars: [...f.querySelectorAll(".column i")].map(b => {
+                const r = b.getBoundingClientRect();
+                return [r.top, r.bottom];
+            }),
+            zero: f.querySelector(".zero").getBoundingClientRect().top,
+        })"""
+    )
+    bars, zero = drawn["bars"], drawn["zero"]
+    # The day the agent did worse than no move: its bar hangs below the zero line.
+    below = bars[3]
+    assert below[0] >= zero - 1
+    assert below[1] > zero + 1
+    # One scale for every day: the tallest bar is the biggest figure.
+    heights = [bottom - top for top, bottom in bars]
+    assert max(heights) == heights[5]
+    # Totals at or below zero: no percentage, the bars alone.
+    expect(page.get_by_text(re.compile(r"more riders than"))).to_have_count(0)
 
 
 def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, str, dict, dict]:

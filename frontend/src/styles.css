@@ -1895,201 +1895,7 @@ section.next-note hr {
   border-bottom-color: var(--ink);
 }
 
-/* ---------- The Scores view ---------- */
-
-.scores-main {
-  padding-bottom: 96px;
-}
-
-.scores-main .day-choices + .headline {
-  margin-top: 18px;
-}
-
-/* One centred column, one left edge for the title and every part. */
-.scores-column {
-  max-width: 1040px;
-  margin: 24px auto 0;
-}
-
-.scores .part {
-  margin-top: 72px;
-}
-
-.scores .part:first-child {
-  margin-top: 44px;
-}
-
-.scores .part > h2 {
-  font-size: 1.6rem;
-  line-height: 1.2;
-  margin-bottom: 6px;
-}
-
-.scores .part > .sub {
-  color: var(--ink-soft);
-  margin: 0 0 22px;
-  max-width: 64ch;
-}
-
-.chart-key {
-  display: flex;
-  gap: 22px;
-  margin: 0 0 18px;
-  font-size: 0.9rem;
-  color: var(--ink-soft);
-}
-
-.chart-key span {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.chart-key i[data-who] {
-  display: inline-block;
-  width: 16px;
-  height: 8px;
-  border-radius: 2px;
-  background: var(--s-agent);
-}
-
-.chart-key i[data-who="code"] {
-  width: 3px;
-  height: 14px;
-  background: var(--s-code);
-}
-
-/* Day by day: one column a day, the forecast alone's tick across it. */
-.day-bars {
-  display: flex;
-  align-items: stretch;
-  gap: 14px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.day-bars li {
-  position: relative;
-  flex: 1;
-  max-width: 64px;
-  display: grid;
-  gap: 8px;
-  border-radius: 6px;
-}
-
-.day-bars .column {
-  position: relative;
-  height: 180px;
-}
-
-.day-bars .column .bar {
-  position: absolute;
-  left: 18%;
-  right: 18%;
-  border-radius: 2px;
-  background: var(--s-agent);
-}
-
-.day-bars .column .tick {
-  position: absolute;
-  left: 6%;
-  right: 6%;
-  height: 3px;
-  margin-top: -1.5px;
-  border-radius: 2px;
-  background: var(--s-code);
-  box-shadow: 0 0 0 2px var(--ground);
-}
-
-.day-bars .column .zero {
-  position: absolute;
-  left: -7px;
-  right: -7px;
-  height: 1px;
-  background: var(--ink-faint);
-}
-
-.day-bars .day-name {
-  text-align: center;
-  font-size: 0.8rem;
-  color: var(--ink-faint);
-}
-
-.day-bars .tip {
-  position: absolute;
-  top: 0;
-  left: calc(100% + 8px);
-  z-index: 2;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--raise-2);
-  white-space: nowrap;
-  font-size: 0.84rem;
-  color: var(--ink-soft);
-  pointer-events: none;
-  visibility: hidden;
-}
-
-.day-bars .tip b {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.day-bars .tip b[data-who="code"] {
-  color: var(--s-code);
-}
-
-.day-bars li:hover .tip,
-.day-bars li:focus-visible .tip {
-  visibility: visible;
-}
-
-/* Quiet tables: no boxes, hairlines only between rows. */
-table.plain {
-  border-collapse: collapse;
-  width: 100%;
-  font-variant-numeric: tabular-nums;
-  font-size: 1rem;
-}
-
-table.plain th {
-  text-align: left;
-  font-weight: 500;
-  color: var(--ink-soft);
-  padding: 6px 18px 8px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 0.9rem;
-  white-space: nowrap;
-}
-
-table.plain td,
-table.plain tbody th {
-  padding: 10px 18px 10px 0;
-  border-bottom: 1px solid color-mix(in oklab, var(--line) 50%, transparent);
-  vertical-align: baseline;
-}
-
-table.plain tr:last-child td,
-table.plain tr:last-child th {
-  border-bottom: 0;
-}
-
-table.plain .num {
-  text-align: right;
-}
-
-/* Sound: a filled dot for a sound run, a rose ring for one that wasn't. */
-.judge-dots {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-width: 760px;
-}
-
+/* The judge's dot: filled cream for sound, a pink ring for weak. */
 .judge-dot {
   display: inline-block;
   width: 16px;
@@ -2098,220 +1904,11 @@ table.plain .num {
   border: 0;
   border-radius: 50%;
   background: var(--s-agent);
-  cursor: pointer;
 }
 
 .judge-dot[data-sound="false"] {
   background: transparent;
   box-shadow: inset 0 0 0 2.5px var(--alert);
-}
-
-.chart-key .judge-dot {
-  width: 11px;
-  height: 11px;
-  cursor: default;
-}
-
-button.judge-dot:hover {
-  transform: scale(1.25);
-}
-
-.dot-note {
-  min-height: 1.5em;
-  margin: 10px 0 0;
-  max-width: 70ch;
-  color: var(--ink-soft);
-  font-size: 0.92rem;
-}
-
-/* Grounded: one bar split in two. */
-.split {
-  display: flex;
-  height: 22px;
-  max-width: 760px;
-  gap: 3px;
-  margin-top: 18px;
-}
-
-.split i {
-  display: block;
-  border-radius: 2px;
-  background: var(--s-agent);
-}
-
-.split i[data-bad="true"] {
-  background: var(--alert);
-}
-
-.split-key {
-  display: flex;
-  gap: 22px;
-  margin: 10px 0 0;
-  font-size: 0.9rem;
-  color: var(--ink-soft);
-}
-
-.split-key [data-bad="true"] {
-  color: var(--alert);
-}
-
-/* Timestral's forecast accuracy, as in the mock-up. */
-.takeaway {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  margin: 20px 0 40px;
-  padding: 30px 38px 28px;
-  border-radius: 18px;
-  background: var(--s-code);
-  color: var(--ground-deep);
-}
-
-.takeaway p {
-  margin: 0;
-  max-width: none;
-}
-
-.takeaway .claim {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 16px;
-  font-family: var(--serif);
-  font-size: 1.6rem;
-  line-height: 1.15;
-}
-
-.takeaway .claim b {
-  font-weight: 500;
-  font-size: 4.2rem;
-  line-height: 0.95;
-  letter-spacing: -0.02em;
-  font-variation-settings:
-    "SOFT" 60,
-    "opsz" 96;
-  font-variant-numeric: lining-nums tabular-nums;
-  white-space: nowrap;
-}
-
-.takeaway .base {
-  font-size: 1rem;
-  color: var(--ground);
-}
-
-table.gains {
-  table-layout: fixed;
-}
-
-table.gains caption {
-  text-align: left;
-  padding-bottom: 14px;
-  color: var(--ink-soft);
-}
-
-table.gains td {
-  padding: 14px 18px 14px 0;
-}
-
-table.gains td.what small {
-  display: block;
-  margin-top: 2px;
-  font-size: 0.8rem;
-  color: var(--ink-faint);
-}
-
-table.gains td.gain b {
-  display: block;
-  font-family: var(--serif);
-  font-weight: 500;
-  font-size: 1.8rem;
-  line-height: 1;
-  font-variant-numeric: lining-nums tabular-nums;
-}
-
-table.gains td.gain b.none {
-  color: var(--ink-faint);
-}
-
-table.gains td.gain i {
-  display: block;
-  height: 8px;
-  margin-top: 10px;
-  border-radius: 0 4px 4px 0;
-  background: var(--s-code);
-}
-
-/* The facts that failed: a box of its own that scrolls inside, so the page stays short. */
-.failed {
-  max-height: 320px;
-  overflow-y: auto;
-  max-width: 760px;
-  margin: 22px 0 0;
-  padding: 4px 18px;
-  list-style: none;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-.failed li {
-  padding: 12px 0;
-  border-bottom: 1px solid color-mix(in oklab, var(--line) 50%, transparent);
-}
-
-.failed li:last-child {
-  border-bottom: 0;
-}
-
-.failed .fact {
-  margin: 0;
-  font-family: var(--serif);
-  font-size: 1.05rem;
-}
-
-.failed .why {
-  margin: 4px 0 6px;
-  color: var(--ink-soft);
-  font-size: 0.92rem;
-}
-
-.failed a {
-  font-size: 0.9rem;
-  color: var(--ink-soft);
-}
-
-/* Sound's two rows of dots, each with its own count. */
-.dots-heading {
-  margin: 18px 0 10px;
-  font-family: var(--sans);
-  font-size: 1rem;
-  font-weight: 500;
-  color: var(--ink);
-}
-
-/* The day choices above the Scores title: "All days", then each finished day. */
-.day-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-}
-
-.day-choices a {
-  padding: 5px 14px;
-  border-radius: 999px;
-  font-size: 0.9rem;
-  color: var(--ink-soft);
-  text-decoration: none;
-}
-
-.day-choices a:hover {
-  color: var(--ink);
-  background: var(--raise);
-}
-
-.day-choices a[aria-current="page"] {
-  color: var(--ground-deep);
-  background: var(--ink);
 }
 
 /* ---------- The judges' marks on a card and in the trace ---------- */
@@ -2542,131 +2139,255 @@ table.gains td.gain i {
   color: var(--ink-soft);
 }
 
-/* What the agent adds: the explanation, what it can look at, then the result. */
-.adds-text {
-  max-width: 64ch;
+/* ---------- The Scores view ----------
+   Built from the approved mock-up: one column, each metric with its name, question and
+   how it's scored on the left, and its figure and chart on the right. No boxes around
+   figures; the agent in cream, the forecast alone in Timestral's blue, pink for weak
+   reasoning and claims not backed. */
+
+.scores-main {
+  padding-bottom: 140px;
 }
 
-.adds-text p {
-  margin: 0 0 14px;
-  font-size: 1.08rem;
+.scores-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 48px 40px 0;
   line-height: 1.6;
 }
 
-.adds-text em {
+/* Resets that any rule below wins over: :where() keeps them at an element's weight. */
+:where(.scores-page) :where(h1, h2, h3, p, ul, dl, dd) {
+  margin: 0;
+}
+
+:where(.scores-page) ul {
+  padding: 0;
+  list-style: none;
+}
+
+.scores-page h1 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 44px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.scores-page .nowrap {
+  white-space: nowrap;
+}
+
+.scores-page .state-box {
+  margin-top: 48px;
+}
+
+/* The agent: three short paragraphs, and the live data it checks beside them. */
+.intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 500px;
+  gap: 64px;
+  margin-top: 24px;
+  align-items: start;
+}
+
+.intro .say p {
+  margin-bottom: 16px;
+  max-width: 60ch;
+  font-size: 17px;
+}
+
+.intro em {
   font-family: var(--serif);
   font-style: italic;
 }
 
-.sources {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, max-content));
-  gap: 48px;
-  margin: 26px 0 0;
+table.live {
+  width: 100%;
+  border-collapse: collapse;
 }
 
-.sources h3 {
-  margin: 0 0 8px;
-  font-family: var(--sans);
-  font-size: 0.95rem;
+.live caption {
+  text-align: left;
+  font-size: 17px;
   font-weight: 600;
-  color: var(--ink);
+  padding-bottom: 12px;
 }
 
-.sources ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--ink-soft);
-  line-height: 1.75;
+.live tr {
+  border-top: 1px solid var(--line);
 }
 
-/* The result: the agent's cream, smaller than Timestral's blue block, only as wide as its words. */
-.result-box {
-  width: fit-content;
-  max-width: 100%;
-  margin: 36px 0 0;
-  padding: 16px 24px 18px;
-  border-radius: 14px;
-  background: var(--s-agent);
-  color: var(--ground-deep);
-  font-family: var(--serif);
-  font-size: 1.3rem;
-  line-height: 1.3;
-}
-
-.result-box b {
+.live th {
+  width: 172px;
+  text-align: left;
+  vertical-align: top;
+  font-size: 15px;
+  line-height: 1.5;
   font-weight: 500;
-  font-size: 2.1rem;
-  line-height: 1;
+  padding: 14px 24px 14px 0;
+}
+
+.live td {
+  padding: 14px 0;
+}
+
+.live ul {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 20px;
+}
+
+.live li {
+  color: var(--ink-soft);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Each metric: about on the left, the result on the right. */
+.metrics {
+  margin-top: 68px;
+}
+
+.metric {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 84px;
+  padding: 60px 0;
+  border-top: 1px solid var(--line);
+}
+
+.metric:last-child {
+  padding-bottom: 0;
+}
+
+.metric-about h2 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 25px;
+  line-height: 1.2;
   letter-spacing: -0.01em;
+  margin-bottom: 12px;
+}
+
+.metric-about .question {
+  font-size: 17px;
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+
+.metric-about p:not(.question) {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.metric-about .types {
+  margin: 8px 0 16px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.metric-about .types dt {
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.metric-about .types dd {
+  color: var(--ink-soft);
+}
+
+/* The figure set large, its words beside it. */
+.metric-result .top {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  margin-bottom: 26px;
+}
+
+.metric-result .top b {
+  font: 500 60px / 1 var(--serif);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
   font-variant-numeric: lining-nums;
 }
 
-/* Two bars on one scale, each figure inside its bar at the end. */
-.long-pair {
-  display: grid;
-  gap: 14px;
-  margin: 28px 0 0;
+.metric-result .top span {
+  font-family: var(--serif);
+  font-size: 21px;
+  line-height: 1.3;
 }
 
-.long-pair > div {
+.metric-result .top.lead {
+  gap: 12px;
+}
+
+.metric-result .top.lead span {
+  white-space: nowrap;
+}
+
+.metric-result .top.wide {
+  gap: 10px;
+}
+
+.metric-result .top.wide b {
+  font-size: 46px;
+}
+
+.metric-result .top.wide span {
+  font-size: 19px;
+}
+
+/* Riders saved: two long bars on one scale from zero. */
+.bars {
   display: grid;
-  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: 12px;
+}
+
+.bars > div {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
   align-items: center;
-  gap: 18px;
+  gap: 16px;
 }
 
-.long-pair dt {
+.bars dt {
   color: var(--ink-soft);
+  font-size: 15px;
 }
 
-.long-pair [data-who="code"] dt {
-  color: var(--s-code);
-}
-
-.long-pair dd {
-  margin: 0;
-}
-
-.long-track {
+.bars .track {
   position: relative;
   display: block;
   height: 34px;
 }
 
-.long-track .zero {
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 1px;
-  background: var(--ink-faint);
-}
-
-.long-bar {
+.bars .track i {
   position: absolute;
   top: 0;
   bottom: 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  border-radius: 4px;
+  border-radius: 0 4px 4px 0;
   background: var(--s-agent);
+  font-style: normal;
 }
 
-.long-bar[data-who="code"] {
+.bars [data-who="code"] .track i {
   background: var(--s-code);
 }
 
-.long-figure {
+.bars .track b {
   padding: 0 12px;
   color: var(--ground-deep);
   font-weight: 600;
+  font-size: 15px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-.long-after {
+.bars .track .after {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -2674,6 +2395,348 @@ table.gains td.gain i {
   align-items: center;
 }
 
-.long-after .long-figure {
+.bars .track .after b {
   color: var(--ink);
+}
+
+.bars .track .zero,
+.daily .zero {
+  position: absolute;
+  background: var(--ink-faint);
+}
+
+.bars .track .zero {
+  top: -4px;
+  bottom: -4px;
+  width: 1px;
+}
+
+/* Riders saved each day: two upright bars a day, the figure above each. */
+.daily {
+  margin: 48px 0 0;
+}
+
+.daily h3 {
+  font: 500 20px / 1.3 var(--serif);
+  margin-bottom: 10px;
+}
+
+.daily .split-key {
+  margin-bottom: 8px;
+}
+
+.metric-result .sq[data-who="code"] {
+  background: var(--s-code);
+}
+
+.daily ol {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.daily li {
+  display: grid;
+  gap: 10px;
+}
+
+.daily .plot {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 32px));
+  justify-content: center;
+  gap: 4px;
+  height: 200px;
+  /* Room for the figures above the tallest bar. */
+  padding-top: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.daily .plot[data-below="true"] {
+  padding-bottom: 24px;
+  border-bottom: 0;
+}
+
+/* The zero line runs through both columns of a day and the gap between them. */
+.daily .column .zero {
+  left: -4px;
+  right: -4px;
+  height: 1px;
+}
+
+.daily .column {
+  position: relative;
+}
+
+.daily .column i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--s-agent);
+  border-radius: 3px 3px 0 0;
+}
+
+.daily .column[data-who="code"] i {
+  background: var(--s-code);
+}
+
+.daily .column b {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily .column b[data-below="true"] {
+  padding: 4px 0 0;
+}
+
+.daily .day {
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+/* A bar split in two: the good share in cream, the rest in pink. */
+.split {
+  display: flex;
+  gap: 2px;
+  height: 34px;
+  margin-bottom: 14px;
+}
+
+.split i {
+  background: var(--s-agent);
+  border-radius: 4px 0 0 4px;
+}
+
+.split i:only-child {
+  border-radius: 4px;
+}
+
+.split i[data-bad] {
+  flex: 1;
+  background: var(--alert);
+  border-radius: 0 4px 4px 0;
+}
+
+.metric-result .split-key,
+.opens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.metric-result .split-key span,
+.opens .open {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.metric-result .sq {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--s-agent);
+}
+
+.metric-result .sq[data-bad] {
+  background: var(--alert);
+}
+
+/* Agent judgement: each type of decision, its examples one click away. */
+.metric-result .row + .row {
+  margin-top: 64px;
+}
+
+.metric-result .row .top {
+  margin-bottom: 16px;
+}
+
+.metric-result .row .top b {
+  font-size: 44px;
+}
+
+.opens .open {
+  padding: 6px 0;
+}
+
+.opens button.open {
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.opens u {
+  color: var(--ink);
+  margin-left: 4px;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--ink-faint);
+}
+
+.opens button:hover u,
+.opens [aria-expanded="true"] u {
+  text-decoration-color: var(--ink);
+}
+
+/* The examples and the claims not backed: a darker panel with an outline. */
+.examples,
+.failed {
+  background: var(--ground-deep);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.examples {
+  margin-top: 14px;
+}
+
+.examples[hidden] {
+  display: none;
+}
+
+.examples li,
+.failed li {
+  padding: 18px 22px;
+}
+
+.examples li + li,
+.failed li + li {
+  border-top: 1px solid var(--line);
+}
+
+.metric-result .fact {
+  font-family: var(--serif);
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.metric-result .why {
+  color: var(--ink-soft);
+  font-size: 15px;
+  margin: 5px 0 7px;
+}
+
+.examples a,
+.failed a {
+  color: var(--ink-soft);
+  font-size: 14.5px;
+}
+
+.examples a:hover,
+.failed a:hover {
+  color: var(--ink);
+}
+
+.listhead {
+  font: 500 20px / 1.3 var(--serif);
+  margin: 40px 0 14px;
+}
+
+/* A fixed height that scrolls inside, with a scrollbar that always shows, macOS too. */
+.failed {
+  max-height: 380px;
+  overflow-y: scroll;
+}
+
+/* Chrome and Safari draw this scrollbar, and keep it showing; setting scrollbar-color
+   would switch them back to the overlay one that hides, so only Firefox gets that. */
+@supports not selector(::-webkit-scrollbar) {
+  .failed {
+    scrollbar-color: #7283b5 #1d2b50;
+  }
+}
+
+.failed::-webkit-scrollbar {
+  width: 12px;
+}
+
+.failed::-webkit-scrollbar-track {
+  background: #1d2b50;
+  border-radius: 0 8px 8px 0;
+}
+
+.failed::-webkit-scrollbar-thumb {
+  background: #7283b5;
+  border-radius: 6px;
+  border: 3px solid #1d2b50;
+}
+
+/* The forecast: a second title, then accuracy. */
+.scores-page h1.second {
+  margin-top: 104px;
+}
+
+.second-say {
+  max-width: 60ch;
+  font-size: 17px;
+  margin-top: 16px;
+}
+
+.second-say + .metrics {
+  margin-top: 44px;
+}
+
+table.accuracy {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.accuracy thead td {
+  width: 34%;
+}
+
+.accuracy th,
+.accuracy td {
+  text-align: left;
+  padding: 14px 16px 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  vertical-align: top;
+}
+
+.accuracy thead th {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.accuracy tbody th {
+  font-weight: 500;
+}
+
+.accuracy small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.accuracy td b {
+  font: 500 23px / 1.2 var(--serif);
+}
+
+.accuracy td b.none {
+  color: var(--ink-faint);
+}
+
+.accuracy td i {
+  display: block;
+  height: 5px;
+  border-radius: 0 3px 3px 0;
+  background: var(--s-code);
+  margin-top: 8px;
 }

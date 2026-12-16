@@ -327,7 +327,7 @@ export interface Saves {
   agent: number;
   code: number;
   days: DaySaves[];
-  /** The box's sentence; null when either total is zero or below, and only the bars show. */
+  /** The sentence over the bars; null when either total is zero or below, and only the bars show. */
   result: string | null;
 }
 
@@ -337,6 +337,14 @@ export interface Verdict {
   reasons: string;
 }
 
+/** What a judged run decided: code's proposal, its move, and the titles of its reports. */
+export interface Decided {
+  decision: "keep" | "change" | null;
+  move: Move;
+  proposed: Move | null;
+  reported: string[];
+}
+
 /** One run the trace judge read: its move's verdict, and its reports' (null on an older row). */
 export interface Judged {
   agent_run_id: string;
@@ -344,6 +352,16 @@ export interface Judged {
   station_id: number;
   move: Verdict;
   reports: Verdict | null;
+  /** Null for a run that saved no decision. */
+  decided: Decided | null;
+}
+
+/** The runs shown as examples of each verdict, up to 3 each, in order. */
+export interface Examples {
+  move_sound: string[];
+  move_weak: string[];
+  reports_sound: string[];
+  reports_weak: string[];
 }
 
 /** One fact a run stated that its source didn't back. */
@@ -378,25 +396,15 @@ export interface ForecastAccuracy {
 export interface Scores {
   run_kind: RunKind;
   label: string | null;
-  /** The one Paris day every part is for, or null for all the set's days. */
-  day: string | null;
-  /** The set's days with a whole-day row, oldest first. */
-  finished_days: string[];
   saves: Saves | null;
   sound: Judged[] | null;
+  examples: Examples | null;
   grounded: Grounded | null;
   forecast: ForecastAccuracy | null;
 }
 
-/** The Scores view of the live set, or of replay set `label`; of one Paris `day` if given. */
-export function getScores(
-  source: SourceName,
-  label: string | null,
-  day: string | null,
-): Promise<Scores> {
-  const params = new URLSearchParams();
-  if (label !== null) params.set("label", label);
-  if (day !== null) params.set("day", day);
-  const query = params.size > 0 ? `?${params.toString()}` : "";
+/** The Scores view of the live set, or of replay set `label`. */
+export function getScores(source: SourceName, label: string | null): Promise<Scores> {
+  const query = label === null ? "" : `?${new URLSearchParams({ label }).toString()}`;
   return getJson(`/api/sources/${source}/scores${query}`);
 }

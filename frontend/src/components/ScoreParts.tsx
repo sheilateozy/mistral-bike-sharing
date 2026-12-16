@@ -1,28 +1,20 @@
 /**
- * The parts of the Scores view. The agent's marks are in its cream and the forecast
- * alone's in Timestral's blue on every chart; rose marks a run that wasn't sound or a
- * fact that wasn't backed, always with a word or a shape too. More is better everywhere.
- * The comparison is always named "Forecast alone" and "Forecast + agent".
+ * The parts of the Scores view, built from the approved mock-up. Each metric has its
+ * name, question and how it's scored on the left, and its figure and chart on the
+ * right. The agent's marks are in the page's cream and the forecast alone's in
+ * Timestral's blue; pink marks weak reasoning and a claim that isn't backed, always
+ * with words too. Every figure is the run set's.
  */
-import { type ReactNode, useState } from "react";
-import type { DaySaves, ForecastAccuracy, Grounded, Judged, Saves } from "../api.ts";
+import { type ReactNode, useId, useState } from "react";
+import type { DaySaves, Examples, ForecastAccuracy, Grounded, Judged, Saves } from "../api.ts";
 import { dateInParis, dayMonthInParis, timeInParis } from "../time.ts";
 import { setView, viewHref } from "../url.ts";
+import { moveText } from "./moves.ts";
 import { wholeRiders } from "./scores.ts";
 
 type Names = Map<number, string>;
 
 // ---------- Words and numbers ----------
-
-/** "1 run" or "3 runs". */
-function count(n: number, one: string, many: string): string {
-  return `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
-}
-
-/** "was" for one, "were" for any other number. */
-function was(n: number): string {
-  return n === 1 ? "was" : "were";
-}
 
 /** Whole riders, with a true minus sign. */
 function riders(n: number): string {
@@ -30,49 +22,44 @@ function riders(n: number): string {
   return whole < 0 ? `−${Math.abs(whole).toLocaleString("en-GB")}` : whole.toLocaleString("en-GB");
 }
 
-const dayMonth = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC",
-  day: "numeric",
-  month: "long",
-});
+function thousands(n: number): string {
+  return n.toLocaleString("en-GB");
+}
+
 const weekdayDay = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
   weekday: "short",
   day: "numeric",
 });
 
-/** A Paris calendar day ("2026-12-10") as "10 December". */
-function dayText(day: string): string {
-  return dayMonth.format(new Date(`${day}T12:00:00Z`));
-}
-
-/** A Paris calendar day as "Thu 10". */
+/** A Paris calendar day ("2026-12-12") as "Sat 12". */
 function shortDay(day: string): string {
   return weekdayDay.format(new Date(`${day}T12:00:00Z`)).replace(",", "");
 }
 
-function stationName(id: number, names: Names, own?: string | null): string {
-  return names.get(id) ?? own ?? `Station ${id}`;
+function stationName(id: number, names: Names): string {
+  return names.get(id) ?? `Station ${id}`;
 }
 
-/** Number words for the few small counts the view writes out. */
-const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-
-/** Open a run's trace, at its decision. */
-function openRun(runId: string): void {
-  setView({ run: runId, step: "answer", cite: null });
+/** A run's hour as the hour view names it: "06:00", or "10 Dec, 06:00" over several days. */
+function hourText(clock: string, manyDays: boolean): string {
+  return manyDays ? `${dayMonthInParis(clock)}, ${timeInParis(clock)}` : timeInParis(clock);
 }
 
-/** A link that opens a run's trace, and still works opened in a new tab. */
+function manyDaysIn(clocks: string[]): boolean {
+  return new Set(clocks.map(dateInParis)).size > 1;
+}
+
+/** A link that opens a run's trace at its decision, and still works opened in a new tab. */
 function RunLink({ runId, children }: { runId: string; children: ReactNode }) {
+  const to = { run: runId, step: "answer", cite: null };
   return (
     <a
-      href={viewHref({ run: runId, step: "answer", cite: null })}
+      href={viewHref(to)}
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
         event.preventDefault();
-        event.stopPropagation();
-        openRun(runId);
+        setView(to);
       }}
     >
       {children}
@@ -80,14 +67,115 @@ function RunLink({ runId, children }: { runId: string; children: ReactNode }) {
   );
 }
 
-// ---------- Bars ----------
+/** One metric: its name, question and how it's scored on the left; its result on the right. */
+function Metric({
+  id,
+  name,
+  question,
+  how,
+  children,
+}: {
+  id: string;
+  name: string;
+  question: ReactNode;
+  how: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="metric" id={id} aria-labelledby={`${id}-h`}>
+      <div className="metric-about">
+        <h2 id={`${id}-h`}>{name}</h2>
+        <p className="question">{question}</p>
+        {how}
+      </div>
+      <div className="metric-result">{children}</div>
+    </section>
+  );
+}
+
+/** The figure set large with its words beside it: "57 of 60  bike move decisions have …". */
+function Top({ figure, words }: { figure: string; words: string }) {
+  return (
+    <p className="top">
+      <b>{figure}</b>
+      <span>{words}</span>
+    </p>
+  );
+}
+
+/** A bar split in two: the good share in cream, the rest in pink. */
+function Split({ good, total }: { good: number; total: number }) {
+  return (
+    <div className="split" aria-hidden="true">
+      <i style={{ width: `${(good / total) * 100}%` }} />
+      {good < total && <i data-bad="true" />}
+    </div>
+  );
+}
+
+// ---------- The agent ----------
+
+/** The page's opening: what the agent does, and the live data it checks. */
+export function Intro() {
+  return (
+    <div className="intro">
+      <div className="say">
+        <p>
+          Every hour, Timestral forecasts each station’s bikes, pick-ups and returns for the next 3
+          hours. From those, a deterministic calculation proposes how many bikes the operator should
+          add or take away, and by when, to save the most riders. For example,{" "}
+          <em>add 2 bikes by 11am</em>.
+        </p>
+        <p>
+          But a forecast only learns from history, and some hours bring a one-off event, such as a
+          concert ending nearby. So the agent starts from that proposal, checks live data, and
+          changes it when it finds something that matters.
+        </p>
+        <p>
+          It also reports anything unusual the operator should act on, such as a broken station.
+        </p>
+      </div>
+      <table className="live">
+        <caption>The live data the agent checks</caption>
+        <tbody>
+          <tr>
+            <th scope="row">The web</th>
+            <td>
+              <ul>
+                <li>Concerts and matches</li>
+                <li>Strikes and marches</li>
+                <li>Metro closures</li>
+                <li>Closed streets</li>
+              </ul>
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">A curated bike-share database, updated every hour</th>
+            <td>
+              <ul>
+                <li>Bikes and free docks</li>
+                <li>Recent trips</li>
+                <li>Truck moves</li>
+                <li>Nearby stations</li>
+                <li>Weather</li>
+                <li>Holidays</li>
+              </ul>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ---------- Riders saved ----------
 
 interface Scale {
   lo: number;
   hi: number;
 }
 
-/** A scale from the values, always holding zero, so a bar below zero goes left. */
+/** A scale from the values, always holding zero, so a bar below zero goes the other way. */
 function scaleOf(values: number[]): Scale {
   const lo = Math.min(0, ...values);
   const hi = Math.max(0, ...values);
@@ -98,64 +186,43 @@ function at(value: number, scale: Scale): number {
   return ((value - scale.lo) / (scale.hi - scale.lo)) * 100;
 }
 
-/** What each colour means, for the charts that draw both. */
-function Key() {
+/** The sentence over the bars, its percentage set large: "The agent saves | 6% | more …". */
+function Lead({ sentence }: { sentence: string }) {
+  const words = sentence.replace(/\.$/, "");
+  const [before, figure, after] = words.split(/(\d+%)/);
+  if (figure === undefined) {
+    return (
+      <p className="top lead">
+        <span>{words}</span>
+      </p>
+    );
+  }
   return (
-    <p className="chart-key">
-      <span>
-        <i data-who="agent" />
-        Forecast + agent
-      </span>
-      <span>
-        <i data-who="code" />
-        Forecast alone
-      </span>
-    </p>
-  );
-}
-
-// ---------- What the agent adds ----------
-
-/** The box's sentence, its percentage set large. */
-function Result({ sentence }: { sentence: string }) {
-  const parts = sentence.split(/(\d+%)/);
-  return (
-    <p className="result-box">
-      {parts.map((part, index) =>
-        /^\d+%$/.test(part) ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed sentence
-          <b key={index}>{part}</b>
-        ) : (
-          part
-        ),
-      )}
+    <p className="top lead">
+      <span>{before?.trim()}</span>
+      <b>{figure}</b>
+      <span>{after?.trim()}</span>
     </p>
   );
 }
 
 /** One long bar from zero, its figure inside at its end, or just after it when too short. */
-function LongBar({ value, scale, who }: { value: number; scale: Scale; who: "agent" | "code" }) {
+function LongBar({ value, scale }: { value: number; scale: Scale }) {
   const start = at(Math.min(0, value), scale);
   const end = at(Math.max(0, value), scale);
-  // About the room "55 riders" needs inside a bar on the narrowest column.
-  const inside = value > 0 && end - start >= 16;
+  // About the room "55 riders" needs inside a bar at 1280.
+  const inside = value > 0 && end - start >= 18;
   const figure = (
-    <b className="long-figure">
+    <b>
       {riders(value)} {wholeRiders(value) === 1 ? "rider" : "riders"}
     </b>
   );
   return (
-    <span className="long-track">
-      {scale.lo < 0 && <i className="zero" style={{ left: `${at(0, scale)}%` }} />}
-      <span
-        className="long-bar"
-        data-who={who}
-        style={{ left: `${start}%`, width: `${end - start}%` }}
-      >
-        {inside && figure}
-      </span>
+    <span className="track">
+      {scale.lo < 0 && <span className="zero" style={{ left: `${at(0, scale)}%` }} />}
+      <i style={{ left: `${start}%`, width: `${end - start}%` }}>{inside && figure}</i>
       {!inside && (
-        <span className="long-after" style={{ left: `${value < 0 ? 0 : end}%` }}>
+        <span className="after" style={{ left: `${value < 0 ? 0 : end}%` }}>
           {figure}
         </span>
       )}
@@ -164,279 +231,337 @@ function LongBar({ value, scale, who }: { value: number; scale: Scale; who: "age
 }
 
 /**
- * The view's opening: what the agent adds to the forecast's own proposal, what it can
- * look at, then the result in a small cream box and two bars, forecast alone against
- * forecast and agent, on one scale.
+ * Riders saved each day: two upright bars a day, the forecast alone's and the agent's,
+ * on one scale from zero; a bar goes below the line when the moves did worse than none.
  */
-export function AddsPart({ saves }: { saves: Saves }) {
+function Daily({ days }: { days: DaySaves[] }) {
+  const scale = scaleOf(days.flatMap((d) => [d.agent, d.code]));
+  const below = scale.lo < 0;
+  // From the top of the plot: where a value sits, in percent.
+  const y = (value: number) => 100 - at(value, scale);
+  const headId = useId();
+  return (
+    <figure className="daily" aria-labelledby={headId}>
+      <h3 id={headId}>Riders saved each day</h3>
+      <p className="split-key">
+        <span>
+          <i className="sq" data-who="code" />
+          Forecast alone
+        </span>
+        <span>
+          <i className="sq" />
+          Forecast + Agent
+        </span>
+      </p>
+      <ol style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
+        {days.map((day) => (
+          <li
+            key={day.paris_day}
+            aria-label={`${shortDay(day.paris_day)}: forecast alone ${riders(day.code)}, forecast + agent ${riders(day.agent)}`}
+          >
+            <span className="plot" data-below={below} aria-hidden="true">
+              {(
+                [
+                  ["code", day.code],
+                  ["agent", day.agent],
+                ] as const
+              ).map(([who, value]) => {
+                const top = y(Math.max(0, value));
+                const bottom = y(Math.min(0, value));
+                return (
+                  <span key={who} className="column" data-who={who}>
+                    {below && <span className="zero" style={{ top: `${y(0)}%` }} />}
+                    <i style={{ top: `${top}%`, height: `${bottom - top}%` }} />
+                    <b
+                      data-below={value < 0}
+                      style={value < 0 ? { top: `${bottom}%` } : { bottom: `${100 - top}%` }}
+                    >
+                      {riders(value)}
+                    </b>
+                  </span>
+                );
+              })}
+            </span>
+            <span className="day" aria-hidden="true">
+              {shortDay(day.paris_day)}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </figure>
+  );
+}
+
+export function RidersPart({ saves }: { saves: Saves }) {
   const scale = scaleOf([saves.agent, saves.code]);
   return (
-    <section className="part adds" aria-label="What the agent adds">
-      <h2>What the agent adds</h2>
-      <div className="adds-text">
+    <Metric
+      id="riders"
+      name="Riders saved"
+      question={
+        <>
+          How many more riders get a bike (<span className="nowrap">pick-ups</span>) or a free dock
+          (returns) because of the recommended bike moves?
+        </>
+      }
+      how={
         <p>
-          Every hour, Timestral forecasts each station's bikes, pick-ups and returns for the next 3
-          hours.
+          We replay the real day as if the operator had made the recommended bike moves, and count
+          how many fewer riders are turned away.
         </p>
-        <p>
-          From those, we propose how many bikes the operator should add or take away, and by when,
-          to save the most riders. For example, <em>add 2 bikes now</em>.
-        </p>
-        <p>
-          But a forecast only learns from history, and some hours bring a one-off event, such as a
-          concert ending next door. So the agent starts from that proposal, checks fresh data, and
-          changes it when it finds something that matters.
-        </p>
-      </div>
-      <div className="sources">
-        <div>
-          <h3>The web, live</h3>
-          <ul>
-            <li>Concerts and matches</li>
-            <li>Strikes and marches</li>
-            <li>Metro closures</li>
-            <li>Closed streets</li>
-          </ul>
-        </div>
-        <div>
-          <h3>A bike-share database, updated every hour</h3>
-          <ul>
-            <li>Bikes and free docks</li>
-            <li>Recent trips</li>
-            <li>Truck moves</li>
-            <li>Nearby stations</li>
-            <li>Weather</li>
-            <li>Holidays</li>
-          </ul>
-        </div>
-      </div>
-      {saves.result && <Result sentence={saves.result} />}
-      <dl className="long-pair">
+      }
+    >
+      {saves.result && <Lead sentence={saves.result} />}
+      <dl className="bars">
         <div data-who="code">
           <dt>Forecast alone</dt>
           <dd>
-            <LongBar value={saves.code} scale={scale} who="code" />
+            <LongBar value={saves.code} scale={scale} />
           </dd>
         </div>
-        <div>
-          <dt>Forecast + agent</dt>
+        <div data-who="agent">
+          <dt>Forecast + Agent</dt>
           <dd>
-            <LongBar value={saves.agent} scale={scale} who="agent" />
+            <LongBar value={saves.agent} scale={scale} />
           </dd>
         </div>
       </dl>
-    </section>
+      {saves.days.length >= 2 && <Daily days={saves.days} />}
+    </Metric>
   );
 }
 
-// ---------- Day by day ----------
+// ---------- Agent judgement ----------
 
-export function DaysPart({ days }: { days: DaySaves[] }) {
-  const more = days.filter((d) => wholeRiders(d.agent) > wholeRiders(d.code)).length;
-  const scale = scaleOf(days.flatMap((d) => [d.agent, d.code]));
-  const y = (value: number) => 100 - at(value, scale);
-  return (
-    <section className="part" aria-label="Day by day">
-      <h2>
-        The agent saved more than the forecast alone on {more} of{" "}
-        {count(days.length, "day", "days")}
-      </h2>
-      <Key />
-      <ol className="day-bars">
-        {days.map((day) => {
-          const top = y(Math.max(0, day.agent));
-          const bottom = y(Math.min(0, day.agent));
-          const said = `${dayText(day.paris_day)}: forecast + agent ${riders(day.agent)}, forecast alone ${riders(day.code)}`;
-          return (
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: focus shows the day's two figures, as hover does
-            <li key={day.paris_day} tabIndex={0} aria-label={said}>
-              <span className="column" aria-hidden="true">
-                {scale.lo < 0 && <i className="zero" style={{ top: `${y(0)}%` }} />}
-                <i className="bar" style={{ top: `${top}%`, height: `${bottom - top}%` }} />
-                <i className="tick" style={{ top: `${y(day.code)}%` }} />
-              </span>
-              <span className="day-name" aria-hidden="true">
-                {shortDay(day.paris_day)}
-              </span>
-              <span className="tip" aria-hidden="true">
-                Forecast + agent <b>{riders(day.agent)}</b>
-                <br />
-                Forecast alone <b data-who="code">{riders(day.code)}</b>
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-    </section>
-  );
+/** "faulty bikes" from "Faulty bikes": a report's title inside a sentence. */
+function lower(title: string): string {
+  return title.toLowerCase();
 }
 
-// ---------- Sound ----------
-
-/** A run's hour as the hour view names it: "06:00", or "10 Dec, 06:00" over several days. */
-function hourText(clock: string, manyDays: boolean): string {
-  return manyDays ? `${dayMonthInParis(clock)}, ${timeInParis(clock)}` : timeInParis(clock);
-}
-
-/** One row of dots, in hour order: a filled dot for sound, a pink ring for not sound. */
-function Dots({
-  runs,
-  sound,
-  names,
-  manyDays,
-  label,
-}: {
-  runs: Judged[];
-  sound: (run: Judged) => boolean;
-  names: Names;
-  manyDays: boolean;
-  label: string;
-}) {
-  const [shown, setShown] = useState<Judged | null>(null);
-  return (
-    <>
-      <ol className="judge-dots" aria-label={label} onMouseLeave={() => setShown(null)}>
-        {runs.map((run) => {
-          const name = stationName(run.station_id, names);
-          const ok = sound(run);
-          return (
-            <li key={run.agent_run_id}>
-              <button
-                type="button"
-                className="judge-dot"
-                data-sound={ok}
-                aria-label={`${name}, ${hourText(run.clock, manyDays)}: ${ok ? "sound" : "not sound"}`}
-                onMouseEnter={() => setShown(run)}
-                onFocus={() => setShown(run)}
-                onBlur={() => setShown(null)}
-                onClick={() => openRun(run.agent_run_id)}
-              />
-            </li>
-          );
-        })}
-      </ol>
-      <p className="dot-note" aria-hidden="true">
-        {shown && (
-          <>
-            {stationName(shown.station_id, names)}, {hourText(shown.clock, manyDays)}
-          </>
-        )}
-      </p>
-    </>
-  );
-}
-
-function DotKey() {
-  return (
-    <p className="chart-key">
-      <span>
-        <i className="judge-dot" data-sound="true" />
-        Sound
-      </span>
-      <span>
-        <i className="judge-dot" data-sound="false" />
-        Not sound
-      </span>
-    </p>
-  );
-}
-
-/**
- * The trace judge's verdicts: one row for the moves and one for the report decisions.
- * Older rows judged the whole run at once, so a set with only those has one row of runs.
- */
-export function SoundPart({ judged, names }: { judged: Judged[]; names: Names }) {
-  const manyDays = new Set(judged.map((j) => dateInParis(j.clock))).size > 1;
-  const withReports = judged.filter((j) => j.reports !== null);
-  const moves = judged.filter((j) => j.move.sound).length;
-  if (withReports.length === 0) {
-    return (
-      <section className="part" aria-label="Sound">
-        <h2>
-          {moves} of {count(judged.length, "run", "runs")} {was(moves)} sound
-        </h2>
-        <DotKey />
-        <Dots
-          runs={judged}
-          sound={(r) => r.move.sound}
-          names={names}
-          manyDays={manyDays}
-          label="Runs"
-        />
-      </section>
-    );
+/** What the run decided, in the operator's words: "Changed “Add 1 bike now” to “Add 3 bikes now”". */
+function decidedText(run: Judged, part: "move" | "reports"): string | null {
+  const decided = run.decided;
+  if (decided === null) return null;
+  if (part === "reports") {
+    const titles = decided.reported.filter((title) => title !== "");
+    return titles.length > 0 ? `Reported: ${titles.map(lower).join(" and ")}` : "Reported nothing";
   }
-  const reports = withReports.filter((j) => j.reports?.sound).length;
+  const final = moveText(decided.move, run.clock);
+  // A run that stopped before deciding: code's move was saved for it.
+  if (decided.decision === null) return `The proposed move stood: “${final}”`;
+  if (decided.decision === "keep") return `Kept “${final}”`;
+  const proposed = decided.proposed ? moveText(decided.proposed, run.clock) : "No move needed";
+  return `Changed “${proposed}” to “${final}”`;
+}
+
+function seeText(n: number, open: boolean): string {
+  return `${open ? "Hide" : "See"} ${n} ${n === 1 ? "example" : "examples"}`;
+}
+
+/** One type of decision: its figure, a split bar, and a link to each verdict's examples. */
+function JudgedRow({
+  part,
+  runs,
+  examples,
+  names,
+}: {
+  part: "move" | "reports";
+  runs: Judged[];
+  examples: { sound: string[]; weak: string[] };
+  names: Names;
+}) {
+  const [open, setOpen] = useState<"sound" | "weak" | null>(null);
+  const id = useId();
+  const sound = runs.filter((r) => (part === "move" ? r.move.sound : r.reports?.sound)).length;
+  const byId = new Map(runs.map((r) => [r.agent_run_id, r]));
+  const manyDays = manyDaysIn(runs.map((r) => r.clock));
+  const noun = part === "move" ? "bike move" : "report";
+  const words =
+    runs.length === 1
+      ? `${noun} decision has sound reasoning`
+      : `${noun} decisions have sound reasoning`;
+  const verdicts = [
+    { key: "sound", n: sound, said: "sound reasoning", shown: examples.sound },
+    { key: "weak", n: runs.length - sound, said: "weak reasoning", shown: examples.weak },
+  ] as const;
   return (
-    <section className="part" aria-label="Sound">
-      <h2>Sound</h2>
-      <DotKey />
-      <h3 className="dots-heading">
-        {moves} of {count(judged.length, "bike move", "bike moves")} {was(moves)} sound
-      </h3>
-      <Dots
-        runs={judged}
-        sound={(r) => r.move.sound}
-        names={names}
-        manyDays={manyDays}
-        label="Moves"
-      />
-      <h3 className="dots-heading">
-        {reports} of {count(withReports.length, "report decision", "report decisions")}{" "}
-        {was(reports)} sound
-      </h3>
-      <Dots
-        runs={withReports}
-        sound={(r) => r.reports?.sound === true}
-        names={names}
-        manyDays={manyDays}
-        label="Report decisions"
-      />
-    </section>
+    <div className="row">
+      <Top figure={`${thousands(sound)} of ${thousands(runs.length)}`} words={words} />
+      <Split good={sound} total={runs.length} />
+      <div className="opens">
+        {verdicts.map((v) => {
+          const swatch = <i className="sq" data-bad={v.key === "weak" || undefined} />;
+          const label = `${thousands(v.n)} ${v.said}`;
+          if (v.shown.length === 0) {
+            return (
+              <span key={v.key} className="open">
+                {swatch}
+                {label}
+              </span>
+            );
+          }
+          return (
+            <button
+              key={v.key}
+              type="button"
+              className="open"
+              aria-expanded={open === v.key}
+              aria-controls={`${id}-${v.key}`}
+              onClick={() => setOpen(open === v.key ? null : v.key)}
+            >
+              {swatch}
+              {label}
+              <u>{seeText(v.shown.length, open === v.key)}</u>
+            </button>
+          );
+        })}
+      </div>
+      {verdicts.map(
+        (v) =>
+          v.shown.length > 0 && (
+            <ul
+              key={v.key}
+              id={`${id}-${v.key}`}
+              className="examples"
+              hidden={open !== v.key}
+              aria-label={`Examples of ${noun} decisions with ${v.said}`}
+            >
+              {v.shown.map((runId) => {
+                const run = byId.get(runId);
+                if (!run) return null;
+                const verdict = part === "move" ? run.move : run.reports;
+                const said = decidedText(run, part);
+                return (
+                  <li key={runId}>
+                    {said && <p className="fact">{said}</p>}
+                    <p className="why">{verdict?.reasons}</p>
+                    <RunLink runId={runId}>
+                      {stationName(run.station_id, names)}, {hourText(run.clock, manyDays)}
+                    </RunLink>
+                  </li>
+                );
+              })}
+            </ul>
+          ),
+      )}
+    </div>
   );
 }
 
-// ---------- Grounded ----------
+export function JudgementPart({
+  judged,
+  examples,
+  names,
+}: {
+  judged: Judged[];
+  examples: Examples;
+  names: Names;
+}) {
+  const withReports = judged.filter((j) => j.reports !== null);
+  return (
+    <Metric
+      id="judgement"
+      name="Agent judgement"
+      question="Does each decision follow from what the agent found?"
+      how={
+        <>
+          <p>The agent makes two types of decisions:</p>
+          <dl className="types">
+            <dt>Bike move</dt>
+            <dd>How many bikes to add or take away, and by when.</dd>
+            <dt>Report</dt>
+            <dd>Whether to flag a problem at the station, such as faulty bikes.</dd>
+          </dl>
+          <p>
+            Claude Sonnet 5.5 reads the whole agent trace, then judges the agent’s bike move and
+            report decisions separately.
+          </p>
+        </>
+      }
+    >
+      <JudgedRow
+        part="move"
+        runs={judged}
+        examples={{ sound: examples.move_sound, weak: examples.move_weak }}
+        names={names}
+      />
+      {withReports.length > 0 && (
+        <JudgedRow
+          part="reports"
+          runs={withReports}
+          examples={{ sound: examples.reports_sound, weak: examples.reports_weak }}
+          names={names}
+        />
+      )}
+    </Metric>
+  );
+}
+
+// ---------- Groundedness ----------
 
 export function GroundedPart({ grounded, names }: { grounded: Grounded; names: Names }) {
-  const share = Math.round((grounded.supported / grounded.claims) * 100);
-  const failed = grounded.claims - grounded.supported;
-  const manyDays = new Set(grounded.failed.map((f) => dateInParis(f.clock))).size > 1;
+  const notBacked = grounded.claims - grounded.supported;
+  const manyDays = manyDaysIn(grounded.failed.map((f) => f.clock));
+  const headId = useId();
   return (
-    <section className="part" aria-label="Grounded">
-      <h2>{share}% of the facts the agent stated were backed by their source</h2>
-      <div className="split" aria-hidden="true">
-        <i style={{ width: `${(grounded.supported / grounded.claims) * 100}%` }} />
-        <i data-bad="true" style={{ width: `${(failed / grounded.claims) * 100}%` }} />
-      </div>
+    <Metric
+      id="grounded"
+      name="Groundedness"
+      question="Is each claim the agent makes backed by the source it cites?"
+      how={
+        <p>
+          Claude Haiku 5.5 checks one claim at a time against its source. The operator acts on these
+          claims, so each one has to hold up.
+        </p>
+      }
+    >
+      <Top
+        figure={`${Math.round((grounded.supported / grounded.claims) * 100)}%`}
+        words="of claims are backed by their source"
+      />
+      <Split good={grounded.supported} total={grounded.claims} />
       <p className="split-key">
-        <span>{grounded.supported.toLocaleString("en-GB")} backed</span>
-        {failed > 0 && <span data-bad="true">{failed.toLocaleString("en-GB")} not backed</span>}
+        <span>
+          <i className="sq" />
+          {thousands(grounded.supported)} backed
+        </span>
+        <span>
+          <i className="sq" data-bad="true" />
+          {thousands(notBacked)} not backed
+        </span>
       </p>
       {grounded.failed.length > 0 && (
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: the box scrolls, so the keyboard must reach it
-        <ul className="failed" tabIndex={0} aria-label="Facts not backed by their source">
-          {grounded.failed.map((fact) => (
-            <li key={`${fact.agent_run_id}-${fact.text}`}>
-              <p className="fact">{fact.text}</p>
-              {fact.why && <p className="why">{fact.why}</p>}
-              <RunLink runId={fact.agent_run_id}>
-                {stationName(fact.station_id, names)}, {hourText(fact.clock, manyDays)}
-              </RunLink>
-            </li>
-          ))}
-        </ul>
+        <>
+          <h3 className="listhead" id={headId}>
+            {grounded.failed.length === 1
+              ? "The 1 claim that is not backed"
+              : `The ${thousands(grounded.failed.length)} claims that are not backed`}
+          </h3>
+          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: the list scrolls, so the keyboard must reach it */}
+          <ul className="failed" tabIndex={0} aria-labelledby={headId}>
+            {grounded.failed.map((claim, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a run may state the same claim twice
+              <li key={`${claim.agent_run_id}-${index}`}>
+                <p className="fact">“{claim.text}”</p>
+                <p className="why">{claim.why ?? "The agent gave no source."}</p>
+                <RunLink runId={claim.agent_run_id}>
+                  {stationName(claim.station_id, names)}, {hourText(claim.clock, manyDays)}
+                </RunLink>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-    </section>
+    </Metric>
   );
 }
 
-// ---------- Timestral's forecast accuracy ----------
+// ---------- The forecast: accuracy ----------
 
 const SERIES: Record<string, { name: string; what: string }> = {
-  bikes: { name: "Bikes", what: "docked at the hour's end" },
-  pickups: { name: "Pick-ups", what: "taken out in the hour" },
-  returns: { name: "Returns", what: "brought back in the hour" },
+  bikes: { name: "Bikes", what: "Bikes docked at the hour’s end" },
+  pickups: { name: "Pick-ups", what: "Bikes taken out in the hour" },
+  returns: { name: "Returns", what: "Bikes brought back in the hour" },
 };
 
 function percent(n: number): string {
@@ -444,90 +569,70 @@ function percent(n: number): string {
   return whole < 0 ? `−${Math.abs(whole)}%` : `+${whole}%`;
 }
 
-/** The takeaway's figure and the words around it, from the lowest and highest cells. */
+/** The figure and the words around it, from the lowest and highest of the cells. */
 function claimOf(cells: number[]): [string, string, string] {
   const low = Math.round(Math.min(...cells));
   const high = Math.round(Math.max(...cells));
-  const lead = "Timestral's forecasts are";
+  const lead = "Timestral is";
   if (low < 0 && high > 0) {
     return [
       `${lead} between`,
       `${Math.abs(low)}% less and ${high}% more`,
-      "accurate than the baseline.",
+      "accurate than the baseline",
     ];
   }
   const range = (a: number, b: number) => (a === b ? `${a}%` : `${a}% to ${b}%`);
   if (high <= 0) {
-    return [lead, range(Math.abs(high), Math.abs(low)), "less accurate than the baseline."];
+    return [lead, range(Math.abs(high), Math.abs(low)), "less accurate than the baseline"];
   }
-  return [lead, range(low, high), "more accurate than the baseline."];
+  return [lead, range(low, high), "more accurate than the baseline"];
 }
 
-export function ForecastPart({
-  forecast,
-  stations,
-  setDay,
-}: {
-  forecast: ForecastAccuracy;
-  stations: number;
-  /** The run set's first Paris day, for a row that doesn't name its own. */
-  setDay: string | null;
-}) {
+export function AccuracyPart({ forecast }: { forecast: ForecastAccuracy }) {
   const cells = forecast.rows.flatMap((row) =>
     row.more_accurate.filter((v): v is number => v !== null),
   );
   const most = Math.max(0, ...cells);
-  const first = forecast.first_day ?? setDay;
-  const last = forecast.last_day ?? first;
-  let span = count(forecast.days, "day", "days");
-  if (first && last) {
-    span = first === last ? dayText(first) : `${dayText(first)} to ${dayText(last)}`;
-  }
   const claim = cells.length > 0 ? claimOf(cells) : null;
   return (
-    <section className="part" aria-label="Timestral's forecast accuracy">
-      <h2>Timestral's forecast accuracy</h2>
-      <p className="sub">
-        {span}, {WORDS[stations] ?? stations} {stations === 1 ? "station" : "stations"}
-      </p>
+    <Metric
+      id="accuracy"
+      name="Accuracy"
+      question="How much closer to the real numbers is Timestral than a simple baseline?"
+      how={<p>The baseline is the station’s usual pattern for that hour and kind of day.</p>}
+    >
       {claim && (
-        <div className="takeaway">
-          <p className="claim">
-            <span>{claim[0]}</span>
-            <b>{claim[1]}</b>
-            <span>{claim[2]}</span>
-          </p>
-          <p className="base">
-            The baseline is the station's usual pattern for that hour and kind of day.
-          </p>
-        </div>
+        <p className="top lead wide">
+          <span>{claim[0]}</span>
+          <b>{claim[1]}</b>
+          <span>{claim[2]}</span>
+        </p>
       )}
-      <table className="plain gains">
-        <caption>How much more accurate Timestral is than the baseline</caption>
+      <table className="accuracy">
         <thead>
           <tr>
-            <th />
-            <th>1 hour ahead</th>
-            <th>2 hours ahead</th>
-            <th>3 hours ahead</th>
+            <td />
+            <th scope="col">1 hour ahead</th>
+            <th scope="col">2 hours ahead</th>
+            <th scope="col">3 hours ahead</th>
           </tr>
         </thead>
         <tbody>
           {forecast.rows.map((row) => (
             <tr key={row.series}>
-              <td className="what">
+              <th scope="row">
                 {SERIES[row.series]?.name}
                 <small>{SERIES[row.series]?.what}</small>
-              </td>
+              </th>
               {row.more_accurate.map((value, step) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: the three steps ahead are fixed
-                <td key={step} className="gain">
+                <td key={step}>
                   {value === null ? (
                     <b className="none">–</b>
                   ) : (
                     <>
                       <b>{percent(value)}</b>
-                      <i style={{ width: most > 0 ? `${(Math.max(0, value) / most) * 70}%` : 0 }} />
+                      <i style={{ width: most > 0 ? `${(Math.max(0, value) / most) * 80}%` : 0 }} />
                     </>
                   )}
                 </td>
@@ -536,6 +641,6 @@ export function ForecastPart({
           ))}
         </tbody>
       </table>
-    </section>
+    </Metric>
   );
 }
