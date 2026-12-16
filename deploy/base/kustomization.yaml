@@ -12,6 +12,7 @@ resources:
   - migrate-job.yaml
   - collector.yaml
   - collector-pdb.yaml
+  - collector-stop.yaml
 
 configMapGenerator:
   - name: collector-config
