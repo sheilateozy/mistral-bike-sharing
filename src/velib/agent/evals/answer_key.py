@@ -41,13 +41,15 @@ Kind = Literal["station_fault", "faulty_bikes", "access_blocked", "unusual_deman
 KINDS: Final = get_args(Kind)
 # Look-ups the judge may make before it must give the key.
 MAX_LOOKUPS: Final = 30
+# Turns of look-ups before the key is asked for, whatever the turns held.
+MAX_TURNS: Final = MAX_LOOKUPS + 5
 MAX_TOKENS: Final = 16_000
 EFFORT: Final = "high"
 # Rows of one query the judge is shown; the rest are counted, not shown.
 ROWS_SHOWN: Final = 200
 _HOUR: Final = re.compile(r"^([01]\d|2[0-3]):00$")
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
-PROMPT_VERSION: Final = "answer-key-2026-12-16.1"
+PROMPT_VERSION: Final = "answer-key-2026-12-16.2"
 
 
 class Problem(pydantic.BaseModel):
@@ -273,11 +275,26 @@ rely on in square brackets, such as [q2] or [w1]. Say when a page was published 
 fits it.
 - `faulty_bikes_count`: for faulty_bikes, how many bikes; null for every other kind.
 
+# How to look
+
+Look at the whole day before you conclude there was no problem:
+
+- The station's trips and state hour by hour, against the same weekday in the weeks before: \
+a usual day shows what is unusual.
+- The 15-minute data around any hour that stands out: when the count fell or froze, and \
+whether riders kept taking bikes.
+- Its neighbours within 300 metres in the same hours, and what came in the hours and days \
+after.
+- Then search the web for the day near the station: transport incidents and strikes, \
+roadworks and closures, marches, events, in French and in English.
+
 # Your tools
 
 You may make at most """,
         str(MAX_LOOKUPS),
-        """ look-ups. After that each one is refused and you give the key.
+        """ look-ups. After that each one is refused and you give the key. When you have \
+looked enough, stop calling tools: you will then be asked for the key, and give it in that \
+answer. There are no tools but these two.
 
 - `query_data` runs one SQL SELECT on the tables described below. They hold the whole day \
 and the days after it: no clock cuts them. Don't use now() or current_date: write every time \
@@ -344,7 +361,15 @@ class _Run:
     search_cost_usd: float = 0.0
 
     async def look_up(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Run one look-up; a failure comes back as an error for the judge to read."""
+        """Run one look-up; a failure comes back as an error for the judge to read.
+
+        A call to a tool that doesn't exist is answered, and isn't a look-up.
+        """
+        if name not in (QUERY_DATA, WEB_SEARCH):
+            return {
+                "error": f"There is no tool named {name}. When you have looked enough, "
+                "stop calling tools: you will then be asked for the key."
+            }
         try:
             result = await self._run(name, arguments)
         except (QueryFailed, SearchFailed) as failure:
@@ -374,7 +399,7 @@ class _Run:
                 self.pages += 1
                 pages.append({"id": f"w{self.pages}", **page.model_dump()})
             return {"results": pages}
-        return {"error": f"There is no tool named {name}."}
+        raise AssertionError(name)  # look_up lets only the two tools through
 
 
 async def judge(
@@ -401,7 +426,9 @@ async def judge(
     run = _Run(tools)
     spent = claude.NO_USAGE
     try:
-        while len(run.lookups) < MAX_LOOKUPS:
+        for _turn in range(MAX_TURNS):
+            if len(run.lookups) >= MAX_LOOKUPS:
+                break
             reply = await claude.patiently(
                 lambda: client.messages.create(
                     model=claude.SONNET,

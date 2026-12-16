@@ -299,3 +299,44 @@ async def test_a_held_out_week_is_named_in_the_task_when_given() -> None:
     client, messages = _client([_turn(_text("Done."), stop_reason="end_turn")], _key())
     await answer_key.judge(client, _Tools(), STATION)
     assert "held out" not in messages.created[0]["messages"][0]["content"]
+
+
+def test_the_judge_is_told_how_to_finish_and_what_a_full_look_covers() -> None:
+    told = " ".join(answer_key.INSTRUCTIONS.split())
+
+    for rule in (
+        "stop calling tools",
+        "the same weekday",
+        "15-minute",
+        "search the web",
+        "before you conclude",
+    ):
+        assert rule in told
+    assert answer_key.PROMPT_VERSION == "answer-key-2026-12-16.2"
+
+
+async def test_a_call_to_a_tool_that_does_not_exist_is_told_so_and_costs_no_look_up() -> None:
+    turns = [
+        _turn(_use(1, "submit_answer", problems="[]")),
+        _turn(_text("Done."), stop_reason="end_turn"),
+    ]
+    client, messages = _client(turns, _key())
+
+    found = await answer_key.judge(client, _Tools(), STATION)
+
+    shown = json.loads(messages.created[1]["messages"][-1]["content"][0]["content"])
+    assert "no tool named submit_answer" in shown["error"]
+    assert "stop calling tools" in shown["error"]
+    assert found.lookups == []
+
+
+async def test_turns_are_capped_too_so_calls_to_no_tool_cannot_loop_for_ever() -> None:
+    endless = [
+        _turn(_use(n, "submit_answer", problems="[]")) for n in range(answer_key.MAX_TURNS + 5)
+    ]
+    client, messages = _client(endless, _key())
+
+    await answer_key.judge(client, _Tools(), STATION)
+
+    assert len(messages.created) == answer_key.MAX_TURNS
+    assert len(messages.parsed) == 1
