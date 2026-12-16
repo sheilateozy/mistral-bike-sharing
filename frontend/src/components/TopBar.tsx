@@ -96,11 +96,10 @@ function AboutWeeks() {
       </button>
       <span id={note} role="tooltip" className="about-note" hidden={!open}>
         <span>
-          <strong>Development week</strong>: The set used to improve the agent.
+          <strong>Development runs</strong>: Used to improve the agent.
         </span>
         <span>
-          <strong>Live week</strong>: The test set, where the agent ran live during the take-home
-          week.
+          <strong>Live runs</strong>: The take-home week, where agent ran live on unseen days.
         </span>
       </span>
     </span>
