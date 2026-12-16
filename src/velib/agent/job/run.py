@@ -22,7 +22,7 @@ import datetime
 import pathlib
 import traceback
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Final
 
 import sqlalchemy
@@ -79,13 +79,23 @@ class RunSet:
         return self.run_kind == tables.RunKind.LIVE
 
 
+# The live judges (velib.agent.evals.judges.live_hook), handed a run whose own answer
+# is committed, with its set and clock. The job never imports the evals: they import it.
+type JudgeRun = Callable[[RunRecord, RunSet, datetime.datetime], Awaitable[None]]
+
+
 @dataclasses.dataclass(frozen=True)
 class Tools:
-    """What an agent run talks to: the model, the LLM's SQL runner and web search per clock."""
+    """What an agent run talks to: the model, the LLM's SQL runner and web search per clock.
+
+    `judge_run` judges each run that ends with the agent's own answer, once it is saved;
+    None judges nothing (replays are judged by command).
+    """
 
     model: ChatModel
     queries: QueryRunner
     search_for: Callable[[datetime.datetime], SearchBackend]
+    judge_run: JudgeRun | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -346,15 +356,31 @@ def _anomaly_row(
     )
 
 
-async def live_evals(record: RunRecord, station: facts.StationFacts) -> None:
-    """LIVE EVALS GO HERE. Called once a station's answer is saved; empty for now.
+async def _judge(
+    judge_run: JudgeRun,
+    record: RunRecord,
+    run_set: RunSet,
+    clock: datetime.datetime,
+    *,
+    stop_at: datetime.datetime | None,
+    now: Clock,
+) -> None:
+    """Judge one saved run in its station's task, stopped with the hour's runs; never raises.
 
-    The eval design is still open. When it is settled, the run-only metrics
-    (grounding of each claim, the trace judge, what gets reported) are worked out
-    here, in the same async task, after the answer is committed, so a slow or
-    failed eval never touches the answer or holds up another station.
+    The answer is committed before this starts, so a slow or failed judge never touches
+    it, and the other stations' runs carry on while this one waits. A run whose judges
+    are stopped or fail has no row yet: the job's last step catches it up.
     """
-    del record, station
+    seconds_left = None if stop_at is None else max((stop_at - now()).total_seconds(), 0.0)
+    stop = asyncio.timeout(seconds_left)
+    try:
+        async with stop:
+            await judge_run(record, run_set, clock)
+    except Exception as error:  # noqa: BLE001 - failed judges never touch the answer or the other stations
+        if stop.expired():
+            logger.warning("station_judges_stopped", agent_run_id=str(record.agent_run_id))
+        else:
+            log_failure("station_judges_failed", error, agent_run_id=str(record.agent_run_id))
 
 
 def _failed_record(
@@ -501,7 +527,7 @@ async def _station_task(
     now: Clock,
     stop_at: datetime.datetime | None,
 ) -> tuple[str, float]:
-    """One station from start to end: run, save, then live evals. Never raises.
+    """One station from start to end: run, save, then the live judges. Never raises.
 
     If the full record can't be saved, a bare failed run and the fallback are saved instead.
     """
@@ -524,10 +550,8 @@ async def _station_task(
             log_failure("station_not_saved", again, station_id=station.station_id)
             return "unsaved", record.cost_usd
     # The answer is committed: what happens below can't touch it.
-    try:
-        await live_evals(record, station)
-    except Exception as error:  # noqa: BLE001 - failed evals never touch the answer or the other stations
-        log_failure("station_live_evals_failed", error, station_id=station.station_id)
+    if source == tables.DecisionSource.AGENT and tools.judge_run is not None:
+        await _judge(tools.judge_run, record, run_set, station.clock, stop_at=stop_at, now=now)
     return source, record.cost_usd
 
 

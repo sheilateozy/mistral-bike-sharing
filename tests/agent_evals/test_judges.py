@@ -1,0 +1,368 @@
+"""Where the two judges run: one run at a time, a whole set, and the live catch-up.
+
+Every run here is saved in the database with the messages and answer of
+`test_grounding`, and judged by fake models: no real call is ever made.
+"""
+
+import asyncio
+import datetime
+import uuid
+from typing import Any
+
+import pydantic
+import pytest
+import sqlalchemy
+import structlog
+
+from tests.agent_evals.test_grounding import ANSWER, MESSAGES, _Fake
+from tests.agent_rows import SessionFactory, save, utc
+from tests.test_agent_tables import agent_run
+from velib.agent import tables
+from velib.agent.evals import __main__ as evals_command
+from velib.agent.evals import claude, judges
+from velib.agent.evals.table import Eval
+from velib.agent.evals.trace_judge import SoundVerdict
+from velib.agent.job.run import RunSet
+from velib.agent.review.loop import RunRecord
+from velib.models import Station
+
+STATION = 77
+T = utc(12, 4, 8)
+NOW = T + datetime.timedelta(minutes=30)
+LABEL = "judge-test"
+SOUND = SoundVerdict(verdict="sound", reasons="The concert [w1] is new and near.")
+
+
+class _Judges(_Fake):
+    """Grounding as `_Fake` gives it; the trace judge gives `verdict`, or never answers if `hangs`."""
+
+    def __init__(self, verdict: object = SOUND, *, hangs: bool = False) -> None:
+        super().__init__()
+        self.verdict = verdict
+        self.hangs = hangs
+
+    async def ask[AnswerT: pydantic.BaseModel](
+        self, request: claude.Request[AnswerT]
+    ) -> claude.Reply[AnswerT]:
+        """The trace judge's verdict, or step 1 or 2 of grounding."""
+        if request.answer_type is not SoundVerdict:
+            return await super().ask(request)
+        self.requests.append(request)
+        if self.hangs:
+            await asyncio.Event().wait()
+        if isinstance(self.verdict, BaseException):
+            raise self.verdict
+        return claude.Reply(self.verdict, claude.Usage(30_000, 1_000, 0, 0))  # ty: ignore[invalid-argument-type] # scripted
+
+    def judged(self) -> int:
+        """How many trace judge calls were made."""
+        return sum(1 for request in self.requests if request.answer_type is SoundVerdict)
+
+
+async def _saved_run(
+    session_factory: SessionFactory,
+    run_id: int,
+    *,
+    run_kind: str = "replay",
+    label: str | None = LABEL,
+    source: str = "agent",
+    clock: datetime.datetime = T,
+) -> uuid.UUID:
+    """A saved run at its own station, its hour and its decision.
+
+    `source` "fallback" is a run whose answer code's move replaced. Runs of one set
+    and clock share their hour.
+    """
+    agent_run_id = uuid.UUID(int=run_id)
+    station = STATION + run_id
+    finished_at = clock + datetime.timedelta(minutes=3)
+    hour_id = uuid.uuid5(uuid.NAMESPACE_URL, f"{run_kind}/{label}/{clock.isoformat()}")
+    await save(
+        session_factory,
+        Station,
+        [
+            {
+                "station_id": station,
+                "station_code": str(station),
+                "name": f"S{station}",
+                "latitude": 48.85,
+                "longitude": 2.35,
+                "capacity": 20,
+                "listed_at": T,
+            }
+        ],
+    )
+    hour = {
+        "hour_id": hour_id,
+        "clock": clock,
+        "run_kind": run_kind,
+        "label": label,
+        "status": "ok",
+        "why": None,
+        "forecast_run_id": None,
+        "started_at": clock,
+        "finished_at": finished_at,
+    }
+    await save(session_factory, tables.AgentHour, [hour])
+    await save(
+        session_factory,
+        tables.AgentRun,
+        [
+            agent_run(
+                agent_run_id=agent_run_id,
+                station_id=station,
+                run_kind=run_kind,
+                label=label,
+                clock=clock,
+                finished_at=finished_at,
+                status="ok" if source == "agent" else "failed",
+                messages=MESSAGES,
+            )
+        ],
+    )
+    move = ANSWER["move"]
+    agent = source == "agent"
+    decision = {
+        "hour_id": hour_id,
+        "clock": clock,
+        "station_id": station,
+        "source": source,
+        "agent_run_id": agent_run_id,
+        "on_need_list": True,
+        "anomaly_fired": False,
+        "decision": move["decision"] if agent else None,
+        "direction": move["direction"],
+        "bikes_needed": move["bikes_needed"],
+        "by_when": move["by_when"],
+        "deadline_ts": None,
+        "reason": move["reason"] if agent else None,
+        "reports": ANSWER["reports"] if agent else [],
+        "note_for_next_run": ANSWER["note_for_next_run"] if agent else None,
+        "saved_at": finished_at,
+    }
+    await save(session_factory, tables.StationDecision, [decision])
+    return agent_run_id
+
+
+async def _stored(
+    session_factory: SessionFactory,
+) -> dict[tuple[str, uuid.UUID | None], tuple[Any, ...]]:
+    """Every run row: (metric, run) to (value, judged_by, run_kind, label, clock)."""
+    async with session_factory() as session:
+        found = await session.execute(
+            sqlalchemy.select(
+                Eval.metric,
+                Eval.agent_run_id,
+                Eval.value,
+                Eval.judged_by,
+                Eval.run_kind,
+                Eval.label,
+                Eval.clock,
+            )
+        )
+    return {(metric, run): tuple(rest) for metric, run, *rest in found}
+
+
+async def test_a_run_is_judged_both_ways_and_both_rows_are_saved(
+    session_factory: SessionFactory,
+) -> None:
+    run_id = await _saved_run(session_factory, 1)
+    (run,) = await judges.unjudged(session_factory, run_kind="replay", label=LABEL)
+
+    await judges.judge_saved(session_factory, _Judges(), run.run, run.missing)
+
+    assert await _stored(session_factory) == {
+        ("grounding", run_id): (1, "claude-haiku-5-5", "replay", LABEL, T),
+        ("trace_judge", run_id): (1, "claude-sonnet-5-5", "replay", LABEL, T),
+    }
+
+
+async def test_a_failed_check_writes_no_row_and_leaves_the_other_one(
+    session_factory: SessionFactory,
+) -> None:
+    run_id = await _saved_run(session_factory, 1)
+    (run,) = await judges.unjudged(session_factory, run_kind="replay", label=LABEL)
+
+    with structlog.testing.capture_logs() as logs:
+        await judges.judge_saved(
+            session_factory, _Judges(claude.Refused("cyber")), run.run, run.missing
+        )
+
+    assert set(await _stored(session_factory)) == {("grounding", run_id)}
+    (failed,) = [log for log in logs if log["event"] == "run_not_judged"]
+    assert (failed["metric"], failed["why"]) == ("trace_judge", "refused: cyber")
+
+
+async def test_a_check_gets_three_minutes(
+    session_factory: SessionFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert judges.CHECK_SECONDS == 180
+    monkeypatch.setattr(judges, "CHECK_SECONDS", 0.05)
+    run_id = await _saved_run(session_factory, 1)
+    (run,) = await judges.unjudged(session_factory, run_kind="replay", label=LABEL)
+
+    await judges.judge_saved(session_factory, _Judges(hangs=True), run.run, run.missing)
+
+    assert set(await _stored(session_factory)) == {("grounding", run_id)}
+
+
+async def test_a_set_skips_what_is_judged_and_runs_without_the_agents_own_answer(
+    session_factory: SessionFactory,
+) -> None:
+    fresh = await _saved_run(session_factory, 1)
+    half = await _saved_run(session_factory, 2)
+    await _saved_run(session_factory, 3, source="fallback")
+    other = await _saved_run(session_factory, 4, label="another-label")
+    found = {
+        found.run.agent_run_id: found
+        for found in await judges.unjudged(session_factory, run_kind="replay", label=LABEL)
+    }
+    assert set(found) == {fresh, half}
+    await judges.judge_saved(session_factory, _Judges(), found[half].run, ("grounding",))
+    fake = _Judges(SoundVerdict(verdict="not_sound", reasons="x"))
+
+    judged = await judges.judge_set(session_factory, fake, run_kind="replay", label=LABEL)
+
+    assert judged == 2
+    assert fake.judged() == 2
+    stored = await _stored(session_factory)
+    assert set(stored) == {
+        ("grounding", fresh),
+        ("trace_judge", fresh),
+        ("grounding", half),
+        ("trace_judge", half),
+    }
+    assert stored["trace_judge", half][0] == 0
+    assert ("grounding", other) not in stored
+
+
+async def test_redo_judges_every_run_of_the_set_again(session_factory: SessionFactory) -> None:
+    run_id = await _saved_run(session_factory, 1)
+    await judges.judge_set(session_factory, _Judges(), run_kind="replay", label=LABEL)
+    fake = _Judges(SoundVerdict(verdict="not_sound", reasons="x"))
+
+    assert await judges.judge_set(session_factory, fake, run_kind="replay", label=LABEL) == 0
+    await judges.judge_set(session_factory, fake, run_kind="replay", label=LABEL, redo=True)
+
+    assert (await _stored(session_factory))["trace_judge", run_id][0] == 0
+
+
+async def test_the_live_catch_up_looks_back_24_hours(session_factory: SessionFactory) -> None:
+    recent = await _saved_run(session_factory, 1, run_kind="live", label=None)
+    await _saved_run(
+        session_factory,
+        2,
+        run_kind="live",
+        label=None,
+        clock=T - datetime.timedelta(hours=25),
+    )
+    await _saved_run(session_factory, 3)
+
+    await judges.judge_set(
+        session_factory,
+        _Judges(),
+        run_kind="live",
+        label=None,
+        since=NOW - judges.CATCH_UP,
+    )
+
+    assert {run for _, run in await _stored(session_factory)} == {recent}
+
+
+async def test_a_set_stopped_partway_keeps_the_runs_judged_so_far(
+    session_factory: SessionFactory,
+) -> None:
+    await _saved_run(session_factory, 1)
+
+    judged = await judges.judge_set(
+        session_factory, _Judges(hangs=True), run_kind="replay", label=LABEL, seconds=0.2
+    )
+
+    assert judged == 0
+    # Grounding finished before the stop; the trace judge didn't, and has no row.
+    assert {metric for metric, _ in await _stored(session_factory)} == {"grounding"}
+
+
+async def test_the_live_hook_judges_the_record_it_is_handed(
+    session_factory: SessionFactory,
+) -> None:
+    run_id = await _saved_run(session_factory, 1, run_kind="live", label=None)
+    record = RunRecord(
+        agent_run_id=run_id,
+        task="station",
+        model="mistral",
+        prompt_version="station-1",
+        started_at=T,
+        finished_at=T,
+        turns=3,
+        status="ok",
+        answer=ANSWER,
+        error=None,
+        input_tokens=1,
+        output_tokens=1,
+        cost_usd=0.0,
+        messages=MESSAGES,
+        tool_calls=[],
+    )
+    hook = judges.live_hook(session_factory, _Judges)
+
+    await hook(record, RunSet(tables.RunKind.LIVE, None), T)
+
+    assert await _stored(session_factory) == {
+        ("grounding", run_id): (1, "claude-haiku-5-5", "live", None, T),
+        ("trace_judge", run_id): (1, "claude-sonnet-5-5", "live", None, T),
+    }
+
+
+async def test_the_command_judges_a_replay_label_and_redoes_only_when_told(
+    session_factory: SessionFactory, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = await _saved_run(session_factory, 1)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    fake = _Judges(SoundVerdict(verdict="not_sound", reasons="x"))
+    monkeypatch.setattr(evals_command, "make_asker", lambda: fake)
+
+    await asyncio.to_thread(evals_command.main, ["--judge", "--label", LABEL])
+    await asyncio.to_thread(evals_command.main, ["--judge", "--label", LABEL])
+    assert fake.judged() == 1
+    await asyncio.to_thread(evals_command.main, ["--judge", "--label", LABEL, "--redo"])
+    assert fake.judged() == 2
+
+    assert set(await _stored(session_factory)) == {("grounding", run_id), ("trace_judge", run_id)}
+    for alone in (["--judge"], ["--redo", "--label", LABEL], ["--judge", "--live"]):
+        with pytest.raises(SystemExit):
+            evals_command.main(alone)
+
+
+async def test_the_live_write_scores_first_then_judges_what_is_left(
+    session_factory: SessionFactory, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = await _saved_run(session_factory, 1, run_kind="live", label=None)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(evals_command, "development_stations", lambda: [STATION + 1])
+    monkeypatch.setattr(evals_command, "_now", lambda: NOW)
+    order: list[str] = []
+    written = evals_command.write.write_scores
+
+    async def write_scores(*args: Any) -> Any:
+        order.append("scores")
+        return await written(*args)
+
+    async def judge_set(*_args: Any, **asked: Any) -> int:
+        order.append("judges")
+        assert asked == {
+            "run_kind": tables.RunKind.LIVE,
+            "label": None,
+            "since": NOW - judges.CATCH_UP,
+            "seconds": pytest.approx(165, abs=10),
+        }
+        return 0
+
+    monkeypatch.setattr(evals_command.write, "write_scores", write_scores)
+    monkeypatch.setattr(evals_command.judges, "judge_set", judge_set)
+    monkeypatch.setattr(evals_command, "make_asker", lambda: _Judges())
+
+    await asyncio.to_thread(evals_command.main, ["--write-scores", "--live"])
+
+    assert order == ["scores", "judges"]
+    assert run_id is not None

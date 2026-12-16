@@ -105,7 +105,8 @@ GOOD_LISTS = {
 class _Fake:
     """Answers step 1 from `lists` (by reason) and step 2 from `support` (by claim).
 
-    A list of answers for one key is given in turn, one per call; an exception is raised.
+    A list of answers for one key is given in turn, one per call, the last one again
+    after that; an exception is raised.
     """
 
     def __init__(
@@ -124,11 +125,11 @@ class _Fake:
         self.requests.append(request)
         if request.answer_type is Claims:
             key = next(reason for reason in self.lists if reason in request.user)
-            outcome = self.lists[key].pop(0)
+            outcome = _next(self.lists[key])
         else:
             key = next((claim for claim in self.support if claim in request.user), None)
             outcome = (
-                self.support[key].pop(0) if key else Support(supported=True, why="It says so.")
+                _next(self.support[key]) if key else Support(supported=True, why="It says so.")
             )
         if isinstance(outcome, BaseException):
             raise outcome
@@ -136,6 +137,11 @@ class _Fake:
 
     def asked(self, answer_type: type[pydantic.BaseModel]) -> list[claude.Request[Any]]:
         return [request for request in self.requests if request.answer_type is answer_type]
+
+
+def _next(queue: list[object]) -> object:
+    """The next scripted answer; the last one is given again once the others are used."""
+    return queue.pop(0) if len(queue) > 1 else queue[0]
 
 
 def _queue(value: object) -> list[object]:

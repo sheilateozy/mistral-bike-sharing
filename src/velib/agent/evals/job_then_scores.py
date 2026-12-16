@@ -4,7 +4,9 @@
 job (`python -m velib.agent.job`) exactly as before, as a child process. When it
 has ended, whatever its result, it runs the score writer for the live set
 (`python -m velib.agent.evals --write-scores --live`) as a second child, on the
-same node, which is already up for the hour.
+same node, which is already up for the hour. The writer writes the score rows first,
+then judges the live runs of the last 24 hours that have no row yet, until shortly
+before `WRITER_SECONDS` run out.
 
 The writer can never change the agent hour's result. The command exits with the
 agent job's exit code (128 plus the signal's number if a signal ended it, as a

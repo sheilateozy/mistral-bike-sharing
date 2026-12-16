@@ -9,10 +9,16 @@ Or the forecast accuracy (against averages) of the saved Timestral runs on those
 Or score every run set's saved runs and days and write the score rows the activity
 page reads to `agent.evals`: `--write-scores` (day_saves_so_far). With
 `--live`, the live set alone: what the agent job's pod runs after each agent hour
-(velib.agent.evals.job_then_scores).
+(velib.agent.evals.job_then_scores). The live write then judges, grounded and sound,
+every live run of the last 24 hours that has no row yet, in the time left of its
+`job_then_scores.WRITER_SECONDS`: the score rows always come first.
 
-Reads the database named by DATABASE_URL. Only `--write-scores` writes to it, and
-only to `agent.evals`. The other results go to DIR: whole_day.csv, day_hours.csv,
+Or judge a replay label's runs, grounded and sound, and write their rows: `--judge
+--label L`. Runs already judged are skipped; `--redo` judges them all again. This calls
+Claude on the Anthropic key (ANTHROPIC_API_KEY).
+
+Reads the database named by DATABASE_URL. Only `--write-scores` and `--judge` write
+to it, and only to `agent.evals`. The other results go to DIR: whole_day.csv, day_hours.csv,
 summary.json and report.md.
 """
 
@@ -26,7 +32,9 @@ import structlog
 
 from velib import db
 from velib.agent import tables
-from velib.agent.evals import forecast_scores, write
+from velib.agent.evals import forecast_scores, judges, write
+from velib.agent.evals.claude import make_asker
+from velib.agent.evals.job_then_scores import WRITER_SECONDS
 from velib.agent.evals.score import score_code_days, score_label
 from velib.agent.job.run import RunSet
 from velib.agent.job.settings import development_stations
@@ -34,6 +42,15 @@ from velib.config import DatabaseSettings
 from velib.logs import configure_logging
 
 log = structlog.get_logger()
+
+
+# Time kept back at the end of the live write, so the judges stop before it is stopped.
+JUDGE_MARGIN_SECONDS = 15
+
+
+def _now() -> datetime.datetime:
+    """The wall clock, in UTC."""
+    return datetime.datetime.now(datetime.UTC)
 
 
 async def _main(
@@ -75,8 +92,10 @@ async def _write_main(*, live_only: bool) -> None:
     """Score every run set (or the live one alone) and write its rows, on the database the settings name.
 
     Each set is scored whole, every hour so far, so a run that was missed is caught
-    up by the next.
+    up by the next. Live, the judges then catch up the last 24 hours' runs with the
+    time left.
     """
+    started = asyncio.get_running_loop().time()
     engine = db.make_engine(DatabaseSettings().database_url)
     try:
         sessions = db.make_session_factory(engine)
@@ -91,6 +110,31 @@ async def _write_main(*, live_only: bool) -> None:
                 label=run_set.label,
                 rows=len(rows),
             )
+        if live_only:
+            spent = asyncio.get_running_loop().time() - started
+            await judges.judge_set(
+                sessions,
+                make_asker(),
+                run_kind=tables.RunKind.LIVE,
+                label=None,
+                since=_now() - judges.CATCH_UP,
+                seconds=max(WRITER_SECONDS - JUDGE_MARGIN_SECONDS - spent, 0.0),
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _judge_main(label: str, *, redo: bool) -> None:
+    """Judge the replay label's runs that lack a row (all of them with `redo`), and write the rows."""
+    engine = db.make_engine(DatabaseSettings().database_url)
+    try:
+        await judges.judge_set(
+            db.make_session_factory(engine),
+            make_asker(),
+            run_kind=tables.RunKind.REPLAY,
+            label=label,
+            redo=redo,
+        )
     finally:
         await engine.dispose()
 
@@ -140,15 +184,31 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="with --write-scores: the live set alone, not the replay labels",
     )
+    parser.add_argument(
+        "--judge",
+        action="store_true",
+        help="with --label: judge the label's runs, grounded and sound, instead of replaying",
+    )
+    parser.add_argument(
+        "--redo", action="store_true", help="with --judge: judge runs already judged again"
+    )
     parser.add_argument("--out", type=pathlib.Path, help="folder for the results")
     arguments = parser.parse_args(argv)
-    if (arguments.out is None) != arguments.write_scores:
-        parser.error("--out is needed, except with --write-scores, which writes no file")
+    if arguments.judge and arguments.label is None:
+        parser.error("--judge goes with --label only")
+    if arguments.redo and not arguments.judge:
+        parser.error("--redo goes with --judge only")
+    writes_no_file = arguments.write_scores or arguments.judge
+    if (arguments.out is None) != writes_no_file:
+        parser.error("--out is needed, except with --write-scores or --judge, which write no file")
     if arguments.live and not arguments.write_scores:
         parser.error("--live goes with --write-scores only")
     configure_logging("INFO")
     if arguments.write_scores:
         asyncio.run(_write_main(live_only=arguments.live))
+        return
+    if arguments.judge:
+        asyncio.run(_judge_main(arguments.label, redo=arguments.redo))
         return
     if arguments.forecast_days:
         asyncio.run(_forecast_main(arguments.forecast_days, arguments.out))

@@ -18,6 +18,8 @@ import sqlalchemy.ext.asyncio
 
 from velib import db
 from velib.agent import readers, tables
+from velib.agent.evals import judges
+from velib.agent.evals.claude import make_asker
 from velib.agent.job import login
 from velib.agent.job import settings as settings_file
 from velib.agent.job.run import RunSet, Tools, log_failure, run_hour
@@ -104,14 +106,17 @@ async def _main(asked: Plan) -> int:
             exa = search.make_exa_client(review_settings.exa_api_key)
             cleanup.push_async_callback(exa.aclose)
             mistral = model.make_mistral_client(review_settings.mistral_api_key)
+            sessions = sqlalchemy.ext.asyncio.async_sessionmaker(engine, expire_on_commit=False)
             await run_hour(
                 asked.clock,
                 stations=stations,
-                sessions=sqlalchemy.ext.asyncio.async_sessionmaker(engine, expire_on_commit=False),
+                sessions=sessions,
                 tools=Tools(
                     model=model.MistralChatModel(mistral),
                     queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
                     search_for=lambda _clock: search.ExaSearch(exa, asked.published_before),
+                    # Live runs are judged as each answer is saved; replays by command.
+                    judge_run=judges.live_hook(sessions, make_asker) if asked.live else None,
                 ),
                 run_set=asked.run_set,
                 now=_now,
