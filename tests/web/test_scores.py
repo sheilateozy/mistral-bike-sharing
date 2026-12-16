@@ -1,5 +1,5 @@
-"""The Scores view's route, end to end: the score rows of one run set, read from agent.evals,
-and the agent's changed moves, read from agent.decisions."""
+"""agent.evals on the page, end to end: the Scores view's rows of one run set, and the
+judges' marks on an hour's cards and on a run's trace."""
 
 import datetime
 import decimal
@@ -444,3 +444,49 @@ def test_live_takes_no_label_and_development_needs_one(
     client: fastapi.testclient.TestClient,
 ) -> None:
     assert client.get("/api/sources/development/scores").status_code == 404
+
+
+async def test_a_judged_run_shows_its_verdicts_and_each_fact_on_its_bracket(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    claims = [
+        {"text": "the station emptied last hour", "labels": ["context", "q1"], "supported": True},
+        {"text": "the march is far away", "labels": ["w2"], "supported": False},
+        {"text": "3 bikes never left", "labels": ["q1"], "supported": True},
+    ]
+    for claim in claims:
+        claim["why"] = "Checked."
+    await _save(
+        evals,
+        [
+            _row(
+                "trace_judge",
+                "0",
+                {
+                    "move": {"verdict": "sound", "reasons": "It follows."},
+                    "reports": {"verdict": "not_sound", "reasons": "The count is a guess."},
+                },
+                agent_run_id=scene.RUN_A,
+            ),
+            _row("grounding", "0.67", {"claims": claims}, agent_run_id=scene.RUN_A),
+        ],
+    )
+    hour = client.get("/api/sources/development/hours/2026-12-04T08:00:00Z?label=trial").json()
+    (card,) = [s for s in hour["stations"] if s["station_id"] == A]
+    run = client.get(f"/api/sources/development/runs/{scene.RUN_A}").json()
+    for decision in (card["decision"], run["decision"]):
+        assert decision["move_verdict"] == {"sound": True, "reasons": "It follows."}
+        assert decision["reports_verdict"] == {"sound": False, "reasons": "The count is a guess."}
+        fact = [{k: c[k] for k in ("text", "supported", "why")} for c in claims]
+        assert [p["facts"] for p in decision["reason"]] == [[fact[0]], [fact[1]], None]
+        assert decision["reports"][0]["reason"][0]["facts"] == [fact[2]]
+
+
+async def test_an_unjudged_run_and_an_odd_row_show_no_marks(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save(evals, [_row("grounding", "1", {"claims": "not a list"}, agent_run_id=scene.RUN_A)])
+    run = client.get(f"/api/sources/development/runs/{scene.RUN_A}").json()
+    decision = run["decision"]
+    assert (decision["move_verdict"], decision["reports_verdict"]) == (None, None)
+    assert all(p["facts"] is None for p in decision["reason"])

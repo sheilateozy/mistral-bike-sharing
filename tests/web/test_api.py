@@ -250,9 +250,14 @@ def test_an_hour_shows_each_station_with_its_move_reports_and_citations(
         {
             "text": "Kept the move: the station emptied last hour",
             "citations": [{"label": "q1", "seq": 1}],
+            "facts": None,
         },
-        {"text": ", and the march is far away", "citations": [{"label": "w2", "seq": 2}]},
-        {"text": ".", "citations": []},
+        {
+            "text": ", and the march is far away",
+            "citations": [{"label": "w2", "seq": 2}],
+            "facts": None,
+        },
+        {"text": ".", "citations": [], "facts": None},
     ]
     (report,) = decision["reports"]
     # An old run's kind the agent no longer offers, with its count: plain text, no crash.
@@ -262,8 +267,8 @@ def test_an_hour_shows_each_station_with_its_move_reports_and_citations(
     assert report["heading"] == "Faulty bikes"
     assert report["to_do"] is None
     assert report["reason"] == [
-        {"text": "3 bikes never left", "citations": [{"label": "q1", "seq": 1}]},
-        {"text": ".", "citations": []},
+        {"text": "3 bikes never left", "citations": [{"label": "q1", "seq": 1}], "facts": None},
+        {"text": ".", "citations": [], "facts": None},
     ]
 
 
@@ -358,8 +363,12 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
     assert settings["saved"] == scene.SETTINGS_A
     # The note is cut into passages like a reason, its labels pointing at this run's calls.
     assert trace["note_for_next_run"] == [
-        {"text": "Check the march again at 11:00", "citations": [{"label": "q1", "seq": 1}]},
-        {"text": ".", "citations": []},
+        {
+            "text": "Check the march again at 11:00",
+            "citations": [{"label": "q1", "seq": 1}],
+            "facts": None,
+        },
+        {"text": ".", "citations": [], "facts": None},
     ]
     # The note the run was given is lifted out of the context as written, labels and all:
     # they point at the earlier run's calls, so they stay plain text.

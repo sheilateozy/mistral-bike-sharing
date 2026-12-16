@@ -8,7 +8,7 @@ import dataclasses
 import datetime
 import itertools
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 import sqlalchemy
@@ -36,7 +36,7 @@ from velib.agent.tables import (
     ToolCall,
 )
 from velib.models import Station
-from velib.web import evals, schemas, trace
+from velib.web import evals, marks, schemas, trace
 
 type Session = sqlalchemy.ext.asyncio.AsyncSession
 
@@ -183,17 +183,35 @@ def _move(direction: str | None, bikes_needed: int, by_when: str | None) -> sche
     )
 
 
-def _decision(row: StationDecision, labels: dict[str, int]) -> schemas.Decision:
-    """A saved decision as the page shows it, its reasons cut into cited passages."""
+def _decision(
+    row: StationDecision, labels: dict[str, int], judged: marks.Marks | None = None
+) -> schemas.Decision:
+    """A saved decision as the page shows it, its reasons cut into cited passages.
+
+    With the judges' marks, it carries the trace judge's verdicts, and each passage the
+    facts that rest on its labels.
+    """
+    found = judged or marks.Marks()
+    reports = [report for report in row.reports or [] if isinstance(report, Mapping)]
+    texts = [row.reason, *(r.get("reason") for r in reports)]
+    placed = (
+        marks.place([t if isinstance(t, str) else None for t in texts], found.claims)
+        if found.claims
+        else [None] * len(texts)
+    )
     return schemas.Decision(
         source=DecisionSource(row.source),
         decision=tables.Decision(row.decision) if row.decision else None,
         move=_move(row.direction, row.bikes_needed, row.by_when),
-        reason=trace.passages(row.reason, labels),
-        reports=[trace.report(report, labels) for report in row.reports],
+        reason=trace.passages(row.reason, labels, placed[0]),
+        reports=[
+            trace.report(report, labels, at) for report, at in zip(reports, placed[1:], strict=True)
+        ],
         agent_run_id=row.agent_run_id,
         on_need_list=row.on_need_list,
         anomaly_fired=row.anomaly_fired,
+        move_verdict=found.move,
+        reports_verdict=found.reports,
     )
 
 
@@ -261,11 +279,15 @@ async def hour(session: Session, clock: datetime.datetime, label: str | None) ->
                 sqlalchemy.select(StationDecision).where(StationDecision.hour_id == row.hour_id)
             )
         )
-        labels = await _labels_of_runs(
-            session, [d.agent_run_id for d in saved if d.agent_run_id is not None]
-        )
+        run_ids = [d.agent_run_id for d in saved if d.agent_run_id is not None]
+        labels = await _labels_of_runs(session, run_ids)
+        judged = await marks.of_runs(session, run_ids)
         decisions = {
-            d.station_id: _decision(d, labels.get(d.agent_run_id, {}) if d.agent_run_id else {})
+            d.station_id: _decision(
+                d,
+                labels.get(d.agent_run_id, {}) if d.agent_run_id else {},
+                judged.get(d.agent_run_id) if d.agent_run_id else None,
+            )
             for d in saved
         }
     stations = [
@@ -432,7 +454,15 @@ async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schem
         system_prompt=opening(0),
         context=opening(1),
         steps=trace.steps(messages, calls),
-        decision=_decision(saved, trace.label_index(calls)) if saved else None,
+        decision=(
+            _decision(
+                saved,
+                trace.label_index(calls),
+                (await marks.of_runs(session, [found.agent_run_id])).get(found.agent_run_id),
+            )
+            if saved
+            else None
+        ),
         note_for_next_run=trace.passages(
             saved.note_for_next_run if saved else None, trace.label_index(calls)
         ),

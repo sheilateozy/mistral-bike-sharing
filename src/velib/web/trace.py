@@ -8,7 +8,7 @@ from typing import Any, Final
 from velib.agent.review.checks import CONTEXT, LABEL
 from velib.agent.review.station.task import SUBMIT_DECISION
 from velib.agent.tables import Decision, Direction, ToolCall
-from velib.web import kinds
+from velib.web import kinds, marks
 from velib.web.schemas import (
     Citation,
     CodeNote,
@@ -39,30 +39,55 @@ def label_index(calls: Sequence[ToolCall]) -> dict[str, int]:
     return {label: call.seq for call in calls for label in result_ids(call)}
 
 
-def passages(text: str | None, labels: Mapping[str, int]) -> list[Passage]:
+def passages(
+    text: str | None, labels: Mapping[str, int], placed: marks.Placed | None = None
+) -> list[Passage]:
     """A reason cut into passages, each followed by the labels it cites.
 
     `[context]` citations are dropped: they point at the facts code gave the agent,
     which the reader can't open as a step. A bracket that held only `[context]`
-    vanishes, and its text runs on into the next passage.
+    vanishes, and its text runs on into the next passage, unless a fact resting on it
+    failed: then it stays, as `context`, so the failure shows.
+
+    With `placed`, each passage carries the judged facts resting on its bracket, and a
+    failed fact that cites nothing ends a passage of its own with no labels.
     """
     if not text:
         return []
+    on = placed.on if placed else {}
+    cuts = sorted((placed.unsourced if placed else {}).items())
     found: list[Passage] = []
     pending = ""
     position = 0
+
+    def run_to(end: int) -> None:
+        """Take the text up to `end`, ending a passage after each fact that cites nothing."""
+        nonlocal pending, position
+        while cuts and cuts[0][0] <= end:
+            cut, facts = cuts.pop(0)
+            pending += text[position : max(cut, position)]
+            position = max(cut, position)
+            found.append(Passage(text=pending, citations=[], facts=facts))
+            pending = ""
+        pending += text[position:end]
+        position = end
+
     for match in _BRACKET.finditer(text):
-        pending += text[position : match.start()]
+        run_to(match.start())
         position = match.end()
+        # The pattern takes the spaces before a bracket too; a fact sits where `[` is.
+        facts = on.get(match.start() + match.group().index("["))
         cited = [
             Citation(label=label, seq=labels.get(label))
             for label in (part.strip() for part in match.group(1).split(","))
             if label != CONTEXT
         ]
+        if not cited and facts and not all(fact.supported for fact in facts):
+            cited = [Citation(label=CONTEXT, seq=None)]
         if cited:
-            found.append(Passage(text=pending, citations=cited))
+            found.append(Passage(text=pending, citations=cited, facts=facts))
             pending = ""
-    pending += text[position:]
+    run_to(len(text))
     if pending:
         found.append(Passage(text=pending, citations=[]))
     return found
@@ -149,14 +174,16 @@ def answer(arguments: Mapping[str, Any], labels: Mapping[str, int]) -> Submitted
     )
 
 
-def report(sent: Mapping[str, Any], labels: Mapping[str, int]) -> Report:
+def report(
+    sent: Mapping[str, Any], labels: Mapping[str, int], placed: marks.Placed | None = None
+) -> Report:
     """One report as the agent sent or saved it, with its kind's heading for the card."""
     kind = kinds.kind_of(str(sent.get("kind", "")))
     return Report(
         kind=kind,
         heading=kinds.heading(kind),
         to_do=kind.what_to_do,
-        reason=passages(_text(sent.get("reason")), labels),
+        reason=passages(_text(sent.get("reason")), labels, placed),
     )
 
 

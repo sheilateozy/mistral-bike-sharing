@@ -145,11 +145,32 @@ class Citation(pydantic.BaseModel):
     seq: int | None
 
 
+class Verdict(pydantic.BaseModel):
+    """The trace judge on one part of a run: sound or not, and its reasons."""
+
+    sound: bool
+    reasons: str
+
+
+class Fact(pydantic.BaseModel):
+    """One fact a reason states, as the grounding judge read it: backed by its source or not."""
+
+    text: str
+    supported: bool
+    why: str | None
+
+
 class Passage(pydantic.BaseModel):
-    """A stretch of a reason's text, then the labels cited right after it (maybe none)."""
+    """A stretch of a reason's text, then the labels cited right after it (maybe none).
+
+    `facts` are the judged facts that rest on those labels; None when no judge read the
+    run or no fact rests there. With no labels, they are failed facts that cite nothing,
+    and the page marks them "no source".
+    """
 
     text: str
     citations: list[Citation]
+    facts: list[Fact] | None = None
 
 
 class ReportKind(pydantic.BaseModel):
@@ -218,6 +239,10 @@ class Decision(pydantic.BaseModel):
     agent_run_id: uuid.UUID | None
     on_need_list: bool
     anomaly_fired: bool
+    # The trace judge on the move and on the reports; None when it hasn't read the run
+    # (and, for the reports, when an older row judged the run as a whole).
+    move_verdict: Verdict | None = None
+    reports_verdict: Verdict | None = None
 
 
 class StationHour(pydantic.BaseModel):
@@ -399,13 +424,6 @@ class Saves(pydantic.BaseModel):
     agent: float
     code: float
     days: list[DaySaves]
-
-
-class Verdict(pydantic.BaseModel):
-    """The trace judge on one part of a run: sound or not, and its reasons."""
-
-    sound: bool
-    reasons: str
 
 
 class Judged(pydantic.BaseModel):
