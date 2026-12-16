@@ -22,12 +22,13 @@ import itertools
 import json
 import pathlib
 import statistics
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any, Final
 
+import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.agent import readers
+from velib.agent import readers, tables
 from velib.agent.evals import stats
 from velib.agent.evals.replay import HourRiders
 from velib.agent.evals.score import HELD_OUT, PARIS, SessionFactory, day_hour_ends
@@ -200,37 +201,110 @@ async def score_forecast_days(
 
     A clock whose 3 hours run past the last day is skipped. Refuses the held-out week.
     """
+    async with session_factory() as session:
+        clocks, misses = await _misses(
+            session, day_clocks(first_day, last_day), stations, live_only=False
+        )
+    # Resampling every share 2,000 times is CPU work, and writing is file I/O: off the loop.
+    return await asyncio.to_thread(_summarise, first_day, last_day, clocks, misses, out_dir)
+
+
+def day_clocks(first_day: datetime.date, last_day: datetime.date) -> list[datetime.datetime]:
+    """Every clock of the Paris days whose 3 hours end by the last day's end.
+
+    Refuses the held-out week, and a first day after the last.
+    """
     if first_day > last_day:
         raise ValueError(f"the first day {first_day} comes after the last {last_day}")
     if last_day >= HELD_OUT[0]:
         raise ValueError(f"{first_day} to {last_day}: days from {HELD_OUT[0]} on are held out")
     days = [first_day + datetime.timedelta(days=n) for n in range((last_day - first_day).days + 1)]
     end = day_hour_ends(last_day)[-1]
-    misses: list[Miss] = []
-    clocks = 0
+    return [
+        clock
+        for clock in (hour_end - HOUR for day in days for hour_end in day_hour_ends(day))
+        if clock + STEPS * HOUR <= end
+    ]
+
+
+async def live_accuracy(
+    session_factory: SessionFactory,
+    stations: Sequence[int],
+    *,
+    days: Collection[datetime.date],
+    built: datetime.datetime,
+) -> tuple[int, dict[str, Any]]:
+    """The accuracy of the forecasts made live on the Paris `days`, as JSON reads it.
+
+    Every clock of those days with a live Timestral run whose 3 hours are built by
+    `built`; a run made for a replay is never counted. Gives the clocks scored and the
+    accuracy (all clocks, stuck hours kept: the spec's figure).
+    """
     async with session_factory() as session:
-        for clock in (hour_end - HOUR for day in days for hour_end in day_hour_ends(day)):
-            if clock + STEPS * HOUR > end:
+        made = await session.scalars(
+            sqlalchemy.select(tables.ForecastRun.as_of)
+            .where(
+                tables.ForecastRun.run_kind == tables.RunKind.LIVE,
+                tables.ForecastRun.source == tables.Source.TIMESTRAL,
+                tables.ForecastRun.status == tables.ForecastRunStatus.OK,
+                tables.ForecastRun.as_of <= built - STEPS * HOUR,
+            )
+            .distinct()
+            .order_by(tables.ForecastRun.as_of)
+        )
+        clocks = [clock for clock in made if clock.astimezone(PARIS).date() in days]
+    return await accuracy_at(session_factory, clocks, stations, live_only=True)
+
+
+async def accuracy_at(
+    session_factory: SessionFactory,
+    clocks: Sequence[datetime.datetime],
+    stations: Sequence[int],
+    *,
+    live_only: bool,
+) -> tuple[int, dict[str, Any]]:
+    """The accuracy of the saved Timestral runs made at `clocks`, as JSON reads it.
+
+    All clocks, stuck hours kept. `live_only` reads live runs alone; otherwise a live
+    run at a clock is preferred, then the newest replay run, as the agent's views do.
+    Gives the clocks that had a run, and the accuracy.
+    """
+    async with session_factory() as session:
+        scored, misses = await _misses(session, clocks, stations, live_only=live_only)
+    # Resampling every share 2,000 times is CPU work: off the loop.
+    found = await asyncio.to_thread(accuracy, misses)
+    return scored, json.loads(json.dumps(found))
+
+
+async def _misses(
+    session: sqlalchemy.ext.asyncio.AsyncSession,
+    clocks: Sequence[datetime.datetime],
+    stations: Sequence[int],
+    *,
+    live_only: bool,
+) -> tuple[int, list[Miss]]:
+    """Every miss of the saved Timestral runs made at `clocks`; and how many clocks had a run."""
+    misses: list[Miss] = []
+    scored = 0
+    for clock in clocks:
+        run = await inputs.forecast_run(session, clock, live_only=live_only)
+        if run is None:
+            continue
+        scored += 1
+        levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
+        ends = [clock + step * HOUR for step in range(STEPS + 1)]
+        hours = await readers.real_hours(session, stations, ends)
+        usual = await usual_ahead(session, stations, clock)
+        for station_id in stations:
+            now = hours.get((station_id, clock))
+            forecast = inputs.station_now(station_id, now, levels).forecast
+            if now is None or now.bikes is None or now.docks is None or forecast is None:
                 continue
-            run = await inputs.forecast_run(session, clock, live_only=False)
-            if run is None:
-                continue
-            clocks += 1
-            levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
-            ends = [clock + step * HOUR for step in range(STEPS + 1)]
-            hours = await readers.real_hours(session, stations, ends)
-            usual = await usual_ahead(session, stations, clock)
-            for station_id in stations:
-                now = hours.get((station_id, clock))
-                forecast = inputs.station_now(station_id, now, levels).forecast
-                if now is None or now.bikes is None or now.docks is None or forecast is None:
-                    continue
-                misses += station_cases(
-                    clock, now, forecast, usual.get(station_id),
-                    [hours.get((station_id, moment)) for moment in ends[1:]],
-                )  # fmt: skip
-    # Resampling every share 2,000 times is CPU work, and writing is file I/O: off the loop.
-    return await asyncio.to_thread(_summarise, first_day, last_day, clocks, misses, out_dir)
+            misses += station_cases(
+                clock, now, forecast, usual.get(station_id),
+                [hours.get((station_id, moment)) for moment in ends[1:]],
+            )  # fmt: skip
+    return scored, misses
 
 
 def _summarise(

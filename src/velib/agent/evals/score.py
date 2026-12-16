@@ -251,14 +251,30 @@ async def score_code_days(
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class RunSetScores:
+    """One run set's whole-day replay: hour rows (main estimate), whole days, and hours run.
+
+    `days` holds the `whole_day.csv` rows of the days whose last hour is built and final
+    (every estimate). `hours_run` gives, by Paris date, how many hours the set ran.
+    """
+
+    hours: list[Row]
+    days: list[Row]
+    hours_run: dict[str, int]
+
+
+NO_SCORES: Final = RunSetScores([], [], {})
+
+
 async def score_run_set(
     session_factory: SessionFactory,
     *,
     run_kind: str,
     label: str | None,
     stations: Sequence[int],
-) -> list[Row]:
-    """Replay the days of one run set (live has no label); give its hour rows at the main estimate.
+) -> RunSetScores:
+    """Replay the days of one run set (live has no label); give its hour rows and whole days.
 
     The rows are the whole-day replay's hour rows (as `day_hours.csv`), for every
     station of every Paris day the set has a clock on. Every finished hour of the set
@@ -270,7 +286,10 @@ async def score_run_set(
     and an hour is final once a later one is built. An hour unfit at its first build
     (`_unfit`) gives nothing until it is final or rebuilt fit: no row for it while any
     station's copy is unfit, so a page never shows a running total over a skipped hour
-    that the rebuild then fills.
+    that the rebuild then fills. A whole day is given by the same rule, by its last hour.
+
+    Code's moves come from the need lists of the set's own hours only, as the agent's
+    come from their decisions: both are scored on the hours the set ran.
     """
     async with session_factory() as session:
         hours = list(
@@ -283,28 +302,33 @@ async def score_run_set(
             )
         )
         if not hours:
-            return []
+            return NO_SCORES
         hour_ids = [hour.hour_id for hour in hours]
         decided = await _decided(session, hour_ids)
         needs = await _listed(session, hour_ids)
         newest = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
     if newest is None:
-        return []
+        return NO_SCORES
     stations = sorted({*stations, *(one.station_id for one in decided)})
     clocks = sorted({hour.clock for hour in hours})
     days = sorted({_paris_day(clock) for clock in clocks})
     async with session_factory() as session:
         world = await _read_world(session, stations, days)
-    rows = await asyncio.to_thread(
-        _run_set_hours, label or run_kind, decided, needs, days, stations, world
+    day_rows, rows = await asyncio.to_thread(
+        _run_set_rows, label or run_kind, decided, needs, days, stations, world
     )
     unfit = any(_unfit(station_id, newest, world) for station_id in stations)
-    return [
-        row
-        for row in rows
-        if (end := datetime.datetime.fromisoformat(row["clock"]) + HOUR) < newest
-        or (end == newest and not unfit)
-    ]
+    final = lambda end: end < newest or (end == newest and not unfit)
+    hours_run = collections.Counter(_paris_day(clock).isoformat() for clock in clocks)
+    return RunSetScores(
+        hours=[row for row in rows if final(datetime.datetime.fromisoformat(row["clock"]) + HOUR)],
+        days=[
+            row
+            for row in day_rows
+            if final(day_hour_ends(datetime.date.fromisoformat(row["paris_date"]))[-1])
+        ],
+        hours_run=dict(hours_run),
+    )
 
 
 def _unfit(station_id: int, end: datetime.datetime, world: World) -> bool:
@@ -318,21 +342,22 @@ def _unfit(station_id: int, end: datetime.datetime, world: World) -> bool:
     return isinstance(_slices(station_id, end, FILLS[0], world), str)
 
 
-def _run_set_hours(
+def _run_set_rows(
     label: str,
     decided: Sequence[Decided],
     needs: Mapping[tuple[datetime.datetime, int], Move],
     days: Sequence[datetime.date],
     stations: Sequence[int],
     world: World,
-) -> list[Row]:
-    """Every station's day hours at the main estimate."""
-    return [
-        row
-        for day in days
-        for station_id in stations
-        for row in _whole_day_rows(label, day, station_id, decided, needs, world)[1]
-    ]
+) -> tuple[list[Row], list[Row]]:
+    """Every station's whole days (every estimate) and day hours (main estimate)."""
+    day_rows, hour_rows = [], []
+    for day in days:
+        for station_id in stations:
+            whole, hourly = _whole_day_rows(label, day, station_id, decided, needs, world)
+            day_rows += whole
+            hour_rows += hourly
+    return day_rows, hour_rows
 
 
 async def _score(

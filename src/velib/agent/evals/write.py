@@ -1,7 +1,11 @@
 """Replay one run set's days, and write their running totals to `agent.evals`.
 
-Writes `day_saves_so_far`: one row per Paris day and hour of the set's days. No
-decision gets a score of its own; the other metrics are not built yet.
+Writes `day_saves_so_far`: one row per Paris day and hour of the set's days; then
+`day_saves`, one row per day whose last hour is built, and `period_saves`, one row for
+those days together. Code alone and the agent are scored on the hours the set ran,
+counted in both rows' details. And `forecast_accuracy`, one row for the forecasts of
+the set's clocks (live: every forecast made live on its days). No decision gets a
+score of its own.
 
 Every write scores the set again from the decisions that exist now and replaces its
 rows, so a score always matches the decision shown next to it. An hour is written
@@ -25,22 +29,79 @@ from collections.abc import Sequence
 import sqlalchemy
 
 from velib.agent import tables
-from velib.agent.evals import eval_rows, score, store
+from velib.agent.evals import eval_rows, forecast_scores, score, store
 from velib.agent.evals.eval_rows import EvalRow
 from velib.agent.evals.score import SessionFactory
+from velib.agent.job.needs import STEPS
 from velib.agent.job.run import RunSet
+from velib.models import StationHour
 
 
 async def write_scores(
     session_factory: SessionFactory, run_set: RunSet, stations: Sequence[int]
 ) -> list[EvalRow]:
-    """Score `run_set` on `stations`, write the rows, and give them."""
-    hours = await score.score_run_set(
+    """Score `run_set` on `stations`, write the rows, and give them.
+
+    The running totals of each day so far; then, for each day whose last hour is built,
+    its whole-day row, and one row for the set's finished days together.
+    """
+    scores = await score.score_run_set(
         session_factory, run_kind=run_set.run_kind, label=run_set.label, stations=stations
     )
-    rows = eval_rows.day_saves_so_far(hours, run_set)
+    rows = eval_rows.day_saves_so_far(scores.hours, run_set)
+    days = eval_rows.day_saves(scores.days, run_set, scores.hours_run)
+    rows += days
+    if days:
+        finished = {row.paris_day.isoformat() for row in days if row.paris_day}
+        rows.append(
+            eval_rows.period_saves(
+                scores.days,
+                run_set,
+                hours=sum(scores.hours_run.get(day, 0) for day in finished),
+            )
+        )
+    rows += await _forecast_accuracy(session_factory, run_set, stations)
     await store.save_rows(session_factory, rows)
     return rows
+
+
+async def _forecast_accuracy(
+    session_factory: SessionFactory, run_set: RunSet, stations: Sequence[int]
+) -> list[EvalRow]:
+    """The set's forecast accuracy row, or none while no forecast of it can be scored.
+
+    Live: the forecasts made live on the days the live set ran. A replay set: the
+    forecasts at the clocks it ran, as its agent read them. Only a clock whose 3
+    hours are built is scored.
+    """
+    async with session_factory() as session:
+        clocks = list(
+            await session.scalars(
+                sqlalchemy.select(tables.AgentHour.clock)
+                .where(
+                    tables.AgentHour.run_kind == run_set.run_kind,
+                    tables.AgentHour.label.is_not_distinct_from(run_set.label),
+                    tables.AgentHour.status == tables.HourStatus.OK,
+                )
+                .distinct()
+            )
+        )
+        built = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
+    if built is None or not clocks:
+        return []
+    if run_set.run_kind == tables.RunKind.LIVE:
+        scored, accuracy = await forecast_scores.live_accuracy(
+            session_factory,
+            stations,
+            days={clock.astimezone(score.PARIS).date() for clock in clocks},
+            built=built,
+        )
+    else:
+        ready = sorted(clock for clock in clocks if clock + STEPS * score.HOUR <= built)
+        scored, accuracy = await forecast_scores.accuracy_at(
+            session_factory, ready, stations, live_only=False
+        )
+    return [eval_rows.forecast_accuracy(accuracy, run_set)] if scored else []
 
 
 async def run_sets(session_factory: SessionFactory) -> list[RunSet]:

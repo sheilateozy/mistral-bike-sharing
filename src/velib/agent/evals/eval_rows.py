@@ -110,13 +110,19 @@ _SERIES = ("bikes", "pickups", "returns")
 def forecast_accuracy(accuracy: Mapping[str, Any], run_set: RunSet) -> EvalRow:
     """The forecast accuracy row from `forecast_scores.accuracy`'s result, as JSON reads it.
 
-    For each series and step: both average misses and Timestral's lead with its 95%
-    range (None under 5 days). `days` is the number of days with any forecast scored.
+    For each series and step: both average misses, and `more_accurate`, the baseline's
+    average miss minus Timestral's divided by the baseline's, as a percentage (None with
+    no case). No range (spec, "Accuracy"). `days` is the number of days with any
+    forecast scored.
     """
     cells = {series: accuracy[series] for series in _SERIES}
     details: dict[str, Any] = {
         series: {
-            step: {key: cell[key] for key in ("timestral", "averages", "lead", "low", "high")}
+            step: {
+                "timestral": cell["timestral"],
+                "averages": cell["averages"],
+                "more_accurate": _more_accurate(cell["timestral"], cell["averages"]),
+            }
             for step, cell in steps.items()
         }
         for series, steps in cells.items()
@@ -125,6 +131,13 @@ def forecast_accuracy(accuracy: Mapping[str, Any], run_set: RunSet) -> EvalRow:
         (cell["days"] for steps in cells.values() for cell in steps.values()), default=0
     )
     return EvalRow("forecast_accuracy", run_set.run_kind, run_set.label, None, details)
+
+
+def _more_accurate(timestral: float | None, averages: float | None) -> float | None:
+    """How much smaller Timestral's average miss is than the baseline's, in percent."""
+    if timestral is None or not averages:
+        return None
+    return (averages - timestral) / averages * 100
 
 
 def trace_judge(run: SavedRun, found: Judgement) -> EvalRow:
@@ -192,11 +205,13 @@ def _by_day(days: Sequence[Row], fill: str) -> dict[str, tuple[float, float]]:
     return found
 
 
-def day_saves(days: Sequence[Row], run_set: RunSet) -> list[EvalRow]:
+def day_saves(days: Sequence[Row], run_set: RunSet, hours: Mapping[str, int]) -> list[EvalRow]:
     """For each day: the riders the agent's advice saved over the whole day, with code's beside it.
 
     `days` are the whole-day replay's rows (`whole_day.csv`); only the main estimate is
     read. `unscored_hours` counts the station-hours the replay left out that day.
+    `hours` gives, by Paris date, the hours the set ran that day: code alone and the
+    agent are both scored on those hours only, so a missed hour is filled on neither side.
     """
     left_out: dict[str, int] = collections.Counter()
     for row in days:
@@ -208,15 +223,21 @@ def day_saves(days: Sequence[Row], run_set: RunSet) -> list[EvalRow]:
             run_set.run_kind,
             run_set.label,
             agent,
-            {"code": code, "unscored_hours": left_out[paris_date]},
+            {
+                "code": code,
+                "unscored_hours": left_out[paris_date],
+                "hours": hours.get(paris_date, 0),
+            },
             paris_day=datetime.date.fromisoformat(paris_date),
         )
         for paris_date, (agent, code) in sorted(_by_day(days, _MAIN).items())
     ]
 
 
-def period_saves(days: Sequence[Row], run_set: RunSet) -> EvalRow:
+def period_saves(days: Sequence[Row], run_set: RunSet, *, hours: int) -> EvalRow:
     """The agent's total over the run set's days, with code's, the range and the days won.
+
+    `hours` is the number of hours the set ran on those days, on which both are scored.
 
     Days are those the main estimate scored. `low` and `high` are the 95% range of the
     agent's total from resampling whole days (None under 5 days). `at_half` and
@@ -245,5 +266,6 @@ def period_saves(days: Sequence[Row], run_set: RunSet) -> EvalRow:
             "days_won": signs[1],
             "days_lost": signs[-1],
             "days_tied": signs[0],
+            "hours": hours,
         },
     )

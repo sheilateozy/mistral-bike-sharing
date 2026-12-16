@@ -38,15 +38,17 @@ def test_forecast_accuracy_holds_each_series_and_step_and_the_days() -> None:
     assert set(details) == {"bikes", "pickups", "returns", "days"}
     assert details["days"] == 2
     assert set(details["bikes"]) == {"1", "2", "3"}
-    # Day 1: averages 2 worse; day 2: 1 better. Pooled lead (2 - 1) / 2 = 0.5.
-    assert details["pickups"]["2"] == {
-        "timestral": 1.5,
-        "averages": 2.0,
-        "lead": 0.5,
-        "low": None,  # under 5 days: no range
-        "high": None,
-    }
+    # Averages miss by 2.0 on average, Timestral by 1.5: a miss 25% smaller. No range.
+    assert details["pickups"]["2"] == {"timestral": 1.5, "averages": 2.0, "more_accurate": 25.0}
     json.dumps(details)
+
+
+def test_forecast_accuracy_with_no_case_has_no_percentage() -> None:
+    accuracy = json.loads(json.dumps(forecast_scores.accuracy([])))
+    details = eval_rows.forecast_accuracy(accuracy, REPLAY).details
+    assert details is not None
+    assert details["bikes"]["1"] == {"timestral": None, "averages": None, "more_accurate": None}
+    assert details["days"] == 0
 
 
 DAY = datetime.date(2026, 12, 2)
@@ -98,9 +100,10 @@ def test_day_saves_sums_the_stations_and_counts_the_hours_left_out() -> None:
         # Another estimate: read for neither the riders nor the hours left out.
         _day(1, DAY, "served_rate_x0.5", no_move=9.0, code=0.0, agent=0.0, unscored_hours=5),
     ]
-    rows = eval_rows.day_saves(days, REPLAY)
+    rows = eval_rows.day_saves(days, REPLAY, {DAY.isoformat(): 2})
+    # `hours`: the hours the job ran that day, on which both code and the agent are scored.
     assert [(row.metric, row.paris_day, row.clock, row.value, row.details) for row in rows] == [
-        ("day_saves", DAY, None, 2.0, {"code": 1.5, "unscored_hours": 26})
+        ("day_saves", DAY, None, 2.0, {"code": 1.5, "unscored_hours": 26, "hours": 2})
     ]
 
 
@@ -117,7 +120,7 @@ def _period_days(count: int) -> list[dict]:
 
 
 def test_period_saves_totals_the_days_and_counts_the_days_won_against_code() -> None:
-    row = eval_rows.period_saves(_period_days(5), REPLAY)
+    row = eval_rows.period_saves(_period_days(5), REPLAY, hours=40)
     assert (row.metric, row.value) == ("period_saves", 20.0)
     details = row.details
     assert details is not None
@@ -129,13 +132,14 @@ def test_period_saves_totals_the_days_and_counts_the_days_won_against_code() -> 
         "days_won": 3,
         "days_lost": 1,
         "days_tied": 1,
+        "hours": 40,
     }
     # The range of the agent's total, resampling whole days: around 20, not a point.
     assert details["low"] < 20.0 < details["high"]
 
 
 def test_period_saves_under_5_days_has_no_range() -> None:
-    row = eval_rows.period_saves(_period_days(4), REPLAY)
+    row = eval_rows.period_saves(_period_days(4), REPLAY, hours=30)
     assert row.value == 14.0
     assert row.details is not None
     assert (row.details["low"], row.details["high"]) == (None, None)

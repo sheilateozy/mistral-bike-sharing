@@ -9,6 +9,7 @@ import uuid
 import pytest
 import sqlalchemy
 
+from tests.agent_evals import test_forecast_scores as forecasts
 from tests.agent_evals.test_score import DAY_STATION, T, _decision, _need, _save_hours
 from tests.agent_rows import HOUR, SessionFactory, save, save_calendar, station_hour, utc
 from tests.test_agent_tables import agent_run
@@ -119,7 +120,7 @@ async def _build(session_factory: SessionFactory) -> dict[datetime.datetime, uui
     return runs
 
 
-async def test_every_hour_gets_its_running_total_and_nothing_else_is_written(
+async def test_every_hour_gets_its_running_total_and_the_whole_day_and_period_their_rows(
     session_factory: SessionFactory,
 ) -> None:
     await _build(session_factory)
@@ -129,11 +130,22 @@ async def test_every_hour_gets_its_running_total_and_nothing_else_is_written(
 
     async with session_factory() as session:
         stored = list(await session.scalars(sqlalchemy.select(Eval)))
-    assert len(stored) == len(written) == 24
+    assert len(stored) == len(written) == 24 + 2
     assert {(row.metric, row.run_kind, row.label) for row in stored} == {
-        ("day_saves_so_far", "replay", "write-test")
+        ("day_saves_so_far", "replay", "write-test"),
+        ("day_saves", "replay", "write-test"),
+        ("period_saves", "replay", "write-test"),
     }
     assert {row.agent_run_id for row in stored} == {None}
+    # The day the set ran 2 hours on: code alone and the agent scored on those 2 hours.
+    (day,) = [row for row in stored if row.metric == "day_saves"]
+    assert (day.paris_day, day.value) == (DAY, decimal.Decimal(1))
+    assert day.details is not None
+    assert day.details["hours"] == 2
+    (period,) = [row for row in stored if row.metric == "period_saves"]
+    assert period.value == decimal.Decimal(1)
+    assert period.details is not None
+    assert (period.details["days"], period.details["hours"]) == (1, 2)
     so_far = {
         row.clock: row.value
         for row in stored
@@ -426,12 +438,13 @@ async def test_the_command_writes_every_run_set_with_a_finished_hour(
     async with session_factory() as session:
         stored = list(await session.scalars(sqlalchemy.select(Eval)))
     assert {(row.metric, row.run_kind, row.label) for row in stored} == {
-        ("day_saves_so_far", "replay", "write-test"),
-        ("day_saves_so_far", "live", None),
+        (metric, run_kind, label)
+        for metric in ("day_saves_so_far", "day_saves", "period_saves")
+        for run_kind, label in (("replay", "write-test"), ("live", None))
     }
     # Live's day has no saved run: no move all day, so its running total stays 0.
     live = [row.value for row in stored if row.run_kind == "live"]
-    assert len(live) == 24
+    assert len(live) == 24 + 2
     assert set(live) == {0}
 
 
@@ -458,7 +471,7 @@ async def test_the_command_writes_only_the_live_set_when_asked(
     async with session_factory() as session:
         stored = list(await session.scalars(sqlalchemy.select(Eval)))
     assert {row.run_kind for row in stored} == {"live"}
-    assert len(stored) == 24
+    assert len(stored) == 24 + 2
 
 
 async def test_the_pods_last_step_writes_the_live_running_totals_and_logs_it(
@@ -510,3 +523,38 @@ def _hour(changed: dict[str, object]) -> dict[str, object]:
         "started_at": T,
         "finished_at": T,
     } | changed
+
+
+async def test_each_set_gets_its_forecast_accuracy_on_the_clocks_it_ran(
+    session_factory: SessionFactory,
+) -> None:
+    """The replay set ran at the forecast test's clock, the live set at a live-week clock
+    with a forecast made live. Each set's accuracy row reads its own forecasts only."""
+    live_clock = utc(12, 15, 8)
+    await forecasts._build(session_factory)
+    await save_calendar(session_factory, datetime.date(2026, 12, 12), 5)  # the live week's usual
+    await forecasts._build(session_factory, clocks=[live_clock], run_kind=tables.RunKind.LIVE)
+    live: dict[str, object] = {"run_kind": tables.RunKind.LIVE, "label": None}
+    await save(
+        session_factory,
+        tables.AgentHour,
+        [_hour({"clock": forecasts.T}), _hour(live | {"clock": live_clock})],
+    )
+
+    for run_set in (RUN_SET, RunSet(tables.RunKind.LIVE, None)):
+        await write_scores(session_factory, run_set, [forecasts.STATION])
+
+    async with session_factory() as session:
+        stored = list(
+            await session.scalars(sqlalchemy.select(Eval).where(Eval.metric == "forecast_accuracy"))
+        )
+    assert {(row.run_kind, row.label) for row in stored} == {
+        ("replay", "write-test"),
+        ("live", None),
+    }
+    for row in stored:
+        assert row.value is None
+        assert row.details is not None
+        # Timestral's 4 against a real 2: a miss of 2 at every step; one day.
+        assert row.details["bikes"]["1"]["timestral"] == 2
+        assert row.details["days"] == 1

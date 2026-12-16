@@ -27,6 +27,7 @@ from velib.agent.evals import __main__ as evals_command
 from velib.agent.evals import forecast_scores
 from velib.agent.evals.forecast_scores import Miss
 from velib.agent.evals.replay import HourRiders
+from velib.agent.evals.table import Eval
 from velib.agent.job import needs
 from velib.models import StationHour
 
@@ -124,6 +125,7 @@ async def _build(
     session_factory: SessionFactory,
     clocks: list[datetime.datetime] | None = None,
     station_id: int = STATION,
+    run_kind: str = tables.RunKind.REPLAY,
 ) -> None:
     """The station above at each clock (default T), with a usual history (the day before,
     same hours) of 2 pick-ups an hour and 1 return, and a Timestral run per clock whose
@@ -131,11 +133,14 @@ async def _build(
     if station_id == STATION:
         await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     for clock in clocks or [T]:
-        await _build_clock(session_factory, clock, station_id)
+        await _build_clock(session_factory, clock, station_id, run_kind)
 
 
 async def _build_clock(
-    session_factory: SessionFactory, clock: datetime.datetime, station_id: int
+    session_factory: SessionFactory,
+    clock: datetime.datetime,
+    station_id: int,
+    run_kind: str = tables.RunKind.REPLAY,
 ) -> None:
     """One clock's hours, usual history and saved Timestral run."""
     day_before = datetime.timedelta(days=1)
@@ -153,9 +158,7 @@ async def _build_clock(
             ),
         ],
     )
-    run = forecast_run(
-        uuid.uuid4(), clock, source=tables.Source.TIMESTRAL, run_kind=tables.RunKind.REPLAY
-    )
+    run = forecast_run(uuid.uuid4(), clock, source=tables.Source.TIMESTRAL, run_kind=run_kind)
     await save(session_factory, tables.ForecastRun, [run])
     rows = [
         {
@@ -213,6 +216,29 @@ async def test_the_command_scores_the_forecast_days(
     assert summary["accuracy"]["all_clocks"]["with_stuck"]["bikes"]["1"]["timestral"] == 2
     with pytest.raises(SystemExit):
         evals_command.main(["--forecast-days", day, day, "--drop-zero", "--out", str(tmp_path)])
+
+
+async def test_the_command_writes_the_forecast_days_accuracy_row(
+    session_factory: SessionFactory, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _build(session_factory)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(evals_command, "development_stations", lambda: [STATION])
+    day = DAY.isoformat()
+    await asyncio.to_thread(evals_command.main, ["--forecast-days", day, day, "--write"])
+    async with session_factory() as session:
+        (row,) = list(await session.scalars(sqlalchemy.select(Eval)))
+    assert (row.metric, row.run_kind, row.label) == (
+        "forecast_accuracy",
+        "replay",
+        f"forecast-days {day} to {day}",
+    )
+    assert row.details is not None
+    assert row.details["bikes"]["1"] == {"timestral": 2, "averages": 0, "more_accurate": None}
+    with pytest.raises(SystemExit):
+        evals_command.main(["--forecast-days", day, day, "--write", "--out", "x"])
+    with pytest.raises(SystemExit):
+        evals_command.main(["--label", "a", "--write", "--out", "x"])
 
 
 def test_hours_out_of_service_or_dead_give_no_miss_and_5_minutes_is_stuck() -> None:
@@ -321,3 +347,27 @@ async def test_the_usual_hours_ahead_match_the_kind_of_day_and_need_all_3_hours(
         no_returns: None,
     }
     assert past_the_calendar == {SKEW: None}
+
+
+async def test_live_accuracy_scores_only_forecasts_made_live_on_the_days_whose_3_hours_are_built(
+    session_factory: SessionFactory,
+) -> None:
+    await save_calendar(session_factory, datetime.date(2026, 12, 12), 5)
+    made_live = utc(12, 15, 8)
+    await _build(session_factory, clocks=[made_live], run_kind=tables.RunKind.LIVE)
+    # Made live on a day the live set didn't run: not part of its score.
+    await _build(session_factory, clocks=[utc(12, 14, 8)], run_kind=tables.RunKind.LIVE)
+    # A replay's forecast at a live-week clock: never part of the live score.
+    # (Both at a second station, so their hours don't overwrite the first's.)
+    await _build(session_factory, clocks=[utc(12, 15, 12)], station_id=OTHER)
+    # Made live, but its third hour is not built yet.
+    await _build(
+        session_factory, clocks=[utc(12, 15, 11)], station_id=OTHER, run_kind=tables.RunKind.LIVE
+    )
+
+    clocks, accuracy = await forecast_scores.live_accuracy(
+        session_factory, [STATION, OTHER], days={datetime.date(2026, 12, 15)}, built=utc(12, 15, 13)
+    )
+
+    assert clocks == 1
+    assert [accuracy["bikes"][str(step)]["timestral"] for step in (1, 2, 3)] == [2, 2, 2]
