@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Passage, ToolStep, Trace } from "../api.ts";
 import { moveText } from "../components/moves.ts";
-import { ScoreBlock } from "../components/Score.tsx";
-import { hasScore } from "../components/scores.ts";
 import { setView } from "../url.ts";
 import { AnswerParts, NextNote } from "./AnswerParts.tsx";
 import { CallDetail } from "./CallDetail.tsx";
@@ -102,26 +100,17 @@ export function Decision({
           {decision?.source === "fallback" && "Code's own move was saved instead."}
         </div>
       )}
-      <div className="decision-row" data-scored={hasScore(trace.score)}>
-        <div>
-          <AnswerParts
-            decision={kind}
-            move={kind === "keep" ? saved : (sent ?? saved)}
-            proposal={proposal}
-            clock={clock}
-            reason={decision?.reason ?? submitted?.reason ?? []}
-            reports={decision?.reports ?? submitted?.reports ?? []}
-            runId={runId}
-            savedInstead={savedInstead}
-            onCite={onCite}
-          />
-        </div>
-        {hasScore(trace.score) && (
-          <div className="score-col">
-            <ScoreBlock score={trace.score} />
-          </div>
-        )}
-      </div>
+      <AnswerParts
+        decision={kind}
+        move={kind === "keep" ? saved : (sent ?? saved)}
+        proposal={proposal}
+        clock={clock}
+        reason={decision?.reason ?? submitted?.reason ?? []}
+        reports={decision?.reports ?? submitted?.reports ?? []}
+        runId={runId}
+        savedInstead={savedInstead}
+        onCite={onCite}
+      />
       {cited.length > 0 && (
         <section className="cited" aria-label="Cited tool calls">
           {cited.map(({ call: source, labels }) => {

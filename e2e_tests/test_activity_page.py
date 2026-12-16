@@ -1034,26 +1034,16 @@ def test_a_tool_the_page_does_not_know_shows_no_empty_input_or_output(
         expect(detail.get_by_role("heading", name=gone)).to_have_count(0)
 
 
-def test_cards_show_no_score_and_the_day_total_sits_above_the_map_in_whole_riders(
-    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
+def test_the_day_total_sits_above_the_map_in_whole_riders(
+    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any]
 ) -> None:
-    # This test alone gives the hour made-up scores, so it doesn't depend on the data.
-    cards = [s for s in hour["stations"] if s["display"] == "card"]
-    assert len(cards) >= 2, "the test hour must have two cards"
-    saved, cost = cards[0], cards[1]
-    saved["score"] = {"saves": 6, "outcome": "empty", "outcome_at": "2026-12-04T10:15:00Z"}
-    cost["score"] = {"saves": -2, "outcome": None, "outcome_at": None}
+    # This test alone gives the hour a made-up total, so it doesn't depend on the data.
     hour["day_saves_so_far"] = 37.6
     page.route(
         re.compile(r"/api/sources/scratch/hours/2026-12-04T08(:|%3A)00(:|%3A)00Z"),
         lambda route: route.fulfill(json=hour),
     )
     _open_hour(page, base_url)
-    for station in (saved, cost):
-        card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
-        expect(card).to_be_visible()
-        # The score block read "Saves6riders" and "Ran empty at 11:15" in the card's text.
-        expect(card).not_to_contain_text(re.compile(r"(Saves|Costs)\d+riders?|Ran empty at"))
     expect(page.get_by_text("riders so far")).to_be_visible()
     expect(page.get_by_text("38", exact=True)).to_be_visible()
     expect(page.get_by_text("37.6")).to_have_count(0)

@@ -219,15 +219,6 @@ def _display(
     return schemas.Display.CARD if something_to_read else schemas.Display.CHECKED
 
 
-def _score_of(
-    decision: schemas.Decision | None, scores: dict[uuid.UUID, schemas.MoveScore]
-) -> schemas.MoveScore | None:
-    """The score of the run behind `decision`, if it has one."""
-    if decision is None or decision.agent_run_id is None:
-        return None
-    return scores.get(decision.agent_run_id)
-
-
 async def hour(session: Session, clock: datetime.datetime, label: str | None) -> schemas.Hour:
     """One clock hour of the live set (`label` None) or of replay set `label`."""
     run_kind = RunKind.LIVE if label is None else RunKind.REPLAY
@@ -276,11 +267,6 @@ async def hour(session: Session, clock: datetime.datetime, label: str | None) ->
             d.station_id: _decision(d, labels.get(d.agent_run_id, {}) if d.agent_run_id else {})
             for d in saved
         }
-    scores = await evals.move_scores(
-        session,
-        run_kind,
-        [d.agent_run_id for d in decisions.values() if d.agent_run_id is not None],
-    )
     stations = [
         schemas.StationHour(
             station_id=station_id,
@@ -290,7 +276,6 @@ async def hour(session: Session, clock: datetime.datetime, label: str | None) ->
             proposal=proposals.get(station_id),
             anomaly=anomalies.get(station_id),
             decision=decisions.get(station_id),
-            score=_score_of(decisions.get(station_id), scores),
         )
         for station_id in development_stations()
     ]
@@ -456,5 +441,4 @@ async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schem
         previous_run_clock=previous_clock,
         next_run=next_run,
         next_run_clock=next_clock,
-        score=(await evals.move_scores(session, kind, [agent_run_id])).get(agent_run_id),
     )

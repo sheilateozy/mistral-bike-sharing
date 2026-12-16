@@ -538,19 +538,14 @@ def _move_saves(run_id: object, value: str | None, **fields: object) -> dict[str
     return _eval("move_saves", value, agent_run_id=run_id, details=details, **fields)
 
 
-async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
+async def test_the_days_total_comes_from_agent_evals_and_no_run_carries_a_score(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await _save_evals(
         evals,
         [
+            # A run's own score row: the page no longer shows it anywhere.
             _move_saves(scene.RUN_A, "6", outcome="empty", outcome_at="2026-12-04T10:15:00+00:00"),
-            # E's move cost riders and no trouble came.
-            _move_saves(scene.RUN_E, "-2", outcome=None, created_at=utc(12, 4, 13)),
-            # B's hour couldn't be scored: no score at all, not a zero.
-            _move_saves(scene.RUN_B, None, outcome=None, unscored="few_flow_marks"),
-            # C's run failed and code's fallback was saved: scored like any other.
-            _move_saves(scene.RUN_C, "2.6", outcome="full", outcome_at="2026-12-04T09:30:00+00:00"),
             # This hour's total, written twice: the newer row counts.
             _eval("day_saves_so_far", "20", clock=scene.CLOCK, created_at=utc(12, 4, 11)),
             _eval(
@@ -575,8 +570,6 @@ async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
             ),
             # 10:00's newest total couldn't be worked out: no total, not the older 41.
             _eval("day_saves_so_far", None, clock=utc(12, 4, 10), created_at=utc(12, 4, 14)),
-            # A newer row of another metric for run A is not its score.
-            _eval("code_saves", "50", agent_run_id=scene.RUN_A, created_at=utc(12, 4, 13)),
             # A newer total from an earlier hour is not this hour's.
             _eval("day_saves_so_far", "12", clock=utc(12, 4, 7), created_at=utc(12, 4, 13)),
             # A newer row of another metric for this set and clock is not the total.
@@ -587,24 +580,9 @@ async def test_each_runs_score_and_the_days_total_come_from_agent_evals(
     assert hour["day_saves_so_far"] == 38
     later = _get(client, "/api/sources/scratch/hours/2026-12-04T10:00:00Z?label=trial")
     assert later["day_saves_so_far"] is None
-    assert _station(hour, scene.A)["score"] == {
-        "saves": 6,
-        "outcome": "empty",
-        "outcome_at": "2026-12-04T10:15:00Z",
-    }
-    assert _station(hour, scene.E)["score"] == {"saves": -2, "outcome": None, "outcome_at": None}
-    assert _station(hour, scene.C)["score"] == {
-        "saves": 2.6,
-        "outcome": "full",
-        "outcome_at": "2026-12-04T09:30:00Z",
-    }
-    assert _station(hour, scene.B)["score"] is None
-    # A station whose run has no row has no score.
-    assert _station(hour, scene.F)["score"] is None
-    # The trace shows the same score as the card.
-    trace_a = _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")
-    assert trace_a["score"] == _station(hour, scene.A)["score"]
-    assert _get(client, f"/api/sources/scratch/runs/{scene.RUN_B}")["score"] is None
+    # Neither a card nor a trace carries a run's own score.
+    assert all("score" not in station for station in hour["stations"])
+    assert "score" not in _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")
 
 
 @pytest.fixture
@@ -620,13 +598,12 @@ async def no_evals_table(engine: sqlalchemy.ext.asyncio.AsyncEngine) -> AsyncIte
 
 
 @pytest.mark.usefixtures("no_evals_table")
-def test_with_no_evals_table_the_page_shows_no_scores_and_still_works(
+def test_with_no_evals_table_the_page_shows_no_total_and_still_works(
     client: fastapi.testclient.TestClient,
 ) -> None:
     hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
     assert hour["day_saves_so_far"] is None
-    assert all(station["score"] is None for station in hour["stations"])
-    assert _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")["score"] is None
+    assert _station(hour, scene.A)["decision"] is not None
 
 
 async def test_live_reads_only_live_score_rows(
@@ -646,60 +623,27 @@ async def test_live_reads_only_live_score_rows(
                 label=None,
                 created_at=utc(12, 4, 14),
             ),
-            _move_saves(scene.RUN_A_LIVE, "3", run_kind="live", label=None),
         ],
     )
     live = _get(both, "/api/sources/live/hours/2026-12-04T08:00:00Z")
     assert live["day_saves_so_far"] == 5
     trial = _get(both, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
     assert trial["day_saves_so_far"] == 38
-    assert _get(both, f"/api/sources/live/runs/{scene.RUN_A_LIVE}")["score"]["saves"] == 3
 
 
-async def test_a_score_row_with_broken_details_keeps_its_number_and_never_breaks_the_hour(
+async def test_a_day_total_that_is_not_a_number_is_no_total(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
-    # Another session writes these rows. A detail the page can't read drops the trouble
-    # line, never the whole hour: a time that isn't one, a time with no offset (it would
-    # read as the browser's own time), and a trouble that isn't empty or full.
-    await _save_evals(
-        evals,
-        [
-            _move_saves(scene.RUN_A, "6", outcome="empty", outcome_at="soon"),
-            _move_saves(scene.RUN_E, "4", outcome="full", outcome_at="2026-12-04T10:15:00"),
-            _move_saves(scene.RUN_C, "2", outcome="flooded", outcome_at="2026-12-04T09:30:00Z"),
-            # A value that isn't a number is no score, and no day total.
-            _move_saves(scene.RUN_B, "NaN", outcome=None),
-            _eval("day_saves_so_far", "NaN", clock=scene.CLOCK),
-        ],
-    )
+    await _save_evals(evals, [_eval("day_saves_so_far", "NaN", clock=scene.CLOCK)])
     hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
     assert hour["day_saves_so_far"] is None
-    no_trouble = {"outcome": None, "outcome_at": None}
-    assert _station(hour, scene.A)["score"] == {"saves": 6} | no_trouble
-    assert _station(hour, scene.E)["score"] == {"saves": 4} | no_trouble
-    assert _station(hour, scene.C)["score"] == {"saves": 2} | no_trouble
-    assert _station(hour, scene.B)["score"] is None
-    assert _get(client, f"/api/sources/scratch/runs/{scene.RUN_A}")["score"]["saves"] == 6
 
 
-@pytest.mark.parametrize("details", [["empty"], "full", 7, None], ids=repr)
-async def test_score_details_that_are_not_an_object_keep_the_number_and_drop_the_line(
-    client: fastapi.testclient.TestClient,
-    evals: sqlalchemy.ext.asyncio.AsyncEngine,
-    details: object,
-) -> None:
-    # Valid JSON, but not the object the page reads outcome from.
-    await _save_evals(evals, [_eval("move_saves", "6", agent_run_id=scene.RUN_A, details=details)])
-    hour = _get(client, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
-    assert _station(hour, scene.A)["score"] == {"saves": 6, "outcome": None, "outcome_at": None}
-
-
-async def test_a_login_that_may_not_read_agent_evals_sees_no_scores_not_an_error(
+async def test_a_login_that_may_not_read_agent_evals_sees_no_total_not_an_error(
     database_url: str, session_factory: SessionFactory, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory)
-    await _save_evals(evals, [_move_saves(scene.RUN_A, "6", outcome=None)])
+    await _save_evals(evals, [_eval("day_saves_so_far", "6", clock=scene.CLOCK)])
     # A login like a live one set up before the eval build's grant: it reads every
     # table the page needs, but not agent.evals.
     # A fresh random password each run, so no password sits in the code.
@@ -725,8 +669,7 @@ async def test_a_login_that_may_not_read_agent_evals_sees_no_scores_not_an_error
         with _client(settings, utc(12, 4, 12, 20)) as reading:
             hour = _get(reading, "/api/sources/scratch/hours/2026-12-04T08:00:00Z?label=trial")
             assert _station(hour, scene.A)["decision"] is not None
-            assert _station(hour, scene.A)["score"] is None
-            assert _get(reading, f"/api/sources/scratch/runs/{scene.RUN_A}")["score"] is None
+            assert hour["day_saves_so_far"] is None
     finally:
         async with evals.begin() as connection:
             for statement in ["DROP OWNED BY page_without_evals", "DROP ROLE page_without_evals"]:

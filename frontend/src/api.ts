@@ -88,19 +88,6 @@ export interface Report {
   reason: Passage[];
 }
 
-/**
- * What one decision's move would save over the 3 hours from its clock, replayed
- * against what really happened: the `move_saves` row in agent.evals. It's written once
- * the 3 hours are over, so before that there is none.
- */
-export interface CardScore {
-  /** Riders saved against no move; below 0 when the move makes things worse. */
-  saves: number;
-  /** The first trouble that really came in the window, and when; null when none came. */
-  outcome: "empty" | "full" | null;
-  outcome_at: string | null;
-}
-
 /** A truck move; zero bikes is no move. */
 export interface Move {
   direction: Direction | null;
@@ -145,8 +132,6 @@ export interface StationHour {
   proposal: Proposal | null;
   anomaly: Anomaly | null;
   decision: Decision | null;
-  /** The score of this hour's decision, once agent.evals has it. */
-  score: CardScore | null;
 }
 
 /** One clock hour of one run set. */
@@ -264,8 +249,6 @@ export interface Trace {
   /** The clock hours of those runs, so the arrows can name where they go. */
   previous_run_clock: string | null;
   next_run_clock: string | null;
-  /** The decision's score, as on its card, once agent.evals has it. */
-  score: CardScore | null;
   evals: null;
 }
 
