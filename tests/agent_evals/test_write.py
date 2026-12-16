@@ -142,10 +142,7 @@ async def test_every_hour_gets_its_running_total_and_the_whole_day_and_period_th
     assert (day.paris_day, day.value) == (DAY, decimal.Decimal(1))
     assert day.details is not None
     assert day.details["hours"] == 2
-    # Each station with its name, as public.stations gives it (none saved here: None).
-    assert [(one["station_id"], one["agent"]) for one in day.details["stations"]] == [
-        (DAY_STATION, 1.0)
-    ]
+    assert "stations" not in day.details
     (period,) = [row for row in stored if row.metric == "period_saves"]
     assert period.value == decimal.Decimal(1)
     assert period.details is not None

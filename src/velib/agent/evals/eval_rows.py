@@ -217,21 +217,17 @@ def day_saves(
     days: Sequence[Row],
     run_set: RunSet,
     hours: Mapping[str, int],
-    names: Mapping[int, str] | None = None,
 ) -> list[EvalRow]:
     """For each day: the riders the agent's advice saved over the whole day, with code's beside it.
 
     `days` are the whole-day replay's rows (`whole_day.csv`); only the main estimate is
     read. Details: `code`, riders code alone saved; `no_move`, riders turned away with
-    no move at all; `stations`, each station the day scored, by id, with its name
-    (from `names`, None when unknown) and the riders the agent and code saved there,
-    which add up to the value and to `code`; `hours`, the hours the set ran that day
+    no move at all; `hours`, the hours the set ran that day
     (code alone and the agent are both scored on those hours only, so a missed hour is
     filled on neither side); `unscored_hours`, the station-hours the replay left out.
     """
     left_out: dict[str, int] = collections.Counter()
     turned_away: dict[str, float] = collections.defaultdict(float)
-    stations: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
     for row in days:
         if row["fill"] != _MAIN:
             continue
@@ -239,17 +235,7 @@ def day_saves(
         left_out[paris_date] += int(row["unscored_hours"])
         if not row["scored"]:
             continue
-        no_move = float(row["no_move"])
-        turned_away[paris_date] += no_move
-        station_id = int(row["station_id"])
-        stations[paris_date].append(
-            {
-                "station_id": station_id,
-                "name": (names or {}).get(station_id),
-                "agent": no_move - float(row["agent"]),
-                "code": no_move - float(row["code"]),
-            }
-        )
+        turned_away[paris_date] += float(row["no_move"])
     return [
         EvalRow(
             "day_saves",
@@ -261,7 +247,6 @@ def day_saves(
                 "no_move": turned_away[paris_date],
                 "unscored_hours": left_out[paris_date],
                 "hours": hours.get(paris_date, 0),
-                "stations": sorted(stations[paris_date], key=lambda one: one["station_id"]),
             },
             paris_day=datetime.date.fromisoformat(paris_date),
         )

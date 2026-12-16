@@ -106,10 +106,9 @@ def test_day_saves_sums_the_stations_and_counts_the_hours_left_out() -> None:
         # Another estimate: read for neither the riders nor the hours left out.
         _day(1, DAY, "served_rate_x0.5", no_move=9.0, code=0.0, agent=0.0, unscored_hours=5),
     ]
-    rows = eval_rows.day_saves(days, REPLAY, {DAY.isoformat(): 2}, {1: "Gare", 2: "Parc"})
+    rows = eval_rows.day_saves(days, REPLAY, {DAY.isoformat(): 2})
     # `hours`: the hours the job ran that day, on which both code and the agent are scored.
-    # `stations`: each station the day scored, riders saved over the whole day; they add
-    # up to the value and to code's.
+    # No list of stations: the page no longer shows them.
     assert [(row.metric, row.paris_day, row.clock, row.value, row.details) for row in rows] == [
         (
             "day_saves",
@@ -121,10 +120,6 @@ def test_day_saves_sums_the_stations_and_counts_the_hours_left_out() -> None:
                 "no_move": 3.0,
                 "unscored_hours": 26,
                 "hours": 2,
-                "stations": [
-                    {"station_id": 1, "name": "Gare", "agent": 2.0, "code": 2.0},
-                    {"station_id": 2, "name": "Parc", "agent": 0.0, "code": -0.5},
-                ],
             },
         )
     ]
