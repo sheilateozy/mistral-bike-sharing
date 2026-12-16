@@ -28,7 +28,6 @@ type Metric = Literal[
     "forecast_accuracy",
     "grounding",
     "trace_judge",
-    "report_key",
 ]
 
 

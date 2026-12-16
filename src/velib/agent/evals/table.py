@@ -22,9 +22,7 @@ import sqlalchemy.orm
 from velib.agent.tables import SCHEMA, RunKind
 from velib.models import TIMESTAMPTZ, Base
 
-# Every metric the spec names (report_key's judge is only proposed: its rows are loaded
-# apart for now). The writer
-# refuses any other name; the table only refuses an empty one, so a name that changes
+# Every metric the spec names. The writer refuses any other name; the table only refuses an empty one, so a name that changes
 # needs no migration.
 METRICS: Final = (
     "day_saves_so_far",
@@ -33,7 +31,6 @@ METRICS: Final = (
     "forecast_accuracy",
     "grounding",
     "trace_judge",
-    "report_key",
 )
 RUN_KEY: Final = ("metric", "agent_run_id")
 SET_KEY: Final = ("metric", "run_kind", "label", "paris_day", "clock")

@@ -204,12 +204,12 @@ async def test_a_judged_row_keeps_the_model_that_judged_it(
     assert judges == ["claude-haiku-5-5"]
 
 
-async def test_a_days_report_key_row_is_written_with_who_made_the_key(
+async def test_a_report_key_row_is_refused_reports_are_judged_on_sound_only(
     session_factory: SessionFactory,
 ) -> None:
-    """report_key: one row a day, the share of reports judged right."""
+    """The answer key was dropped (owner, 16 December): its metric is no longer known."""
     key = EvalRow(
-        "report_key",
+        "report_key",  # ty: ignore[invalid-argument-type] # a name no longer known, on purpose
         "replay",
         "set-a",
         0,
@@ -218,8 +218,5 @@ async def test_a_days_report_key_row_is_written_with_who_made_the_key(
         judged_by="claude-fable-5-2",
     )
 
-    await save_rows(session_factory, [key])
-
-    async with session_factory() as session:
-        stored = (await session.execute(sqlalchemy.select(Eval.metric, Eval.judged_by))).all()
-    assert [tuple(row) for row in stored] == [("report_key", "claude-fable-5-2")]
+    with pytest.raises(ValueError, match="report_key"):
+        await save_rows(session_factory, [key])

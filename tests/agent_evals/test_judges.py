@@ -474,4 +474,4 @@ def test_report_cases_are_gone_from_the_command_and_the_metrics() -> None:
     """Reports are judged on Sound only (owner, 16 December)."""
     with pytest.raises(SystemExit):
         evals_command.main(["--report-cases"])
-    assert not {"report_case", "report_held_up"} & set(table.METRICS)
+    assert not {"report_case", "report_held_up", "report_key"} & set(table.METRICS)
