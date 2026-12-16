@@ -1074,7 +1074,9 @@ a.cite-part:hover {
   z-index: 2;
   /* As wide as its own move and verdict badge on one line, never narrower than 268px:
      only the long moves widen their card, so the map keeps room for the rest. */
-  width: fit-content;
+  /* max-content, not fit-content: a card's size must not depend on where it sits, or a
+     card left near the edge after a resize measures narrower and is placed that way. */
+  width: max-content;
   min-width: 268px;
   border-radius: var(--radius);
   box-shadow: 0 10px 28px rgb(6 11 28 / 42%);
@@ -1964,22 +1966,6 @@ section.next-note hr {
   border-bottom-color: var(--ink);
 }
 
-/* The judge's dot: filled cream for sound, a pink ring for weak. */
-.judge-dot {
-  display: inline-block;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--s-agent);
-}
-
-.judge-dot[data-sound="false"] {
-  background: transparent;
-  box-shadow: inset 0 0 0 2.5px var(--alert);
-}
-
 /* ---------- The judges' marks on a card and in the trace ---------- */
 
 /* The judge's verdict: a small button just after the move's text and at the right of
@@ -2058,15 +2044,6 @@ section.next-note hr {
 
 .report-head .sound-mark-wrap {
   margin-left: auto;
-}
-
-.mark-pop .judge-dot {
-  width: 9px;
-  height: 9px;
-}
-
-.mark-pop .judge-dot[data-sound="false"] {
-  box-shadow: inset 0 0 0 1.75px var(--alert);
 }
 
 .missed-report {

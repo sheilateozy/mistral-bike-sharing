@@ -206,10 +206,7 @@ export function SoundMark({
         className="mark-pop"
         onClick={(event) => event.stopPropagation()}
       >
-        <span className="mark-pop-head">
-          <i className="judge-dot" data-sound={verdict.sound} aria-hidden="true" />
-          {title}
-        </span>
+        <span className="mark-pop-head">{title}</span>
         <span className="mark-pop-body">{verdict.reasons}</span>
         <Close onClose={hide} />
       </span>

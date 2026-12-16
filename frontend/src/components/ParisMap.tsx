@@ -24,19 +24,26 @@ function fitParis(width: number, height: number): { k: number; ox: number; oy: n
   return { k, ox: (width - paris.width * k) / 2, oy: (height - paris.height * k) / 2 };
 }
 
-/** The stage's size, followed as the window changes. */
-function useSize(element: React.RefObject<HTMLElement | null>): { width: number; height: number } {
+/**
+ * An element's size, followed as the window changes. It follows the element now on the
+ * page: pass `target` as that element's ref, so a new element is followed in its place.
+ */
+function useSize(): {
+  width: number;
+  height: number;
+  target: (element: HTMLElement | null) => void;
+} {
+  const [element, setElement] = useState<HTMLElement | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
-    const target = element.current;
-    if (!target) return;
-    const measure = () => setSize({ width: target.clientWidth, height: target.clientHeight });
+    if (!element) return;
+    const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(target);
+    observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
-  return size;
+  return { ...size, target: setElement };
 }
 
 /**
@@ -153,7 +160,7 @@ export function ParisMap({
   onHot: (id: number | null) => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
-  const { width, height } = useSize(stage);
+  const { width, height, target } = useSize();
   const fit = fitParis(width, height);
   const byId = new Map(hour.stations.map((s) => [s.station_id, s]));
   const judged = hour.stations.some(
@@ -318,7 +325,14 @@ export function ParisMap({
   });
 
   return (
-    <div className="mapstage" ref={stage} aria-busy={busy}>
+    <div
+      className="mapstage"
+      ref={(element) => {
+        stage.current = element;
+        target(element);
+      }}
+      aria-busy={busy}
+    >
       {width > 0 && (
         <svg
           className="map"
