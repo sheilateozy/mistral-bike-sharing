@@ -67,11 +67,15 @@ with the owner's typed go:
 2. This revision on live, with the hourly job's tables, as one reviewed step.
    Then scripts/check_logins.sh, whose catalog check proves that `llm` and
    `llm_replay` hold no role and no right in schemas agent, asof and public.
-   Run it from 40 past the hour to 5 past the next. Both the hourly forecast
-   (deploy/forecast-hourly) and the agent job (deploy/agent-job) start at 8
-   past (UTC) and are stopped at 36 past. The forecast writes `forecast_runs`
-   and `forecasts` at about 10 to 12 past (27 live runs, up to 16 Dec), and a
-   retry can write until 36 past. Run it with a lock timeout of 5 seconds set
+   Run it from 52 past the hour to 5 past the next. Both the hourly forecast
+   (deploy/forecast-hourly) and the agent job (deploy/agent-job) are due at 8
+   past (UTC). On time, each is stopped at 36 past. A late start may still
+   begin up to 5 minutes late for the forecast and up to 15 for the agent job,
+   and Kubernetes counts their 28 minutes from that start: the forecast may
+   then write up to 41 past and the agent job run up to 51 past. The agent job
+   matters too: its rows point at `forecast_runs`, so it waits on the locks
+   below. The forecast usually writes `forecast_runs` and `forecasts` at about
+   10 to 12 past (27 live runs, up to 16 Dec). Run it with a lock timeout of 5 seconds set
    from outside as well (`PGOPTIONS='-c lock_timeout=5s'`, or on the runner's
    connection). The revision's first statement sets the same timeout for its
    own transaction. Then a lock it can't get within 5 seconds fails the whole
