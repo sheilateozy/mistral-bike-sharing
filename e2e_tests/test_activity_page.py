@@ -50,19 +50,19 @@ def _headline(page: playwright.sync_api.Page) -> playwright.sync_api.Locator:
     return headline
 
 
-def test_the_hour_shows_in_paris_time_with_its_runs_beside_the_switch(
+def test_the_hour_shows_in_paris_time_with_the_run_set_by_the_switch(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     _open_hour(page, base_url)
-    headline = _headline(page)
+    _headline(page)
     # The picker names the set from its data, never by its internal label.
-    picker = headline.get_by_role("button", name=re.compile("^Run set: Run "))
+    picker = page.get_by_role("button", name=re.compile("^Run set: Run "))
     expect(picker).to_be_visible()
     expect(picker).not_to_contain_text(SET)
     # A backtest never wears a "Live" or "Replay" label: only the switch says Live.
-    expect(headline.get_by_text("Replay", exact=True)).to_have_count(0)
-    expect(headline.get_by_text("Live", exact=True)).to_have_count(1)
-    expect(headline.get_by_role("button", name="Live", exact=True)).to_have_count(1)
+    expect(page.get_by_text("Replay", exact=True)).to_have_count(0)
+    expect(page.get_by_text("Live", exact=True)).to_have_count(1)
+    expect(page.get_by_role("button", name="Live", exact=True)).to_have_count(1)
 
 
 def test_the_closed_picker_names_the_days_a_set_covers(
@@ -81,32 +81,68 @@ def test_the_closed_picker_names_the_days_a_set_covers(
     )
 
 
-def _cards_by_side(page: playwright.sync_api.Page) -> dict[str, list[str]]:
-    """The stations with a card in each column, top to bottom."""
-    expect(page.get_by_role("article").first).to_be_visible()
-    return {
-        side: page.get_by_role("list", name=re.compile(f"Stations {side}"))
-        .get_by_role("heading", level=3)
-        .all_inner_texts()
-        for side in ("west", "east")
-    }
+def _layout(page: playwright.sync_api.Page) -> dict[str, Any]:
+    """Each card's box, and what it overlaps, in stage pixels, once the cards stop moving."""
+    # A card stays hidden until it is placed.
+    cards = page.get_by_role("list", name="Stations with something to read")
+    expect(cards.get_by_role("article").first).to_be_visible()
+    page.wait_for_function(
+        "[...document.querySelectorAll('.float')].every(e => e.getAnimations().length === 0)"
+    )
+    return page.evaluate(
+        """() => {
+            const box = (e) => e.getBoundingClientRect();
+            const hit = (a, b) => !(a.right <= b.left || b.right <= a.left
+                || a.bottom <= b.top || b.bottom <= a.top);
+            const cards = [...document.querySelectorAll(".float")];
+            const kept = [...document.querySelectorAll(".keep-clear")]
+                .filter((e) => box(e).width > 0);
+            const dots = [...document.querySelectorAll(".dot circle")];
+            const problems = [];
+            cards.forEach((card, i) => {
+                const name = card.querySelector("h3").textContent;
+                cards.slice(i + 1).forEach((other) => hit(box(card), box(other))
+                    && problems.push(`${name} covers a card`));
+                kept.forEach((k) => hit(box(card), box(k))
+                    && problems.push(`${name} covers ${k.className}`));
+                dots.forEach((d) => hit(box(card), box(d))
+                    && problems.push(`${name} covers a dot`));
+            });
+            const root = document.documentElement;
+            return {
+                places: Object.fromEntries(cards.map((c) =>
+                    [c.querySelector("h3").textContent, [box(c).x, box(c).y]])),
+                problems,
+                scrolls: root.scrollHeight > innerHeight || root.scrollWidth > innerWidth,
+            };
+        }"""
+    )
 
 
-def test_each_station_keeps_its_side_and_order_from_hour_to_hour(
+def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_other(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    """Stations with nothing to do show nothing; the rest keep their column and order."""
+    """The busiest hour: no card covers another, a dot or the page's labels, nothing scrolls,
+    the same hour lays out the same way, and an opened card pushes the rest aside."""
+    # The smaller of the two laptop screens the page is made for.
+    page.set_viewport_size({"width": 1280, "height": 800})
     _open_hour(page, base_url)
-    before = _cards_by_side(page)
+    first = _layout(page)
+    assert len(first["places"]) >= 6
+    assert first["problems"] == []
+    assert not first["scrolls"]
     page.get_by_role("button", name="Next hour").click()
     expect(page.get_by_role("heading", level=1)).to_contain_text("10:00")
-    after = _cards_by_side(page)
-    for side, other in (("west", "east"), ("east", "west")):
-        both = [name for name in before[side] if name in after[side]]
-        assert [name for name in after[side] if name in both] == both
-        assert not set(before[side]) & set(after[other])
-    assert any(before.values())
-    assert any(after.values())
+    page.get_by_role("button", name="Previous hour").click()
+    expect(page.get_by_role("heading", level=1)).to_contain_text("09:00")
+    assert _layout(page)["places"] == first["places"]
+    # Opened, a long card still covers no other card, and the page still doesn't scroll.
+    card = page.get_by_role("article", name="Danton - Serpente", exact=True)
+    card.get_by_role("button", name="Show more").click()
+    expect(card.get_by_role("button", name="Show less")).to_be_visible()
+    opened = _layout(page)
+    assert not [p for p in opened["problems"] if "covers a card" in p]
+    assert not opened["scrolls"]
 
 
 def test_the_run_list_puts_the_latest_run_first_with_its_hours(
@@ -268,8 +304,14 @@ def test_a_citation_on_a_card_opens_the_trace_at_that_tool_call(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     _open_hour(page, base_url)
-    # A chip in text the card has clamped is out of sight; the reader clicks one they see.
+    # A chip in text the card has clamped is out of sight: open a card with chips, then
+    # click one the reader sees.
     expect(page.get_by_role("article").first).to_be_visible()
+    page.get_by_role("article").filter(
+        has=page.get_by_role("link", name=re.compile(r"^q\d+$"))
+    ).first.get_by_role("button", name="Show more").click()
+    expect(page.get_by_role("button", name="Show less")).to_be_visible()
+    _layout(page)
     card, nth = page.evaluate(
         """() => {
             for (const card of document.querySelectorAll("article")) {
@@ -477,11 +519,11 @@ def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
     _open_hour(page, base_url)
     key = page.get_by_role("list", name="Map key")
     expect(key.get_by_role("listitem")).to_have_text(
-        ["Add bikes", "Remove bikes", "No move needed", "1Urgency rank", "!Unusual trips"]
+        ["Add bikes", "Remove bikes", "1Urgency rank", "!Unusual trips"]
     )
     # Where the map data comes from is only the small credit on the map, never in the key.
     expect(key).not_to_contain_text("Map data")
-    expect(page.get_by_role("figure").get_by_text("Ville de Paris, ODbL")).to_be_visible()
+    expect(page.get_by_text("Ville de Paris, ODbL")).to_be_visible()
 
 
 def _call_view(where: playwright.sync_api.Locator) -> dict[str, Any]:

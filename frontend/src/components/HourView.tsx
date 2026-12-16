@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   getHour,
   type Hour,
@@ -13,22 +13,8 @@ import { setView } from "../url.ts";
 import { HourStepper } from "./HourStepper.tsx";
 import { ParisMap } from "./ParisMap.tsx";
 import { isBuiltExample } from "./runSets.ts";
-import { DayTotal } from "./Score.tsx";
 import { Failure, Loading } from "./States.tsx";
-import { StationCard } from "./StationCard.tsx";
 import { DevControls } from "./TopBar.tsx";
-
-/**
- * Each station's fixed place: west of the middle on the left, east on the right,
- * north to south in each column. It depends only on where the stations are, so a
- * station keeps its spot from hour to hour.
- */
-function layout(stations: Station[]): { left: Station[]; right: Station[] } {
-  const byWest = [...stations].sort((a, b) => a.longitude - b.longitude);
-  const half = Math.ceil(byWest.length / 2);
-  const northFirst = (list: Station[]) => list.sort((a, b) => b.latitude - a.latitude);
-  return { left: northFirst(byWest.slice(0, half)), right: northFirst(byWest.slice(half)) };
-}
 
 /** Left and right arrow keys step one hour, while no trace is open over the page. */
 function useHourKeys(runSet: RunSet, clock: string | null, traceOpen: boolean) {
@@ -52,44 +38,7 @@ function useHourKeys(runSet: RunSet, clock: string | null, traceOpen: boolean) {
   }, [clock, runSet, traceOpen]);
 }
 
-/**
- * When the hour changes, each card that stays slides from its old place to its new one
- * and a new card fades in, so the eye can follow a station between hours. Places are
- * measured against the stage, so scrolling between hours doesn't count as movement.
- * Off when the reader asks for reduced motion.
- */
-function useGlide(stage: React.RefObject<HTMLDivElement | null>, clock: string | undefined) {
-  const places = useRef(new Map<string, number>());
-  const lastClock = useRef(clock);
-  useLayoutEffect(() => {
-    const element = stage.current;
-    if (!element) return;
-    const top = element.getBoundingClientRect().top;
-    const now = new Map<string, number>();
-    for (const card of element.querySelectorAll<HTMLElement>(".card")) {
-      now.set(card.dataset.station ?? "", card.getBoundingClientRect().top - top);
-    }
-    const moved = lastClock.current !== clock;
-    if (moved && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      for (const card of element.querySelectorAll<HTMLElement>(".card")) {
-        const was = places.current.get(card.dataset.station ?? "");
-        const is = now.get(card.dataset.station ?? "") ?? 0;
-        if (was === undefined) {
-          card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: "ease-out" });
-        } else if (was !== is) {
-          card.animate([{ transform: `translateY(${was - is}px)` }, { transform: "none" }], {
-            duration: 280,
-            easing: "cubic-bezier(.2,.7,.2,1)",
-          });
-        }
-      }
-    }
-    places.current = now;
-    lastClock.current = clock;
-  });
-}
-
-/** One hour of one run set: the headline, the map with its station slots, and the arrows. */
+/** One hour of one run set: the headline with its arrows, and the map with its cards. */
 export function HourView({
   sources,
   current,
@@ -123,17 +72,19 @@ export function HourView({
     refetchInterval: (query) => (query.state.data?.state === "running" ? 10_000 : false),
   });
   const [hot, setHot] = useState<number | null>(null);
-  const stage = useRef<HTMLDivElement>(null);
   useHourKeys(runSet, clock, traceOpen);
-  useGlide(stage, hour.data?.clock);
 
-  const controls = <DevControls sources={sources} current={current} sets={sets} runSet={runSet} />;
+  const controls = (
+    <div className="topline">
+      <DevControls sources={sources} current={current} sets={sets} runSet={runSet} />
+    </div>
+  );
   if (clock === null) {
     return (
       <main>
+        {controls}
         <header className="headline">
           <h1>No live hours yet</h1>
-          {controls}
         </header>
         <div className="state-box" role="status">
           <p>
@@ -148,60 +99,33 @@ export function HourView({
   const data = hour.data;
   // The headline names the hour on screen, which is the one asked for once it has loaded.
   const shown = data?.clock ?? clock;
-  const byId = new Map((data?.stations ?? []).map((s) => [s.station_id, s]));
-  const { left, right } = layout(stations);
-
-  const column = (list: Station[], side: string) => (
-    <ul className="slots" aria-label={`Stations ${side}`}>
-      {list.map((place) => {
-        // A station with nothing to read this hour shows nothing here; its dot stays on the map.
-        const station = byId.get(place.station_id);
-        if (!station || station.display !== "card" || !data) return null;
-        return (
-          <li key={place.station_id}>
-            <StationCard
-              station={station}
-              place={place}
-              clock={data.clock}
-              hourState={data.state}
-              hot={hot === place.station_id}
-              onHot={setHot}
-            />
-          </li>
-        );
-      })}
-    </ul>
-  );
 
   return (
-    <main>
+    <main className="hour-main">
+      {controls}
       <section className="headline" aria-label="This hour">
         <h1>
           {dayInParis(shown)}, {timeInParis(shown)}
         </h1>
-        {controls}
-      </section>
-      <div className="hour-bar">
         <HourStepper runSet={runSet} clock={clock} />
-      </div>
-      <HourNotice hour={data} builtExample={isBuiltExample(runSet)} />
+      </section>
       {hour.isError && <Failure error={hour.error} />}
       {hour.isPending && <Loading what="Reading this hour" />}
       {data && (
-        <div className="stage" ref={stage} aria-busy={hour.isPlaceholderData}>
-          {column(left, "west of the centre")}
-          <div className="middle">
-            <DayTotal saves={data.day_saves_so_far} />
-            <ParisMap stations={stations} hour={byId} hot={hot} onHot={setHot} />
-          </div>
-          {column(right, "east of the centre")}
-        </div>
+        <ParisMap
+          stations={stations}
+          hour={data}
+          busy={hour.isPlaceholderData}
+          notice={<HourNotice hour={data} builtExample={isBuiltExample(runSet)} />}
+          hot={hot}
+          onHot={setHot}
+        />
       )}
     </main>
   );
 }
 
-/** The hour's notice on its own line: missed, running, empty or a built example, said plainly. */
+/** The hour's notice, a pill at the map's top centre: missed, running, empty or a built example. */
 function HourNotice({ hour, builtExample }: { hour: Hour | undefined; builtExample: boolean }) {
   let text = "";
   let tone = "";
@@ -221,7 +145,7 @@ function HourNotice({ hour, builtExample }: { hour: Hour | undefined; builtExamp
     text = "Nothing to do this hour.";
   }
   return (
-    <p className="hour-notice" data-tone={tone}>
+    <p className="hour-notice keep-clear" data-tone={tone}>
       {text}
     </p>
   );

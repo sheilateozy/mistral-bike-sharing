@@ -23,47 +23,10 @@ export function Marker({ station }: { station: StationHour }) {
   );
 }
 
-/** Undo every cut `fit` made, so the card can be measured whole. */
-function unclamp(texts: HTMLElement[]) {
-  for (const text of texts) {
-    text.style.display = "";
-    text.style.webkitLineClamp = "";
-    text.style.webkitBoxOrient = "";
-    text.style.overflow = "";
-  }
-}
-
 /**
- * Fit a card's text column under its height cap: the agent's reason first, then each
- * report's reason, one line at a time and never below one line. If that is still too
- * tall, the reason goes whole and the reports stay, because they carry the action.
- * Returns whether anything was cut, so the card offers "Show more".
- */
-function fit(main: HTMLElement): boolean {
-  const texts = [...main.querySelectorAll<HTMLElement>(".reason, .report-reason")];
-  unclamp(texts);
-  const room = () => main.scrollHeight <= main.clientHeight + 1;
-  if (room()) return false;
-  for (const text of texts) {
-    const lines = Math.round(
-      text.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(text).lineHeight),
-    );
-    text.style.display = "-webkit-box";
-    text.style.webkitBoxOrient = "vertical";
-    text.style.overflow = "hidden";
-    for (let keep = lines; keep >= 1; keep--) {
-      text.style.webkitLineClamp = String(keep);
-      if (room()) return true;
-    }
-  }
-  const reason = main.querySelector<HTMLElement>(".reason");
-  if (reason && main.querySelector(".reports")) reason.style.display = "none";
-  return true;
-}
-
-/**
- * A station with something for the operator to read this hour: the move, the agent's
- * reason and each report in its own block.
+ * A station with something for the operator to read this hour, floating beside its dot:
+ * the move, two lines of the agent's reason and each report's chip and action. Opened,
+ * it shows the whole reason and each report's own reason.
  * Only the agent's own words describe the problem.
  */
 export function StationCard({
@@ -73,6 +36,8 @@ export function StationCard({
   hourState,
   hot,
   onHot,
+  open,
+  onOpen,
 }: {
   station: StationHour;
   place: Station;
@@ -80,14 +45,17 @@ export function StationCard({
   hourState: HourState;
   hot: boolean;
   onHot: (id: number | null) => void;
+  open: boolean;
+  onOpen: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [cut, setCut] = useState(false);
-  const main = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLElement>(null);
   const decision = station.decision;
   const runId = decision?.agent_run_id ?? null;
   const move = moveOf(station);
-  const more = cut || open;
+  // A closed card shows two lines of the reason and each report's chip and action; it has
+  // more to show when the reason runs longer or a report has its own reason.
+  const more = cut || open || Boolean(decision?.reports.some((report) => report.reason.length));
 
   /**
    * A click anywhere on a card does what "Show more" or "Show less" does. A link or
@@ -101,30 +69,21 @@ export function StationCard({
       return;
     }
     if (window.getSelection()?.toString()) return;
-    setOpen(!open);
+    onOpen(!open);
   };
 
-  // Measure after every render and on resize: what fits depends on the window's width.
-  // The "Show more" line itself counts against the cap, so it's on screen while measuring.
+  // Whether the closed reason is cut short: measured after each render of a closed card.
   useLayoutEffect(() => {
-    const element = main.current;
-    if (!element) return;
-    const measure = () => {
-      if (open) {
-        unclamp([...element.querySelectorAll<HTMLElement>(".reason, .report-reason")]);
-        return;
-      }
-      setCut(fit(element));
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    const reason = card.current?.querySelector<HTMLElement>(".reason");
+    if (open) return;
+    setCut(reason ? reason.scrollHeight > reason.clientHeight + 1 : false);
   });
 
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: a shortcut for mice; "Show more" is the keyboard's way
     // biome-ignore lint/a11y/noStaticElementInteractions: the click only repeats the "Show more" button
     <article
+      ref={card}
       className="card"
       aria-label={place.name}
       data-station={station.station_id}
@@ -137,7 +96,7 @@ export function StationCard({
       onFocus={() => onHot(station.station_id)}
       onBlur={() => onHot(null)}
     >
-      <div className="card-main" ref={main}>
+      <div className="card-main">
         <header className="card-head">
           <Marker station={station} />
           <h3>{place.name}</h3>
@@ -184,13 +143,13 @@ export function StationCard({
             ))}
           </ul>
         )}
+      </div>
+      <footer className="card-foot">
         {more && (
-          <button type="button" className="more" onClick={() => setOpen(!open)}>
+          <button type="button" className="more" onClick={() => onOpen(!open)}>
             {open ? "Show less" : "Show more"}
           </button>
         )}
-      </div>
-      <div className="card-foot">
         {runId && (
           <button
             type="button"
@@ -200,7 +159,7 @@ export function StationCard({
             View trace<span className="visually-hidden"> of {place.name}</span>
           </button>
         )}
-      </div>
+      </footer>
     </article>
   );
 }

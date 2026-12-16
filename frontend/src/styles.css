@@ -90,7 +90,7 @@ a {
   padding: 16px clamp(20px, 2.6vw, 40px) 32px;
 }
 
-/* ---------- Headline and development controls ---------- */
+/* ---------- Headline, stepper and development controls ---------- */
 
 .headline {
   display: flex;
@@ -218,17 +218,6 @@ a {
 .set-covers {
   color: var(--ink-faint);
   font-size: 0.8rem;
-}
-
-/* ---------- The hour bar: stepper and the hour's notice ---------- */
-
-.hour-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px 28px;
-  flex-wrap: wrap;
-  margin: 10px 0 6px;
-  min-height: 44px;
 }
 
 .stepper {
@@ -396,30 +385,6 @@ a {
 
 /* ---------- Stations and their cards ---------- */
 
-.stage {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(340px, 0.9fr) minmax(0, 1fr);
-  gap: 24px;
-  align-items: start;
-}
-
-.stage[aria-busy="true"] .slots,
-.stage[aria-busy="true"] .map {
-  opacity: 0.5;
-  transition: opacity 200ms;
-}
-
-/* Only stations with advice get a card. Cards keep one order all day, north first, and
-   take their natural height up to a cap. */
-.slots {
-  display: grid;
-  gap: 10px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  align-content: start;
-}
-
 .card {
   position: relative;
   display: grid;
@@ -445,18 +410,10 @@ a {
   padding: 12px 16px;
   min-height: 0;
   min-width: 0;
-  max-height: 264px;
-  overflow: hidden;
 }
 
 .card-main > * {
   flex-shrink: 0;
-}
-
-/* A long card opened with "Show more" grows in place and pushes the cards below it down. */
-.card[data-open="true"] .card-main {
-  max-height: none;
-  overflow: visible;
 }
 
 /* A click on a card with more to show opens or closes it, like "Show more". */
@@ -642,18 +599,6 @@ a {
   padding: 12px 16px 10px;
 }
 
-/* "View trace" sits in a card's bottom-right corner, on the "Show more" line when
-   there is one. */
-.card .card-main:not(:has(.more)) {
-  padding-bottom: 34px;
-}
-
-.card-foot {
-  position: absolute;
-  right: 16px;
-  bottom: 11px;
-}
-
 .score {
   display: flex;
   flex-direction: column;
@@ -707,8 +652,7 @@ a {
 
 /* "View trace" reads like "Show more": faint, small, always underlined. */
 .open-trace {
-  margin-top: auto;
-  align-self: flex-end;
+  margin-left: auto;
   background: none;
   border: 0;
   padding: 0;
@@ -722,13 +666,6 @@ a {
 
 .card:hover .open-trace {
   color: var(--ink-soft);
-}
-
-/* Narrower laptops: a smaller move line, so a card keeps it on one line. */
-@media (max-width: 1360px) {
-  .card .move {
-    font-size: 1.38rem;
-  }
 }
 
 /* Citations stay quiet on the operator's screen: the sentence reads first. */
@@ -761,23 +698,6 @@ a.cite:hover {
 }
 
 /* ---------- The map ---------- */
-
-.middle {
-  position: sticky;
-  top: 16px;
-  display: grid;
-  gap: 18px;
-}
-
-.map {
-  margin: 0;
-}
-
-.map svg {
-  width: 100%;
-  height: auto;
-  display: block;
-}
 
 .district {
   fill: var(--land);
@@ -870,34 +790,10 @@ a.cite:hover {
   pointer-events: none;
 }
 
-.map-frame {
-  position: relative;
-}
-
-/* The licence's credit: small, in the map's own corner, out of the key. */
-.credit {
-  position: absolute;
-  right: 4px;
-  bottom: 2px;
-  font-size: 0.62rem;
-  color: var(--ink-faint);
-  opacity: 0.75;
-  pointer-events: none;
-}
-
-.map figcaption {
-  margin-top: 10px;
-  font-size: 0.8rem;
-  color: var(--ink-soft);
-}
-
-/* The key: one list, colours (the move) in the first column, marks (why) in the second. */
+/* The key: one short list, bottom left of the map. */
 .legend {
   display: grid;
-  grid-template-rows: repeat(3, auto);
-  grid-auto-flow: column;
-  justify-content: start;
-  gap: 5px 28px;
+  gap: 5px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -950,6 +846,270 @@ a.cite:hover {
 
 .key-mark[data-anomaly="true"] {
   background: var(--unusual);
+}
+
+/* ---------- The hour view: the map is the whole screen ---------- */
+
+/* The hour view never scrolls: the map fills what the header leaves. */
+.page:has(.hour-main) {
+  max-width: none;
+  height: 100dvh;
+  padding-top: 0;
+  padding-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.hour-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The development controls: a slim row above the header, on the right. */
+.topline {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 8px;
+  padding-top: 6px;
+}
+
+.topline:empty {
+  padding-top: 0;
+}
+
+.headline .stepper .arrow {
+  width: 32px;
+  height: 32px;
+}
+
+.headline .stop {
+  width: 15px;
+}
+
+.mapstage {
+  position: relative;
+  flex: 1;
+  min-height: 420px;
+  margin: 8px calc(-1 * clamp(20px, 2.6vw, 40px)) 0;
+  overflow: hidden;
+  --side: clamp(20px, 2.6vw, 40px);
+}
+
+.mapstage > .map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mapstage[aria-busy="true"] > .map,
+.mapstage[aria-busy="true"] .floats {
+  opacity: 0.5;
+  transition: opacity 200ms;
+}
+
+.leader {
+  stroke: var(--ink-faint);
+  stroke-width: 1.25;
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.leader[data-tone="add"] {
+  stroke: var(--add);
+}
+
+.leader[data-tone="remove"] {
+  stroke: var(--remove);
+}
+
+.leader[data-hot="true"] {
+  opacity: 1;
+  stroke-width: 2;
+}
+
+.stage-total {
+  position: absolute;
+  left: var(--side);
+  top: 6px;
+}
+
+.stage-total .day-total {
+  height: auto;
+  display: block;
+}
+
+.stage-total .day-total p {
+  align-items: flex-start;
+}
+
+.mapstage .hour-notice {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  translate: -50% 0;
+  margin: 0;
+  min-height: 0;
+  max-width: 60%;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: var(--ground-deep);
+  text-align: center;
+}
+
+.mapstage .hour-notice:empty {
+  display: none;
+}
+
+.mapstage .legend {
+  position: absolute;
+  left: var(--side);
+  bottom: 18px;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.credit {
+  position: absolute;
+  right: var(--side);
+  bottom: 12px;
+  font-size: 0.62rem;
+  color: var(--ink-faint);
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+/* A card floats beside its station's dot, joined to it by a thin line. */
+.floats {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.float {
+  position: absolute;
+  z-index: 2;
+  width: 268px;
+  border-radius: var(--radius);
+  box-shadow: 0 10px 28px rgb(6 11 28 / 42%);
+}
+
+.float[data-placed="false"] {
+  visibility: hidden;
+}
+
+.float[data-placed="true"] {
+  animation: card-in 320ms ease-out;
+}
+
+.float[data-glide="true"] {
+  transition:
+    left 300ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    top 300ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* An open card is wider, so long text takes fewer lines, and capped in height (set in
+   ParisMap): past that, it scrolls inside itself. */
+.float[data-open="true"] {
+  z-index: 3;
+  width: 360px;
+  overflow: auto;
+  box-shadow: 0 22px 54px rgb(6 11 28 / 60%);
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.float .card {
+  outline-color: color-mix(in oklab, var(--land-edge) 70%, transparent);
+  overflow: visible;
+}
+
+.float .card[data-hot="true"] {
+  outline-color: var(--ink-faint);
+}
+
+.float .card-main {
+  gap: 3px;
+  padding: 11px 14px 0;
+}
+
+.float .card-head {
+  align-items: center;
+  gap: 8px;
+}
+
+.float .card-head .marker {
+  margin-top: 0;
+  width: 20px;
+  height: 20px;
+  font-size: 0.7rem;
+}
+
+.float h3 {
+  font-size: 1.02rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.float .move {
+  font-size: 1.3rem;
+}
+
+.float .reason {
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.float[data-open="false"] .reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.float .reports {
+  margin: 7px 0 1px;
+  gap: 6px;
+}
+
+.float .report {
+  padding: 7px 9px 8px;
+  font-size: 0.88rem;
+}
+
+.float .report-head {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.float[data-open="false"] .report-reason {
+  display: none;
+}
+
+/* "Show more" bottom left, "View trace" bottom right. */
+.card-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 5px 14px 9px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .float[data-placed="true"] {
+    animation: none;
+  }
+  .float[data-glide="true"] {
+    transition: none;
+  }
 }
 
 /* ---------- States ---------- */
