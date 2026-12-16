@@ -529,11 +529,12 @@ def _hour(changed: dict[str, object]) -> dict[str, object]:
     } | changed
 
 
-async def test_each_set_gets_its_forecast_accuracy_on_the_clocks_it_ran(
+async def test_only_the_live_set_gets_a_forecast_accuracy_row(
     session_factory: SessionFactory,
 ) -> None:
     """The replay set ran at the forecast test's clock, the live set at a live-week clock
-    with a forecast made live. Each set's accuracy row reads its own forecasts only."""
+    with a forecast made live. Only live gets a row: a replay set is shown the
+    development days' row (`--forecast-days ... --write`)."""
     live_clock = utc(12, 15, 8)
     await forecasts._build(session_factory)
     await save_calendar(session_factory, datetime.date(2026, 12, 12), 5)  # the live week's usual
@@ -549,16 +550,15 @@ async def test_each_set_gets_its_forecast_accuracy_on_the_clocks_it_ran(
         await write_scores(session_factory, run_set, [forecasts.STATION])
 
     async with session_factory() as session:
-        stored = list(
+        (row,) = list(
             await session.scalars(sqlalchemy.select(Eval).where(Eval.metric == "forecast_accuracy"))
         )
-    assert {(row.run_kind, row.label) for row in stored} == {
-        ("replay", "write-test"),
-        ("live", None),
-    }
-    for row in stored:
-        assert row.value is None
-        assert row.details is not None
-        # Timestral's 4 against a real 2: a miss of 2 at every step; one day.
-        assert row.details["bikes"]["1"]["timestral"] == 2
-        assert row.details["days"] == 1
+    assert (row.run_kind, row.label, row.value) == ("live", None, None)
+    assert row.details is not None
+    # Timestral's 4 against a real 2: a miss of 2 at every step; one day.
+    assert row.details["bikes"]["1"]["timestral"] == 2
+    assert (row.details["days"], row.details["first_day"], row.details["last_day"]) == (
+        1,
+        "2026-12-15",
+        "2026-12-15",
+    )

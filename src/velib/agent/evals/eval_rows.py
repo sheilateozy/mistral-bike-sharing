@@ -108,13 +108,18 @@ def report_held_up(
 _SERIES = ("bikes", "pickups", "returns")
 
 
-def forecast_accuracy(accuracy: Mapping[str, Any], run_set: RunSet) -> EvalRow:
+def forecast_accuracy(
+    accuracy: Mapping[str, Any],
+    run_set: RunSet,
+    first_day: datetime.date,
+    last_day: datetime.date,
+) -> EvalRow:
     """The forecast accuracy row from `forecast_scores.accuracy`'s result, as JSON reads it.
 
     For each series and step: both average misses, and `more_accurate`, the baseline's
     average miss minus Timestral's divided by the baseline's, as a percentage (None with
     no case). No range (spec, "Accuracy"). `days` is the number of days with any
-    forecast scored.
+    forecast scored; `first_day` and `last_day` the Paris days asked for.
     """
     cells = {series: accuracy[series] for series in _SERIES}
     details: dict[str, Any] = {
@@ -131,6 +136,8 @@ def forecast_accuracy(accuracy: Mapping[str, Any], run_set: RunSet) -> EvalRow:
     details["days"] = max(
         (cell["days"] for steps in cells.values() for cell in steps.values()), default=0
     )
+    details["first_day"] = first_day.isoformat()
+    details["last_day"] = last_day.isoformat()
     return EvalRow("forecast_accuracy", run_set.run_kind, run_set.label, None, details)
 
 

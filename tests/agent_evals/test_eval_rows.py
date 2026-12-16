@@ -31,12 +31,18 @@ def _misses() -> list[forecast_scores.Miss]:
 
 def test_forecast_accuracy_holds_each_series_and_step_and_the_days() -> None:
     accuracy = json.loads(json.dumps(forecast_scores.accuracy(_misses())))
-    row = eval_rows.forecast_accuracy(accuracy, REPLAY)
+    row = eval_rows.forecast_accuracy(
+        accuracy, REPLAY, datetime.date(2026, 12, 1), datetime.date(2026, 12, 2)
+    )
     assert (row.metric, row.value) == ("forecast_accuracy", None)
     details = row.details
     assert details is not None
-    assert set(details) == {"bikes", "pickups", "returns", "days"}
-    assert details["days"] == 2
+    assert set(details) == {"bikes", "pickups", "returns", "days", "first_day", "last_day"}
+    assert (details["days"], details["first_day"], details["last_day"]) == (
+        2,
+        "2026-12-01",
+        "2026-12-02",
+    )
     assert set(details["bikes"]) == {"1", "2", "3"}
     # Averages miss by 2.0 on average, Timestral by 1.5: a miss 25% smaller. No range.
     assert details["pickups"]["2"] == {"timestral": 1.5, "averages": 2.0, "more_accurate": 25.0}
@@ -45,7 +51,7 @@ def test_forecast_accuracy_holds_each_series_and_step_and_the_days() -> None:
 
 def test_forecast_accuracy_with_no_case_has_no_percentage() -> None:
     accuracy = json.loads(json.dumps(forecast_scores.accuracy([])))
-    details = eval_rows.forecast_accuracy(accuracy, REPLAY).details
+    details = eval_rows.forecast_accuracy(accuracy, REPLAY, DAY, DAY).details
     assert details is not None
     assert details["bikes"]["1"] == {"timestral": None, "averages": None, "more_accurate": None}
     assert details["days"] == 0

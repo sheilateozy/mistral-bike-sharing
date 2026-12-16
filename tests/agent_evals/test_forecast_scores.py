@@ -235,6 +235,7 @@ async def test_the_command_writes_the_forecast_days_accuracy_row(
     )
     assert row.details is not None
     assert row.details["bikes"]["1"] == {"timestral": 2, "averages": 0, "more_accurate": None}
+    assert (row.details["first_day"], row.details["last_day"]) == (day, day)
     with pytest.raises(SystemExit):
         evals_command.main(["--forecast-days", day, day, "--write", "--out", "x"])
     with pytest.raises(SystemExit):
