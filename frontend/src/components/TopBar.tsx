@@ -113,7 +113,7 @@ function AboutWeeks() {
  */
 export function ViewLinks({ page }: { page: "hours" | "scores" }) {
   const links = [
-    { name: "hours", text: "Hour by hour", changes: { page: null, day: null } },
+    { name: "hours", text: "Agent decisions", changes: { page: null, day: null } },
     {
       name: "scores",
       text: "Evaluation scores",

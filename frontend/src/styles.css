@@ -1861,7 +1861,7 @@ section.next-note hr {
   font-size: 0.78rem;
 }
 
-/* ---------- The two views: hour by hour, and scores ---------- */
+/* ---------- The two views: agent decisions, and scores ---------- */
 
 .view-links {
   display: flex;
@@ -2505,10 +2505,17 @@ table.gains td.gain i {
   font-family: var(--serif);
 }
 
-/* A small filled badge, dark text on cream or pink. */
+.fact-tip-end {
+  white-space: nowrap;
+}
+
+/* A small filled badge, dark text on cream or pink, just after the closing quotation
+   mark and centred on its line. */
 .fact-tip-verdict {
   display: inline-block;
-  margin: 6px 0 4px;
+  margin-left: 8px;
+  font-family: var(--sans);
+  vertical-align: 0.1em;
   padding: 1px 8px;
   border-radius: 999px;
   background: var(--s-agent);
@@ -2524,6 +2531,7 @@ table.gains td.gain i {
 
 .fact-tip-why {
   display: block;
+  margin-top: 4px;
   color: var(--ink-soft);
 }
 

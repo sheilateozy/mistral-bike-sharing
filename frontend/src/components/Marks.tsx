@@ -155,6 +155,23 @@ function listed(facts: Fact[]): Fact[] {
   return [...all.filter((fact) => !fact.supported), ...all.filter((fact) => fact.supported)];
 }
 
+/**
+ * A fact's quoted words with its verdict badge just after the closing quotation mark.
+ * The last word and the badge never part, so the badge never starts a line alone.
+ */
+function Quote({ text, supported }: { text: string; supported: boolean }) {
+  const at = text.lastIndexOf(" ") + 1;
+  return (
+    <span className="fact-tip-text">
+      {text.slice(0, at)}
+      <span className="fact-tip-end">
+        {text.slice(at)}
+        <span className="fact-tip-verdict">{supported ? "Backed" : "Not backed"}</span>
+      </span>
+    </span>
+  );
+}
+
 /** What wires a badge to its hover box: the props for the whole badge, and the box's id. */
 export interface TipWire {
   group: {
@@ -231,8 +248,7 @@ export function FactTip({
       >
         {listed(facts).map((fact) => (
           <span key={fact.text} className="fact-tip-row" data-supported={fact.supported}>
-            <span className="fact-tip-text">{quoted(fact.text)}</span>
-            <span className="fact-tip-verdict">{fact.supported ? "Backed" : "Not backed"}</span>
+            <Quote text={quoted(fact.text)} supported={fact.supported} />
             {fact.why && <span className="fact-tip-why">{fact.why}</span>}
           </span>
         ))}
