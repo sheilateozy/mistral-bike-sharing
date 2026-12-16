@@ -178,6 +178,8 @@ def test_each_label_holds_what_the_agent_saw_under_it() -> None:
         # A sentence with no bracket takes nothing from the sentence before it.
         ("Full now [q1]. Riders keep coming.", "Riders keep coming", []),
         ("Full now [q1]! Riders keep coming? Yes.", "Riders keep coming", []),
+        # A decimal point ends no sentence: the bracket after "2.5 hours" is the claim's.
+        ("Bikes fell to 0 after 2.5 hours [q1]. Full later [w1].", "Bikes fell to 0", ["q1"]),
         # A bracket that is not a citation is not a label.
         ("Open until 22:00 [checked 12:00] [w6].", "Open until 22:00", ["w6"]),
     ],

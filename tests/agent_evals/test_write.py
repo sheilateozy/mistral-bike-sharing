@@ -162,6 +162,47 @@ async def test_every_hour_gets_its_running_total_and_the_whole_day_and_period_th
     }
 
 
+async def test_code_s_move_comes_from_the_set_s_own_need_list_and_the_period_counts_finished_days(
+    session_factory: SessionFactory,
+) -> None:
+    """Another set listed the same station at the same clock with another move, and this
+    set ran one more hour on a day not yet over. Neither changes this set's rows."""
+    await _build(session_factory)
+    alone = {row.metric: row for row in await write_scores(session_factory, RUN_SET, [])}
+    # At T+1h: the move that saves riders that day.
+    other_id = uuid.uuid4()
+    other_hour = _hour({"hour_id": other_id, "clock": T + HOUR, "label": "other-set"})
+    late_hour = _hour({"clock": T + 30 * HOUR})
+    await save(session_factory, tables.AgentHour, [other_hour, late_hour])
+    await save(
+        session_factory,
+        tables.Need,
+        [
+            _need(
+                other_id,
+                DAY_STATION,
+                1,
+                clock=T + HOUR,
+                bikes_needed=0,
+                direction="remove_bikes",
+                deadline_ts=None,
+            )
+        ],
+    )
+
+    after = {row.metric: row for row in await write_scores(session_factory, RUN_SET, [])}
+
+    for metric in ("day_saves", "period_saves"):
+        now, before = after[metric].details, alone[metric].details
+        assert now is not None
+        assert before is not None
+        assert now["code"] == before["code"]
+    period = after["period_saves"].details
+    assert period is not None
+    # The late hour's day isn't over: the period counts the finished day's 2 hours only.
+    assert period["hours"] == 2
+
+
 GAP_STATION = 23
 
 
@@ -405,6 +446,8 @@ async def test_nothing_is_written_before_its_hours_are_in(
     clocks = sorted(row.clock for row in written if row.clock is not None)
     first = utc(12, 1, 23)
     assert clocks == [first + n * HOUR for n in range(int((known_until - first) / HOUR) - 1)]
+    # The day's last hour isn't in: no whole-day row, and so no period row either.
+    assert {row.metric for row in written} == {"day_saves_so_far"}
 
 
 async def test_the_command_writes_every_run_set_with_a_finished_hour(
