@@ -1384,6 +1384,35 @@ def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, st
     raise AssertionError("no hour has both a sound and a weak card")
 
 
+def test_on_a_wide_screen_each_verdict_badge_sits_on_its_move_line_at_the_right_edge(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """The busiest judged hour, 8 cards, on the wider laptop screen: each card is wide
+    enough for its move and verdict badge on one line, and still no card covers another."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour=2026-12-10T09:00:00Z")
+    expect(page.get_by_role("heading", level=1)).to_contain_text("Thursday 10 December, 10:00")
+    expect(page.get_by_role("button", name=re.compile("^Move: "))).to_have_count(8)
+    layout = _layout(page)
+    assert len(layout["places"]) == 8
+    assert layout["problems"] == []
+    lines = page.evaluate(
+        """() => [...document.querySelectorAll(".float")].map((f) => {
+            const move = f.querySelector(".move").getBoundingClientRect();
+            const text = f.querySelector(".move-text").getBoundingClientRect();
+            const badge = f.querySelector(".move .sound-mark").getBoundingClientRect();
+            return {
+                name: f.querySelector("h3").textContent,
+                sameLine: badge.top < text.bottom && badge.bottom > text.top,
+                rightGap: move.right - badge.right,
+            };
+        })"""
+    )
+    for line in lines:
+        assert line["sameLine"], line["name"]
+        assert line["rightGap"] == pytest.approx(0, abs=1), line["name"]
+
+
 def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(
     page: playwright.sync_api.Page, base_url: str, names: dict[int, str]
 ) -> None:

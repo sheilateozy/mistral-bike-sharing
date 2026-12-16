@@ -39,12 +39,15 @@ function useSize(element: React.RefObject<HTMLElement | null>): { width: number;
 }
 
 /**
- * A card's home: one slot per station, kept all day, as wide as a card and as tall as the
- * station's tallest closed card that day. A closed card measures 131 pixels with no
- * report and 177 to 217 with one or two (a report's chip row is about 45). A card taller
- * than its slot while closed makes the others step aside.
+ * A card's home: one slot per station, kept all day, as wide as a card with a short move
+ * and as tall as the station's tallest closed card that day. A card is as wide as its move
+ * and verdict badge on one line: 298 to 312 pixels for a short move like "Add 3 bikes
+ * now", 346 for "Remove 4 bikes now", about 376 for one due by a set time. On a narrower
+ * map styles.css caps a card's width, and the slots are no wider than that cap. A closed card measures 131 pixels with no report and 177 to
+ * 217 with one or two (a report's chip row is about 45). A card wider or taller than its
+ * slot while closed makes the others step aside.
  */
-const SLOT_WIDTH = 268;
+const SLOT_WIDTH = 312;
 const slotHeight = (reports: number) => 140 + 45 * reports;
 
 /** The room an open card keeps from the map's top and bottom edges. */
@@ -181,6 +184,8 @@ export function ParisMap({
     const keep = keepClear(element, width);
     const ground = { width, height, dots, keep };
     const floats = [...element.querySelectorAll<HTMLElement>(".float")];
+    const most = floats[0] ? Number.parseFloat(getComputedStyle(floats[0]).maxWidth) : Number.NaN;
+    const slotWidth = Number.isNaN(most) ? SLOT_WIDTH : Math.min(SLOT_WIDTH, most);
     // Every card as it is closed: an open card counts with the size it had closed, so
     // opening or closing it changes no other card's place.
     const items: Item[] = floats.map((float) => {
@@ -198,7 +203,7 @@ export function ParisMap({
       .sort((a, b) => a - b);
     const homes = missing.length
       ? place(
-          missing.map((id) => ({ id, w: SLOT_WIDTH, h: slotHeight(dayCards.get(id) ?? 0) })),
+          missing.map((id) => ({ id, w: slotWidth, h: slotHeight(dayCards.get(id) ?? 0) })),
           ground,
           { fixed: given },
         )
@@ -218,14 +223,23 @@ export function ParisMap({
         h: item.h,
       });
     }
-    // A closed card taller than its slot finds a place among the others left at home.
-    // Only when none is clear do the others step aside, each staying near its home.
-    const movers = items.filter((item) => item.h > (homes.get(item.id)?.h ?? 0));
+    // A closed card wider or taller than its slot finds a place among the others left at
+    // home. Only when none is clear do the others step aside, each staying near its home,
+    // and only when that is not clear either is the hour laid out afresh.
+    const movers = items.filter((item) => {
+      const slot = homes.get(item.id);
+      return !slot || item.w > slot.w || item.h > slot.h;
+    });
     const closed = movers.length
       ? placeOnce(`${homesKey}|${keyOf(width, height, keep, items)}`, () => {
           const still = new Map([...atHome].filter(([id]) => !movers.some((m) => m.id === id)));
           const alone = place(movers, ground, { stay: atHome, fixed: still });
-          return isClear(alone, keep) ? alone : place(items, ground, { stay: atHome });
+          if (isClear(alone, keep)) return alone;
+          const near = place(items, ground, { stay: atHome });
+          if (isClear(near, keep)) return near;
+          // Nothing clear near home: lay the hour out afresh, if that is clear.
+          const fresh = place(items, ground);
+          return isClear(fresh, keep) ? fresh : near;
         })
       : atHome;
     // An open card keeps the left and top it had closed and grows downward, shifting up
