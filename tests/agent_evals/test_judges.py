@@ -20,7 +20,7 @@ from tests.agent_rows import SessionFactory, save, utc
 from tests.test_agent_tables import agent_run
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
-from velib.agent.evals import claude, judges
+from velib.agent.evals import claude, judges, table
 from velib.agent.evals.table import Eval
 from velib.agent.evals.trace_judge import SoundVerdict, Verdict
 from velib.agent.job.run import RunSet
@@ -393,19 +393,15 @@ async def test_the_live_write_scores_first_then_judges_what_is_left(
         }
         return 0
 
-    async def held_up_rows(*_args: Any) -> int:
-        order.append("held_up")
-        return 0
-
     monkeypatch.setattr(evals_command.write, "write_scores", write_scores)
-    monkeypatch.setattr(evals_command.held_up, "write_held_up_rows", held_up_rows)
     monkeypatch.setattr(evals_command.judges, "judge_set", judge_set)
     monkeypatch.setattr(evals_command, "make_asker", lambda: _Judges())
 
     await asyncio.to_thread(evals_command.main, ["--write-scores", "--live", *budget])
 
-    # The score rows first, then the reports that held up, then the judges in the time left.
-    assert order == ["scores", "held_up", "judges"]
+    # The score rows first, then the judges in the time left; no report is checked by code.
+    assert order == ["scores", "judges"]
+    assert not hasattr(evals_command, "held_up")
     assert run_id is not None
 
 
@@ -472,3 +468,10 @@ async def test_a_set_with_nothing_to_judge_never_makes_a_client(
     judged = await judges.judge_set(session_factory, make, run_kind="replay", label=LABEL)
 
     assert (judged, made) == (0, [])
+
+
+def test_report_cases_are_gone_from_the_command_and_the_metrics() -> None:
+    """Reports are judged on Sound only (owner, 16 December)."""
+    with pytest.raises(SystemExit):
+        evals_command.main(["--report-cases"])
+    assert not {"report_case", "report_held_up"} & set(table.METRICS)

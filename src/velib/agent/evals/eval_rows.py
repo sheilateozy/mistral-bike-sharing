@@ -13,7 +13,6 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from velib.agent import tables
 from velib.agent.evals import claude, report, score, stats
 from velib.agent.evals.grounding import PROMPT_VERSION, Grounding
 from velib.agent.evals.report import Row
@@ -29,8 +28,6 @@ type Metric = Literal[
     "forecast_accuracy",
     "grounding",
     "trace_judge",
-    "report_case",
-    "report_held_up",
     "report_key",
 ]
 
@@ -64,43 +61,6 @@ def grounding(run: SavedRun, found: Grounding) -> EvalRow:
         agent_run_id=run.agent_run_id,
         clock=run.clock,
         judged_by=claude.HAIKU,
-    )
-
-
-def report_case(
-    label: str | None,
-    agent_run_id: uuid.UUID | None,
-    clock: datetime.datetime,
-    passed: bool,
-    details: dict[str, Any],
-) -> EvalRow:
-    """One case run's report_case row: 1 or 0, with the case, what was expected and came, what failed."""
-    return EvalRow(
-        "report_case",
-        tables.RunKind.REPLAY,
-        label,
-        1 if passed else 0,
-        details,
-        agent_run_id=agent_run_id,
-        clock=clock,
-    )
-
-
-def report_held_up(
-    agent_run_id: uuid.UUID | None,
-    clock: datetime.datetime,
-    value: int | None,
-    reports: list[dict[str, Any]],
-) -> EvalRow:
-    """One live run's report_held_up row: 1 or 0 (None if none could be checked), each report's answer."""
-    return EvalRow(
-        "report_held_up",
-        tables.RunKind.LIVE,
-        None,
-        value,
-        {"reports": reports},
-        agent_run_id=agent_run_id,
-        clock=clock,
     )
 
 

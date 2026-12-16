@@ -33,8 +33,6 @@ METRICS: Final = (
     "forecast_accuracy",
     "grounding",
     "trace_judge",
-    "report_case",
-    "report_held_up",
     "report_key",
 )
 RUN_KEY: Final = ("metric", "agent_run_id")
