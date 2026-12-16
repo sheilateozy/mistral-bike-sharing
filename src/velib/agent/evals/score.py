@@ -192,8 +192,10 @@ async def score_code_days(
     `needs.work_out`, `needs.need_list`: its threshold, order and sizing) from the saved
     run made at that clock. Each listed station is a decision whose agent answer is
     code's own, so the agent rung plays code's moves. A clock with no saved run is
-    counted, not scored. A clock whose 3 hours run past `last_day` is left out too.
-    Refuses the held-out week and a run that lists nobody.
+    counted, not scored. A clock whose 3 hours run past `last_day` is left out too: it
+    guards no read any more (it was for the averages rung, now gone), and is kept only
+    so the figures stay comparable with earlier runs. Refuses the held-out week and a
+    run that lists nobody.
     """
     if first_day > last_day:
         raise ValueError(f"the first day {first_day} comes after the last {last_day}")
@@ -217,7 +219,8 @@ async def score_code_days(
             levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
             rows = await inputs.hourly_rows(session, stations, [clock])
             read.append((clock, levels, rows))
-    # Sizing is CPU work (441 pairs per candidate), so the lists are built off the event loop.
+    # Working out every station's step chances and sizing at every clock is CPU work,
+    # so the lists are built off the event loop.
     listed = await asyncio.to_thread(
         lambda: {
             clock: job_needs.need_list(

@@ -727,6 +727,49 @@ async def test_a_move_for_a_later_hour_is_made_at_that_hour_not_that_quarter(
     assert day["code_moves"] == "1"
 
 
+DAWN = 52
+
+
+async def test_each_day_starts_from_the_count_at_midnight_paris(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """The label's one clock is on 2 Dec, so its day starts at 00:00 Paris, 23:00 UTC on
+    1 Dec. The station holds 2 of 10 then. In the day's first hour 5 riders want a bike:
+    with no move, 3 find none. That hour is scored from the count at the day's start."""
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    start = utc(12, 1, 23)
+    hours = [
+        station_hour(DAWN, start, bikes=2, docks=8),
+        station_hour(DAWN, start + HOUR, pickups=5, bikes=0, docks=10),
+    ]
+    await _save_hours(session_factory, hours)
+    await save(
+        session_factory,
+        tables.AgentHour,
+        [
+            {
+                "hour_id": uuid.uuid4(),
+                "clock": T,
+                "run_kind": tables.RunKind.REPLAY,
+                "label": "dawn-test",
+                "status": tables.HourStatus.OK,
+                "why": None,
+                "forecast_run_id": None,
+                "started_at": T,
+                "finished_at": T,
+            }
+        ],
+    )
+
+    await score_label(session_factory, label="dawn-test", out_dir=tmp_path, stations=[DAWN])
+
+    first = next(
+        row for row in _rows(tmp_path / "day_hours.csv") if row["clock"] == start.isoformat()
+    )
+    assert first["scored"] == "True", first["why_not_scored"]
+    assert float(first["no_move"]) == 3.0
+
+
 async def test_a_label_with_no_finished_hours_is_a_clear_error(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:

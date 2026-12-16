@@ -222,7 +222,7 @@ async def _build_two_clocks(session_factory: SessionFactory) -> None:
         {
             tables.Target.BIKES_AVAILABLE: [5.0] * 3,
             tables.Target.PICKUPS: [0.0] * 3,
-            tables.Target.RETURNS: [0.0] * 3,
+            tables.Target.RETURNS: [3.0] * 3,
         },
     )
     for row in edge:
@@ -284,7 +284,7 @@ async def test_code_days_list_what_the_job_lists_at_every_clock(
                 move = need.direction, need.bikes_needed, max((need.by_when_step or 1) - 1, 0)
                 expected.append((clock.isoformat(), need.station_id, "{} {} at +{}h".format(*move)))
     assert sorted(decided) == sorted(expected)
-    assert len(expected) == 7  # LATER at T, the six CROWD stations at T + 1h
+    assert len(expected) == 8  # LATER and EDGE at T, the six CROWD stations at T + 1h
 
 
 async def test_code_days_use_the_jobs_threshold_list_and_deadlines(
@@ -294,9 +294,9 @@ async def test_code_days_use_the_jobs_threshold_list_and_deadlines(
 
     At T: LATER (5 of 10, usual returns 3 then 4) is forecast at 8 then 12: full at step 2,
     so the deadline is the start of hour 2 (+1h), and removing 2 then keeps it at 10.
-    EDGE (5 of 10) is full only at the 0.99 level of step 1: a candidate at the job's
-    threshold 0.01 (full at level 1 - 0.01), not at 0.50, but no number of bikes helps,
-    so the job's list (every need above 0 bikes, no cap) leaves it off. At T + 1h: six
+    EDGE (5 of 10, 3 returns an hour expected) is full only at the 0.99 level of step 1:
+    a candidate at the job's threshold 0.01 (full at level 1 - 0.01), not at 0.50. Its
+    9 returns over the 3 hours overflow by 4, so code removes 4 now. At T + 1h: six
     stations of the crowd, all alike and full at step 1: the job lists all six.
     """
     await _build_two_clocks(session_factory)
@@ -310,7 +310,7 @@ async def test_code_days_use_the_jobs_threshold_list_and_deadlines(
     code = code_moves[0]
     at_t = {station: move for (clock, station), move in code.items() if clock == T.isoformat()}
     later = {station for clock, station in code if clock == (T + HOUR).isoformat()}
-    assert at_t == {LATER: "remove_bikes 2 at +1h"}
+    assert at_t == {LATER: "remove_bikes 2 at +1h", EDGE: "remove_bikes 4 at +0h"}
     assert later == set(CROWD)
 
 
