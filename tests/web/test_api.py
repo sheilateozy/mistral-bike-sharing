@@ -704,6 +704,7 @@ async def test_the_page_shows_the_same_as_a_login_in_its_own_role(
         "/api/sources/development/hours/2026-12-04T08:00:00Z?label=trial",
         f"/api/sources/development/runs/{scene.RUN_A}",
         f"/api/sources/development/runs/{scene.RUN_C}",
+        "/api/sources/development/scores?label=trial",
     ]
     try:
         url = sqlalchemy.make_url(database_url).set(username="test_web", password=password)

@@ -1,0 +1,317 @@
+"""The Scores view's route, end to end: the score rows of one run set, read from agent.evals,
+and the agent's changed moves, read from agent.decisions."""
+
+import datetime
+import decimal
+from collections.abc import AsyncIterator
+from typing import Any
+
+import fastapi.testclient
+import pytest
+import sqlalchemy
+import sqlalchemy.ext.asyncio
+
+from tests.agent_rows import SessionFactory, utc
+from tests.web import scene
+from tests.web.test_api import UNREACHABLE, _client
+from velib.agent.evals.table import Eval
+from velib.web.config import WebSettings
+
+PATH = f"/api/sources/development/scores?label={scene.LABEL}"
+A, B, C, D, E = scene.STATIONS[:5]
+DAY_ONE = datetime.date(2026, 12, 4)
+DAY_TWO = datetime.date(2026, 12, 5)
+
+
+@pytest.fixture
+async def client(
+    database_url: str, session_factory: SessionFactory
+) -> AsyncIterator[fastapi.testclient.TestClient]:
+    """The app on the scene as the development source."""
+    await scene.build(session_factory)
+    settings = WebSettings(
+        _env_file=None,
+        sources=["development", "live"],
+        development_database_url=database_url,
+        live_database_url=UNREACHABLE,
+    )
+    with _client(settings, utc(12, 4, 12, 20)) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+async def evals(
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+) -> AsyncIterator[sqlalchemy.ext.asyncio.AsyncEngine]:
+    """The engine, with agent.evals emptied again afterwards."""
+    try:
+        yield engine
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sqlalchemy.delete(Eval))
+
+
+def _row(metric: str, value: str | None, details: dict[str, Any], **changed: object) -> dict:
+    """One agent.evals row of the trial replay set."""
+    return {
+        "metric": metric,
+        "agent_run_id": None,
+        "run_kind": "replay",
+        "label": scene.LABEL,
+        "paris_day": None,
+        "clock": None,
+        "value": None if value is None else decimal.Decimal(value),
+        "details": details,
+        "judged_by": None,
+        "created_at": utc(12, 6, 12),
+    } | changed
+
+
+def _day(
+    day: datetime.date, agent: str, code: float, stations: list[dict], **changed: object
+) -> dict:
+    """A day_saves row with the spec's fields."""
+    details = {
+        "code": code,
+        "no_move": 900.0,
+        "stations": stations,
+        "hours": 24,
+        "unscored_hours": 0,
+    }
+    return _row("day_saves", agent, details, paris_day=day, **changed)
+
+
+def _station(station_id: int, agent: float, code: float) -> dict:
+    """One station of a day_saves row."""
+    return {"station_id": station_id, "name": f"Station {station_id}", "agent": agent, "code": code}
+
+
+async def _save(engine: sqlalchemy.ext.asyncio.AsyncEngine, rows: list[dict]) -> None:
+    """Save `rows` to agent.evals."""
+    async with engine.begin() as connection:
+        await connection.execute(sqlalchemy.insert(Eval), rows)
+
+
+def _scores(client: fastapi.testclient.TestClient, path: str = PATH) -> dict[str, Any]:
+    """The Scores view of `path`, which must answer."""
+    response = client.get(path)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_a_set_with_no_score_rows_shows_only_what_the_agent_changed(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    scores = _scores(client)
+    assert scores["saves"] is None
+    assert scores["sound"] is None
+    assert scores["grounded"] is None
+    assert scores["reports"] is None
+    assert scores["forecast"] is None
+    # The trial set's 7 saved decisions; the agent changed one, E, which code didn't list.
+    changes = scores["changes"]
+    assert changes["moves"] == 7
+    assert [(c["station_id"], c["agent_run_id"]) for c in changes["changed"]] == [
+        (E, str(scene.RUN_E))
+    ]
+    change = changes["changed"][0]
+    assert change["code_move"] is None
+    assert change["agent_move"] == {"direction": "add_bikes", "bikes_needed": 3, "by_when": "now"}
+    assert change["clock"] == "2026-12-04T08:00:00Z"
+
+
+async def test_code_s_move_is_its_listed_proposal_for_that_station_and_hour(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    async with evals.begin() as connection:
+        await connection.execute(
+            sqlalchemy.text(
+                "UPDATE agent.decisions SET decision = 'change', bikes_needed = 9"
+                " WHERE station_id = :station AND hour_id = :hour"
+            ),
+            {"station": A, "hour": scene.HOUR_ID},
+        )
+    changed = {c["station_id"]: c for c in _scores(client)["changes"]["changed"]}
+    assert changed[A]["code_move"] == {
+        "direction": "add_bikes",
+        "bikes_needed": 4,
+        "by_when": "now",
+    }
+    assert changed[A]["agent_move"]["bikes_needed"] == 9
+
+
+async def test_riders_saved_come_from_the_day_rows_with_each_station_summed_over_the_days(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save(
+        evals,
+        [
+            _day(DAY_ONE, "10", 6.0, [_station(A, 7, 5), _station(B, 3, 1)]),
+            _day(DAY_TWO, "-2", 4.0, [_station(A, -2, 3), _station(B, 0, 1)]),
+            # Another set's day: never mixed in.
+            _day(DAY_ONE, "500", 500.0, [_station(A, 500, 500)], label=scene.OLDER_LABEL),
+        ],
+    )
+    saves = _scores(client)["saves"]
+    assert saves["agent"] == 8
+    assert saves["code"] == 10
+    assert saves["days"] == [
+        {"paris_day": "2026-12-04", "agent": 10, "code": 6},
+        {"paris_day": "2026-12-05", "agent": -2, "code": 4},
+    ]
+    # Most riders saved first.
+    assert saves["stations"] == [
+        {"station_id": A, "name": f"Station {A}", "agent": 5, "code": 8},
+        {"station_id": B, "name": f"Station {B}", "agent": 3, "code": 2},
+    ]
+
+
+async def test_the_period_row_gives_the_total_when_there_is_one(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save(
+        evals,
+        [
+            _day(DAY_ONE, "10", 6.0, []),
+            _row("period_saves", "11.5", {"code": 7.25, "days": 1, "low": None, "high": None}),
+        ],
+    )
+    saves = _scores(client)["saves"]
+    assert (saves["agent"], saves["code"]) == (11.5, 7.25)
+    assert len(saves["days"]) == 1
+
+
+async def test_sound_and_grounded_read_one_row_a_run_with_its_station_and_hour(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    claims_a = [
+        {"text": "The station is full.", "labels": ["q1"], "supported": True, "why": "q1 shows it"},
+        {"text": "A march at 14:00.", "labels": ["w2"], "supported": False, "why": "w2 says 11:00"},
+    ]
+    claims_b = [{"text": "Quiet morning.", "labels": [], "supported": True, "why": "context"}]
+    await _save(
+        evals,
+        [
+            _row(
+                "trace_judge",
+                "1",
+                {"verdict": "sound", "reasons": "Checks out [q1].", "judge_prompt_version": "1"},
+                agent_run_id=scene.RUN_A,
+                clock=scene.CLOCK,
+            ),
+            _row(
+                "trace_judge",
+                "0",
+                {
+                    "verdict": "not_sound",
+                    "reasons": "It skipped the forecast.",
+                    "judge_prompt_version": "1",
+                },
+                agent_run_id=scene.RUN_B,
+                clock=scene.CLOCK,
+            ),
+            _row(
+                "grounding",
+                "0.5",
+                {"claims": claims_a},
+                agent_run_id=scene.RUN_A,
+                clock=scene.CLOCK,
+            ),
+            _row(
+                "grounding", "1", {"claims": claims_b}, agent_run_id=scene.RUN_B, clock=scene.CLOCK
+            ),
+        ],
+    )
+    scores = _scores(client)
+    # Hour order, then station order within an hour.
+    assert sorted((A, B)) == [B, A]
+    assert [(s["station_id"], s["sound"], s["reasons"]) for s in scores["sound"]] == [
+        (B, False, "It skipped the forecast."),
+        (A, True, "Checks out [q1]."),
+    ]
+    assert scores["sound"][1]["agent_run_id"] == str(scene.RUN_A)
+    grounded = scores["grounded"]
+    assert (grounded["supported"], grounded["claims"]) == (2, 3)
+    assert grounded["failed"] == [
+        {
+            "agent_run_id": str(scene.RUN_A),
+            "clock": "2026-12-04T08:00:00Z",
+            "station_id": A,
+            "text": "A march at 14:00.",
+            "why": "w2 says 11:00",
+        }
+    ]
+
+
+async def test_reports_list_each_checked_report_and_each_missed_problem(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    report = {
+        "station_id": A,
+        "name": "Station A",
+        "kind": "station_fault",
+        "from": "2026-12-04T08:00:00+00:00",
+        "until": "2026-12-04T11:00:00+00:00",
+        "verdict": "right",
+        "why": "Returns stopped for three hours.",
+    }
+    missed = report | {"station_id": B, "name": "Station B", "kind": "ordinary", "why": "A rush."}
+    del missed["verdict"]
+    await _save(
+        evals,
+        [_row("report_key", "1", {"reports": [report], "missed": [missed]}, paris_day=DAY_ONE)],
+    )
+    reports = _scores(client)["reports"]
+    assert [(r["station_id"], r["verdict"]) for r in reports] == [(A, "right"), (B, "missed")]
+    assert reports[0]["from"] == "2026-12-04T08:00:00+00:00"
+    assert reports[1]["why"] == "A rush."
+
+
+async def test_forecast_accuracy_gives_each_series_three_steps_ahead(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    def steps(*values: float | None) -> dict:
+        return {
+            str(step): {"timestral": 1.0, "averages": 1.1, "more_accurate": value}
+            for step, value in enumerate(values, start=1)
+        }
+
+    details = {
+        "bikes": steps(5.2, 7.0, 9.4),
+        "pickups": steps(11.0, None, 11.0),
+        "returns": steps(10.6, 12.1, 11.0),
+        "days": 3,
+    }
+    await _save(evals, [_row("forecast_accuracy", None, details)])
+    forecast = _scores(client)["forecast"]
+    assert forecast == {
+        "days": 3,
+        "rows": [
+            {"series": "bikes", "more_accurate": [5.2, 7.0, 9.4]},
+            {"series": "pickups", "more_accurate": [11.0, None, 11.0]},
+            {"series": "returns", "more_accurate": [10.6, 12.1, 11.0]},
+        ],
+    }
+
+
+async def test_a_row_with_another_shape_is_left_out_not_a_failure(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save(
+        evals,
+        [
+            _row("day_saves", "10", {"code": "not a number"}, paris_day=DAY_ONE),
+            _row("forecast_accuracy", None, {"bikes": "?"}),
+            _row("trace_judge", "1", {}, agent_run_id=scene.RUN_A),
+        ],
+    )
+    scores = _scores(client)
+    assert scores["saves"] is None
+    assert scores["forecast"] is None
+    assert scores["sound"] is None
+
+
+def test_live_takes_no_label_and_development_needs_one(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    assert client.get("/api/sources/development/scores").status_code == 404

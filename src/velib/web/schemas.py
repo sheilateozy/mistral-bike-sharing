@@ -378,3 +378,125 @@ class Trace(pydantic.BaseModel):
     previous_run_clock: datetime.datetime | None
     next_run_clock: datetime.datetime | None
     evals: None = None
+
+
+# --- The Scores view: one run set's score rows (agent.evals) and the agent's changes ---
+
+
+class DaySaves(pydantic.BaseModel):
+    """One day's riders saved: with the agent's advice, and with code alone."""
+
+    paris_day: datetime.date
+    agent: float
+    code: float
+
+
+class StationSaves(pydantic.BaseModel):
+    """One station's riders saved over the set's days, with the agent and with code alone."""
+
+    station_id: int
+    name: str
+    agent: float
+    code: float
+
+
+class Saves(pydantic.BaseModel):
+    """Riders saved over the set: the totals, each day (oldest first), each station (most first).
+
+    `days` and `stations` are empty when the set has only its period row.
+    """
+
+    agent: float
+    code: float
+    days: list[DaySaves]
+    stations: list[StationSaves]
+
+
+class Change(pydantic.BaseModel):
+    """One move the agent changed: code's move (None when code listed the station not) and its own."""
+
+    clock: datetime.datetime
+    station_id: int
+    code_move: Move | None
+    agent_move: Move
+    agent_run_id: uuid.UUID | None
+
+
+class Changes(pydantic.BaseModel):
+    """How many moves the set saved, and the ones the agent changed, in hour order."""
+
+    moves: int
+    changed: list[Change]
+
+
+class Judged(pydantic.BaseModel):
+    """One run the trace judge read: sound or not, and its reasons."""
+
+    agent_run_id: uuid.UUID
+    clock: datetime.datetime
+    station_id: int
+    sound: bool
+    reasons: str
+
+
+class FailedClaim(pydantic.BaseModel):
+    """One fact a run stated that its source didn't back, and why."""
+
+    agent_run_id: uuid.UUID
+    clock: datetime.datetime
+    station_id: int
+    text: str
+    why: str | None
+
+
+class Grounded(pydantic.BaseModel):
+    """The facts the set's runs stated: how many, how many their sources backed, and the rest."""
+
+    claims: int
+    supported: int
+    failed: list[FailedClaim]
+
+
+class ReportCheck(pydantic.BaseModel):
+    """One report checked against the rows after it, or one problem no report named ("missed")."""
+
+    model_config = pydantic.ConfigDict(validate_by_name=True, serialize_by_alias=True)
+
+    paris_day: datetime.date
+    station_id: int
+    name: str
+    kind: str
+    from_: str | None = pydantic.Field(alias="from")
+    until: str | None
+    verdict: Literal["right", "wrong", "unsure", "missed"]
+    why: str | None
+
+
+class AccuracyRow(pydantic.BaseModel):
+    """How much more accurate Timestral is than the baseline for one series, 1 to 3 hours ahead.
+
+    Percent; None where no forecast was scored.
+    """
+
+    series: Literal["bikes", "pickups", "returns"]
+    more_accurate: list[float | None]
+
+
+class ForecastAccuracy(pydantic.BaseModel):
+    """Timestral against the baseline over the set's days."""
+
+    days: int
+    rows: list[AccuracyRow]
+
+
+class Scores(pydantic.BaseModel):
+    """Everything the Scores view shows for one run set. A part is None until its rows exist."""
+
+    run_kind: RunKind
+    label: str | None
+    saves: Saves | None
+    changes: Changes | None
+    sound: list[Judged] | None
+    grounded: Grounded | None
+    reports: list[ReportCheck] | None
+    forecast: ForecastAccuracy | None

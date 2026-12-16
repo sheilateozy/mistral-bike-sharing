@@ -20,6 +20,7 @@ import starlette.types
 
 from velib.agent.tables import RunKind
 from velib.web import reading, schemas
+from velib.web import scores as scores_read
 from velib.web.config import WebSettings, get_settings
 from velib.web.sources import Sources
 
@@ -155,6 +156,21 @@ async def hour(
         raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
     async with sources.session(name) as session:
         return await reading.hour(session, clock.astimezone(datetime.UTC), label)
+
+
+@api.get("/sources/{name}/scores")
+async def scores(
+    name: schemas.SourceName,
+    sources: ReadyDep,
+    label: Annotated[str | None, fastapi.Query(max_length=200)] = None,
+) -> schemas.Scores:
+    """The Scores view of the live set, or of replay set `label`."""
+    kind = reading.KIND_OF_SOURCE[name]
+    # Live shows the live set only (no label); development shows replay sets only (a label).
+    if (kind == RunKind.LIVE) != (label is None):
+        raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
+    async with sources.session(name) as session:
+        return await scores_read.scores(session, kind, label)
 
 
 @api.get("/sources/{name}/runs/{agent_run_id}")
