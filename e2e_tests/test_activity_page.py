@@ -138,13 +138,8 @@ def _layout(page: playwright.sync_api.Page) -> dict[str, Any]:
                     && problems.push(`${name} covers a card`));
                 kept.forEach((k) => hit(box(card), box(k))
                     && problems.push(`${name} covers ${k.className}`));
-                // A grey dot is a station with no card this hour.
-                dots.forEach((d) => {
-                    const station = d.closest(".dot").dataset.station;
-                    const grey = !cards.some((c) => c.dataset.station === station);
-                    hit(box(card), box(d))
-                        && problems.push(`${name} covers a ${grey ? "grey " : ""}dot`);
-                });
+                dots.forEach((d) => hit(box(card), box(d))
+                    && problems.push(`${name} covers a dot`));
             });
             const root = document.documentElement;
             return {
@@ -200,7 +195,7 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
     # A press on a covered card brings it to the front and opens it; the card that was in
     # front stays open behind it.
     below = page.get_by_role("article", name="Vigée-Lebrun - Anselme Payen", exact=True)
-    below.click(position={"x": 40, "y": 30})
+    below.click(position={"x": 228, "y": 30})
     expect(below.get_by_role("button", name="Show less")).to_be_visible()
     expect(danton.get_by_role("button", name="Show less")).to_be_visible()
     front = """(name) => {
@@ -1312,7 +1307,7 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     # The claims not backed scroll inside a panel of fixed height, which the keyboard reaches.
     box = grounded.get_by_role("list", name="The 30 claims that are not backed")
     expect(box.get_by_role("listitem")).to_have_count(30)
-    expect(box.get_by_role("listitem").first).to_contain_text("“Claim 0”The agent gave no source.")
+    expect(box.get_by_role("listitem").first).to_contain_text("“Claim 0”No agent citation.")
     assert box.evaluate("e => e.scrollHeight > e.clientHeight && e.clientHeight <= 380")
     box.focus()
     page.keyboard.press("PageDown")
@@ -1391,40 +1386,38 @@ def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, st
 
 
 def _badges_on_their_lines(page: playwright.sync_api.Page, shown: str, count: int) -> None:
-    """Every card clear of the others, of every coloured dot and of the window's edges,
-    with its verdict badge on its own line under its move, at its left. On the smaller
-    screen the busiest hour has no clear place for every card: there, and only there, a
-    card may cover a grey dot (a station with no card that hour)."""
+    """Every card clear of the others, of every dot and of the window's edges, with its
+    verdict badge just after its move's last word, on that word's line and centred on it."""
     layout = _layout(page)
     assert len(layout["places"]) == count
-    small = page.viewport_size is not None and page.viewport_size["width"] < 1400
-    problems = [p for p in layout["problems"] if not (small and p.endswith("covers a grey dot"))]
-    assert problems == [], shown
+    assert layout["problems"] == [], shown
     lines = page.evaluate(
         """() => [...document.querySelectorAll(".float")].map((f) => {
             const card = f.getBoundingClientRect();
-            const text = f.querySelector(".move-text").getBoundingClientRect();
+            const last = document.createRange();
+            last.selectNodeContents(f.querySelector(".move-text .nb").firstChild);
+            const word = last.getBoundingClientRect();
             const badge = f.querySelector(".move .sound-mark").getBoundingClientRect();
             return {
                 name: f.querySelector("h3").textContent,
                 inside: card.left >= 0 && card.right <= innerWidth && card.bottom <= innerHeight,
-                under: badge.top >= text.bottom - 1,
-                left: badge.left - text.left,
+                gap: badge.left - word.right,
+                offset: (badge.top + badge.bottom) / 2 - (word.top + word.bottom) / 2,
             };
         })"""
     )
     for line in lines:
         assert line["inside"], (shown, line["name"])
-        assert line["under"], (shown, line["name"])
-        assert abs(line["left"]) <= 1, (shown, line["name"])
+        assert 6 <= line["gap"] <= 10, (shown, line["name"])
+        assert abs(line["offset"]) <= 1, (shown, line["name"])
 
 
 @pytest.mark.parametrize(("width", "height"), [(1440, 900), (1280, 800)])
-def test_each_verdict_badge_sits_under_its_move_at_its_left_in_the_busiest_hours(
+def test_each_verdict_badge_sits_just_after_its_move_in_the_busiest_hours(
     page: playwright.sync_api.Page, base_url: str, width: int, height: int
 ) -> None:
     """The busiest judged hours, 8 and 7 cards, on both laptop screens: each verdict badge
-    has its own line under its move, at its left, and no card covers another or a
+    sits just after its move, on the move's line, and no card covers another or a
     station's dot. A window made narrower places the cards again at their new size."""
     page.set_viewport_size({"width": width, "height": height})
     for clock, shown, count in (
@@ -1483,12 +1476,13 @@ def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(
     label, clock, sound, weak = _judged_hour(page, base_url)
     page.goto(f"{base_url}/?source=development&label={label}&hour={clock}")
     for station, said, why in (
-        (sound, "Sound reasoning", "Why the agent's reasoning is sound"),
-        (weak, "Weak reasoning", "Why the agent's reasoning is weak"),
+        (sound, "sound agent reasoning", "Why the agent's reasoning is sound"),
+        (weak, "weak agent reasoning", "Why the agent's reasoning is weak"),
     ):
+        # On a card the badge is a tick or a cross: its name and its box say it in words.
         card = page.get_by_role("article", name=names[station["station_id"]])
-        badge = card.get_by_role("button", name=re.compile(f"^Move: {said.lower()}"))
-        expect(badge).to_have_text(said)
+        badge = card.get_by_role("button", name=re.compile(f"^Move: {said}"))
+        expect(badge).to_have_text("")
         # Hover opens the judge's reasons; a click keeps them open, Escape closes them.
         badge.hover()
         box = page.get_by_role("dialog", name=why)

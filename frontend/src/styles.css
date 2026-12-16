@@ -886,13 +886,14 @@ a.cite-part:hover {
   line-height: 1.2;
 }
 
-/* Every sample sits in the same box, so the meanings line up. */
+/* Every sample sits in the same box, wide enough for a citation chip, so the meanings
+   line up in one column. */
 .sample {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 28px;
+  height: 20px;
 }
 
 .key {
@@ -974,7 +975,7 @@ a.cite-part:hover {
 
 .mapstage {
   /* The height a card's day slot keeps for a closed card with no report (ParisMap). */
-  --card-slot: 168px;
+  --card-slot: 140px;
   position: relative;
   /* Cards stack among themselves (the one pressed last in front), never over the page's
      controls or the note on the two weeks. */
@@ -1062,29 +1063,21 @@ a.cite-part:hover {
 }
 
 /* Under the key, set apart: a picture of each badge, then what a click on one shows. */
-.legend-click {
-  display: grid;
-  gap: 6px;
-  max-width: 170px;
-  margin: 14px 0 0;
+/* The judge's marks: the real badges at their real size, then how to read them. */
+.legend-judge {
+  margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
-  line-height: 1.35;
 }
 
-.legend-samples {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.legend-judge .sample {
   pointer-events: none;
 }
 
-.legend-samples .sound-mark {
-  font-size: 0.72rem;
-}
-
-.legend-samples .cite {
-  font-size: 0.72rem;
+.legend-click {
+  max-width: 190px;
+  margin: 10px 0 0;
+  line-height: 1.35;
 }
 
 /* A card floats beside its station's dot, joined to it by a thin line. */
@@ -1143,9 +1136,27 @@ a.cite-part:hover {
   padding: 11px 14px 0;
 }
 
-/* On a card the verdict badge has its own line under the move, at its left. */
-.float .move .sound-mark-wrap {
-  flex-basis: 100%;
+/* On a card the verdict badge follows the move's text, 8px after its last word and
+   centred on the text's height; it goes with that word if the move wraps. */
+.float .move-text .nb:has(.sound-mark) {
+  display: inline-flex;
+  align-items: center;
+}
+
+.float .move-text .sound-mark-wrap {
+  margin-left: 8px;
+}
+
+/* A report's label and its badge stay together on one line. */
+.report-label {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.report-label .sound-mark-wrap {
+  margin-left: 0;
 }
 
 /* On a narrower map the busiest hour's cards only clear each other with one line of
@@ -1156,7 +1167,7 @@ a.cite-part:hover {
   }
 
   .mapstage {
-    --card-slot: 148px;
+    --card-slot: 120px;
   }
 }
 
@@ -2008,18 +2019,50 @@ section.next-note hr {
   border-color: color-mix(in oklab, var(--alert) 50%, transparent);
 }
 
-/* The judge's dot: filled cream for sound, a pink ring for weak. */
-.judge-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--s-agent);
+/* The tick or cross, drawn in the badge's own colour with round-ended strokes. */
+.verdict-glyph {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.judge-dot[data-sound="false"] {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.75px var(--alert);
+/* On a card: a 20px round badge holding the tick or cross alone. A tick is a quiet cream
+   outline; a cross is the judge's pink, never the red of a station problem. */
+.sound-mark.sound-badge {
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-color: color-mix(in oklab, var(--s-agent) 38%, transparent);
+  color: var(--s-agent);
+}
+
+.sound-mark.sound-badge[data-sound="false"] {
+  border-color: color-mix(in oklab, var(--alert) 45%, transparent);
+  background: none;
+  color: var(--alert);
+}
+
+.sound-mark.sound-badge:hover,
+.sound-mark.sound-badge:focus-visible {
+  border-color: color-mix(in oklab, var(--s-agent) 70%, transparent);
+}
+
+.sound-mark.sound-badge[data-sound="false"]:hover,
+.sound-mark.sound-badge[data-sound="false"]:focus-visible {
+  border-color: var(--alert);
+  background: none;
+}
+
+.sound-mark.sound-badge .verdict-glyph {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.5;
 }
 
 /* A move's line: its text takes the room, so the badge sits at the right edge, and a
