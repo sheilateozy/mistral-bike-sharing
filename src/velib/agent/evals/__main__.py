@@ -8,8 +8,8 @@ Timestral runs on those days: `--forecast-days FIRST LAST`, which writes summary
 
 Or score every run set's saved runs and days and write the score rows the activity
 page reads to `agent.evals`: `--write-scores` (move_saves and day_saves_so_far). With
-`--live`, the live set alone: what the hourly score CronJob runs
-(deploy/eval-scores/cronjob.yaml).
+`--live`, the live set alone: what the agent job's pod runs after each agent hour
+(velib.agent.evals.job_then_scores).
 
 Reads the database named by DATABASE_URL. Only `--write-scores` writes to it, and
 only to `agent.evals`. The other results go to DIR: decisions.csv, averages.csv,

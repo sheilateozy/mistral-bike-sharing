@@ -14,9 +14,9 @@ assumptions about its decisions:
 
 - a missed live hour is marked missed and never run again as live, so no clock's
   decisions are replaced after its rows are written;
-- the agent job is stopped at 36 past the hour, before the score writer runs at
-  38 past (deploy/eval-scores), so no live hour turns OK late and adds moves to
-  hours already written.
+- on the cluster the live write runs in the agent job's pod after the agent hour
+  has ended (velib.agent.evals.job_then_scores), so no live hour turns OK after
+  the write that follows it.
 
 A replay set can be run again on purpose; its rows then follow the new decisions.
 """

@@ -3,11 +3,18 @@
 # made at the hour (until 25 past), works out the need list and the anomaly list, runs
 # the agent once per listed station, and saves everything keyed by the clock.
 #
+# When the agent job has ended, whatever its result, the same pod writes the live
+# set's scores to agent.evals (velib.agent.evals.job_then_scores), on this node,
+# which is already up. The pod's exit code is the agent job's: a score write that
+# fails or runs past its 3 minutes is logged and stopped, and the next hour's run
+# writes the same rows.
+#
 # Retries are Kubernetes's, not the code's: a pod that exits with an error, or
 # whose machine dies, is replaced by a new pod that runs the hour from the start
-# (a rerun replaces that clock's rows). The whole Job, retries included, is
-# stopped at 36 past (28 minutes after it starts). The code stops its own agent
-# runs a minute before that and saves code's proposal for any still going.
+# (a rerun replaces that clock's rows). The code stops its own agent runs at 35
+# past and saves code's proposal for any still going. The whole Job, retries
+# included, is stopped at 40 past (32 minutes after it starts): 36 past as before,
+# plus the score write's 3 minutes and a minute of room.
 #
 # It uses two things the collector's release owns: the `collector` service account
 # (its Google identity may reach Cloud SQL) and the `collector-config` settings
@@ -16,10 +23,11 @@
 # agent-job-keys (scripts/agent_job_secrets.sh).
 #
 # Go-live order, each step only after the one before it worked:
-#   1. the migrations up to 4e7b65011bee on live (c71e4d9a2b58 makes the role
+#   1. the migrations up to 3da93b6ccdc7 on live (c71e4d9a2b58 makes the role
 #      llm_asof_station_ro, which the login must join; 4e7b65011bee takes
 #      asof.forecast_scores away from it, which the job's start-up check requires;
-#      see that revision for its own go-live order);
+#      see that revision for its own go-live order; 3da93b6ccdc7 makes agent.evals,
+#      which the score write after each hour needs);
 #   2. the Terraform apply that makes the llm_station login and its Secret Manager
 #      secret (infra/logins.tf), then scripts/check_logins.sh, then
 #      scripts/limit_login_connections.py (caps llm_station at 5 connections);
@@ -58,8 +66,10 @@ spec:
     spec:
       # Up to 2 more tries after a failed pod.
       backoffLimit: 2
-      # 28 minutes from the start at 08 past: stopped at 36 past, retries included.
-      activeDeadlineSeconds: 1680
+      # 32 minutes from the start at 08 past: stopped at 40 past, retries included.
+      # 28 minutes for the agent hour, as before, then the score write's 180 s
+      # (velib.agent.evals.job_then_scores.WRITER_SECONDS) and 60 s of room.
+      activeDeadlineSeconds: 1920
       # A pod pushed off its machine (an Autopilot node upgrade or scale-down) didn't
       # fail: its replacement doesn't use up one of the 2 tries.
       podFailurePolicy:
@@ -131,8 +141,9 @@ spec:
             - name: agent
               # The small image (docker/light.Dockerfile): no model, no PyTorch.
               image: velib-light
-              # No clock given: the job takes the last whole hour, in UTC.
-              command: ["python", "-m", "velib.agent.job"]
+              # No clock given: the job takes the last whole hour, in UTC. The agent
+              # job (python -m velib.agent.job) runs first, then the live score write.
+              command: ["python", "-m", "velib.agent.evals.job_then_scores"]
               env:
                 # The `agent` login (role agent_rw): reads every table, writes only
                 # schema agent. The same Secret the hourly forecast job reads, which
