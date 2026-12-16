@@ -3,10 +3,12 @@
 import datetime
 import importlib.resources
 import json
+import pathlib
 import re
 
 import pytest
 
+import velib
 from tests.review.station.factories import EARLIER, QUIET, anomaly_facts, station_facts
 from velib.agent.review import statement
 from velib.agent.review.station.task import (
@@ -80,7 +82,6 @@ def test_the_kinds_of_report_carry_what_to_check_and_what_the_operator_does() ->
     prompt = NEED.system_prompt
     for kind, does in (
         ("station_fault", "Sends a technician"),
-        ("faulty_bikes", "Sends a repair crew"),
         ("access_blocked", "Keeps trucks away"),
         ("other", "Reads the reason and decides what to do."),
     ):
@@ -89,7 +90,7 @@ def test_the_kinds_of_report_carry_what_to_check_and_what_the_operator_does() ->
     for kind in ("unusual_demand", "ordinary", "unexplained"):
         assert f"| `{kind}` |" not in prompt
         assert f"| `{kind}` |" in ANOMALY_ONLY.system_prompt
-    # The test that tells the first four from unusual_demand comes only with the anomaly kinds.
+    # The test that tells the first three from unusual_demand comes only with the anomaly kinds.
     assert "unusual_demand" not in prompt
     assert "A march that closes the street is access_blocked" in ANOMALY_ONLY.system_prompt
     assert "say ordinary and what you checked" not in ANOMALY_ONLY.system_prompt
@@ -155,7 +156,7 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
     # Moved on whenever the prompt, the tools or the station map changes.
-    assert PROMPT_VERSION == "station-2026-12-16.18"
+    assert PROMPT_VERSION == "station-2026-12-16.19"
     assert NEED.name == "station"
 
 
@@ -191,6 +192,24 @@ def test_the_brief_gives_the_station_and_codes_proposal() -> None:
     assert "Bikes now: 18" in brief
     assert "Docks: 20" in brief
     assert "Code's proposal: remove 6 bikes by 15:00." in brief
+
+
+def test_the_brief_says_where_the_station_is() -> None:
+    brief = NEED.brief
+    assert "- Arrondissement: 1st\n" in brief
+    assert "- Latitude, longitude: 48.86011, 2.34129\n" in brief
+
+
+def test_a_station_outside_the_arrondissements_gets_only_its_place() -> None:
+    brief = StationTask(station_facts(arrondissement=None)).brief
+    assert "Arrondissement" not in brief
+    assert "- Latitude, longitude: 48.86011, 2.34129\n" in brief
+
+
+def test_a_station_with_no_known_place_says_neither() -> None:
+    brief = StationTask(station_facts(latitude=None, longitude=None, arrondissement=None)).brief
+    assert "Arrondissement" not in brief
+    assert "Latitude" not in brief
 
 
 def test_an_anomaly_only_station_has_no_move_proposed() -> None:
@@ -271,7 +290,7 @@ def test_the_brief_gives_each_earlier_answer_with_its_time_move_reason_and_repor
     assert "Tue 1 Dec 12:00" in brief
     assert "change: remove 4 bikes by 13:00" in brief
     assert "A market fills the square on Tuesdays." in brief
-    assert "faulty_bikes (3 bikes): Three bikes never left." in brief
+    assert "- Report: station_fault: Its count has not moved since 09:00." in brief
     assert "Your note from Tue 1 Dec 12:00: No transport strike today. Market until 13:30." in brief
     assert "None in the last 6 hours." in StationTask(station_facts(earlier=[])).brief
 
@@ -389,9 +408,7 @@ def test_the_reason_and_report_rows_follow_the_owner_s_changes() -> None:
     # Everything about a problem goes in the report, once; the move's reason only names it.
     assert (
         "**A report and the move.** A station that isn't working or can't be reached gets 0 "
-        "bikes. Faulty bikes don't serve riders: count them out of the bikes now when you judge "
-        "the number, and give your estimate of how many there are and how you got it. "
-        "Everything about the problem goes in the report's reason, once. When there is a report, "
+        "bikes. Everything about the problem goes in the report's reason, once. When there is a report, "
         "the move's reason says in one short sentence, of at most 25 words, what the problem "
         "means for bikes here, "
         "such as \"The station isn't serving riders [q1, q4], so bikes brought here wouldn't "
@@ -408,33 +425,73 @@ def test_the_reason_and_report_rows_follow_the_owner_s_changes() -> None:
     ) in flat
 
 
-def test_bikes_that_never_leave_comes_right_after_what_to_look_up() -> None:
-    flat = _flat(NEED.system_prompt)
-    row = (
-        "**Bikes that never leave.** In every run, look at the lowest bike count in the readings "
-        "of the last 24 hours. Broken bikes show as a floor: the count falls to the same number "
-        "N, of 1 or more, and stays there for an hour or more at hours when riders usually take "
-        "bikes, while pick-ups stop. Riders are treating the station as empty. Then file "
-        "faulty_bikes with N. Judge it on the 15-minute readings, never on hourly totals: an "
-        "hour's total mixes in the readings where the count moved. Look only at the readings "
-        "where the count stays at N, not the reading where it falls to N: a pick-up there is the "
-        "last good bike leaving. In a reading at N with as many returns as pick-ups, no bike of "
-        "the N left: the returned bike went out again. A count that touched N once, or sat at N "
-        "only at night or at another quiet hour, isn't evidence."
-    )
-    assert row in flat
-    look_up = flat.index("**What to look up.**")
-    assert flat.index("**When the forecast is wide.**") > flat.index(row) > look_up
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_nothing_the_agent_reads_mentions_broken_bikes(task: StationTask) -> None:
+    read = " ".join((task.system_prompt, task.brief, json.dumps(task.final_tool))).lower()
+    for gone in ("faulty", "never leave", "never left", "lowest bike count", "broken bike"):
+        assert gone not in read
+    # Nor is the agent told that something was taken out.
+    for hint in ("was removed", "were removed", "taken out", "no longer", "used to"):
+        assert hint not in read
 
 
-def test_an_sql_example_shows_the_floor_of_the_last_24_hours() -> None:
+def test_no_code_in_the_agent_package_mentions_faulty_bikes() -> None:
+    package = pathlib.Path(velib.__file__).parent / "agent"
+    said = [
+        str(path)
+        for path in package.rglob("*")
+        if path.suffix in {".py", ".md", ".toml"} and "faulty" in path.read_text().lower()
+    ]
+    assert said == []
+
+
+def test_when_to_change_the_number_asks_which_way_and_how_big() -> None:
+    assert (
+        "**When to change the number.** When you've found something the forecast can't know "
+        "that changes how many riders will come: a match, a concert, a march, a strike, a closed "
+        "metro line, a closed street nearby. Before you change a move, say which way the fact "
+        "pushes riders: does it bring bikes to this station or take them away, and during which "
+        "of the 3 hours? Change the number only when what you found is big next to the "
+        "station's usual riders. If you can't say roughly how many riders it adds or removes "
+        "here, keep the proposal."
+    ) in _flat(NEED.system_prompt)
+
+
+FACTS_IN_A_REASON = (
+    '**Facts in a reason.** Say "all", "every", "since" or "through" only when every row '
+    'in that span shows it. If not, give the count: "returns beat pick-ups in 5 of the last 7 '
+    'hours". Give every time as a Paris time. In winter, the hourly row 14:00 UTC is 14:00 to '
+    "15:00 in Paris, and the 15-minute row 14:00 UTC is 14:45 to 15:00 in Paris. If your note "
+    "or an earlier answer gives a figure that the context gives too, use the context's. State "
+    "a distance or a crowd size only when a source gives it."
+)
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_facts_in_a_reason_follows_how_to_write_a_reason(task: StationTask) -> None:
+    flat = _flat(task.system_prompt)
+    assert FACTS_IN_A_REASON in flat
+    after = flat.index(FACTS_IN_A_REASON)
+    assert flat.index("**How to write a reason.**") < after
+    if task.facts.anomaly_fired:
+        assert after < flat.index("**Only when an anomaly fired.**")
+
+
+AGENT_TIMES = (
+    "# Times\n\n"
+    "All times in the data are UTC, and a row is named by its end. An hourly row whose ts is "
+    "14:00 UTC is the hour from 13:00 to 14:00 UTC, and a 15-minute row whose ts is 14:00 UTC "
+    "is the 15 minutes from 13:45 to 14:00 UTC. Your brief gives Paris times, and a Paris "
+    "clock time such as 14:00 there names the START of an hour."
+)
+
+
+def test_the_times_section_names_hourly_and_15_minute_rows_by_their_end() -> None:
+    # Quoted word for word by the eval checker (AGENT_TIMES on the move-eval branch).
     prompt = NEED.system_prompt
-    floor = prompt[prompt.index("The lowest bike count N in the last 24 hours") :]
-    example = floor[floor.index("```sql") :].split("```")[1]
-    assert "station_status_15min" in example
-    assert "interval '24 hours'" in example
-    assert "min(" in example
-    assert "lag(" in example
+    start = prompt.index("# Times\n")
+    section = prompt[start : prompt.index("\n# ", start + 1)]
+    assert _flat(section) == _flat(AGENT_TIMES)
 
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])

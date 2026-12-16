@@ -189,13 +189,7 @@ def _earlier(earlier: Sequence[EarlierAnswer]) -> str:
             f"- Move: {answer.decision}: {move}",
             f"- Reason: {answer.reason}",
         ]
-        lines += [
-            "- Report: "
-            + report.kind
-            + ("" if report.faulty_bikes_count is None else f" ({report.faulty_bikes_count} bikes)")
-            + f": {report.reason}"
-            for report in answer.reports
-        ]
+        lines += [f"- Report: {report.kind}: {report.reason}" for report in answer.reports]
         blocks.append("\n".join(lines))
     # Only the newest answer's note: each run rewrites the note from the one before.
     newest = earlier[-1]
@@ -261,6 +255,21 @@ def _anomaly(anomaly: AnomalyFacts) -> str:
     )
 
 
+def _ordinal(number: int) -> str:
+    """An arrondissement's number as said: "1st", "2nd", "3rd", "4th" up to "20th"."""
+    return f"{number}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(number, 'th') }"
+
+
+def _where(facts: StationFacts) -> list[str]:
+    """The station's arrondissement and its place, each only when known."""
+    lines = []
+    if facts.arrondissement is not None:
+        lines.append(f"- Arrondissement: {_ordinal(facts.arrondissement)}")
+    if facts.latitude is not None and facts.longitude is not None:
+        lines.append(f"- Latitude, longitude: {facts.latitude:.5f}, {facts.longitude:.5f}")
+    return lines
+
+
 def proposal_words(facts: StationFacts) -> str:
     """Code's proposal in words, such as "remove 6 bikes by 15:00"; "no move" for an anomaly only."""
     if not facts.on_need_list:
@@ -271,12 +280,15 @@ def proposal_words(facts: StationFacts) -> str:
 
 def render_brief(facts: StationFacts) -> str:
     """The whole "Context" for one run, in plain text and Markdown tables."""
-    station = (
-        "## The station\n\n"
-        f"- Station id: {facts.station_id}\n"
-        f"- Name: {facts.name}\n"
-        f"- Bikes now: {facts.bikes_now}\n"
-        f"- Docks: {facts.docks} (free docks now: {facts.docks - facts.bikes_now})"
+    station = "\n".join(
+        [
+            "## The station\n",
+            f"- Station id: {facts.station_id}",
+            f"- Name: {facts.name}",
+            *_where(facts),
+            f"- Bikes now: {facts.bikes_now}",
+            f"- Docks: {facts.docks} (free docks now: {facts.docks - facts.bikes_now})",
+        ]
     )
     sections = [
         "# Context",

@@ -28,6 +28,8 @@ CLOCK = utc(12, 1, 13)
 FILLS, SURGE, BOTH, CALM = 101, 102, 103, 104
 STATIONS = (FILLS, SURGE, BOTH, CALM)
 NAMES = {FILLS: "Fills Street", SURGE: "Surge Square", BOTH: "Both Bridge", CALM: "Calm Corner"}
+# Vélib' codes start with the arrondissement; BOTH's, 21..., is a suburb's.
+CODES = {FILLS: "6022", SURGE: "18020", BOTH: "21010", CALM: "4107"}
 DOCKS = 20
 
 
@@ -120,9 +122,9 @@ async def build(
         [
             {
                 "station_id": station_id,
-                "station_code": str(station_id),
+                "station_code": CODES[station_id],
                 "name": NAMES[station_id],
-                "latitude": 48.85,
+                "latitude": 48.85 + station_id / 1000,
                 "longitude": 2.35,
                 "capacity": DOCKS,
                 "listed_at": CLOCK,

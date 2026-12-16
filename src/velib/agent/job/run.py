@@ -267,10 +267,11 @@ async def _earlier_answers(
                     if row.note_for_next_run is None
                     else station_answer.strip_citations(row.note_for_next_run)
                 ),
+                # Only the kind and the reason: a report saved under older instructions
+                # may carry other keys, which are left out.
                 "reports": [
                     {
                         "kind": report["kind"],
-                        "faulty_bikes_count": report.get("faulty_bikes_count"),
                         "reason": station_answer.strip_citations(report.get("reason") or ""),
                     }
                     for report in row.reports
@@ -570,7 +571,7 @@ class _Inputs:
     run_3h: tables.ForecastRun | None
     levels_3h: inputs.RunLevels | None
     levels_4h: inputs.RunLevels | None
-    names: dict[int, str]
+    places: dict[int, inputs.Place]
     last_trip: dict[int, int]
     weather: dict[int, list[inputs.WeatherStep]]
     usual: context.Usual
@@ -622,7 +623,7 @@ async def _read_inputs(
                 if run_4h
                 else None
             ),
-            names=await inputs.station_names(session, ids),
+            places=await inputs.station_places(session, ids),
             last_trip=await inputs.hours_since_last_trip(session, ids, clock),
             weather=await inputs.weather_ahead(session, ids, clock),
             usual=await readers.usual_hours(session, ids, clock),
@@ -691,7 +692,7 @@ async def _build_facts(
             built[station] = context.station_facts(
                 clock=clock,
                 station_id=station,
-                name=read.names.get(station, str(station)),
+                place=read.places.get(station),
                 row=row,
                 need=need,
                 on_need_list=station in lists.rank,
@@ -740,7 +741,7 @@ async def _save_lists(
                     clock,
                     need,
                     lists.rank.get(station),
-                    read.names.get(station),
+                    place.name if (place := read.places.get(station)) else None,
                     built[station].state.model_dump()
                     if station in built
                     else _state_of(read.rows.get((station, clock))),

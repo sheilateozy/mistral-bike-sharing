@@ -309,6 +309,11 @@ class AgentRun(Base):
     # The run's own configuration, as it started: model, reasoning effort, turn cap,
     # prompt version and the tools exactly as sent. NULL for runs saved before it.
     settings: sqlalchemy.orm.Mapped[dict[str, Any] | None] = sqlalchemy.orm.mapped_column(_json())
+    # How long each model reply took to come, in seconds, in reply order: one per turn.
+    # Kept apart from `messages`, which the judges read. NULL for runs saved before it.
+    reply_seconds: sqlalchemy.orm.Mapped[list[float] | None] = sqlalchemy.orm.mapped_column(
+        sqlalchemy.dialects.postgresql.ARRAY(sqlalchemy.Double)
+    )
 
 
 class ToolCall(Base):

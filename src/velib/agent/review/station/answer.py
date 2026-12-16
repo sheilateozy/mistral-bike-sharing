@@ -29,7 +29,6 @@ class ReportAnswer(Arguments):
     """One thing the operator should know about the station."""
 
     kind: str
-    faulty_bikes_count: int | None = pydantic.Field(ge=0)
     reason: str = pydantic.Field(min_length=1)
 
 

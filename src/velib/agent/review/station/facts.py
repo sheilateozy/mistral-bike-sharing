@@ -112,7 +112,6 @@ class EarlierReport(_Fact):
     """One report of an earlier answer, with its citation brackets already stripped."""
 
     kind: str
-    faulty_bikes_count: int | None
     reason: str
 
 
@@ -144,6 +143,11 @@ class StationFacts(_Fact):
     anomaly_fired: bool  # an anomaly fired AND was sent to the agent; then `anomaly` is set
     station_id: int
     name: str
+    # Where the station is: from `public.stations`, and the arrondissement from the
+    # start of its station code. None when not known, or for a station outside Paris.
+    latitude: float | None
+    longitude: float | None
+    arrondissement: int | None
     bikes_now: int
     docks: int  # bikes plus free docks in the row ending at t
     proposal: Proposal

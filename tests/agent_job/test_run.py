@@ -213,6 +213,7 @@ async def _earlier_hour(
     reason: str,
     back: int = 1,
     note: str | None = None,
+    reports: list[dict[str, Any]] | None = None,
 ) -> None:
     """A saved hour `back` hours before the clock, with one decision for FILLS."""
     hour_id = uuid.uuid4()
@@ -241,7 +242,7 @@ async def _earlier_hour(
                 bikes_needed=5,
                 by_when="now",
                 reason=reason,
-                reports=[],
+                reports=reports or [],
                 note_for_next_run=note,
                 saved_at=NOW,
             )
@@ -281,6 +282,61 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     assert "Six hours back." in fills_brief
     assert "Code's own move." not in fills_brief
     assert "Seven hours back." not in fills_brief
+
+
+async def test_an_answer_saved_with_a_kind_and_key_since_dropped_is_still_read(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    # An answer saved under older instructions keeps its kind and its count in the JSON.
+    await scene.build(session_factory)
+    old = {"kind": "faulty_bikes", "faulty_bikes_count": 2, "reason": "Two never left [q1]."}
+    await _earlier_hour(session_factory, "job-test", "agent", "Older [q1].", reports=[old])
+    models = StationModels()
+
+    summary = await _hour(session_factory, engine, models)
+
+    assert summary.runs[scene.FILLS] == "agent"
+    (fills_brief,) = [brief for brief in models.briefs if scene.NAMES[scene.FILLS] in brief]
+    assert "- Report: faulty_bikes: Two never left.\n" in fills_brief + "\n"
+    assert "2 bikes" not in fills_brief
+
+
+async def test_each_run_is_told_where_its_station_is(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await scene.build(session_factory)
+    models = StationModels()
+
+    await _hour(session_factory, engine, models)
+
+    briefs = {
+        station: next(brief for brief in models.briefs if scene.NAMES[station] in brief)
+        for station in (scene.FILLS, scene.SURGE, scene.BOTH)
+    }
+    assert "- Arrondissement: 6th\n" in briefs[scene.FILLS]
+    assert "- Latitude, longitude: 48.95100, 2.35000\n" in briefs[scene.FILLS]
+    assert "- Arrondissement: 18th\n" in briefs[scene.SURGE]
+    # A suburb's code names no arrondissement: none is given, and none guessed.
+    assert "Arrondissement" not in briefs[scene.BOTH]
+    assert "- Latitude, longitude: 48.95300, 2.35000\n" in briefs[scene.BOTH]
+
+
+async def test_each_saved_run_has_one_time_per_model_reply(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await scene.build(session_factory)
+
+    await _hour(session_factory, engine, StationModels())
+
+    saved = {row.station_id: row for row in await _rows(session_factory, tables.AgentRun)}
+    # FILLS answered on its first reply; BOTH's model gave no reply at all.
+    assert saved[scene.FILLS].turns == 1
+    (seconds,) = saved[scene.FILLS].reply_seconds or []
+    assert seconds >= 0
+    assert saved[scene.BOTH].reply_seconds == []
+    for row in saved.values():
+        assert len(row.reply_seconds or []) == row.turns
+        assert "seconds" not in str(row.messages)
 
 
 async def test_an_anomaly_answered_unexplained_is_saved_as_not_explained(

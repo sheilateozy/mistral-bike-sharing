@@ -11,7 +11,7 @@ import datetime
 import decimal
 import uuid
 from collections.abc import Sequence
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 import sqlalchemy
 import sqlalchemy.ext.asyncio
@@ -111,14 +111,30 @@ async def hourly_rows(
     return {(row.station_id, row.ts): row for row in found}
 
 
-async def station_names(session: Session, station_ids: Sequence[int]) -> dict[int, str]:
-    """Each station's name."""
+class Place(NamedTuple):
+    """A station's name, where it is, and its Vélib' code, as `public.stations` gives them."""
+
+    name: str
+    latitude: float
+    longitude: float
+    station_code: str
+
+
+async def station_places(session: Session, station_ids: Sequence[int]) -> dict[int, Place]:
+    """Each station's name, place and code; a station with no row is absent."""
     found = await session.execute(
-        sqlalchemy.select(Station.station_id, Station.name).where(
-            Station.station_id.in_(station_ids)
-        )
+        sqlalchemy.select(
+            Station.station_id,
+            Station.name,
+            Station.latitude,
+            Station.longitude,
+            Station.station_code,
+        ).where(Station.station_id.in_(station_ids))
     )
-    return dict(found.all())
+    return {
+        station_id: Place(name, latitude, longitude, station_code)
+        for station_id, name, latitude, longitude, station_code in found
+    }
 
 
 async def hours_since_last_trip(

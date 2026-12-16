@@ -28,7 +28,7 @@ async def test_the_scene_gives_the_expected_lists(
         assert earlier is not None
         levels_3h = await inputs.forecast_levels(session, before.forecast_run_id, scene.STATIONS)
         levels_4h = await inputs.forecast_levels(session, earlier.forecast_run_id, scene.STATIONS)
-        names = await inputs.station_names(session, scene.STATIONS)
+        places = await inputs.station_places(session, scene.STATIONS)
         last_trip = await inputs.hours_since_last_trip(session, scene.STATIONS, scene.CLOCK)
 
     worked = [
@@ -53,5 +53,7 @@ async def test_the_scene_gives_the_expected_lists(
         if (outcome := anomaly.outcome(now, before=then)) is not None:
             fired[station] = (now.kind, outcome)
     assert fired == {scene.SURGE: ("surge", "sent"), scene.BOTH: ("surge", "sent")}
-    assert names[scene.FILLS] == "Fills Street"
+    assert places[scene.FILLS] == inputs.Place(
+        name="Fills Street", latitude=48.951, longitude=2.35, station_code="6022"
+    )
     assert last_trip[scene.CALM] == 0

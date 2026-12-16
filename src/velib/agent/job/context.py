@@ -7,6 +7,7 @@ Paris times name the START of an hour; the database names an hour by its end.
 
 import datetime
 import decimal
+import re
 import zoneinfo
 from collections.abc import Mapping, Sequence
 from typing import Final
@@ -24,6 +25,11 @@ STEPS: Final = 3
 NEED_LEVELS: Final = (decimal.Decimal("0.10"), decimal.Decimal("0.50"), decimal.Decimal("0.90"))
 ANOMALY_LEVELS: Final = (anomaly.LOW, anomaly.MIDDLE, anomaly.HIGH)
 
+# A Paris station's code is its arrondissement, 1 to 20, then three digits: "6022" is
+# in the 6th. Suburbs' codes start with other numbers, such as 21 or 92.
+_CODE: Final = re.compile(r"([1-9][0-9]?)([0-9]{3})")
+ARRONDISSEMENTS: Final = range(1, 21)
+
 type Usual = Mapping[tuple[int, int, bool], UsualHour]
 type Calendar = Mapping[datetime.datetime, CalendarHour]
 
@@ -37,6 +43,15 @@ def paris_moment(moment: datetime.datetime) -> str:
     """A moment as Paris time with its day, such as "Mon 1 Dec 14:00"."""
     local = moment.astimezone(PARIS)
     return f"{local:%a} {local.day} {local:%b %H:%M}"
+
+
+def arrondissement(station_code: str) -> int | None:
+    """The arrondissement a station's code starts with; None when it names none, as a suburb's."""
+    found = _CODE.fullmatch(station_code)
+    if found is None:
+        return None
+    number = int(found.group(1))
+    return number if number in ARRONDISSEMENTS else None
 
 
 def by_when_choices(clock: datetime.datetime) -> list[str]:
@@ -121,7 +136,7 @@ def station_facts(
     *,
     clock: datetime.datetime,
     station_id: int,
-    name: str,
+    place: inputs.Place | None,
     row: StationHour,
     need: needs.Need,
     on_need_list: bool,
@@ -138,6 +153,7 @@ def station_facts(
     `need` is what code worked out for the station even when it is not on the
     list (an anomaly-only station), for its chances and forecast; its proposal is
     then "no move". `row` is the station's row ending at the clock, with a reading.
+    `place` is the station's row in `public.stations`, None when it has none.
     """
     forecast = levels[station_id]
     steps = []
@@ -172,7 +188,10 @@ def station_facts(
         on_need_list=on_need_list,
         anomaly_fired=anomaly is not None,
         station_id=station_id,
-        name=name,
+        name=place.name if place is not None else str(station_id),
+        latitude=place.latitude if place is not None else None,
+        longitude=place.longitude if place is not None else None,
+        arrondissement=arrondissement(place.station_code) if place is not None else None,
         bikes_now=need.bikes_now or 0,
         docks=need.docks or 0,
         proposal=proposal(clock, need) if on_need_list else proposal(clock, None),

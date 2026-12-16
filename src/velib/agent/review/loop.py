@@ -58,7 +58,9 @@ class RunRecord(pydantic.BaseModel):
     `status` is "ok" only if the model submitted a final answer that passed the
     checks; `answer` holds that answer's fields and is set only then. `turns`
     counts the model's replies. `cost_usd` is the model's tokens plus the web
-    searches.
+    searches. `reply_seconds` holds how long each reply took to come, in reply
+    order, retries included: one per turn. It is kept out of `messages`, which the
+    judges read.
     """
 
     model_config = pydantic.ConfigDict(frozen=True)
@@ -80,6 +82,7 @@ class RunRecord(pydantic.BaseModel):
     tool_calls: list[ToolCallRecord]
     # The run's configuration as it started (see `run_settings`); kept for a failed run too.
     settings: dict[str, Any] | None = None
+    reply_seconds: list[float] = []
 
 
 class _Outcome(NamedTuple):
@@ -298,12 +301,15 @@ async def run_task[AnswerT: pydantic.BaseModel](
     error = None
     turns = input_tokens = output_tokens = 0
     model_cost_usd = 0.0
+    reply_seconds: list[float] = []
     while turns < MAX_TURNS:
+        asked = time.perf_counter()
         try:
             reply = await model.complete(run.messages, run.tools, str(agent_run_id))
         except ModelCallFailed as failure:
             status, error = "failed", str(failure)
             break
+        reply_seconds.append(round(time.perf_counter() - asked, 3))
         turns += 1
         input_tokens += reply.input_tokens
         output_tokens += reply.output_tokens
@@ -329,6 +335,7 @@ async def run_task[AnswerT: pydantic.BaseModel](
         messages=run.messages,
         tool_calls=run.tool_calls,
         settings=settings,
+        reply_seconds=reply_seconds,
     )
     logger.info(
         "agent_run_finished",

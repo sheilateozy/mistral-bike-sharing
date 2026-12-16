@@ -3,6 +3,7 @@
 import datetime
 import json
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -298,6 +299,8 @@ async def test_a_model_call_that_fails_ends_the_run_as_failed(runner: sql.QueryR
     ]
     assert len(record.tool_calls) == 1
     assert (record.input_tokens, record.output_tokens) == (1000, 50)
+    # Only the reply that came is timed; the failed call is not a reply.
+    assert len(record.reply_seconds) == 1
 
 
 async def test_the_model_cannot_set_a_search_cutoff_through_the_tools_arguments(
@@ -506,3 +509,42 @@ async def test_a_limited_search_shows_the_model_the_cut_pages_and_saves_the_whol
     ]  # fmt: skip
     assert searched.result["full_results"][0]["highlights"] == ["Départ à 14h de République."]
     assert searched.row_count == 2
+
+
+class SlowModel(ScriptedModel):
+    """A scripted model whose replies take the given seconds on the loop's clock."""
+
+    def __init__(self, delays: list[float], *replies: model.ModelReply | Exception) -> None:
+        super().__init__(*replies)
+        self._delays = delays
+        self.now = 1000.0
+
+    def perf_counter(self) -> float:
+        """The loop's clock: it moves only while the model replies."""
+        return self.now
+
+    async def complete(
+        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
+    ) -> model.ModelReply:
+        """Take the next delay, then give the next scripted reply."""
+        self.now += self._delays.pop(0)
+        return await super().complete(messages, tools, cache_key)
+
+
+async def test_each_model_reply_is_timed_in_order_and_never_shown_in_the_messages(
+    runner: sql.QueryRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scripted = SlowModel(
+        [4.25, 0.5],
+        says(call("query_data", query="select 1 limit 1", objective="x")),
+        says(call("submit_decision", decision="keep", reason="Nothing nearby.")),
+    )
+    monkeypatch.setattr(loop, "time", scripted)
+
+    record = await run(scripted, runner)
+
+    assert (record.turns, record.reply_seconds) == (2, [4.25, 0.5])
+    # The judges read the messages: the times are not in them.
+    said = json.dumps(record.messages) + json.dumps(scripted.seen)
+    assert "seconds" not in said
+    assert "4.25" not in said

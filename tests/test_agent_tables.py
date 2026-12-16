@@ -84,6 +84,7 @@ COLUMNS = {
         "task",
         "clock",
         "settings",
+        "reply_seconds",
     ],
     "tool_calls": [
         "agent_run_id",
@@ -234,7 +235,7 @@ COLUMNS_BEFORE_REMOVAL = {
         "decision",
         "move",
         "reason",
-        *COLUMNS["agent_runs"][10:],
+        *(name for name in COLUMNS["agent_runs"][10:] if name != "reply_seconds"),
     ],
 }
 
@@ -317,6 +318,7 @@ def agent_run(**changed: object) -> Row:
         "task": "station",
         "clock": CLOCK,
         "settings": {"model": "mistral-large", "max_turns": 100, "tools": [{"type": "function"}]},
+        "reply_seconds": [2.5, 0.75, 11.125],
     } | changed
 
 
@@ -880,7 +882,7 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
     for sql in (upgrade, downgrade):
         # Each revision's SQL starts with a "-- Running upgrade A -> B" line.
         revisions = sql.split("-- Running ")[1:]
-        assert len(revisions) == 6
+        assert len(revisions) == 7
         for revision in revisions:
             first_statement = revision.split("\n", 1)[1].strip().split(";")[0]
             assert first_statement == "SET LOCAL lock_timeout = '5s'", revision
@@ -1044,4 +1046,36 @@ def test_undoing_the_uncapped_list_revision_fails_while_a_rank_above_five_is_sav
     finally:
         engine.dispose()
         empty_the_agent_tables(database_url)
+        alembic.command.upgrade(config, "head")
+
+
+REPLY_TIMES_REVISION = "9f1c2e7a4b60"
+
+
+def test_the_reply_times_revision_can_be_undone_and_applied_again(database_url: str) -> None:
+    config = alembic_config(database_url)
+    engine = sqlalchemy.create_engine(database_url)
+    try:
+        with engine.begin() as connection:
+            connection.execute(sqlalchemy.insert(AgentRun).values(**agent_run()))
+        alembic.command.downgrade(config, "4e7b65011bee")
+        assert "reply_seconds" not in agent_columns(database_url)["agent_runs"]
+        alembic.command.upgrade(config, REPLY_TIMES_REVISION)
+        assert agent_columns(database_url) == COLUMNS
+        with engine.connect() as connection:
+            # A run saved before the column has no times: NULL, not an empty list.
+            saved = connection.execute(sqlalchemy.select(AgentRun.reply_seconds)).scalar_one()
+        assert saved is None
+        with engine.connect() as connection:
+            kind = connection.execute(
+                sqlalchemy.text(
+                    "SELECT format_type(atttypid, atttypmod) FROM pg_attribute"
+                    " WHERE attrelid = 'agent.agent_runs'::regclass AND attname = 'reply_seconds'"
+                )
+            ).scalar_one()
+        assert kind == "double precision[]"
+    finally:
+        with engine.begin() as connection:
+            connection.execute(sqlalchemy.delete(AgentRun))
+        engine.dispose()
         alembic.command.upgrade(config, "head")

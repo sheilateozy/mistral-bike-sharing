@@ -8,7 +8,7 @@ import pytest
 from tests.review.station.factories import anomaly_facts, station_facts
 from velib.agent.review.station.task import StationTask
 
-BASE_KINDS = ["station_fault", "faulty_bikes", "access_blocked", "other"]
+BASE_KINDS = ["station_fault", "access_blocked", "other"]
 ANOMALY_KINDS = ["unusual_demand", "ordinary", "unexplained"]
 
 
@@ -53,11 +53,9 @@ def test_the_schema_has_the_verified_shape_for_a_need_list_station() -> None:
     assert reports["type"] == "array"
     assert "minItems" not in reports
     assert (report["type"], report["additionalProperties"]) == ("object", False)
-    assert report["required"] == ["kind", "faulty_bikes_count", "reason"]
+    assert report["required"] == ["kind", "reason"]
     assert report["properties"]["kind"]["type"] == "string"
     assert report["properties"]["kind"]["enum"] == BASE_KINDS
-    assert report["properties"]["faulty_bikes_count"]["type"] == ["integer", "null"]
-    assert report["properties"]["faulty_bikes_count"]["minimum"] == 0
     assert report["properties"]["reason"]["type"] == "string"
 
 
@@ -115,7 +113,7 @@ def test_a_good_answer_passes_and_keeps_its_values() -> None:
     task = StationTask(station_facts())
     answer = submitted(
         task,
-        [{"kind": "other", "faulty_bikes_count": None, "reason": "A note [q1]."}],
+        [{"kind": "other", "reason": "A note [q1]."}],
         decision="change",
         direction="add_bikes",
         bikes_needed=2,
@@ -140,10 +138,11 @@ def test_a_good_answer_passes_and_keeps_its_values() -> None:
         ({"bikes_needed": True}, None),
         ({"reason": ""}, None),
         ({"note": "extra"}, None),
-        ({}, [{"kind": "ordinary", "faulty_bikes_count": None, "reason": "x"}]),  # anomaly only
-        ({}, [{"kind": "faulty_bikes", "faulty_bikes_count": -2, "reason": "x"}]),
-        ({}, [{"kind": "other", "reason": "x"}]),  # a field left out
-        ({}, [{"kind": "other", "faulty_bikes_count": None, "reason": ""}]),  # an empty reason
+        ({}, [{"kind": "ordinary", "reason": "x"}]),  # anomaly only
+        ({}, [{"kind": "faulty_bikes", "reason": "x"}]),  # not a kind any more
+        ({}, [{"kind": "other", "faulty_bikes_count": 2, "reason": "x"}]),  # no such field
+        ({}, [{"kind": "other"}]),  # a field left out
+        ({}, [{"kind": "other", "reason": ""}]),  # an empty reason
     ],
 )
 def test_an_answer_the_schema_forbids_is_refused(
@@ -164,7 +163,7 @@ def test_a_field_left_out_of_the_move_is_refused() -> None:
 
 def test_an_anomaly_run_takes_the_anomaly_kinds_and_refuses_no_report() -> None:
     task = StationTask(anomaly_facts())
-    report = {"kind": "unexplained", "faulty_bikes_count": None, "reason": "Nothing found."}
+    report = {"kind": "unexplained", "reason": "Nothing found."}
     assert submitted(task, [report]).reports[0].kind == "unexplained"
     with pytest.raises(pydantic.ValidationError, match="reports"):
         submitted(task, [])
@@ -185,6 +184,6 @@ def test_the_reasons_carry_their_length_limits_and_reports_are_only_for_action()
         report_reason
     )
     assert "what it means for the operator" not in report_reason
-    assert "how the count was estimated" in report_reason
+    assert "count" not in report_reason
     assert "act on" in reports["description"]
     assert "usual case" in reports["description"]

@@ -61,6 +61,7 @@ def add_run(
             output_tokens=record.output_tokens,
             cost_usd=decimal.Decimal(f"{record.cost_usd:.6f}"),
             messages=storable(record.messages),
+            reply_seconds=record.reply_seconds,
         )
     )
     session.add_all(

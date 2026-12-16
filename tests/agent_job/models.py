@@ -65,7 +65,6 @@ class StationModels:
             reports = [
                 {
                     "kind": self._anomaly_kind,
-                    "faulty_bikes_count": None,
                     "reason": self._report_reason,
                 }
             ]

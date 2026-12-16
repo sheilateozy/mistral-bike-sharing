@@ -37,7 +37,7 @@ REPORT_REASON_MAX_WORDS: Final = 80
 NOTE_REFUSED_ABOVE: Final = 170
 
 # The kinds of report every run may give, and those only a run where an anomaly fired may.
-REPORT_KINDS: Final = ("station_fault", "faulty_bikes", "access_blocked", "other")
+REPORT_KINDS: Final = ("station_fault", "access_blocked", "other")
 ANOMALY_REPORT_KINDS: Final = ("unusual_demand", "ordinary", "unexplained")
 
 _KEEP_NULL: Final = (
@@ -156,12 +156,6 @@ class StationTask:
                     f"{'remove' if removing else 'add'} only {room} bikes "
                     f"({self.facts.bikes_now} bikes in {self.facts.docks} docks)."
                 )
-        problems += [
-            f"Report {number} has kind {report.kind}, so its faulty_bikes_count must be null: "
-            "only a faulty_bikes report counts bikes."
-            for number, report in enumerate(answer.reports, start=1)
-            if report.kind != "faulty_bikes" and report.faulty_bikes_count is not None
-        ]
         problems += self._length_problems(answer)
         if self.facts.anomaly_fired and not answer.reports:
             problems.append(
@@ -201,18 +195,12 @@ class StationTask:
                         "description": "What kind of thing it is, from the kinds of report in "
                         "your instructions.",
                     },
-                    "faulty_bikes_count": {
-                        "type": ["integer", "null"],
-                        "minimum": 0,
-                        "description": "Your estimate of how many bikes at the station are "
-                        "broken. null unless kind is faulty_bikes.",
-                    },
                     "reason": {
                         "type": "string",
                         "description": "At most 4 sentences and "
                         f"{REPORT_REASON_MAX_WORDS} words: what is wrong and the evidence for it. It "
                         "never says what the operator should do; the page adds that from the "
-                        f"kind. For faulty_bikes, how the count was estimated. {_CITE}",
+                        f"kind. {_CITE}",
                     },
                 }
             ),

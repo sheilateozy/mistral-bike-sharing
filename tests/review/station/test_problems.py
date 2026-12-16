@@ -26,9 +26,9 @@ def problems(
     return task.problems(answer)
 
 
-def report(kind: str, count: int | None = None) -> dict[str, Any]:
+def report(kind: str) -> dict[str, Any]:
     """One report of `kind`."""
-    return {"kind": kind, "faulty_bikes_count": count, "reason": "Seen [q1]."}
+    return {"kind": kind, "reason": "Seen [q1]."}
 
 
 def test_a_plain_keep_passes() -> None:
@@ -137,13 +137,6 @@ def test_a_removal_must_fit_the_bikes_there_are() -> None:
     (found,) = task.problems(answer)
     assert "move.bikes_needed" in found
     assert "3" in found
-
-
-def test_a_faulty_bikes_count_goes_only_with_faulty_bikes() -> None:
-    assert problems([report("faulty_bikes", 3), report("faulty_bikes")]) == []
-    found = problems([report("station_fault", 2)])
-    assert len(found) == 1
-    assert "faulty_bikes_count" in found[0]
 
 
 def test_an_anomaly_run_needs_a_report() -> None:

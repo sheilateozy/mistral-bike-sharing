@@ -70,9 +70,7 @@ EARLIER = EarlierAnswer(
     bikes_needed=4,
     by_when="13:00",
     reason="A market fills the square on Tuesdays.",
-    reports=[
-        EarlierReport(kind="faulty_bikes", faulty_bikes_count=3, reason="Three bikes never left.")
-    ],
+    reports=[EarlierReport(kind="station_fault", reason="Its count has not moved since 09:00.")],
     note_for_next_run="No transport strike today. Market until 13:30.",
 )
 
@@ -89,6 +87,9 @@ def station_facts(**changes: Any) -> StationFacts:
         "anomaly_fired": False,
         "station_id": 213688169,
         "name": "Godard - Rivoli",
+        "latitude": 48.860112345,
+        "longitude": 2.341287654,
+        "arrondissement": 1,
         "bikes_now": 18,
         "docks": 20,
         "proposal": Proposal(direction="remove_bikes", bikes_needed=6, by_when="15:00"),

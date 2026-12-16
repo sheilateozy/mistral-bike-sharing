@@ -80,7 +80,7 @@ Key: `(clock, station_id)`. One row for each station on either list that hour. A
 | `decision` | `keep` (code's proposal stands) or `change`. NULL for a fallback. |
 | `direction`, `bikes_needed`, `by_when`, `deadline_ts` | The move that was saved, as in `needs`. With `keep`, code's own proposal. `direction` and `by_when` are NULL when `bikes_needed` is 0. |
 | `reason` | Why. Labels such as [q2] in it belong to that run and mean nothing in yours. |
-| `reports` | What the operator was told, as a JSON list of objects with `kind`, `faulty_bikes_count` and `reason`. |
+| `reports` | What the operator was told, as a JSON list of objects with `kind` and `reason`. |
 | `note_for_next_run` | What that run left for the next run at the station: facts it checked, with their hours or dates. Never shown to the operator. |
 
 Nothing here says whether the operator carried out an earlier move.

@@ -31,7 +31,7 @@ def answer(
 
 
 def test_a_keep_saves_codes_proposal_with_the_agents_reason_and_reports() -> None:
-    report = {"kind": "faulty_bikes", "faulty_bikes_count": 3, "reason": "Never left [q1]."}
+    report = {"kind": "station_fault", "reason": "Its count is frozen [q1]."}
     saved = final_move(FACTS, answer([report], note="No strike today [w1]."))
     assert saved.model_dump() == {
         "decision": "keep",

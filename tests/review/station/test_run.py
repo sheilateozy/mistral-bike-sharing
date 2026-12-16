@@ -47,9 +47,7 @@ async def test_a_bad_label_is_refused_by_name_and_the_fixed_answer_is_accepted(
     }
     good = {
         "move": KEEP_MOVE | {"reason": "Pick-ups total 60 [q1], as usual [context]."},
-        "reports": [
-            {"kind": "faulty_bikes", "faulty_bikes_count": 2, "reason": "Two never left [q1]."}
-        ],
+        "reports": [{"kind": "station_fault", "reason": "No pick-up for hours [q1]."}],
         "note_for_next_run": None,
     }
     scripted = ScriptedModel(
@@ -85,7 +83,10 @@ async def test_a_bad_label_is_refused_by_name_and_the_fixed_answer_is_accepted(
         6,
         "15:00",
     )
-    assert saved.reports[0].faulty_bikes_count == 2
+    assert saved.reports[0].model_dump() == {
+        "kind": "station_fault",
+        "reason": "No pick-up for hours [q1].",
+    }
 
 
 async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
@@ -93,7 +94,7 @@ async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
 ) -> None:
     task = StationTask(anomaly_facts())
     keep_with_number = {"move": KEEP_MOVE | {"bikes_needed": 3, "reason": "x"}, "reports": [
-        {"kind": "ordinary", "faulty_bikes_count": None, "reason": "Rain [context]."}],
+        {"kind": "ordinary", "reason": "Rain [context]."}],
         "note_for_next_run": None}  # fmt: skip
     scripted = ScriptedModel(
         says(
