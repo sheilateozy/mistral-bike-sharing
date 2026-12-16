@@ -819,11 +819,11 @@ def test_step_labels_are_chips_and_tool_names_are_not_monospace(
 # (milliseconds, as it reads): tenths of a second rounded up, and whole seconds
 # rounded up past a minute, so no timing ever reads shorter than it took.
 TIMINGS = (
-    (55, "0.1 s"),
-    (1_201, "1.3 s"),
-    (1_230, "1.3 s"),
-    (59_901, "1 min 00 s"),
-    (61_001, "1 min 02 s"),
+    (55, "0.1s"),
+    (1_201, "1.3s"),
+    (1_230, "1.3s"),
+    (59_901, "1 min 00s"),
+    (61_001, "1 min 02s"),
 )
 
 
@@ -843,7 +843,7 @@ def test_timings_read_in_seconds_rounded_up(page: playwright.sync_api.Page, base
     for index, (_, shown) in enumerate(TIMINGS):
         row = steps.get_by_role("button").filter(has_text=f"Timed call {index}")
         expect(row).to_contain_text(shown)
-    expect(steps).not_to_contain_text(re.compile(r"\d ms\b|0\.0 s|60\.0 s|60 s"))
+    expect(steps).not_to_contain_text(re.compile(r"\d ms\b|0\.0s|60\.0s|60s"))
 
 
 def test_result_tables_round_align_and_mark_empty_cells(
@@ -1108,3 +1108,36 @@ def test_a_click_on_a_card_shows_more_and_less_but_never_on_its_links(
     # "View trace" keeps its own action.
     card.get_by_role("button", name=re.compile("^View trace of ")).click()
     expect(page.get_by_role("dialog")).to_be_visible()
+
+
+def test_a_failed_call_reads_input_then_its_error_as_output(
+    page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any]
+) -> None:
+    run = next(s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"])
+    run_id = run["decision"]["agent_run_id"]
+
+    def failed(route: playwright.sync_api.Route) -> None:
+        body = route.fetch().json()
+        call = next(c for step in body["steps"] for c in step.get("tools", []))
+        call.update(
+            tool="query_data",
+            ok=False,
+            error="Syntax error near FROM.",
+            answer=None,
+            arguments={"sql": "SELECT 1 FROM"},
+        )
+        route.fulfill(json=body)
+
+    page.route(f"**/api/sources/development/runs/{run_id}", failed)
+    page.goto(f"{base_url}/{PAGE}&hour={HOUR}&run={run_id}&step=call-1")
+    detail = page.get_by_role("region", name="Step detail")
+    expect(detail.get_by_text("Syntax error near FROM.")).to_be_visible()
+    error = detail.get_by_text("Syntax error near FROM.")
+    shown = [detail.get_by_role("heading", name=n, exact=True) for n in ("Input", "Output")]
+    tops = [box["y"] for box in (h.bounding_box() for h in [*shown, error]) if box]
+    assert len(tops) == 3
+    assert tops == sorted(tops)
+    # The failed step's name alone is rose: no bar beside it.
+    steps = page.get_by_role("navigation", name="Steps of the run")
+    step = steps.get_by_role("button").filter(has_text="query_data, failed").first
+    expect(step).to_have_css("box-shadow", "none")

@@ -24,14 +24,14 @@ export function callName(call: ToolStep): string {
   return call.ok ? call.tool : `${call.tool}, failed`;
 }
 
-/** The small numbers at the right of a call: rows or pages, then time. */
+/** The small numbers at the right of a call: rows or websites, then time. */
 export function callMeta(call: ToolStep): string {
   const parts: string[] = [];
   if (call.tool === "query_data" && call.row_count !== null) {
     parts.push(call.row_count === 1 ? "1 row" : `${call.row_count} rows`);
   }
   if (call.tool === "web_search" && call.row_count !== null) {
-    parts.push(call.row_count === 1 ? "1 page" : `${call.row_count} pages`);
+    parts.push(call.row_count === 1 ? "1 website" : `${call.row_count} websites`);
   }
   if (call.duration_ms !== null && call.tool !== "submit_decision") {
     parts.push(duration(call.duration_ms));

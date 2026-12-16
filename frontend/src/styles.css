@@ -1326,16 +1326,15 @@ a.cite:hover {
   gap: 1px;
 }
 
-.step[data-kind="turn"] .step-name {
-  color: var(--ink-soft);
-}
-
 .step-title {
   display: inline-flex;
   align-items: baseline;
   flex-wrap: wrap;
+  column-gap: 8px;
 }
 
+/* Thinking reads like the calls around it. */
+.step[data-kind="turn"] .step-title > span:first-child,
 .step[data-kind="call"] .step-title > span:first-child {
   font-weight: 550;
   font-size: 0.88rem;
@@ -1367,11 +1366,7 @@ a.cite:hover {
   color: var(--remove);
 }
 
-/* A failed call: rose, so it stands out in the list. */
-.step[data-bad="true"] {
-  box-shadow: inset 2px 0 0 var(--alert);
-}
-
+/* A failed call: its name in rose, nothing more. */
 .step[data-bad="true"] .step-name > span:first-child {
   color: var(--alert);
 }
@@ -1456,6 +1451,7 @@ a.cite:hover {
 }
 
 .detail .call-title .label-chip {
+  margin-left: 8px;
   font-size: 0.7rem;
   font-weight: 500;
 }

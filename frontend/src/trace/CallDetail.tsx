@@ -159,7 +159,7 @@ function SearchOutput({ call, cite }: { call: ToolStep; cite: string | null }) {
   );
 }
 
-/** A call's input and output, readable, with a failure's error first. */
+/** A call's input, then its output: a failed call's output is its error. */
 export function CallBody({
   call,
   trace,
@@ -187,21 +187,27 @@ export function CallBody({
       </div>
     );
   }
+  const known = call.tool === "query_data" || call.tool === "web_search";
   return (
     <div className="call-body">
-      {!call.ok && call.error && <div className="error-box">{call.error}</div>}
-      {(call.tool === "query_data" || call.tool === "web_search") && <h4>Input</h4>}
+      {known && <h4>Input</h4>}
       {call.tool === "query_data" && <QueryInput call={call} />}
       {call.tool === "web_search" && (
         <pre className="code">
           <code>{text(call.arguments.query)}</code>
         </pre>
       )}
-      {call.ok && (call.tool === "query_data" || call.tool === "web_search") && (
+      {call.ok && known && (
         <>
           <h4>Output</h4>
           {call.tool === "query_data" && <QueryOutput call={call} />}
           {call.tool === "web_search" && <SearchOutput call={call} cite={cite} />}
+        </>
+      )}
+      {!call.ok && call.error && (
+        <>
+          {known && <h4>Output</h4>}
+          <div className="error-box">{call.error}</div>
         </>
       )}
     </div>
