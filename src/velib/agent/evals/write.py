@@ -28,6 +28,7 @@ from collections.abc import Sequence
 
 import sqlalchemy
 
+from velib import models
 from velib.agent import tables
 from velib.agent.evals import eval_rows, forecast_scores, score, store
 from velib.agent.evals.eval_rows import EvalRow
@@ -49,7 +50,12 @@ async def write_scores(
         session_factory, run_kind=run_set.run_kind, label=run_set.label, stations=stations
     )
     rows = eval_rows.day_saves_so_far(scores.hours, run_set)
-    days = eval_rows.day_saves(scores.days, run_set, scores.hours_run)
+    async with session_factory() as session:
+        found = await session.execute(
+            sqlalchemy.select(models.Station.station_id, models.Station.name)
+        )
+        names = {row.station_id: row.name for row in found}
+    days = eval_rows.day_saves(scores.days, run_set, scores.hours_run, names)
     rows += days
     if days:
         finished = {row.paris_day.isoformat() for row in days if row.paris_day}
