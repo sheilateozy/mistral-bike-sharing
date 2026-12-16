@@ -9,8 +9,10 @@ from typing import Any
 import pydantic
 import pytest
 
+from tests.review.station.factories import anomaly_facts
 from velib.agent.evals import claude, eval_rows, grounding, saved_runs
 from velib.agent.evals.grounding import Claims, Support
+from velib.agent.review.station.prompt import system_prompt
 
 RUN = uuid.UUID(int=7)
 STATION_NAME = "Danton - Serpente"
@@ -322,3 +324,16 @@ async def test_a_refused_check_means_the_run_is_not_judged() -> None:
 
     with pytest.raises(claude.CallFailed, match="refused"):
         await grounding.ground(_run(), fake)
+
+
+def test_step_2_reads_times_by_the_rules_the_agent_was_given() -> None:
+    """The checker gets the agent's own "# Times" wording, so the two can't disagree."""
+    agent = " ".join(system_prompt(anomaly_facts()).split())
+
+    assert grounding.AGENT_TIMES in agent
+    assert grounding.AGENT_TIMES in " ".join(grounding.CHECK_INSTRUCTIONS.split())
+    for rule in (
+        "08:00 UTC is the hour from 08:00 to 09:00 in Paris",
+        "15-minute row",
+    ):
+        assert rule in " ".join(grounding.CHECK_INSTRUCTIONS.split())
