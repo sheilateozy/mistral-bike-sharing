@@ -202,3 +202,24 @@ async def test_a_judged_row_keeps_the_model_that_judged_it(
     async with session_factory() as session:
         judges = (await session.execute(sqlalchemy.select(Eval.judged_by))).scalars().all()
     assert judges == ["claude-haiku-5-5"]
+
+
+async def test_a_days_report_key_row_is_written_with_who_made_the_key(
+    session_factory: SessionFactory,
+) -> None:
+    """report_key: one row a day, the share of reports judged right."""
+    key = EvalRow(
+        "report_key",
+        "replay",
+        "set-a",
+        0,
+        {"reports": [], "missed": []},
+        paris_day=DAY,
+        judged_by="claude-fable-5-2",
+    )
+
+    await save_rows(session_factory, [key])
+
+    async with session_factory() as session:
+        stored = (await session.execute(sqlalchemy.select(Eval.metric, Eval.judged_by))).all()
+    assert [tuple(row) for row in stored] == [("report_key", "claude-fable-5-2")]

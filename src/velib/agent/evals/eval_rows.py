@@ -31,6 +31,7 @@ type Metric = Literal[
     "trace_judge",
     "report_case",
     "report_held_up",
+    "report_key",
 ]
 
 
