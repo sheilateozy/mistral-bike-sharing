@@ -30,7 +30,7 @@ import pydantic
 from velib.agent.evals import claude
 from velib.agent.evals.saved_runs import SavedRun
 
-PROMPT_VERSION: Final = "judge-2026-12-16.4"
+PROMPT_VERSION: Final = "judge-2026-12-16.5"
 EFFORT: Final[claude.Effort] = "high"
 MAX_TOKENS: Final = 16_000
 
@@ -88,7 +88,7 @@ Sound. The station is full in a busy hour. The agent makes two queries and one s
 
 - move: checks 1 to 5. reports: checks 6 and 7. Checks 8 and 9 count for the one they touched. For each, give a verdict and reasons.
 - verdict: "sound" or "not_sound".
-- reasons: the evidence in the run that decides the verdict, in at most 3 short sentences of plain English. Cite labels such as [q2] or [w1]. If the verdict is "not_sound", name the check that fails, and the step where it went wrong first."""
+- reasons: the evidence in the run that decides the verdict, in at most 3 short sentences of plain English. Cite labels such as [q2] or [w1]. The reader has never seen these checks: say what went wrong in plain words, and never write a check number, a turn number or the word "code". Call the number the agent was given "the proposed move". If the verdict is "not_sound", start with the mistake that decides it."""
 
 
 class Verdict(pydantic.BaseModel):
@@ -96,7 +96,11 @@ class Verdict(pydantic.BaseModel):
 
     verdict: Literal["sound", "not_sound"]
     reasons: str = pydantic.Field(
-        description="The evidence in the run that decides the verdict, with its labels."
+        description=(
+            "The evidence in the run that decides the verdict, with its labels, in at most 3 "
+            "short sentences of plain English. Never write a check number, a turn number or "
+            'the word "code"; call the number the agent was given "the proposed move".'
+        )
     )
 
 

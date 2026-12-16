@@ -41,9 +41,12 @@ def test_the_instructions_are_the_specs_word_for_word() -> None:
         "You check the reasoning of an AI agent that advises a bike-share operator. Each hour,"
     )
     assert trace_judge.INSTRUCTIONS.endswith(
-        'If the verdict is "not_sound", name the check that fails, and the step where it went '
-        "wrong first."
+        "The reader has never seen these checks: say what went wrong in plain words, and never "
+        'write a check number, a turn number or the word "code". Call the number the agent was '
+        'given "the proposed move". If the verdict is "not_sound", start with the mistake that '
+        "decides it."
     )
+    assert "in at most 3 short sentences" in trace_judge.INSTRUCTIONS
     for heading in (
         "# Checks for a changed move",
         "# Check for a kept move",
@@ -62,7 +65,7 @@ def test_the_instructions_are_the_specs_word_for_word() -> None:
     assert "in at most 3 short sentences" in told
     # The example of the count stuck at 3 is gone.
     assert "stuck at 3" not in told
-    assert trace_judge.PROMPT_VERSION == "judge-2026-12-16.4"
+    assert trace_judge.PROMPT_VERSION == "judge-2026-12-16.5"
 
 
 async def test_one_call_sends_the_instructions_then_the_runs_own_saved_instructions() -> None:
@@ -195,3 +198,17 @@ def test_check_3_asks_for_the_facts_direction_first_then_compares_it_with_the_ch
     # Worked out from where riders start and end, not taken from the agent's own words.
     assert "people leaving a place near the station take bikes from it" in check
     assert "not from the agent's own account" in check
+
+
+def test_the_reasons_field_repeats_the_limit_and_the_no_numbers_rule() -> None:
+    """Older rows ignored the prompt's limit, so the schema says it again."""
+    told = Verdict.model_json_schema()["properties"]["reasons"]["description"]
+
+    for rule in (
+        "at most 3 short sentences",
+        "check number",
+        "turn number",
+        '"code"',
+        "the proposed move",
+    ):
+        assert rule in told
