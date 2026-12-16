@@ -7,7 +7,9 @@ Or the forecast metrics (accuracy against averages, honest chances) of the saved
 Timestral runs on those days: `--forecast-days FIRST LAST`, which writes summary.json.
 
 Or score every run set's saved runs and days and write the score rows the activity
-page reads to `agent.evals`: `--write-scores` (move_saves and day_saves_so_far).
+page reads to `agent.evals`: `--write-scores` (move_saves and day_saves_so_far). With
+`--live`, the live set alone: what the hourly score CronJob runs
+(deploy/eval-scores/cronjob.yaml).
 
 Reads the database named by DATABASE_URL. Only `--write-scores` writes to it, and
 only to `agent.evals`. The other results go to DIR: decisions.csv, averages.csv,
@@ -24,10 +26,12 @@ from collections.abc import Sequence
 import structlog
 
 from velib import db
+from velib.agent import tables
 from velib.agent.evals import forecast_scores, sizing, write
 from velib.agent.evals.score import score_code_days, score_label
 from velib.agent.evals.sizing import Rule as Sizing
 from velib.agent.job import needs
+from velib.agent.job.run import RunSet
 from velib.agent.job.settings import development_stations
 from velib.config import DatabaseSettings
 from velib.logs import configure_logging
@@ -78,12 +82,19 @@ async def _main(
     )
 
 
-async def _write_main() -> None:
-    """Score every run set and write its rows, on the database the settings name."""
+async def _write_main(*, live_only: bool) -> None:
+    """Score every run set (or the live one alone) and write its rows, on the database the settings name.
+
+    Each set is scored whole, every hour so far, so a run that was missed is caught
+    up by the next.
+    """
     engine = db.make_engine(DatabaseSettings().database_url)
     try:
         sessions = db.make_session_factory(engine)
-        for run_set in await write.run_sets(sessions):
+        run_sets = (
+            [RunSet(tables.RunKind.LIVE, None)] if live_only else await write.run_sets(sessions)
+        )
+        for run_set in run_sets:
             rows = await write.write_scores(sessions, run_set, development_stations())
             log.info(
                 "eval_scores_written",
@@ -159,10 +170,17 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="with --earlier-cap: drop needs of 0 bikes before the first N are taken",
     )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="with --write-scores: the live set alone, not the replay labels",
+    )
     parser.add_argument("--out", type=pathlib.Path, help="folder for the results")
     arguments = parser.parse_args(argv)
     if (arguments.out is None) != arguments.write_scores:
         parser.error("--out is needed, except with --write-scores, which writes no file")
+    if arguments.live and not arguments.write_scores:
+        parser.error("--live goes with --write-scores only")
     if not arguments.code_days and (
         arguments.order
         or arguments.sizing != "code"
@@ -174,7 +192,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.error("--drop-zero goes with --earlier-cap: the job's list already drops needs of 0")
     configure_logging("INFO")
     if arguments.write_scores:
-        asyncio.run(_write_main())
+        asyncio.run(_write_main(live_only=arguments.live))
         return
     if arguments.forecast_days:
         asyncio.run(_forecast_main(arguments.forecast_days, arguments.out))

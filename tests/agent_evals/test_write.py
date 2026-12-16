@@ -456,6 +456,38 @@ async def test_the_command_writes_every_run_set_with_a_finished_hour(
     assert set(live) == {0}
 
 
+async def test_the_command_writes_only_the_live_set_when_asked(
+    session_factory: SessionFactory,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The live schedule scores the live set alone: a replay set in the same database
+    gets no row, and every live hour so far is written (a missed run is caught up)."""
+    await _build(session_factory)
+    live: dict[str, object] = {"run_kind": tables.RunKind.LIVE, "label": None}
+    await save(session_factory, tables.AgentHour, [_hour(live | {"clock": T + 3 * HOUR})])
+
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(evals_command, "development_stations", lambda: [DAY_STATION])
+    refused = None
+    try:
+        await asyncio.to_thread(evals_command.main, ["--write-scores", "--live"])
+    except SystemExit as stopped:
+        refused = stopped.code
+    assert refused is None
+
+    async with session_factory() as session:
+        stored = list(await session.scalars(sqlalchemy.select(Eval)))
+    assert {row.run_kind for row in stored} == {"live"}
+    assert len(stored) == 24
+
+
+def test_live_goes_with_write_scores_only() -> None:
+    with pytest.raises(SystemExit) as stopped:
+        evals_command.main(["--label", "x", "--out", "/nowhere", "--live"])
+    assert stopped.value.code == 2
+
+
 def _hour(changed: dict[str, object]) -> dict[str, object]:
     """A finished hour of the test's run set at T, with `changed` set."""
     return {
