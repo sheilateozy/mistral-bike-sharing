@@ -17,9 +17,10 @@
 #      for llm_station, that includes the hourly job's own start-up check.
 #   3. checks, as the agent login and from the catalog alone, that the retired
 #      logins "llm" and "llm_replay" are gone, or are members of no role and
-#      hold no right in schemas agent, asof and public. That is the proof step
-#      between the two go-live steps of revision 4e7b65011bee: its migration,
-#      then deleting those two logins. No password of theirs is read.
+#      hold no right in schemas agent, asof and public. That is step 3 of
+#      revision 4e7b65011bee's go-live order: after its migration and the
+#      Terraform apply, before those two logins are deleted. No password of
+#      theirs is read.
 #
 # The one write it makes is a row in agent.forecast_runs that it deletes again
 # in the same transaction. No password is printed or put on a command line:

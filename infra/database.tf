@@ -62,7 +62,7 @@ resource "google_sql_database_instance" "main" {
     }
 
     # The collector logs in with its Google identity and has no password. Two
-    # other logins, "agent" and "llm", do have one: see logins.tf for why.
+    # other logins, "agent" and "llm_station", do have one: see logins.tf for why.
     database_flags {
       name  = "cloudsql.iam_authentication"
       value = "on"

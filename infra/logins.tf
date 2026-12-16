@@ -1,21 +1,23 @@
-# Four more database logins, next to the collector's: one for the agent's own
-# code, one for SQL that an LLM writes on a live night, one for SQL an LLM
-# writes when a past night is replayed, and one for the hourly station agent's SQL.
+# Two more database logins, next to the collector's: one for the hourly agent
+# job's own code, and one for the SQL the station agent (an LLM) writes.
 #
 #   agent        member of the role agent_rw:    reads everything, writes only schema "agent"
-#   llm          member of the role llm_ro:      reads a fixed list of tables, writes nothing
-#   llm_replay   member of the role llm_asof_ro: reads only the views of schema "asof",
-#                which keep the rows known at the run's clock; writes nothing
 #   llm_station  member of the role llm_asof_station_ro: reads only the asof views the
-#                station agent's table maps describe (not the nightly plan views, which
-#                show whether a run is live or a replay); writes nothing
+#                station agent's table maps describe, which keep the rows known at the
+#                run's clock; writes nothing
+#
+# The nightly design's two logins, llm and llm_replay, were taken out with their
+# roles (revision 4e7b65011bee). Their google_sql_user entries have
+# deletion_policy = "ABANDON", so leaving this list only makes Terraform forget
+# them: they are deleted in the database with `gcloud sql users delete`, in the
+# same go-live session (see that revision's go-live order).
 #
 # What each role may do is set in a database migration
-# (migrations/versions/5d48d6a6f74e_*.py, 09e155908d2c_*.py and c71e4d9a2b58_*.py),
-# because only the login that owns the tables can grant rights on them. A login's
-# migration must have run before the login is created: a login is made as a member
-# of its role, and the role must exist. On live, apply 09e155908d2c before the plan
-# that adds llm_replay, and c71e4d9a2b58 before the plan that adds llm_station.
+# (migrations/versions/5d48d6a6f74e_*.py and c71e4d9a2b58_*.py), because only the
+# login that owns the tables can grant rights on them. A login's migration must
+# have run before the login is created: a login is made as a member of its role,
+# and the role must exist. On live, apply c71e4d9a2b58 before the plan that adds
+# llm_station.
 # In a brand-new environment that takes two applies: first
 # everything but the logins (`terraform plan -out=FILE` with a `-target` for
 # each other file's resources, or simply before this file is added), then the
@@ -34,8 +36,6 @@ locals {
   # Login name => the one database role it is a member of.
   password_logins = {
     agent       = "agent_rw"
-    llm         = "llm_ro"
-    llm_replay  = "llm_asof_ro"
     llm_station = "llm_asof_station_ro"
   }
 

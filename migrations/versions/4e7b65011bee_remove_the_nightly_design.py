@@ -54,20 +54,10 @@ is safe. On live it held 1,525 rows, one per station.
 Go-live order on live, each step only after the one before it worked and each
 with the owner's typed go:
 
-1. A reviewed Terraform change takes `llm` and `llm_replay` out of
-   `password_logins` in infra/logins.tf, and scripts/limit_login_connections.py
-   and its test lose those two caps in the same change. Terraform lists each
-   login's role in `database_roles`. While it does, any apply after this
-   revision would try to grant the dropped roles again and fail. Apply a saved
-   plan, read whole first. List for the owner by name everything it destroys or
-   changes: the two `google_sql_user` entries, which are forgotten, not deleted,
-   because of `deletion_policy = "ABANDON"`, and everything else keyed on
-   `password_logins` (Secret Manager secrets and versions, and any IAM binding
-   on them). If the plan touches anything outside those two logins, stop.
-2. This revision on live, with the hourly job's tables, as one reviewed step.
-   Then scripts/check_logins.sh, whose catalog check proves that `llm` and
-   `llm_replay` hold no role and no right in schemas agent, asof and public.
-   Run it from 52 past the hour to 5 past the next. Both the hourly forecast
+1. This revision on live, with the hourly job's tables and the station role
+   (c71e4d9a2b58), as one reviewed step: every revision live lacks, in one
+   migration run. Its DROP ROLE also ends the two logins' memberships. Run
+   it from 52 past the hour to 5 past the next. Both the hourly forecast
    (deploy/forecast-hourly) and the agent job (deploy/agent-job) are due at 8
    past (UTC). On time, each is stopped at 36 past. A late start may still
    begin up to 5 minutes late for the forecast and up to 15 for the agent job,
@@ -94,7 +84,21 @@ with the owner's typed go:
      neither reads nor inserts. Each still reads its whole table;
    - replacing the source check on `forecast_runs` and on `forecasts`: ACCESS
      EXCLUSIVE on each table, held while the new check reads every row.
-3. In the same session, right after step 2: delete the two abandoned logins
+2. Right after step 1, and before any other Terraform apply (while Terraform
+   lists `llm` and `llm_replay` with their dropped roles in `database_roles`,
+   any apply would try to grant those roles again and fail): the reviewed
+   Terraform change that takes `llm` and `llm_replay` out of `password_logins`
+   in infra/logins.tf and adds `llm_station`, whose role step 1 made. Apply a
+   saved plan, read whole first. List for the owner by name everything it
+   destroys or changes: the two `google_sql_user` entries, which are
+   forgotten, not deleted, because of `deletion_policy = "ABANDON"` (check it
+   is in the state too, not only in the code), and everything else keyed on
+   `password_logins` (Secret Manager secrets and versions, and any IAM binding
+   on them). If the plan touches anything outside those three logins, stop.
+3. scripts/check_logins.sh, whose catalog check proves that `llm` and
+   `llm_replay` hold no role and no right in schemas agent, asof and public,
+   then scripts/limit_login_connections.py for the two remaining logins.
+4. In the same session, right after step 3: delete the two abandoned logins
    from the instance (`gcloud sql users delete`) and remove any secret of theirs
    that is left. A login with a working password that nothing manages is not
    left on the database, even with no role.
