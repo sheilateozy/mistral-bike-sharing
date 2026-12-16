@@ -45,6 +45,18 @@ def test_a_failed_writer_is_logged_and_changes_nothing() -> None:
     assert [(one["event"], one.get("exit_code")) for one in logs] == [("eval_scores_failed", 5)]
 
 
+def test_a_writer_killed_by_a_signal_is_logged_and_changes_nothing() -> None:
+    """The likeliest real failure: the kernel's out-of-memory killer ends the writer
+    with SIGKILL (Popen gives -9)."""
+    killed = _python("import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
+    with structlog.testing.capture_logs() as logs:
+        code = job_then_scores.run(_python("import sys; sys.exit(1)"), killed, 30)
+    assert code == 1
+    assert [(one["event"], one.get("exit_code")) for one in logs] == [
+        ("eval_scores_failed", -signal.SIGKILL)
+    ]
+
+
 def test_a_writer_past_its_limit_is_killed_and_logged(tmp_path: pathlib.Path) -> None:
     pid_file = tmp_path / "pid"
     slow = _python(

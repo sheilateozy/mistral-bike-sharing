@@ -55,7 +55,9 @@ spec:
   # An hour never overlaps the next.
   concurrencyPolicy: Forbid
   # If the controller misses 08 past, it may still start up to 15 minutes late:
-  # the job's wait for the forecast ends at 25 past anyway.
+  # the job's wait for the forecast ends at 25 past anyway. Such a late Job is
+  # stopped up to 15 minutes later too (55 past at the latest); its agent runs
+  # still stop at 35 past, so only a hung pod or a late retry runs that long.
   startingDeadlineSeconds: 900
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

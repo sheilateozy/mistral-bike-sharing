@@ -8,7 +8,9 @@ same node, which is already up for the hour.
 
 The writer can never change the agent hour's result. The command exits with the
 agent job's exit code (128 plus the signal's number if a signal ended it, as a
-shell gives), so Kubernetes retries the hour exactly when it would have before. A
+shell gives), so Kubernetes retries the hour on the same failures as before. A
+retry starts once the write after the failed try has ended, up to `WRITER_SECONDS`
+later, so it has that much less time before the agent runs stop at 35 past. A
 writer that fails or runs past `WRITER_SECONDS` is logged (`eval_scores_failed`,
 `eval_scores_timed_out`) and stopped, and nothing else happens: the next hour's
 run scores the whole live set again, so it writes this hour's rows too.
