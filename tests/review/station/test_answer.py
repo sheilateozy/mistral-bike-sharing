@@ -132,6 +132,17 @@ def test_no_deadline_stays_none_and_a_time_not_offered_is_refused() -> None:
         ("Quiet [ q1 ,w2 ] and dry [context] .", "Quiet and dry."),
         ("No labels here.", "No labels here."),
         ("A list [1, 2] stays [note].", "A list [1, 2] stays [note]."),
+        # Any way of listing labels: words, other marks, ranges, upper case.
+        ("Trips rose [q2 and w1].", "Trips rose."),
+        ("Trips rose [q2, w1, and w3].", "Trips rose."),
+        ("Trips rose [q2 to q4] and [q2-4].", "Trips rose and."),
+        ("Pages [w1 & w2] [w1/w2] [w1 w2] [w1 \u2014 w2] [w1;w2] agree.", "Pages agree."),
+        ("It filled [Q2] at [W1, W5] by [Context].", "It filled at by."),
+        ("It filled [q2,] fast.", "It filled fast."),
+        # The gap becomes one space, so no two words are glued together.
+        ("Trips rose[q2]and fell.", "Trips rose and fell."),
+        # A bracket of words, or of words and labels, stays.
+        ("It lasts [about 30 minutes] and [see q2].", "It lasts [about 30 minutes] and [see q2]."),
     ],
 )
 def test_strip_citations_takes_out_every_label_and_tidies_the_spaces(

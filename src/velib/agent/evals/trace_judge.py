@@ -22,7 +22,6 @@ opinion of another.
 
 import dataclasses
 import json
-import re
 from collections.abc import Iterator
 from typing import Any, Final, Literal
 
@@ -30,6 +29,7 @@ import pydantic
 
 from velib.agent.evals import claude
 from velib.agent.evals.saved_runs import SavedRun
+from velib.agent.review.station.answer import strip_citations
 
 PROMPT_VERSION: Final = "judge-2026-12-16.6"
 EFFORT: Final[claude.Effort] = "high"
@@ -118,15 +118,10 @@ class SoundVerdict(pydantic.BaseModel):
         return self.move.verdict == "sound" and self.reports.verdict == "sound"
 
 
-# A bracket that holds only source labels ([q2], [w1, w5], [w1-w3], [context]), with the
-# space before it. A bracket that holds words is left alone.
-_LABEL = r"(?:[qw]\d+(?:\s*[-\u2013]\s*[qw]?\d+)?|context)"
-_LABELS_ONLY = re.compile(rf"\s*\[\s*{_LABEL}(?:\s*[,;]\s*{_LABEL})*\s*\]")
-
-
 def without_labels(verdict: Verdict) -> dict[str, str]:
-    """The verdict as saved: any bracket of labels only taken out of its reasons."""
-    return {"verdict": verdict.verdict, "reasons": _LABELS_ONLY.sub("", verdict.reasons)}
+    """The verdict as saved: any bracket of labels only taken out of its reasons, the agent's
+    own way (`strip_citations`)."""
+    return {"verdict": verdict.verdict, "reasons": strip_citations(verdict.reasons)}
 
 
 @dataclasses.dataclass(frozen=True)

@@ -268,6 +268,9 @@ def test_the_reasons_name_evidence_in_words_never_by_its_label() -> None:
         ),
         ("Two pages [w2][w4] and a count [q9; q13].", "Two pages and a count."),
         ("Pages [w1-w3] agree.", "Pages agree."),
+        ("Trips rose [q2 and w1].", "Trips rose."),
+        ("Trips rose[q2]and fell.", "Trips rose and fell."),
+        ("[Q2] The station filled.", "The station filled."),
         # A bracket that holds words stays.
         ("It lasts [about 30 minutes] only.", "It lasts [about 30 minutes] only."),
         ("Nothing to cut.", "Nothing to cut."),
