@@ -6,8 +6,8 @@
 # When the agent job has ended, whatever its result, the same pod writes the live
 # set's scores to agent.evals (velib.agent.evals.job_then_scores), on this node,
 # which is already up. The pod's exit code is the agent job's: a score write that
-# fails or runs past its 3 minutes is logged and stopped, and the next hour's run
-# writes the same rows.
+# fails or runs past its 3 minutes is logged and stopped, and one is not started
+# once the pod is being stopped; the next hour's run writes the same rows.
 #
 # Retries are Kubernetes's, not the code's: a pod that exits with an error, or
 # whose machine dies, is replaced by a new pod that runs the hour from the start

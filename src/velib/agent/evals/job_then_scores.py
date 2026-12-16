@@ -13,9 +13,12 @@ writer that fails or runs past `WRITER_SECONDS` is logged (`eval_scores_failed`,
 `eval_scores_timed_out`) and stopped, and nothing else happens: the next hour's
 run scores the whole live set again, so it writes this hour's rows too.
 
-Kubernetes stops a pod by sending SIGTERM to its first process, this one. It is
-passed on to the child that is running, so the agent job is stopped as it was
-when it was the first process.
+Kubernetes stops a pod (its deadline, or an eviction) by sending SIGTERM to its
+first process, this one, and SIGKILL 30 seconds later. The SIGTERM is passed on to
+the child that is running. An agent job that gets it stops at once; before, as the
+first process with no handler, it ignored it until the SIGKILL. Either way the
+Job's retry runs the hour again. Once a SIGTERM has come, the write isn't started
+(`eval_scores_skipped`).
 """
 
 import signal
@@ -44,8 +47,10 @@ WRITER_SECONDS: Final = 180
 def run(agent: Sequence[str], writer: Sequence[str], writer_seconds: float) -> int:
     """Run `agent`, then `writer` for at most `writer_seconds`; give the agent's exit code."""
     running: list[subprocess.Popen[bytes]] = []
+    stopping: list[int] = []
 
     def pass_on(signum: int, _frame: FrameType | None) -> None:
+        stopping.append(signum)
         for child in running:
             child.send_signal(signum)
 
@@ -54,7 +59,10 @@ def run(agent: Sequence[str], writer: Sequence[str], writer_seconds: float) -> i
         child = subprocess.Popen(agent)
         running[:] = [child]
         code = _exit_code(child.wait())
-        _write(writer, writer_seconds, running)
+        if stopping:
+            log.error("eval_scores_skipped", why="the pod is being stopped")
+        else:
+            _write(writer, writer_seconds, running)
         return code
     finally:
         signal.signal(signal.SIGTERM, previous)
@@ -64,27 +72,34 @@ def _write(
     writer: Sequence[str], writer_seconds: float, running: list[subprocess.Popen[bytes]]
 ) -> None:
     """Run the writer for at most `writer_seconds`; log, never raise, if it fails or overruns."""
-    try:
-        written = subprocess.Popen(writer)
-    except OSError as error:
-        failed: str = type(error).__name__
-    else:
-        running[:] = [written]
-        try:
-            written_code = written.wait(timeout=writer_seconds)
-        except subprocess.TimeoutExpired:
-            written.kill()
-            written.wait()
-            failed = "timed_out"
-        else:
-            if written_code == 0:
-                return
-            log.error("eval_scores_failed", exit_code=written_code)
-            return
-    if failed == "timed_out":
+    written = _start(writer)
+    if isinstance(written, OSError):
+        log.error("eval_scores_failed", error=type(written).__name__, detail=str(written))
+        return
+    running[:] = [written]
+    code = _wait(written, writer_seconds)
+    if code is None:
         log.error("eval_scores_timed_out", seconds=writer_seconds)
-    else:
-        log.error("eval_scores_failed", error=failed)
+    elif code != 0:
+        log.error("eval_scores_failed", exit_code=code)
+
+
+def _start(command: Sequence[str]) -> subprocess.Popen[bytes] | OSError:
+    """The started child, or the error that kept it from starting."""
+    try:
+        return subprocess.Popen(command)
+    except OSError as error:
+        return error
+
+
+def _wait(child: subprocess.Popen[bytes], seconds: float) -> int | None:
+    """The child's exit code, or None if it ran past `seconds` (it is then killed)."""
+    try:
+        return child.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        return None
 
 
 def _exit_code(code: int) -> int:

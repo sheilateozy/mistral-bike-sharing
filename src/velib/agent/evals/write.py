@@ -9,14 +9,13 @@ at its first build and written again by each later write: the collector rebuilds
 the newest hour until a later one is built, picking up a raw file that landed late
 (`score.score_run_set`). Once a later hour is built, more station data never changes
 a written row.
-Apart from that rebuild, a written row of the live set stays as it is on two
-assumptions about its decisions:
-
-- a missed live hour is marked missed and never run again as live, so no clock's
-  decisions are replaced after its rows are written;
-- on the cluster the live write runs in the agent job's pod after the agent hour
-  has ended (velib.agent.evals.job_then_scores), so no live hour turns OK after
-  the write that follows it.
+On the cluster the live write runs in the agent job's pod after each try of the
+agent hour (velib.agent.evals.job_then_scores). A try that fails still writes; the
+Job's retry then runs the same clock again, replacing its decisions, and its own
+write changes those rows once more. Apart from that retry and the rebuild, a
+written row of the live set stays as it is, on one assumption: once the Job and its
+retries have ended, a live hour is never run again as live, so no clock's decisions
+are replaced after its last write.
 
 A replay set can be run again on purpose; its rows then follow the new decisions.
 """

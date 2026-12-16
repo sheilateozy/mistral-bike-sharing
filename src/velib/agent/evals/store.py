@@ -7,8 +7,10 @@ one transaction. A replaced row takes the new value, details, judge and time. A 
 goes as the decimal of the float's shortest round-trip form, `repr` (a float8 cast
 would keep only 15 digits).
 
-A written row of the live set should never change (see `write`). If one does, it is
-written all the same, with a warning naming the row and its old and new value.
+A written row of the live set changes only after the collector's rebuild of the
+newest hour or a retried agent hour (see `write`). Any change is written, with a
+warning naming the row and its old and new value, so a change with neither cause
+shows up in the logs.
 """
 
 import dataclasses
@@ -76,9 +78,9 @@ async def _warn_of_live_changes(
 ) -> None:
     """Warn of each live row whose stored value the write is about to change.
 
-    The collector's rebuild of the newest hour can change one on purpose (none of
-    108,275 station-hours over 71 live hours to 16 Dec 2026); any other change breaks
-    one of `write`'s two live assumptions.
+    The collector's rebuild of the newest hour (none of 108,275 station-hours over 71
+    live hours to 16 Dec 2026) and a retried agent hour change one on purpose; any
+    other change breaks `write`'s live assumption.
     """
     live = {_key(row, key): _values(row)["value"] for row in rows if row.run_kind == "live"}
     if not live:

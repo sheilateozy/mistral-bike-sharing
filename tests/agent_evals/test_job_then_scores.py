@@ -1,5 +1,7 @@
 """The agent job's pod command: the agent hour, then the live score write, isolated."""
 
+import datetime
+import os
 import pathlib
 import signal
 import sys
@@ -10,6 +12,7 @@ import structlog
 import yaml
 
 from velib.agent.evals import job_then_scores
+from velib.agent.job.run import STOP_RUNS_AFTER
 
 
 def _python(code: str) -> list[str]:
@@ -42,13 +45,24 @@ def test_a_failed_writer_is_logged_and_changes_nothing() -> None:
     assert [(one["event"], one.get("exit_code")) for one in logs] == [("eval_scores_failed", 5)]
 
 
-def test_a_writer_past_its_limit_is_stopped_and_logged() -> None:
+def test_a_writer_past_its_limit_is_killed_and_logged(tmp_path: pathlib.Path) -> None:
+    pid_file = tmp_path / "pid"
+    slow = _python(
+        f"import os, pathlib, time; pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()));"
+        " time.sleep(60)"
+    )
     started = time.monotonic()
     with structlog.testing.capture_logs() as logs:
-        code = job_then_scores.run(_python("pass"), _python("import time; time.sleep(60)"), 1)
+        code = job_then_scores.run(_python("pass"), slow, 1)
     assert time.monotonic() - started < 20
     assert code == 0
     assert [one["event"] for one in logs] == ["eval_scores_timed_out"]
+    gone = False
+    try:
+        os.kill(int(pid_file.read_text()), 0)
+    except ProcessLookupError:
+        gone = True
+    assert gone
 
 
 def test_a_writer_that_cannot_start_is_logged_and_changes_nothing() -> None:
@@ -68,21 +82,61 @@ def test_an_agent_killed_by_a_signal_gives_the_shells_exit_code(tmp_path: pathli
     assert _read(order) == "writer\n"
 
 
-def test_a_stop_from_kubernetes_reaches_the_agent(tmp_path: pathlib.Path) -> None:
-    """Kubernetes sends SIGTERM to the pod's first process, this command: the agent,
-    still running, gets it as it would have without the wrapper. Here the agent sends
-    that SIGTERM itself, to this process, once it is ready to hear it."""
-    heard = tmp_path / "heard"
-    agent = _python(
+def _stops_its_parent(heard: pathlib.Path) -> list[str]:
+    """A child that, once it can hear SIGTERM, sends one to this process (as Kubernetes
+    would to the pod's first process) and records that it heard it passed on."""
+    return _python(
         "import os, pathlib, signal, sys\n"
         f"signal.signal(signal.SIGTERM, lambda *_: (pathlib.Path({str(heard)!r}).touch(), sys.exit(0)))\n"
-        "signal.alarm(10)\n"  # if the stop never comes, the agent dies of SIGALRM
+        "signal.alarm(10)\n"  # if the stop never comes, the child dies of SIGALRM
         "os.kill(os.getppid(), signal.SIGTERM)\n"
         "signal.pause()\n"
     )
-    code = job_then_scores.run(agent, _python("pass"), 30)
+
+
+def test_a_stop_during_the_agent_reaches_it_and_the_write_is_skipped(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The pod is being stopped (its deadline, or an eviction): the agent gets the
+    SIGTERM, and the write isn't started; the next hour's run writes the rows."""
+    heard, order = tmp_path / "heard", tmp_path / "order"
+    with structlog.testing.capture_logs() as logs:
+        code = job_then_scores.run(_stops_its_parent(heard), _append(order, "writer"), 30)
     assert heard.exists()
     assert code == 0
+    assert _read(order) == ""
+    assert [one["event"] for one in logs] == ["eval_scores_skipped"]
+
+
+def test_a_stop_during_the_write_reaches_the_writer(tmp_path: pathlib.Path) -> None:
+    heard = tmp_path / "heard"
+    code = job_then_scores.run(_python("import sys; sys.exit(4)"), _stops_its_parent(heard), 30)
+    assert heard.exists()
+    assert code == 4
+
+
+def test_the_stop_handler_before_the_run_is_put_back() -> None:
+    def before(_signum: int, _frame: object) -> None:
+        return None
+
+    previous = signal.signal(signal.SIGTERM, before)
+    try:
+        job_then_scores.run(_python("pass"), _python("pass"), 30)
+        assert signal.getsignal(signal.SIGTERM) is before
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def test_any_os_error_starting_the_writer_is_logged_and_changes_nothing(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Not only a missing program: here the writer's path is a folder."""
+    with structlog.testing.capture_logs() as logs:
+        code = job_then_scores.run(_python("pass"), [str(tmp_path)], 30)
+    assert code == 0
+    assert [(one["event"], one.get("error")) for one in logs] == [
+        ("eval_scores_failed", "PermissionError")
+    ]
 
 
 def test_the_pod_command_runs_the_agent_job_then_the_live_write(
@@ -109,14 +163,16 @@ def test_the_pod_command_runs_the_agent_job_then_the_live_write(
 
 
 def test_the_agent_jobs_pod_runs_this_command_and_its_deadline_has_room_for_the_write() -> None:
-    """The agent hour keeps its 28 minutes (8 to 36 past); the score write's limit and a
-    minute of room come on top, and the run still ends before 52 past."""
+    """The agent hour keeps its time as before: from the start at 8 past to the agent
+    runs' stop at 35 past, plus a minute to save code's proposals. The score write's
+    180 s and a minute of room come on top: 1,920 s, stopped at 40 past."""
     repo = pathlib.Path(__file__).resolve().parents[2]
     manifest = yaml.safe_load((repo / "deploy/agent-job/cronjob.yaml").read_text())
     job = manifest["spec"]["jobTemplate"]["spec"]
     [container] = job["template"]["spec"]["containers"]
     assert container["command"] == ["python", "-m", "velib.agent.evals.job_then_scores"]
     assert manifest["spec"]["schedule"] == "8 * * * *"
-    deadline = job["activeDeadlineSeconds"]
-    assert deadline - 28 * 60 >= job_then_scores.WRITER_SECONDS + 60
-    assert 8 * 60 + deadline <= 52 * 60
+    assert job_then_scores.WRITER_SECONDS == 180
+    agent_hour = STOP_RUNS_AFTER - datetime.timedelta(minutes=8) + datetime.timedelta(minutes=1)
+    expected = int(agent_hour.total_seconds()) + job_then_scores.WRITER_SECONDS + 60
+    assert job["activeDeadlineSeconds"] == expected == 1920
