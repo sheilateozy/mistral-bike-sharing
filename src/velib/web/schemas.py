@@ -76,6 +76,12 @@ class Source(pydantic.BaseModel):
     message: str | None
 
 
+class Health(pydantic.BaseModel):
+    """The server answers."""
+
+    status: Literal["ok"]
+
+
 class Sources(pydantic.BaseModel):
     """The sources this server offers, in the order the switch shows them."""
 

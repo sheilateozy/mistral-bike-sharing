@@ -3,6 +3,10 @@
 Each connection starts with `default_transaction_read_only` on, so every
 transaction on it is read-only and Postgres itself refuses a write. A statement that runs longer than `STATEMENT_TIMEOUT_MS`
 is stopped by the server, so a slow query can never hold a database.
+
+A copy of the page holds at most `MAX_CONNECTIONS` connections in all. Two sources
+that read the same database share one engine, so in the cloud, where both weeks
+read the live database, one pool holds them all.
 """
 
 import asyncio
@@ -24,6 +28,9 @@ from velib.web.schemas import Source, SourceName, SourceState
 logger = logging.getLogger(__name__)
 
 STATEMENT_TIMEOUT_MS: Final = 10_000
+# Connections one copy of the page may hold, across every source: with at most two
+# copies, the page never holds more than 8 of the database's.
+MAX_CONNECTIONS: Final = 4
 CONNECT_TIMEOUT_SECONDS: Final = 5
 # How long the page waits to learn whether a source can be read at all.
 CHECK_SECONDS: Final = 8.0
@@ -38,7 +45,8 @@ class Sources:
 
     def __init__(self, settings: WebSettings) -> None:
         self._settings = settings
-        self._engines: dict[SourceName, sqlalchemy.ext.asyncio.AsyncEngine] = {}
+        # One engine per database, keyed by its URL.
+        self._engines: dict[str, sqlalchemy.ext.asyncio.AsyncEngine] = {}
 
     @property
     def offered(self) -> list[SourceName]:
@@ -47,20 +55,27 @@ class Sources:
 
     def _url(self, name: SourceName) -> pydantic.SecretStr | None:
         """The database URL of source `name`, if this server has one."""
-        if name == "development":
-            return self._settings.development_database_url
-        return self._settings.live_database_url
+        return self._settings.url_of(name)
+
+    def pool_limit(self) -> int:
+        """The most connections one engine may hold: `MAX_CONNECTIONS` shared out
+        between the distinct databases the offered sources read."""
+        urls = {url.get_secret_value() for name in self.offered if (url := self._url(name))}
+        return MAX_CONNECTIONS // max(1, len(urls))
 
     def _engine(self, name: SourceName) -> sqlalchemy.ext.asyncio.AsyncEngine:
-        """The engine of source `name`, which must have a URL (see `check`)."""
-        if name not in self._engines:
-            url = self._url(name)
-            if url is None:
-                raise ValueError(f"source {name} has no database URL")
-            self._engines[name] = sqlalchemy.ext.asyncio.create_async_engine(
-                url.get_secret_value(),
-                pool_size=2,
-                max_overflow=2,
+        """The engine of source `name`'s database, which must have a URL (see `check`)."""
+        url = self._url(name)
+        if url is None:
+            raise ValueError(f"source {name} has no database URL")
+        key = url.get_secret_value()
+        if key not in self._engines:
+            limit = self.pool_limit()
+            self._engines[key] = sqlalchemy.ext.asyncio.create_async_engine(
+                key,
+                # Half kept open, the rest opened when busy and closed after.
+                pool_size=max(1, limit // 2),
+                max_overflow=limit - max(1, limit // 2),
                 pool_pre_ping=True,
                 pool_recycle=1800,
                 connect_args={
@@ -71,7 +86,7 @@ class Sources:
                     ),
                 },
             )
-        return self._engines[name]
+        return self._engines[key]
 
     @contextlib.asynccontextmanager
     async def session(

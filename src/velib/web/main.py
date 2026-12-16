@@ -7,6 +7,7 @@ route is a GET, and every database session is read-only.
 
 import datetime
 import logging
+import os
 import pathlib
 import uuid
 from collections.abc import AsyncGenerator, Callable
@@ -15,6 +16,7 @@ from typing import Annotated, Final
 import fastapi
 import fastapi.responses
 import sqlalchemy.exc
+import starlette.types
 
 from velib.agent.tables import RunKind
 from velib.web import reading, schemas
@@ -23,8 +25,62 @@ from velib.web.sources import Sources
 
 logger = logging.getLogger(__name__)
 
-# The page's build output, from `npm --prefix frontend run build`.
-FRONTEND_BUILD: Final = pathlib.Path(__file__).resolve().parents[3] / "frontend" / "dist"
+# The page's build output, from `npm --prefix frontend run build`. The image, which
+# installs this package away from the repo, names its copy in WEB_FRONTEND_BUILD.
+FRONTEND_BUILD: Final = pathlib.Path(
+    os.environ.get(
+        "WEB_FRONTEND_BUILD",
+        pathlib.Path(__file__).resolve().parents[3] / "frontend" / "dist",
+    )
+)
+
+# Sent with every response. The page is public, read-only and loads nothing from
+# another site; see the OWASP HTTP Headers Cheat Sheet. Search engines are told not
+# to list it (Google reads X-Robots-Tag as it reads a robots meta tag), and no
+# robots.txt hides it, or they would never see that.
+SECURITY_HEADERS: Final = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+        "form-action 'none'; frame-ancestors 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    # The run.app address is HTTPS only; browsers ignore this over plain HTTP.
+    "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Robots-Tag": "noindex, nofollow",
+}
+
+
+class SecurityHeaders:
+    """Adds `SECURITY_HEADERS` to every response, the page's files and errors included."""
+
+    def __init__(self, app: starlette.types.ASGIApp) -> None:
+        self.app = app
+        self.raw = [
+            (name.lower().encode(), value.encode()) for name, value in SECURITY_HEADERS.items()
+        ]
+
+    async def __call__(
+        self,
+        scope: starlette.types.Scope,
+        receive: starlette.types.Receive,
+        send: starlette.types.Send,
+    ) -> None:
+        """Pass the request on, and add the headers to the response's start."""
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def with_headers(message: starlette.types.Message) -> None:
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message.get("headers", []), *self.raw]
+            await send(message)
+
+        await self.app(scope, receive, with_headers)
 
 
 def get_now() -> Callable[[], datetime.datetime]:
@@ -60,6 +116,12 @@ async def ready_source(name: schemas.SourceName, sources: SourcesDep) -> Sources
 
 ReadyDep = Annotated[Sources, fastapi.Depends(ready_source)]
 api = fastapi.APIRouter(prefix="/api")
+
+
+@api.get("/health")
+async def health() -> schemas.Health:
+    """The server is up. It opens no database, so a slow database never restarts it."""
+    return schemas.Health(status="ok")
 
 
 @api.get("/sources")
@@ -122,7 +184,10 @@ async def database_failed(request: fastapi.Request, error: Exception) -> fastapi
 
 def create_app() -> fastapi.FastAPI:
     """The app: the API, plus the built page when there is one."""
-    app = fastapi.FastAPI(title="Agent activity")
+    # No interactive API docs: they load scripts from another site, which the page's
+    # Content-Security-Policy refuses. /openapi.json still describes the API.
+    app = fastapi.FastAPI(title="Agent activity", docs_url=None, redoc_url=None)
+    app.add_middleware(SecurityHeaders)
     app.include_router(api)
     app.add_exception_handler(sqlalchemy.exc.DBAPIError, database_failed)
     if FRONTEND_BUILD.is_dir():
