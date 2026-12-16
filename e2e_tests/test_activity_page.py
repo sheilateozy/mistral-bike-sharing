@@ -1290,8 +1290,8 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
         ).get_by_role("listitem")
     ).to_have_text(
         [
-            re.compile(r"^Reported: faulty bikes\s*Report reasons 0\."),
-            re.compile(r"^Reported: unusual trips: event found"),
+            re.compile(r"^Reported “Faulty bikes”\s*Report reasons 0\."),
+            re.compile(r"^Reported “Unusual trips: event found”"),
             re.compile(r"^Reported nothing"),
         ]
     )

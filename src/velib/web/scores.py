@@ -314,6 +314,49 @@ def _picked(runs: list[schemas.Judged], did: Callable[[schemas.Judged], bool]) -
     return [run.agent_run_id for run in picked]
 
 
+def _mixed(runs: list[schemas.Judged], did: Callable[[schemas.Judged], bool]) -> list[uuid.UUID]:
+    """Up to `EXAMPLES` moves, a mix of changed and kept ones (spec, "Agent judgement").
+
+    When both kinds exist, at least one of each is shown, and the third is a change if
+    there is one; with one kind only, just that kind. Within each kind the newest come
+    first (station order within an hour), and a station isn't repeated while another is
+    left. The changes are listed before the kept moves.
+    """
+    ordered = sorted(runs, key=lambda run: (-run.clock.timestamp(), run.station_id))
+    changed = [run for run in ordered if did(run)]
+    kept = [run for run in ordered if not did(run)]
+    if not changed or not kept:
+        return [run.agent_run_id for run in _one_a_station(ordered)[:EXAMPLES]]
+    n_changed = min(len(changed), EXAMPLES - 1)
+    n_kept = min(len(kept), EXAMPLES - n_changed)
+    picked: dict[bool, list[schemas.Judged]] = {True: [], False: []}
+
+    def take(kind: bool, pool: list[schemas.Judged], count: int) -> None:
+        for fresh in (True, False):
+            for run in pool:
+                if len(picked[kind]) >= count:
+                    return
+                seen = {p.station_id for p in picked[True] + picked[False]}
+                if run not in picked[kind] and not (fresh and run.station_id in seen):
+                    picked[kind].append(run)
+
+    # One of each first, so each kind gets a station of its own; then the rest.
+    take(True, changed, 1)
+    take(False, kept, 1)
+    take(True, changed, n_changed)
+    take(False, kept, n_kept)
+    return [run.agent_run_id for run in picked[True] + picked[False]]
+
+
+def _one_a_station(ordered: list[schemas.Judged]) -> list[schemas.Judged]:
+    """`ordered` with each station's first run before any station's second."""
+    first: list[schemas.Judged] = []
+    for run in ordered:
+        if run.station_id not in {p.station_id for p in first}:
+            first.append(run)
+    return first + [run for run in ordered if run not in first]
+
+
 def examples(judged: list[schemas.Judged]) -> schemas.Examples:
     """The example runs of each verdict: a changed move, or a filed report, counts as doing something."""
 
@@ -325,8 +368,8 @@ def examples(judged: list[schemas.Judged]) -> schemas.Examples:
 
     with_reports = [run for run in judged if run.reports is not None]
     return schemas.Examples(
-        move_sound=_picked([r for r in judged if r.move.sound], changed),
-        move_weak=_picked([r for r in judged if not r.move.sound], changed),
+        move_sound=_mixed([r for r in judged if r.move.sound], changed),
+        move_weak=_mixed([r for r in judged if not r.move.sound], changed),
         reports_sound=_picked([r for r in with_reports if r.reports and r.reports.sound], reported),
         reports_weak=_picked(
             [r for r in with_reports if r.reports and not r.reports.sound], reported

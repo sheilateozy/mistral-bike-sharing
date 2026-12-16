@@ -152,30 +152,55 @@ a {
   color: var(--ink-faint);
 }
 
-/* The "i" after the switch, and the note it opens below it, right-aligned. */
+/* The info mark after the switch, and the note it opens below it, right-aligned. */
 .about-weeks {
   position: relative;
   display: inline-flex;
 }
 
+/* A 28px button, so it is easy to hit, drawing a 20px disc in the switch's track colour.
+   Hover and keyboard focus lighten the disc one step and the mark to the main ink. */
 .info {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  border: 1px solid var(--ink-faint);
+  border: 0;
   border-radius: 50%;
   background: transparent;
-  color: var(--ink-soft);
-  font: italic 600 0.78rem / 1 var(--serif);
   cursor: help;
 }
 
-.info:hover,
-.info[aria-expanded="true"] {
-  border-color: var(--ink-soft);
-  color: var(--ink);
+.info-disc {
+  fill: var(--raise);
+  transition: fill 120ms;
+}
+
+.info-glyph-dot {
+  fill: var(--ink-soft);
+}
+
+.info-glyph-stem {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+.info:hover .info-disc,
+.info:focus-visible .info-disc {
+  fill: var(--raise-2);
+}
+
+.info:hover .info-glyph-dot,
+.info:focus-visible .info-glyph-dot {
+  fill: var(--ink);
+}
+
+.info:hover .info-glyph-stem,
+.info:focus-visible .info-glyph-stem {
+  stroke: var(--ink);
 }
 
 .about-note {
@@ -2738,8 +2763,9 @@ table.live {
   margin-top: 104px;
 }
 
+/* One sentence, on one line at laptop widths. */
 .second-say {
-  max-width: 60ch;
+  max-width: none;
   font-size: 17px;
   margin-top: 16px;
 }

@@ -304,12 +304,7 @@ export function RidersPart({ saves }: { saves: Saves }) {
           (returns) because of the recommended bike moves?
         </>
       }
-      how={
-        <p>
-          We replay the real day as if the operator had made the recommended bike moves, and count
-          how many fewer riders are turned away.
-        </p>
-      }
+      how={<p>We replay the real day as if the operator had made the recommended bike moves.</p>}
     >
       {saves.result && <Lead sentence={saves.result} />}
       <dl className="bars">
@@ -333,22 +328,25 @@ export function RidersPart({ saves }: { saves: Saves }) {
 
 // ---------- Agent judgement ----------
 
-/** "faulty bikes" from "Faulty bikes": a report's title inside a sentence. */
-function lower(title: string): string {
-  return title.toLowerCase();
+/** "Unusual trips: event found" from "Unusual trips: Event found": a report's title in
+ * quotes, capital only at its start. */
+function quoted(title: string): string {
+  return `“${title.charAt(0)}${title.slice(1).toLowerCase()}”`;
 }
 
-/** What the run decided, in the operator's words: "Changed “Add 1 bike now” to “Add 3 bikes now”". */
+/** What the run decided, in the operator's words: "Changed “Add 1 bike now” to “Add 3 bikes
+ * now”", or "Reported “Faulty bikes” and “Access blocked”". A colon only ever comes from
+ * inside the quotes (a report's title, a move's time), never from the sentence itself. */
 function decidedText(run: Judged, part: "move" | "reports"): string | null {
   const decided = run.decided;
   if (decided === null) return null;
   if (part === "reports") {
     const titles = decided.reported.filter((title) => title !== "");
-    return titles.length > 0 ? `Reported: ${titles.map(lower).join(" and ")}` : "Reported nothing";
+    return titles.length > 0 ? `Reported ${titles.map(quoted).join(" and ")}` : "Reported nothing";
   }
   const final = moveText(decided.move, run.clock);
   // A run that stopped before deciding: code's move was saved for it.
-  if (decided.decision === null) return `The proposed move stood: “${final}”`;
+  if (decided.decision === null) return `The proposed move “${final}” stood`;
   if (decided.decision === "keep") return `Kept “${final}”`;
   const proposed = decided.proposed ? moveText(decided.proposed, run.clock) : "No move needed";
   return `Changed “${proposed}” to “${final}”`;
@@ -511,7 +509,7 @@ export function GroundedPart({ grounded, names }: { grounded: Grounded; names: N
       how={
         <p>
           Claude Haiku 5.5 checks one claim at a time against its source. The operator acts on these
-          claims, so each one has to hold up.
+          claims, so none can be made up.
         </p>
       }
     >

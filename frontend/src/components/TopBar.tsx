@@ -60,8 +60,8 @@ export function DevControls({
 }
 
 /**
- * A small "i" after the switch. Hover or keyboard focus opens a note on the two weeks;
- * Escape, or leaving the "i" and its note, closes it.
+ * A small info mark after the switch. Hover or keyboard focus opens a note on the two weeks;
+ * Escape, or leaving the mark and its note, closes it.
  */
 function AboutWeeks() {
   const [open, setOpen] = useState(false);
@@ -92,7 +92,12 @@ function AboutWeeks() {
         onBlur={() => setOpen(false)}
         onClick={() => setOpen(true)}
       >
-        i
+        {/* A solid disc in the switch's track colour, holding a dot and a short stem. */}
+        <svg className="info-mark" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+          <circle className="info-disc" cx="10" cy="10" r="10" />
+          <circle className="info-glyph-dot" cx="10" cy="6.1" r="1.25" />
+          <path className="info-glyph-stem" d="M10 9.2v5" />
+        </svg>
       </button>
       <span id={note} role="tooltip" className="about-note" hidden={!open}>
         <span>

@@ -610,8 +610,10 @@ def test_a_station_repeats_only_when_no_other_is_left() -> None:
         _judged(4, 8, 1, decision="change"),
     ]
     examples = scores_read.examples(runs)
-    # One run a station while one's left; then the rest by the same order, three at most.
-    assert _ids(examples.move_sound) == [1, 3, 4]
+    # Both kinds exist, so two changes and the kept move, though all share one station.
+    assert _ids(examples.move_sound) == [1, 3, 2]
+    # Reports keep the old rule: none filed one, so the newest come first.
+    assert _ids(examples.reports_sound) == [2, 1, 3]
 
 
 def test_each_part_is_picked_by_its_own_verdict_and_its_own_doing() -> None:
