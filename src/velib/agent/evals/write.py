@@ -1,7 +1,7 @@
-"""Score one run set's saved runs and its days, and write the rows to `agent.evals`.
+"""Replay one run set's days, and write their running totals to `agent.evals`.
 
-Writes `move_saves` (one row per saved run) and `day_saves_so_far` (one row per Paris
-day and hour of the set's days); the other metrics wait for the eval design.
+Writes `day_saves_so_far`: one row per Paris day and hour of the set's days. No
+decision gets a score of its own; the other metrics are not built yet.
 
 Every write scores the set again from the decisions that exist now and replaces its
 rows, so a score always matches the decision shown next to it. An hour is written
@@ -35,13 +35,10 @@ async def write_scores(
     session_factory: SessionFactory, run_set: RunSet, stations: Sequence[int]
 ) -> list[EvalRow]:
     """Score `run_set` on `stations`, write the rows, and give them."""
-    scored = await score.score_run_set(
+    hours = await score.score_run_set(
         session_factory, run_kind=run_set.run_kind, label=run_set.label, stations=stations
     )
-    rows = [
-        *eval_rows.move_saves([eval_rows.card(run) for run in scored.runs], run_set),
-        *eval_rows.day_saves_so_far(scored.hours, run_set),
-    ]
+    rows = eval_rows.day_saves_so_far(hours, run_set)
     await store.save_rows(session_factory, rows)
     return rows
 

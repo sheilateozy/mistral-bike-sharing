@@ -1,4 +1,4 @@
-"""The ladder's rungs that code works out alone: hindsight's best move and the averages need list."""
+"""The averages rung, which code works out alone: its need for one station and its list."""
 
 import decimal
 
@@ -6,26 +6,10 @@ import pytest
 
 from velib.agent.evals import rungs
 from velib.agent.evals.replay import HourRiders, Move
-from velib.agent.evals.rungs import AveragesNeed, averages_list, averages_need, hindsight
+from velib.agent.evals.rungs import AveragesNeed, averages_list, averages_need
 from velib.agent.job import needs
 
 FILLING = (HourRiders(1, 4), HourRiders(0, 3), HourRiders(5, 0))
-
-
-def test_hindsight_finds_the_fewest_bikes_that_turn_away_the_fewest_riders() -> None:
-    # From 8 of 10: removing 4 now turns nobody away; removing 5 does too, but 4 is fewer.
-    assert hindsight(8, 10, FILLING) == Move("remove_bikes", 4, 0)
-
-
-def test_hindsight_can_choose_a_later_hour() -> None:
-    # 5 of 10. Hour 1: 5 pick-ups (to 0). Hour 2: 8 returns (to 8). Hour 3: 6 returns (14, 4 no dock).
-    # Removing now empties the station in hour 1; removing 4 at the start of hour 3 loses nobody.
-    riders = (HourRiders(5, 0), HourRiders(0, 8), HourRiders(0, 6))
-    assert hindsight(5, 10, riders) == Move("remove_bikes", 4, 2)
-
-
-def test_hindsight_moves_nothing_when_nobody_is_turned_away() -> None:
-    assert hindsight(5, 10, (HourRiders(1, 1),) * 3) == Move(None, 0, 0)
 
 
 def test_averages_flag_a_station_whose_usual_flows_fill_it() -> None:
@@ -90,13 +74,3 @@ def test_the_averages_rung_runs_codes_own_work_out_on_a_flat_forecast(
     assert [set(step.values()) for step in forecast.pickups] == [{1.0}] * 3
     assert (calls[0].bikes, calls[0].free_docks) == (14, 6)
     assert rungs.needs is needs
-
-
-def test_hindsight_can_move_more_bikes_later_than_there_is_room_for_now() -> None:
-    # Full at 10 of 10, then 10 pick-ups and 5 more: adding nothing fits now, but adding 5
-    # at the start of hour 2 serves everyone. The room is the room when the move is made.
-    riders = (HourRiders(10, 0), HourRiders(5, 0), HourRiders(0, 0))
-    assert hindsight(10, 10, riders) == Move("add_bikes", 5, 1)
-    assert hindsight(0, 10, (HourRiders(0, 10), HourRiders(0, 5), HourRiders(0, 0))) == Move(
-        "remove_bikes", 5, 1
-    )

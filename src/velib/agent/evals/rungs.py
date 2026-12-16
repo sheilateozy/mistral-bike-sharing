@@ -1,16 +1,13 @@
-"""The rungs code works out alone: the best move with hindsight, and the averages need list."""
+"""The rung code works out alone: the averages need list."""
 
 import dataclasses
 import decimal
 from collections.abc import Sequence
 
 from velib.agent import tables
-from velib.agent.evals.replay import NO_MOVE, HourRiders, Move, play
+from velib.agent.evals.replay import HourRiders, Move
 from velib.agent.job import needs
 from velib.agent.job.settings import job_settings
-
-# Two sums of riders this close are the same number, so the smaller move wins.
-_SAME = 1e-9
 
 
 @dataclasses.dataclass(frozen=True)
@@ -24,28 +21,6 @@ class AveragesNeed:
     move: Move
     riders_expected: float
     first_step: int
-
-
-def hindsight(start: int, docks: int, riders: Sequence[HourRiders], *, per_hour: int = 1) -> Move:
-    """The move that turns away the fewest of `riders`: the hindsight rung's answer.
-
-    `riders` are in slices, `per_hour` of them to an hour. Every direction, number
-    of bikes up to `docks` and hour (0 to 2) is tried: a move is made at the start
-    of an hour, as code's and the agent's are. The room is the room when the move
-    is made, so a station full now can still take bikes later; a move bigger than
-    that room is clipped by the replay and loses to the smaller one that fits. Of
-    moves that tie, the fewest bikes wins, then the earliest hour, then adding. So
-    a station where nothing helps gets no move. The move returned counts its time
-    in hours.
-    """
-    best, lowest = NO_MOVE, play(start, docks, riders, NO_MOVE).total
-    for bikes in range(1, docks + 1):
-        for at_hour in range(len(riders) // per_hour):
-            for direction in ("add_bikes", "remove_bikes"):
-                lost = play(start, docks, riders, Move(direction, bikes, at_hour * per_hour)).total
-                if lost < lowest - _SAME:
-                    best, lowest = Move(direction, bikes, at_hour), lost
-    return best
 
 
 def averages_need(

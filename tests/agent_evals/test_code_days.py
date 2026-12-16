@@ -33,8 +33,8 @@ from tests.agent_rows import (
 )
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
-from velib.agent.evals import rungs, score, sizing
-from velib.agent.evals.replay import HourRiders
+from velib.agent.evals import score, sizing
+from velib.agent.evals.replay import HourRiders, Move
 from velib.agent.evals.score import score_code_days
 from velib.agent.job import inputs, needs
 from velib.agent.job.settings import job_settings
@@ -43,6 +43,39 @@ from velib.models import StationHour
 T = utc(12, 2, 8)
 FULL, CALM = 41, 42
 DAY = datetime.date(2026, 12, 2)
+
+type CodeMoves = list[dict[tuple[str, int], str]]
+
+
+def _describe(move: Move) -> str:
+    """A move as one short phrase, such as `remove_bikes 4 at +0h`."""
+    if move.direction is None:
+        return "no move"
+    return f"{move.direction} {move.bikes} at +{move.at_hour}h"
+
+
+@pytest.fixture
+def code_moves(monkeypatch: pytest.MonkeyPatch) -> CodeMoves:
+    """Code's list as each `score_code_days` call hands it to the whole-day replay.
+
+    One dict per call: (clock, station) to code's move. No results file holds the list
+    itself (no decision gets a score of its own), so the test reads it on its way in.
+    """
+    found: CodeMoves = []
+    real = score._score
+
+    async def spy(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        needs_given = cast("Mapping[tuple[datetime.datetime, int], Move]", args[3])
+        found.append(
+            {
+                (clock.isoformat(), station): _describe(move)
+                for (clock, station), move in needs_given.items()
+            }
+        )
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(score, "_score", spy)
+    return found
 
 
 def _flat_forecast(
@@ -112,24 +145,24 @@ async def _build(session_factory: SessionFactory) -> None:
 
 
 async def test_code_from_saved_forecasts_is_scored_against_averages_on_the_same_stations(
-    session_factory: SessionFactory, tmp_path: pathlib.Path
+    session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
 ) -> None:
     await _build(session_factory)
     await score_code_days(
         session_factory, first_day=DAY, last_day=DAY, out_dir=tmp_path, stations=[FULL, CALM]
     )
 
-    rows = {
-        (int(row["station_id"]), row["fill"], row["rung"]): row
-        for row in _rows(tmp_path / "decisions.csv")
+    assert code_moves == [{(T.isoformat(), FULL): "remove_bikes 4 at +0h"}]
+    days = {(int(row["station_id"]), row["fill"]): row for row in _rows(tmp_path / "whole_day.csv")}
+    rungs = ("no_move", "averages", "code", "agent")
+    # The agent rung plays code's own moves: there is no agent here.
+    assert {rung: float(days[FULL, "served_rate"][rung]) for rung in rungs} == {
+        "no_move": 4.0,
+        "averages": 4.0,
+        "code": 0.0,
+        "agent": 0.0,
     }
-    assert {key[0] for key in rows} == {FULL}
-    assert rows[FULL, "served_rate", "code"]["move"] == "remove_bikes 4 at +0h"
-    assert rows[FULL, "served_rate", "code"]["source"] == "code"
-    assert {
-        rung: float(rows[FULL, "served_rate", rung]["turned_away"])
-        for rung in ("no_move", "averages", "code")
-    } == {"no_move": 4.0, "averages": 4.0, "code": 0.0}
+    assert {float(days[CALM, "served_rate"][rung]) for rung in rungs} == {0.0}
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert (
         summary["label"] == "code 2026-12-02 to 2026-12-02, chance_times_riders order, code sizing"
@@ -137,16 +170,13 @@ async def test_code_from_saved_forecasts_is_scored_against_averages_on_the_same_
     # Of the day's 24 clocks, the last 2 (21:00 and 22:00 UTC) run past Paris midnight and
     # are left out; 21 of the other 22 have no forecast run.
     assert (summary["clocks_without_forecast"], summary["clocks_past_the_last_day"]) == (21, 2)
-    # Code against averages on both stations at T: FULL -4, CALM (unpicked by both) 0.
-    every = summary["dev"]["fills"]["served_rate"]["all_stations"]
-    step = every["code_minus_averages"]
-    assert (step["mean"], step["better"], step["same"], step["days_better"]) == (-2.0, 1, 1, 1)
-    by_hour = every["code_minus_averages_by"]["paris_hour"]
-    assert by_hour == {"9": {"decisions": 2, "mean": -2.0, "better": 1, "worse": 0, "same": 1}}
-    assert every["rungs"]["code"]["share_of_ceiling"] == 1.0
-    report = (tmp_path / "report.md").read_text()
-    assert "Code minus averages by paris hour" in report
-    assert "| 9 | 2 | -2.00 | 1 / 0 / 1 |" in report
+    served = summary["dev"]["fills"]["served_rate"]
+    assert {rung: served[rung] for rung in ("no_move", "averages", "code")} == {
+        "no_move": 4.0,
+        "averages": 4.0,
+        "code": 0.0,
+    }
+    assert "| served_rate | 2 |" in (tmp_path / "report.md").read_text()
 
 
 async def test_code_days_refuse_the_held_out_week(
@@ -223,7 +253,7 @@ async def _build_two_clocks(session_factory: SessionFactory) -> None:
 
 
 async def test_code_days_list_what_the_job_lists_at_every_clock(
-    session_factory: SessionFactory, tmp_path: pathlib.Path
+    session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
 ) -> None:
     """Parity: the eval's decided list is exactly the job's own `needs.work_out` and
     `needs.need_list` on the saved runs, station for station and move for move."""
@@ -232,11 +262,7 @@ async def test_code_days_list_what_the_job_lists_at_every_clock(
     await score_code_days(
         session_factory, first_day=DAY, last_day=DAY, out_dir=tmp_path, stations=stations
     )
-    decided = [
-        (row["clock"], int(row["station_id"]), row["code_move"])
-        for row in _rows(tmp_path / "decisions.csv")
-        if row["fill"] == "served_rate" and row["rung"] == "code"
-    ]
+    decided = [(clock, station, move) for (clock, station), move in code_moves[0].items()]
     chosen = job_settings().need_list
     expected = []
     async with session_factory() as session:
@@ -260,7 +286,7 @@ async def test_code_days_list_what_the_job_lists_at_every_clock(
 
 
 async def test_code_days_use_the_jobs_threshold_list_and_deadlines(
-    session_factory: SessionFactory, tmp_path: pathlib.Path
+    session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
 ) -> None:
     """The job's settings (threshold 0.01), its list and its deadline rule, end to end.
 
@@ -284,11 +310,7 @@ async def test_code_days_use_the_jobs_threshold_list_and_deadlines(
             stations=[LATER, EDGE, *CROWD],
             earlier_cap=cap,
         )
-        found[cap] = {
-            (row["clock"], int(row["station_id"])): row["code_move"]
-            for row in _rows(out / "decisions.csv")
-            if row["fill"] == "served_rate" and row["rung"] == "code"
-        }
+        found[cap] = code_moves[-1]
     for cap, code in found.items():
         at_t = {station: move for (clock, station), move in code.items() if clock == T.isoformat()}
         later = {station for clock, station in code if clock == (T + HOUR).isoformat()}
@@ -320,7 +342,7 @@ BIG = 52
 
 
 async def test_code_days_follow_the_jobs_list_order_and_can_run_the_old_one(
-    session_factory: SessionFactory, tmp_path: pathlib.Path
+    session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
 ) -> None:
     """Six candidates at T for a list of 5. Five of the crowd are full at every level
     (chance 0.99) with 3 riders expected; BIG is full only from the 0.50 level up
@@ -373,7 +395,7 @@ async def test_code_days_follow_the_jobs_list_order_and_can_run_the_old_one(
             order=order,
             earlier_cap=5,  # the job's list has no cap: a cap shows which comes first
         )
-        listed[order] = {int(row["station_id"]) for row in _rows(out / "decisions.csv")}
+        listed[order] = {station for _, station in code_moves[-1]}
     assert BIG in listed[None]
     assert listed["chance"] == set(CROWD[:5])
 
@@ -443,7 +465,7 @@ async def _build_skew(session_factory: SessionFactory) -> None:
 
 
 async def test_code_days_can_size_with_a_variant_and_drop_needs_of_0_bikes(
-    session_factory: SessionFactory, tmp_path: pathlib.Path
+    session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
 ) -> None:
     await _build_skew(session_factory)
     listed = {}
@@ -468,9 +490,7 @@ async def test_code_days_can_size_with_a_variant_and_drop_needs_of_0_bikes(
         )
         assert rule in summary["label"]
         listed[rule, cap, drop_zero] = {
-            int(row["station_id"]): row["code_move"]
-            for row in _rows(out / "decisions.csv")
-            if row["fill"] == "served_rate" and row["rung"] == "code"
+            station: move for (_, station), move in code_moves[-1].items()
         }
     assert listed["earlier_middle", 5, False] == dict.fromkeys(ZERO, "no move")
     assert listed["mean_flows", 5, False] == dict.fromkeys(ZERO, "no move")
@@ -499,21 +519,19 @@ async def test_code_days_can_size_with_a_variant_and_drop_needs_of_0_bikes(
 STUCK, UNPICKED, FULLNOW = 61, 62, 63
 
 
-async def test_hindsight_plays_every_station_and_its_own_losses_set_the_share(
+async def test_every_station_is_replayed_and_the_averages_leave_off_a_need_of_0(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
     """Three stations at T, each with 10 docks.
 
     STUCK holds 5, Timestral sees it empty with 15 pick-ups in hour 1, and 15 come: code
     adds the 5 there's room for, and even then 5 find no bike. No move turns 10 away,
-    code 5, hindsight (add 5) 5. UNPICKED holds 2 and has no forecast; 4 pick-ups come in
-    hour 1. No rung picks it, so every rung turns 2 away, but hindsight adds 2: 0.
-    FULLNOW is full and stays full with no riders, as its usual hours say: the averages
-    rung finds it a candidate, but no number of bikes helps, so like code's list it
-    leaves it off: no move and no flag.
+    code 5. UNPICKED holds 2 and has no forecast; 4 pick-ups come in hour 1. No rung
+    picks it, so every rung turns 2 away. FULLNOW is full and stays full with no riders,
+    as its usual hours say: the averages rung finds it a candidate, but no number of
+    bikes helps, so like code's list it leaves it off: no move.
 
-    All stations: no move 10 + 2 = 12, code 5 + 2 = 7, hindsight 5 + 0 = 5, so code saves
-    5 of hindsight's 7. The same stations (STUCK alone): code saves 5 of hindsight's 5.
+    All stations: no move 10 + 2 = 12, code 5 + 2 = 7, averages 12.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     await _save_hours(
@@ -551,29 +569,25 @@ async def test_hindsight_plays_every_station_and_its_own_losses_set_the_share(
         stations=[STUCK, UNPICKED, FULLNOW],
     )
 
-    every = {
+    days = {
         int(row["station_id"]): row
-        for row in _rows(tmp_path / "all_stations.csv")
+        for row in _rows(tmp_path / "whole_day.csv")
         if row["fill"] == "served_rate"
     }
-    assert (every[UNPICKED]["hindsight_move"], float(every[UNPICKED]["hindsight"])) == (
-        "add_bikes 2 at +0h",
-        0.0,
-    )
-    assert (every[STUCK]["hindsight_move"], float(every[STUCK]["hindsight"])) == (
-        "add_bikes 5 at +0h",
-        5.0,
+    assert {station: float(row["code"]) for station, row in days.items()} == {
+        STUCK: 5.0,
+        UNPICKED: 2.0,
+        FULLNOW: 0.0,
+    }
+    assert {station: row["averages_moves"] for station, row in days.items()} == dict.fromkeys(
+        days, "0"
     )
     served = json.loads((tmp_path / "summary.json").read_text())["dev"]["fills"]["served_rate"]
-    shares = {
-        rung: row["share_of_ceiling"] for rung, row in served["all_stations"]["rungs"].items()
+    assert {rung: served[rung] for rung in ("no_move", "code", "averages")} == {
+        "no_move": 12.0,
+        "code": 7.0,
+        "averages": 12.0,
     }
-    assert (shares["code"], shares["hindsight"]) == (5 / 7, 1.0)
-    assert served["rungs"]["code"]["share_of_ceiling"] == 1.0
-    averages = {int(row["station_id"]): row for row in _rows(tmp_path / "averages.csv")}
-    assert set(averages) == set()
-    deadline = json.loads((tmp_path / "summary.json").read_text())["dev"]["deadline"]
-    assert deadline["averages"]["flags"] == 0
 
 
 async def test_the_command_passes_the_order_the_sizing_and_dropping_on(
@@ -605,11 +619,11 @@ async def test_the_command_passes_the_order_the_sizing_and_dropping_on(
 async def test_every_replay_and_sizing_runs_off_the_event_loop(
     session_factory: SessionFactory, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Hindsight's search and the sizing variants are CPU work: none of it may run on the
-    thread of the event loop."""
+    """The replay and the sizing variants are CPU work: none of it may run on the thread
+    of the event loop."""
     loop_thread = threading.get_ident()
-    threads: dict[str, set[int]] = {"hindsight": set(), "bikes": set()}
-    for module, name in ((rungs, "hindsight"), (sizing, "bikes")):
+    threads: dict[str, set[int]] = {"play_slices": set(), "bikes": set()}
+    for module, name in ((score, "play_slices"), (sizing, "bikes")):
         real = getattr(module, name)
 
         def spy(*args: object, real: Any = real, name: str = name, **kwargs: object) -> object:
@@ -632,7 +646,7 @@ async def test_every_replay_and_sizing_runs_off_the_event_loop(
 
 
 async def test_code_days_can_size_on_the_larger_of_the_middle_and_the_usual(
-    session_factory: SessionFactory, tmp_path: pathlib.Path
+    session_factory: SessionFactory, tmp_path: pathlib.Path, code_moves: CodeMoves
 ) -> None:
     """SKEW's middle pick-ups are 1 an hour, but its usual pick-ups (the day before, at
     the same Paris hours) are 6: the floor plays 6 an hour, and 3 + x - 18 >= 0 needs 15."""
@@ -653,12 +667,7 @@ async def test_code_days_can_size_on_the_larger_of_the_middle_and_the_usual(
         order="chance",
         sizing="usual_floor",
     )
-    moves = {
-        int(row["station_id"]): row["code_move"]
-        for row in _rows(tmp_path / "decisions.csv")
-        if row["fill"] == "served_rate" and row["rung"] == "code"
-    }
-    assert moves == {SKEW: "add_bikes 15 at +0h"}
+    assert code_moves == [{(T.isoformat(), SKEW): "add_bikes 15 at +0h"}]
 
 
 async def test_the_usual_hours_ahead_match_the_kind_of_day_and_need_all_3_hours(

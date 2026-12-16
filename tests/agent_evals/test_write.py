@@ -1,8 +1,9 @@
-"""The eval job's writer: every saved run's card score and the day's running total, in `agent.evals`."""
+"""The eval job's writer: the day's running total of riders saved, hour by hour, in `agent.evals`."""
 
 import asyncio
 import datetime
 import decimal
+import sys
 import uuid
 
 import pytest
@@ -13,7 +14,7 @@ from tests.agent_rows import HOUR, SessionFactory, save, save_calendar, station_
 from tests.test_agent_tables import agent_run
 from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
-from velib.agent.evals import write
+from velib.agent.evals import job_then_scores, write
 from velib.agent.evals.eval_rows import EvalRow
 from velib.agent.evals.table import Eval
 from velib.agent.evals.write import write_scores
@@ -32,8 +33,8 @@ async def _build(session_factory: SessionFactory) -> dict[datetime.datetime, uui
     T+1h. The hour before T has 3 returns; the hour starting at T has too few flow
     marks; the hour starting at T+1h has 4 returns. Code says remove 4 and the agent
     remove 1, at T and at T+1h. At T a second station has a decision with no saved run
-    (the job's "no run" answer): it gets no card. The set also missed an hour the next
-    day; a missed hour is not scored, so that day gets no rows.
+    (the job's "no run" answer). The set also missed an hour the next day; a missed
+    hour is not scored, so that day gets no rows.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     first = utc(12, 1, 23)
@@ -118,33 +119,21 @@ async def _build(session_factory: SessionFactory) -> dict[datetime.datetime, uui
     return runs
 
 
-async def test_every_saved_run_gets_its_card_and_every_hour_its_running_total(
+async def test_every_hour_gets_its_running_total_and_nothing_else_is_written(
     session_factory: SessionFactory,
 ) -> None:
-    runs = await _build(session_factory)
+    await _build(session_factory)
 
     # No station given: the set's own stations are replayed all the same.
     written = await write_scores(session_factory, RUN_SET, [])
 
     async with session_factory() as session:
         stored = list(await session.scalars(sqlalchemy.select(Eval)))
-    assert len(stored) == len(written) == 2 + 24
-    assert {(row.run_kind, row.label) for row in stored} == {("replay", "write-test")}
-    cards = {row.agent_run_id: row for row in stored if row.metric == "move_saves"}
-    # T: the hour starting at T has too few flow marks, so the 3 hours are left out.
-    # The full count at the end of hour 2 is still the real trouble, dated at that
-    # hour's end since no quarter of it shows full minutes.
-    assert (cards[runs[T]].value, cards[runs[T]].details) == (
-        None,
-        {"outcome": "full", "outcome_at": (T + 2 * HOUR).isoformat(), "unscored": "few_flow_marks"},
-    )
-    # T+1h: from 8, 4 returns in the first hour turn 2 away with no move; removing 1
-    # turns 1 away: 1 saved (code's 4 would save 2). The fill at the end of that hour
-    # is its trouble.
-    assert (cards[runs[T + HOUR]].value, cards[runs[T + HOUR]].details) == (
-        decimal.Decimal(1),
-        {"outcome": "full", "outcome_at": (T + 2 * HOUR).isoformat(), "unscored": None},
-    )
+    assert len(stored) == len(written) == 24
+    assert {(row.metric, row.run_kind, row.label) for row in stored} == {
+        ("day_saves_so_far", "replay", "write-test")
+    }
+    assert {row.agent_run_id for row in stored} == {None}
     so_far = {
         row.clock: row.value
         for row in stored
@@ -258,10 +247,6 @@ async def _stored(session_factory: SessionFactory) -> list[Eval]:
         return list(await session.scalars(sqlalchemy.select(Eval)))
 
 
-def _cards(stored: list[Eval]) -> dict[uuid.UUID | None, decimal.Decimal | None]:
-    return {row.agent_run_id: row.value for row in stored if row.metric == "move_saves"}
-
-
 async def test_the_newest_hour_is_written_at_its_first_build_and_replaced_after_the_rebuild(
     session_factory: SessionFactory,
 ) -> None:
@@ -294,10 +279,9 @@ async def test_the_newest_hour_is_written_at_its_first_build_and_replaced_after_
 async def test_an_hour_unfit_at_its_first_build_writes_nothing_until_the_rebuild(
     session_factory: SessionFactory,
 ) -> None:
-    """Move A's card (advised at T) needs the hours to T+3h. The newest hour, ending T+3h,
-    first comes in with a flow mark missing: unfit. Neither A's card nor that hour's
-    running total is written then (no null, no total over a skipped hour). The rebuild
-    brings the missing mark, and the write after it is the first one for both."""
+    """The newest hour, ending T+3h, first comes in with a flow mark missing: unfit. Its
+    running total is not written then (no total over a skipped hour). The rebuild
+    brings the missing mark, and the write after it is the first one for that hour."""
     await _save_gap_moves(session_factory)
     newest = T + 3 * HOUR
     hours = _gap_hours()
@@ -311,14 +295,11 @@ async def test_an_hour_unfit_at_its_first_build_writes_nothing_until_the_rebuild
     )
     first = await write_scores(session_factory, RUN_SET, [])
 
-    assert uuid.UUID(int=201) not in _cards(await _stored(session_factory))
     assert max(clock for clock in _so_far(first) if clock is not None) == newest - 2 * HOUR
 
     await _rebuild(session_factory, [hours[newest]])
     second = await write_scores(session_factory, RUN_SET, [])
 
-    cards = _cards(await _stored(session_factory))
-    assert cards.get(uuid.UUID(int=201)) is not None
     assert newest - HOUR in _so_far(second)
 
 
@@ -330,7 +311,7 @@ async def test_a_replayed_station_with_no_decision_unfit_at_first_build_holds_th
 ) -> None:
     """The day total sums every replayed station, most of which have no decision. One
     such station's newest hour is first built unfit: that hour's total waits for the
-    rebuild, while move A's card, at a fit station, is written at the first build."""
+    rebuild, even though the station with the moves is fit."""
     await _save_gap_moves(session_factory)
     newest = T + 3 * HOUR
     await _save_hours(session_factory, [hour for ts, hour in _gap_hours().items() if ts <= newest])
@@ -344,7 +325,6 @@ async def test_a_replayed_station_with_no_decision_unfit_at_first_build_holds_th
     )
     written = await write_scores(session_factory, RUN_SET, [OTHER_STATION])
 
-    assert _cards(await _stored(session_factory)).get(uuid.UUID(int=201)) is not None
     assert max(clock for clock in _so_far(written) if clock is not None) == newest - 2 * HOUR
 
 
@@ -352,7 +332,7 @@ async def test_an_hour_is_unfit_by_its_quarters_not_its_hourly_row(
     session_factory: SessionFactory,
 ) -> None:
     """The main estimate plays 15-minute slices. The newest hour's hourly row is whole,
-    but one of its quarters has no status row: move A's card, ending there, waits."""
+    but one of its quarters has no status row: that hour's running total waits."""
     await _save_gap_moves(session_factory)
     newest = T + 3 * HOUR
     await _save_hours(session_factory, [hour for ts, hour in _gap_hours().items() if ts <= newest])
@@ -362,16 +342,16 @@ async def test_an_hour_is_unfit_by_its_quarters_not_its_hourly_row(
                 StationStatus.station_id == GAP_STATION, StationStatus.ts == newest - HOUR / 2
             )
         )
-    await write_scores(session_factory, RUN_SET, [])
+    written = await write_scores(session_factory, RUN_SET, [])
 
-    assert uuid.UUID(int=201) not in _cards(await _stored(session_factory))
+    assert max(clock for clock in _so_far(written) if clock is not None) == newest - 2 * HOUR
 
 
 async def test_an_hour_still_unfit_after_the_rebuild_is_written_once_a_later_hour_is_built(
     session_factory: SessionFactory,
 ) -> None:
-    """An hour that stays unfit is final once a later hour is built: A's card is then
-    written, unscored, and the hour's running total too."""
+    """An hour that stays unfit is final once a later hour is built: its running total is
+    then written, with nothing added for the hour left out."""
     await _save_gap_moves(session_factory)
     newest = T + 3 * HOUR
     hours = _gap_hours()
@@ -383,24 +363,21 @@ async def test_an_hour_still_unfit_after_the_rebuild_is_written_once_a_later_hou
             if ts <= newest
         ],
     )
-    await write_scores(session_factory, RUN_SET, [])
+    first = _so_far(await write_scores(session_factory, RUN_SET, []))
     await _save_hours(session_factory, [hours[newest + HOUR]])
-    written = await write_scores(session_factory, RUN_SET, [])
+    written = _so_far(await write_scores(session_factory, RUN_SET, []))
 
-    cards = _cards(await _stored(session_factory))
-    assert uuid.UUID(int=201) in cards
-    assert cards[uuid.UUID(int=201)] is None
-    assert newest - HOUR in _so_far(written)
+    assert newest - HOUR not in first
+    assert written[newest - HOUR] == written[newest - 2 * HOUR]
 
 
 async def test_nothing_is_written_before_its_hours_are_in(
     session_factory: SessionFactory,
 ) -> None:
-    """With data up to T+3h, the run at T has its 3 hours, just: it gets its card at the
-    hour's first build. The run at T+1h doesn't yet. The running totals stop one hour
-    short of the newest: the station with no saved run has no hourly rows, so its
-    newest hour is unfit and that hour's total waits for the rebuild."""
-    runs = await _build(session_factory)
+    """With data up to T+3h, the running totals stop one hour short of the newest: the
+    station with no saved run has no hourly rows, so its newest hour is unfit and that
+    hour's total waits for the rebuild."""
+    await _build(session_factory)
     known_until = T + 3 * HOUR
     async with session_factory() as session, session.begin():
         for model, ts in ((StationHour, StationHour.ts), (StationStatus, StationStatus.ts)):
@@ -409,7 +386,6 @@ async def test_nothing_is_written_before_its_hours_are_in(
 
     written = await write_scores(session_factory, RUN_SET, [])
 
-    assert {row.agent_run_id for row in written} - {None} == {runs[T]}
     clocks = sorted(row.clock for row in written if row.clock is not None)
     first = utc(12, 1, 23)
     assert clocks == [first + n * HOUR for n in range(int((known_until - first) / HOUR) - 1)]
@@ -420,7 +396,7 @@ async def test_the_command_writes_every_run_set_with_a_finished_hour(
     database_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    runs = await _build(session_factory)
+    await _build(session_factory)
     other: dict[str, object] = {
         "run_kind": tables.RunKind.LIVE,
         "label": None,
@@ -449,7 +425,10 @@ async def test_the_command_writes_every_run_set_with_a_finished_hour(
 
     async with session_factory() as session:
         stored = list(await session.scalars(sqlalchemy.select(Eval)))
-    assert {row.agent_run_id for row in stored if row.metric == "move_saves"} == set(runs.values())
+    assert {(row.metric, row.run_kind, row.label) for row in stored} == {
+        ("day_saves_so_far", "replay", "write-test"),
+        ("day_saves_so_far", "live", None),
+    }
     # Live's day has no saved run: no move all day, so its running total stays 0.
     live = [row.value for row in stored if row.run_kind == "live"]
     assert len(live) == 24
@@ -479,6 +458,36 @@ async def test_the_command_writes_only_the_live_set_when_asked(
     async with session_factory() as session:
         stored = list(await session.scalars(sqlalchemy.select(Eval)))
     assert {row.run_kind for row in stored} == {"live"}
+    assert len(stored) == 24
+
+
+async def test_the_pods_last_step_writes_the_live_running_totals_and_logs_it(
+    session_factory: SessionFactory,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The agent job's pod end to end, the agent stood in for: the real writer command
+    runs as the pod's second process, writes the live set's running totals, and says so."""
+    await _build(session_factory)
+    live: dict[str, object] = {"run_kind": tables.RunKind.LIVE, "label": None}
+    await save(session_factory, tables.AgentHour, [_hour(live | {"clock": T + 3 * HOUR})])
+    monkeypatch.setenv("DATABASE_URL", database_url)
+
+    # On the main thread, as in the pod: the wrapper sets a SIGTERM handler. The writer is
+    # its own process, so blocking the test's event loop here holds nothing up.
+    code = job_then_scores.run(
+        [sys.executable, "-c", "pass"],
+        [sys.executable, *job_then_scores.WRITER],
+        job_then_scores.WRITER_SECONDS,
+    )
+
+    assert code == 0
+    printed = capfd.readouterr().out
+    assert "eval_scores_written" in printed
+    assert "eval_scores_failed" not in printed
+    stored = await _stored(session_factory)
+    assert {(row.metric, row.run_kind) for row in stored} == {("day_saves_so_far", "live")}
     assert len(stored) == 24
 
 

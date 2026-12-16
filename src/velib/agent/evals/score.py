@@ -1,17 +1,16 @@
-"""Score every saved decision of one replay label, or code's own list on whole days; write the files.
+"""Replay whole Paris days with every rung's moves, for a replay label or code's own list; write the files.
 
-For each station and clock decided, the real riders of the next 3 hours are played
-against the real count at the clock (see `replay.play`) under five rungs: no move,
-the averages rung's move, code's proposal, the agent's answer, and the best with
-hindsight. Every rung is also played on all stations at every clock, each picking
-its own (the averages rung from its own need list) and hindsight playing its best
-move at every station: the headline ladder. Riders saved count from no move. Riders play in 15-minute slices (the main step) and in
-hours; hidden riders (the minutes a station sat empty or full) are estimated in
-five ways at each step, ten in all, so each result shows how much it leans on them.
+Each day is played from 00:00 to 24:00 Paris time, carrying the count from hour to
+hour, with the moves of each rung applied at their deadline's hour: no move, code's
+proposals, the agent's answers, and the averages rung's own list. No decision gets a
+score of its own (spec, "How long a move is scored for"). Riders saved count from no
+move. Riders play in 15-minute slices (the main step) and in hours; hidden riders
+(the minutes a station sat empty or full) are estimated in five ways at each step,
+ten in all, so each result shows how much it leans on them.
 
-Reads only. Writes six files to the folder given: `decisions.csv` (one row per
-decision, estimate and rung), `averages.csv`, `whole_day.csv`, `all_stations.csv`,
-`summary.json` and `report.md`.
+Reads only. Writes four files to the folder given: `whole_day.csv` (one row per
+station, day and estimate), `day_hours.csv` (one row per station and hour, main
+estimate), `summary.json` and `report.md`.
 """
 
 import asyncio
@@ -20,10 +19,9 @@ import dataclasses
 import datetime
 import decimal
 import pathlib
-import re
 import uuid
 import zoneinfo
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final, Literal
 
 import sqlalchemy
@@ -35,9 +33,7 @@ from velib.agent.evals.replay import (
     NO_MOVE,
     HourRiders,
     Move,
-    TurnedAway,
     hour_riders,
-    play,
     play_slices,
 )
 from velib.agent.evals.sizing import Rule as Sizing
@@ -54,9 +50,6 @@ type Row = dict[str, Any]
 HOUR: Final = datetime.timedelta(hours=1)
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 HELD_OUT: Final = (datetime.date(2026, 12, 12), datetime.date(2026, 12, 18))
-# Every rung puts its own move in place of the real vans; whether a real van moved in
-# the window is recorded as a fact only.
-RUNGS: Final = ("no_move", "averages", "code", "agent", "hindsight")
 # Labels whose hours must never be scored, with why.
 NEVER_SCORED: Final = {
     "built-examples": (
@@ -66,7 +59,6 @@ NEVER_SCORED: Final = {
 }
 # A whole-day change is applied only if none was applied at the station this long before.
 GAP_HOURS: Final = 2
-_CITATION: Final = re.compile(r"\[(?:q|w)\d+\]")
 
 
 QUARTER: Final = datetime.timedelta(minutes=15)
@@ -147,68 +139,21 @@ class World:
 
 
 @dataclasses.dataclass(frozen=True)
-class Played:
-    """One station's real riders over some hours, in a rule's slices, ready to replay.
-
-    `hidden_pickups` and `hidden_returns` are the riders the estimate added to those
-    counted. `vans` are the real van moves per slice, bikes in minus bikes out.
-    """
-
-    start: int
-    docks: int
-    riders: list[HourRiders]
-    per_hour: int
-    hidden_pickups: float
-    hidden_returns: float
-    vans: list[float]
-
-    @property
-    def real_van(self) -> bool:
-        """Whether a real van moved bikes here in the window."""
-        return any(self.vans)
-
-    def lost(self, *moves: Move) -> TurnedAway:
-        """Riders turned away under `moves`, each made at the start of its hour."""
-        return play(
-            self.start,
-            self.docks,
-            self.riders,
-            *(dataclasses.replace(move, at_hour=move.at_hour * self.per_hour) for move in moves),
-        )
-
-    def best(self) -> Move:
-        """The hindsight rung's move on these riders."""
-        return rungs.hindsight(self.start, self.docks, self.riders, per_hour=self.per_hour)
-
-
-@dataclasses.dataclass(frozen=True)
 class Decided:
-    """One saved decision with code's proposal beside it."""
+    """One saved decision: the agent's move at a station and clock (code's own, when no agent ran)."""
 
     clock: datetime.datetime
     station_id: int
-    source: str
-    decision: str | None
-    on_need_list: bool
-    anomaly_fired: bool
-    code: Move
     agent: Move
-    reason: str | None
-    agent_run_id: uuid.UUID | None = None
-
-    @property
-    def kind(self) -> str:
-        """keep, change, or fallback (the agent failed and code's move stands)."""
-        return self.decision or "fallback"
 
 
 async def score_label(
     session_factory: SessionFactory, *, label: str, out_dir: pathlib.Path, stations: Sequence[int]
 ) -> dict[str, Any]:
-    """Score the decisions of every finished hour of replay `label`; write the files; return the summary.
+    """Replay the days of every finished hour of replay `label`; write the files; return the summary.
 
-    `stations` are the stations the job ran on: the averages rung and the deadline
-    check look at all of them, not only those the agent answered. A label in
+    `stations` are the stations the job ran on: every one is replayed and the averages
+    rung picks from all of them, not only those the agent answered. A label in
     `NEVER_SCORED` is refused.
     """
     if label in NEVER_SCORED:
@@ -249,10 +194,10 @@ async def score_code_days(
     No agent: at each clock, code's need list is worked out again by the job's own
     functions (`inputs.forecast_run`, `inputs.station_now`, `needs.work_out`,
     `needs.need_list`) from the saved run made at that clock. Each listed station is
-    a decision whose agent answer is code's own, so the ladder's code-minus-averages
-    step is code against averages on code's stations. A clock with no saved run is
-    counted, not scored. A clock whose 3 hours run past `last_day` is left out, so no
-    later day is read. Refuses the held-out week.
+    a decision whose agent answer is code's own, so the agent rung plays code's moves.
+    A clock with no saved run is counted, not scored. A clock whose 3 hours run past
+    `last_day` is left out, so no later day is read (the averages rung reads the
+    usual riders of the 3 hours after each clock). Refuses the held-out week.
 
     `order` sorts the need list; None means the job's own setting. `sizing` sizes each
     candidate's move by one of `sizing.RULES` (code's direction and deadline kept; the
@@ -317,10 +262,7 @@ async def score_code_days(
         for clock, found in listed.items()
         for need in found
     }
-    decided = [
-        Decided(clock, station_id, "code", "keep", True, False, move, move, None)
-        for (clock, station_id), move in needs.items()
-    ]
+    decided = [Decided(clock, station_id, move) for (clock, station_id), move in needs.items()]
     extra = {"clocks_without_forecast": missing, "clocks_past_the_last_day": past_the_end}
     label = (
         f"code {first_day} to {last_day}, {order or chosen.order} order, {sizing} sizing"
@@ -341,52 +283,26 @@ async def score_code_days(
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class RunScore:
-    """One saved run's 3-hour score at the main estimate, and the real trouble in those hours.
-
-    `saved` is the riders the agent's move and code's proposal saved against no move
-    (agent first), or why the 3 hours were left out. Both moves play the same 3 hours,
-    so both are scored or neither. `trouble` is `trouble()` at the run's clock.
-    """
-
-    decided: Decided
-    saved: tuple[float, float] | str
-    trouble: tuple[Literal["empty", "full"], datetime.datetime] | None
-
-
-@dataclasses.dataclass(frozen=True)
-class RunSetScores:
-    """A run set's saved runs, each with its score, and its days' hours at the main estimate.
-
-    `hours` are the whole-day replay's hour rows (as `day_hours.csv`), for every
-    station of every Paris day the set has a clock on.
-    """
-
-    runs: list[RunScore]
-    hours: list[Row]
-
-
 async def score_run_set(
     session_factory: SessionFactory,
     *,
     run_kind: str,
     label: str | None,
     stations: Sequence[int],
-) -> RunSetScores:
-    """Score every saved run of one run set (live has no label) and replay its days.
+) -> list[Row]:
+    """Replay the days of one run set (live has no label); give its hour rows at the main estimate.
 
-    Every finished hour of the set is read, whatever its label: a set the files command
-    refuses (`NEVER_SCORED`) is still scored here against the database it ran on. Only
-    decisions with a saved run (`agent_run_id`) get a score; the hours cover `stations`.
-    Nothing is given before its hours are built: a run gets its card once its clock + 3
-    hours is built, and an hour of a day its running total once that hour is. The
-    collector rebuilds the newest hour once more (a raw file can land late), so a
-    score that reaches the newest hour can change once: the next write replaces it,
+    The rows are the whole-day replay's hour rows (as `day_hours.csv`), for every
+    station of every Paris day the set has a clock on. Every finished hour of the set
+    is read, whatever its label: a set the files command refuses (`NEVER_SCORED`) is
+    still scored here against the database it ran on. The set's own stations are
+    replayed even if `stations` leaves one out. Nothing is given before its hour is
+    built. The collector rebuilds the newest hour once more (a raw file can land
+    late), so a row for the newest hour can change once: the next write replaces it,
     and an hour is final once a later one is built. An hour unfit at its first build
-    (`_unfit`) gives nothing until it is final or rebuilt fit: no card ending in it at
-    that station, and no running total for it while any station's copy is unfit, so a
-    page never shows a null or a total over a skipped hour that the rebuild then fills.
+    (`_unfit`) gives nothing until it is final or rebuilt fit: no row for it while any
+    station's copy is unfit, so a page never shows a running total over a skipped hour
+    that the rebuild then fills.
     """
     async with session_factory() as session:
         hours = list(
@@ -399,38 +315,29 @@ async def score_run_set(
             )
         )
         if not hours:
-            return RunSetScores([], [])
+            return []
         hour_ids = [hour.hour_id for hour in hours]
         decided = await _decided(session, hour_ids)
         needs = await _listed(session, hour_ids)
         newest = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
     if newest is None:
-        return RunSetScores([], [])
-    # The set's own stations are always replayed, even if the list given leaves one out.
+        return []
     stations = sorted({*stations, *(one.station_id for one in decided)})
     clocks = sorted({hour.clock for hour in hours})
     days = sorted({_paris_day(clock) for clock in clocks})
     moments = sorted({*clocks, *(day_hour_ends(day)[0] - HOUR for day in days)})
     async with session_factory() as session:
         world = await _read_world(session, stations, clocks, days, moments)
-    scored = await asyncio.to_thread(
-        _run_set_scores, label or run_kind, decided, needs, clocks, days, stations, world
+    rows = await asyncio.to_thread(
+        _run_set_hours, label or run_kind, decided, needs, clocks, days, stations, world
     )
-    unfit = {station_id for station_id in stations if _unfit(station_id, newest, world)}
-    return RunSetScores(
-        [
-            run
-            for run in scored.runs
-            if (end := run.decided.clock + STEPS * HOUR) < newest
-            or (end == newest and run.decided.station_id not in unfit)
-        ],
-        [
-            row
-            for row in scored.hours
-            if (end := datetime.datetime.fromisoformat(row["clock"]) + HOUR) < newest
-            or (end == newest and not unfit)
-        ],
-    )
+    unfit = any(_unfit(station_id, newest, world) for station_id in stations)
+    return [
+        row
+        for row in rows
+        if (end := datetime.datetime.fromisoformat(row["clock"]) + HOUR) < newest
+        or (end == newest and not unfit)
+    ]
 
 
 def _unfit(station_id: int, end: datetime.datetime, world: World) -> bool:
@@ -444,7 +351,7 @@ def _unfit(station_id: int, end: datetime.datetime, world: World) -> bool:
     return isinstance(_slices(station_id, end, FILLS[0], world), str)
 
 
-def _run_set_scores(
+def _run_set_hours(
     label: str,
     decided: Sequence[Decided],
     needs: Mapping[tuple[datetime.datetime, int], Move],
@@ -452,15 +359,10 @@ def _run_set_scores(
     days: Sequence[datetime.date],
     stations: Sequence[int],
     world: World,
-) -> RunSetScores:
-    """Each saved run's card score and trouble, and every station's day hours."""
-    runs = [
-        RunScore(one, _card_score(one, world), trouble(one.station_id, one.clock, world))
-        for one in decided
-        if one.agent_run_id is not None
-    ]
+) -> list[Row]:
+    """Every station's day hours at the main estimate."""
     averages_by_clock = {clock: _averages_list(clock, stations, world) for clock in clocks}
-    hours = [
+    return [
         row
         for day in days
         for station_id in stations
@@ -468,16 +370,6 @@ def _run_set_scores(
             label, day, station_id, decided, needs, averages_by_clock, world
         )[1]
     ]
-    return RunSetScores(runs, hours)
-
-
-def _card_score(one: Decided, world: World) -> tuple[float, float] | str:
-    """Riders the agent's move and code's proposal save from t to t+3 against no move, at the main estimate."""
-    played = _window(one.station_id, one.clock, STEPS, FILLS[0], world)
-    if isinstance(played, str):
-        return played
-    before = played.lost(NO_MOVE).total
-    return before - played.lost(one.agent).total, before - played.lost(one.code).total
 
 
 async def _score(
@@ -491,7 +383,7 @@ async def _score(
     extra: Mapping[str, Any],
     code_lists: observed.Lists | None = None,
 ) -> dict[str, Any]:
-    """Score `decided` and every rung around them at `clocks`; write the files; return the summary.
+    """Replay the days of `clocks` with every rung's moves; write the files; return the summary.
 
     With `code_lists` (code's need list at each clock, in order), the summary also holds
     the observed-only score of that list and of the averages list.
@@ -503,7 +395,7 @@ async def _score(
     async with session_factory() as session:
         world = await _read_world(session, stations, clocks, days, moments)
 
-    # Every replay (hindsight's search above all) is CPU work: it runs off the event loop.
+    # Every replay is CPU work: it runs off the event loop.
     return await asyncio.to_thread(
         _score_world,
         label,
@@ -531,15 +423,8 @@ def _score_world(
     extra: Mapping[str, Any],
     code_lists: observed.Lists | None = None,
 ) -> dict[str, Any]:
-    """Play every rung on what `world` holds, then write the files and return the summary."""
-    decision_rows = [row for one in decided for row in _decision_rows(label, one, world)]
+    """Replay every day on what `world` holds, then write the files and return the summary."""
     averages_by_clock = {clock: _averages_list(clock, stations, world) for clock in clocks}
-    averages_rows = [
-        row
-        for clock, listed in averages_by_clock.items()
-        for need in listed
-        for row in _averages_rows(label, clock, need, world)
-    ]
     day_rows, hour_rows = [], []
     for day in days:
         for station_id in stations:
@@ -548,20 +433,7 @@ def _score_world(
             )
             day_rows += whole
             hour_rows += hourly
-    deadline_rows = [
-        row
-        for station_id in stations
-        for row in _deadline_rows(station_id, clocks, decided, needs, averages_by_clock, world)
-    ]
-    every_rows = [
-        row
-        for clock in clocks
-        for station_id in stations
-        for row in _every_rows(label, clock, station_id, decided, needs, averages_by_clock, world)
-    ]
-    scored = report.Scored(
-        decision_rows, averages_rows, day_rows, deadline_rows, every_rows, hour_rows
-    )
+    scored = report.Scored(day_rows, hour_rows)
     summary = report.summarise(label, scored, [fill.name for fill in FILLS]) | dict(extra)
     if code_lists is not None:
         summary["observed"] = _observed(code_lists, averages_by_clock, stations, clocks, world)
@@ -618,17 +490,9 @@ def _observed(
 async def _decided(
     session: sqlalchemy.ext.asyncio.AsyncSession, hour_ids: Sequence[uuid.UUID]
 ) -> list[Decided]:
-    """The saved decisions of the hours, each with code's proposal when it was on the list."""
-    found = await session.execute(
-        sqlalchemy.select(tables.StationDecision, tables.Need)
-        .outerjoin(
-            tables.Need,
-            sqlalchemy.and_(
-                tables.Need.hour_id == tables.StationDecision.hour_id,
-                tables.Need.station_id == tables.StationDecision.station_id,
-                tables.Need.status == tables.NeedStatus.LISTED,
-            ),
-        )
+    """The agent's saved move at each station and clock of the hours."""
+    found = await session.scalars(
+        sqlalchemy.select(tables.StationDecision)
         .where(tables.StationDecision.hour_id.in_(hour_ids))
         .order_by(tables.StationDecision.clock, tables.StationDecision.station_id)
     )
@@ -636,18 +500,9 @@ async def _decided(
         Decided(
             clock=made.clock,
             station_id=made.station_id,
-            source=made.source,
-            decision=made.decision,
-            on_need_list=made.on_need_list,
-            anomaly_fired=made.anomaly_fired,
-            code=_move(made.clock, need.direction, need.bikes_needed, need.deadline_ts)
-            if need
-            else NO_MOVE,
             agent=_move(made.clock, made.direction, made.bikes_needed, made.deadline_ts),
-            reason=made.reason,
-            agent_run_id=made.agent_run_id,
         )
-        for made, need in found
+        for made in found
     ]
 
 
@@ -857,12 +712,11 @@ def _problem(row: StationHour | None) -> str | None:
 
 def _slices(
     station_id: int, end: datetime.datetime, rule: FillRule, world: World
-) -> list[tuple[int, int, int, int, int]] | str | None:
-    """The counted riders, minutes empty and full, and van moves of each slice of the hour.
+) -> list[tuple[int, int, int, int]] | str | None:
+    """The counted riders and minutes empty and full of each slice of the hour.
 
     Each slice of the hour ending at `end` is (pick-ups, returns, minutes empty,
-    minutes full, van bikes in minus out). Returns why the
-    hour can't be trusted instead, or None for a dead station's hour, which has no
+    minutes full). Returns why the hour can't be trusted instead, or None for a dead station's hour, which has no
     riders (spec: a dead station's riders aren't counted). An hour or quarter-hour
     with a missing row, missing flows, or a closed station can't be trusted.
 
@@ -876,15 +730,7 @@ def _slices(
         problem = _problem(row)
         if problem or row is None or row.is_dead:
             return problem
-        return [
-            (
-                row.pickups or 0,
-                row.returns or 0,
-                row.readings_empty,
-                row.readings_full,
-                (row.truck_in or 0) - (row.truck_out or 0),
-            )
-        ]
+        return [(row.pickups or 0, row.returns or 0, row.readings_empty, row.readings_full)]
     found = []
     for quarter in range(QUARTERS_IN_AN_HOUR - 1, -1, -1):
         mark = end - quarter * QUARTER
@@ -897,73 +743,31 @@ def _slices(
             return "out_of_service"
         if flow is None:
             return "missing_flows"
-        found.append(
-            (
-                flow.pickups,
-                flow.returns,
-                status.readings_empty,
-                status.readings_full,
-                flow.truck_in - flow.truck_out,
-            )
-        )
+        found.append((flow.pickups, flow.returns, status.readings_empty, status.readings_full))
     return found
-
-
-def _played(
-    station_id: int,
-    at: datetime.datetime,
-    hours: int,
-    usuals: Usuals,
-    rule: FillRule,
-    world: World,
-) -> Played | str:
-    """The real riders of the `hours` hours after `at`, in `rule`'s slices, or why not.
-
-    Counted riders plus hidden ones: per slice, the usual rate per hour over 60 times
-    the minutes the station sat empty (pick-ups) or full (returns). The rate is the
-    one for the Paris clock hour the slice falls in.
-    """
-    start = _start(station_id, at, world)
-    if start is None:
-        return "no_reading"
-    riders, vans, hidden_pickups, hidden_returns = [], [], 0.0, 0.0
-    for end in (at + step * HOUR for step in range(1, hours + 1)):
-        slices = _hour_slices(station_id, end, usuals, rule, world)
-        if isinstance(slices, str):
-            return slices
-        for found, seen, van in slices:
-            vans.append(van)
-            hidden_pickups += found.pickups - seen.pickups
-            hidden_returns += found.returns - seen.returns
-            riders.append(found)
-    return Played(start[0], start[1], riders, rule.per_hour, hidden_pickups, hidden_returns, vans)
 
 
 def _hour_slices(
     station_id: int, end: datetime.datetime, usuals: Usuals, rule: FillRule, world: World
-) -> list[tuple[HourRiders, HourRiders, float]] | str:
-    """Each slice of the hour ending at `end` as (riders with hidden ones, riders counted, van), or why not.
+) -> list[HourRiders] | str:
+    """The riders of each slice of the hour ending at `end`, hidden ones included, or why not.
 
     Hidden riders: per slice, the usual rate per hour over 60 times the minutes the
     station sat empty (pick-ups) or full (returns), at the rate for the hour's Paris
-    clock hour. A dead station's hour has no riders and no van.
+    clock hour. A dead station's hour has no riders.
     """
     slices = _slices(station_id, end, rule, world)
     if isinstance(slices, str):
         return slices
     if slices is None:
-        return [(HourRiders(0.0, 0.0), HourRiders(0.0, 0.0), 0.0)] * rule.per_hour
+        return [HourRiders(0.0, 0.0)] * rule.per_hour
     day = world.calendar.get(end)
     if day is None:
         return "missing_calendar"
     rate = usuals.rate(rule, (station_id, day.paris_hour, day.working_day))
     return [
-        (
-            hour_riders(pickups, returns, empty, full, *rate),
-            HourRiders(float(pickups), float(returns)),
-            float(van),
-        )
-        for pickups, returns, empty, full, van in slices
+        hour_riders(pickups, returns, empty, full, *rate)
+        for pickups, returns, empty, full in slices
     ]
 
 
@@ -1000,7 +804,7 @@ def _day_play(
     found: list[list[HourRiders] | str] = []
     for end in ends:
         slices = _hour_slices(station_id, end, usuals, rule, world)
-        found.append(slices if isinstance(slices, str) else [riders for riders, _, _ in slices])
+        found.append(slices)
     # Runs of good hours, each from a real count at its start: (first hour, last hour, count).
     runs: list[list[Any]] = []
     for index, slices in enumerate(found):
@@ -1046,128 +850,12 @@ def _day_play(
     return DayPlay(hours, applied)
 
 
-def _window(
-    station_id: int, at: datetime.datetime, hours: int, rule: FillRule, world: World
-) -> Played | str:
-    """`_played` with the usual rates as known at `at`: what a decision at `at` could have known."""
-    return _played(station_id, at, hours, world.usuals[at], rule, world)
-
-
 def _start(station_id: int, at: datetime.datetime, world: World) -> tuple[int, int] | None:
     """The real bike count and working size (bikes plus free docks) at `at`, or None."""
     row = world.hours.get((station_id, at))
     if row is None or row.bikes is None or row.docks is None:
         return None
     return row.bikes, row.bikes + row.docks
-
-
-def _describe(move: Move) -> str:
-    """A move as one short phrase, such as `remove_bikes 4 at +0h`."""
-    if move.direction is None:
-        return "no move"
-    return f"{move.direction} {move.bikes} at +{move.at_hour}h"
-
-
-def _truck(station_id: int, ends: Iterable[datetime.datetime], world: World) -> tuple[int, int]:
-    """Bikes the operator's vans brought in and took out over the hours ending at `ends`."""
-    rows = [world.hours.get((station_id, end)) for end in ends]
-    return (
-        sum(row.truck_in or 0 for row in rows if row),
-        sum(row.truck_out or 0 for row in rows if row),
-    )
-
-
-def _truck_helped(direction: str | None, trucks: tuple[int, int]) -> bool:
-    """Whether a real van moved bikes the way `direction` asked."""
-    return (direction == "add_bikes" and trucks[0] > 0) or (
-        direction == "remove_bikes" and trucks[1] > 0
-    )
-
-
-def _decision_rows(label: str, one: Decided, world: World) -> list[Row]:
-    """One row per estimate and rung for one decision."""
-    day = _paris_day(one.clock)
-    ends = [one.clock + step * HOUR for step in range(1, STEPS + 1)]
-    flag = one.code.direction or one.agent.direction
-    averages = _averages_move(one.station_id, one.clock, world)
-    common = {
-        "label": label,
-        "clock": one.clock.isoformat(),
-        "paris_date": day.isoformat(),
-        "period": _period(day),
-        "station_id": one.station_id,
-        "paris_hour": one.clock.astimezone(PARIS).hour,
-        "source": one.source,
-        "decision": one.kind,
-        "on_need_list": one.on_need_list,
-        "anomaly_fired": one.anomaly_fired,
-        "code_move": _describe(one.code),
-        "agent_move": _describe(one.agent),
-        "averages_move": _describe(averages),
-        "direction_flip": bool(
-            one.code.direction and one.agent.direction and one.code.direction != one.agent.direction
-        ),
-        "changed_bikes": one.code.bikes != one.agent.bikes,
-        "changed_deadline": one.code.direction is not None
-        and one.agent.direction is not None
-        and one.code.at_hour != one.agent.at_hour,
-        "truck_helped": _truck_helped(flag, _truck(one.station_id, ends, world)),
-        "cites_tool": bool(one.reason and _CITATION.search(one.reason)),
-    }
-    rows = []
-    for rule in FILLS:
-        played = _window(one.station_id, one.clock, STEPS, rule, world)
-        if isinstance(played, str):
-            rows += [
-                common
-                | {
-                    "fill": rule.name,
-                    "step": rule.step,
-                    "rung": rung,
-                    "scored": False,
-                    "why_not_scored": played,
-                }
-                for rung in RUNGS
-            ]
-            continue
-        moves = {
-            "no_move": NO_MOVE,
-            "averages": averages,
-            "code": one.code,
-            "agent": one.agent,
-            "hindsight": played.best(),
-        }
-        before = played.lost(NO_MOVE).total
-        for rung, move in moves.items():
-            lost = played.lost(move)
-            rows.append(
-                common
-                | {
-                    "fill": rule.name,
-                    "step": rule.step,
-                    "rung": rung,
-                    "scored": True,
-                    "why_not_scored": "",
-                    "start": played.start,
-                    "docks": played.docks,
-                    "hidden_pickups": round(played.hidden_pickups, 3),
-                    "hidden_returns": round(played.hidden_returns, 3),
-                    "real_van": played.real_van,
-                    "move": _describe(move),
-                    **_lost(lost),
-                    "riders_saved": round(before - lost.total, 6),
-                }
-            )
-    return rows
-
-
-def _lost(lost: TurnedAway) -> Row:
-    """A replay's result as row fields."""
-    return {
-        "turned_away": round(lost.total, 6),
-        "no_bike": round(lost.no_bike, 6),
-        "no_dock": round(lost.no_dock, 6),
-    }
 
 
 def _usual_riders(
@@ -1188,21 +876,6 @@ def _usual_riders(
     return found
 
 
-def _averages_move(station_id: int, clock: datetime.datetime, world: World) -> Move:
-    """Rung 1's move for one station at `clock`: code's steps on the usual flows, or no move.
-
-    No trouble expected within 3 hours, no reading, or a usual value missing for any of
-    the 3 hours all mean no move.
-    """
-    start = _start(station_id, clock, world)
-    if start is None:
-        return NO_MOVE
-    need = rungs.averages_need(
-        station_id, bikes=start[0], docks=start[1], usual=_usual_riders(station_id, clock, world)
-    )
-    return NO_MOVE if need is None else need.move
-
-
 def _averages_list(
     clock: datetime.datetime, stations: Sequence[int], world: World
 ) -> list[rungs.AveragesNeed]:
@@ -1221,100 +894,6 @@ def _averages_list(
         if need is not None:
             found.append(need)
     return rungs.averages_list(found)
-
-
-def _averages_rows(
-    label: str, clock: datetime.datetime, need: rungs.AveragesNeed, world: World
-) -> list[Row]:
-    """One row per estimate for one station on the averages list."""
-    day = _paris_day(clock)
-    common = {
-        "label": label,
-        "clock": clock.isoformat(),
-        "paris_date": day.isoformat(),
-        "period": _period(day),
-        "station_id": need.station_id,
-        "move": _describe(need.move),
-        "riders_expected": round(need.riders_expected, 3),
-    }
-    rows = []
-    for rule in FILLS:
-        played = _window(need.station_id, clock, STEPS, rule, world)
-        if isinstance(played, str):
-            rows.append(
-                common
-                | {"fill": rule.name, "step": rule.step, "scored": False, "why_not_scored": played}
-            )
-            continue
-        before = played.lost(NO_MOVE).total
-        after = played.lost(need.move).total
-        rows.append(
-            common
-            | {
-                "fill": rule.name,
-                "step": rule.step,
-                "scored": True,
-                "why_not_scored": "",
-                "no_move": round(before, 6),
-                "turned_away": round(after, 6),
-                "riders_saved": round(before - after, 6),
-            }
-        )
-    return rows
-
-
-def _every_rows(
-    label: str,
-    clock: datetime.datetime,
-    station_id: int,
-    decided: Sequence[Decided],
-    needs: Mapping[tuple[datetime.datetime, int], Move],
-    averages: Mapping[datetime.datetime, Sequence[rungs.AveragesNeed]],
-    world: World,
-) -> list[Row]:
-    """One row per estimate for one station of the job at one clock, every rung played.
-
-    The headline ladder: a station a rung didn't pick (or the agent didn't answer)
-    gets no move from that rung, and hindsight plays its best move at every station.
-    """
-    agent = next(
-        (one.agent for one in decided if one.clock == clock and one.station_id == station_id),
-        NO_MOVE,
-    )
-    moves = {
-        "no_move": NO_MOVE,
-        "code": needs.get((clock, station_id), NO_MOVE),
-        "agent": agent,
-        "averages": next(
-            (need.move for need in averages.get(clock, ()) if need.station_id == station_id),
-            NO_MOVE,
-        ),
-    }
-    day = _paris_day(clock)
-    common: Row = {
-        "label": label,
-        "clock": clock.isoformat(),
-        "paris_date": day.isoformat(),
-        "paris_hour": clock.astimezone(PARIS).hour,
-        "period": _period(day),
-        "station_id": station_id,
-        **{f"{rung}_move": _describe(move) for rung, move in moves.items() if rung != "no_move"},
-    }
-    rows = []
-    for rule in FILLS:
-        played = _window(station_id, clock, STEPS, rule, world)
-        head = common | {"fill": rule.name, "step": rule.step}
-        if isinstance(played, str):
-            rows.append(head | {"scored": False, "why_not_scored": played})
-            continue
-        best = played.best()
-        rows.append(
-            head
-            | {"scored": True, "why_not_scored": "", "real_van": played.real_van}
-            | {rung: round(played.lost(move).total, 6) for rung, move in moves.items()}
-            | {"hindsight": round(played.lost(best).total, 6), "hindsight_move": _describe(best)}
-        )
-    return rows
 
 
 def _whole_day_rows(
@@ -1419,134 +998,3 @@ def _applied(
         applied.append(newest[hour])
         landed.append(hour)
     return applied
-
-
-def _deadline_rows(
-    station_id: int,
-    clocks: Sequence[datetime.datetime],
-    decided: Sequence[Decided],
-    needs: Mapping[tuple[datetime.datetime, int], Move],
-    averages: Mapping[datetime.datetime, Sequence[rungs.AveragesNeed]],
-    world: World,
-) -> list[Row]:
-    """One station's real troubles, each counted once, and each rung's flags, as rows.
-
-    A trouble (the spec's "The deadline") is the end of an hour, within the 3 hours
-    after one of `clocks`, where the station's real count is full (or empty) and wasn't
-    at the hour before. Per rung it is flagged when that rung advised a move of the
-    matching direction (remove bikes for full) at a clock in the 3 hours before it,
-    with a deadline at or before the start of its hour; the warning runs from the
-    earliest such clock. A flag (a move of more than 0 bikes) "saw trouble" when the
-    real count reached its side at any of its 3 hour ends, even if already there at
-    the clock; one that didn't is a flag without trouble, unless a van moved bikes the
-    way it asked inside the 3 hours. A flag at a clock with no count is not judged.
-    """
-    by_clock = {one.clock: one.agent for one in decided if one.station_id == station_id}
-    proposed = {
-        "code": {clock: needs.get((clock, station_id)) for clock in clocks},
-        "agent": {clock: by_clock.get(clock) for clock in clocks},
-        "averages": {
-            clock: next(
-                (need.move for need in averages.get(clock, ()) if need.station_id == station_id),
-                None,
-            )
-            for clock in clocks
-        },
-    }
-    # A move of 0 bikes (no move) is not a flag: no number of bikes helps there.
-    flags = {
-        rung: {
-            clock: move
-            for clock, move in moves.items()
-            if move is not None and move.direction and move.bikes
-        }
-        for rung, moves in proposed.items()
-    }
-    events = [
-        (end, side)
-        for end in sorted({clock + step * HOUR for clock in clocks for step in range(1, STEPS + 1)})
-        for side in _SIDES
-        if _at_side(station_id, end, side, world)
-        and (before := world.hours.get((station_id, end - HOUR))) is not None
-        and getattr(before, _SIDES[side]) not in (None, 0)
-    ]
-    rows: list[Row] = []
-    for rung, flagged in flags.items():
-        for end, side in events:
-            early = [
-                clock
-                for clock, move in flagged.items()
-                if move.direction == side
-                and end - STEPS * HOUR <= clock < end
-                and clock + move.at_hour * HOUR <= end - HOUR
-            ]
-            rows.append(
-                {
-                    "rung": rung,
-                    "kind": "trouble",
-                    "period": _period(_paris_day(end - HOUR)),
-                    "flagged": bool(early),
-                    "warning_hours": (end - min(early)) / HOUR if early else None,
-                }
-            )
-        for clock, move in flagged.items():
-            if move.direction is None or _start(station_id, clock, world) is None:
-                continue
-            after = [clock + step * HOUR for step in range(1, STEPS + 1)]
-            if any(_at_side(station_id, end, move.direction, world) for end in after):
-                outcome = "saw_trouble"
-            elif _truck_helped(move.direction, _truck(station_id, after, world)):
-                outcome = "truck"
-            else:
-                outcome = "without_trouble"
-            rows.append(
-                {
-                    "rung": rung,
-                    "kind": "flag",
-                    "period": _period(_paris_day(clock)),
-                    "outcome": outcome,
-                }
-            )
-    return rows
-
-
-# The count a move's direction answers: removing bikes answers a full station (no docks).
-_SIDES: Final = {"remove_bikes": "docks", "add_bikes": "bikes"}
-
-
-def _at_side(station_id: int, end: datetime.datetime, side: str, world: World) -> bool:
-    """Whether the station's real count at `end` is full (`remove_bikes`) or empty (`add_bikes`)."""
-    row = world.hours.get((station_id, end))
-    return row is not None and getattr(row, _SIDES[side]) == 0
-
-
-def trouble(
-    station_id: int, clock: datetime.datetime, world: World
-) -> tuple[Literal["empty", "full"], datetime.datetime] | None:
-    """Whether the station really ran empty or full in the 3 hours after `clock`, and when.
-
-    Whether: the real count is empty (or full) at the end of hour 1, 2 or 3; the
-    earliest wins. When: the start of the first 15-minute slice, from `clock` to that
-    hour's end, whose minute readings show the station on that side; with none at hand,
-    that hour's end. None when the count reaches neither side.
-    """
-    for step in range(1, STEPS + 1):
-        end = clock + step * HOUR
-        row = world.hours.get((station_id, end))
-        if row is None:
-            continue
-        side: Literal["empty", "full"]
-        if row.bikes == 0:
-            side = "empty"
-        elif row.docks == 0:
-            side = "full"
-        else:
-            continue
-        for slice_end in (clock + n * QUARTER for n in range(1, step * QUARTERS_IN_AN_HOUR + 1)):
-            status = world.status.get((station_id, slice_end))
-            if status is not None and (
-                status.readings_empty if side == "empty" else status.readings_full
-            ):
-                return side, slice_end - QUARTER
-        return side, end
-    return None

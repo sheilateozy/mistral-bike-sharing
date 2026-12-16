@@ -2,10 +2,32 @@
 
 import pytest
 
-from velib.agent.evals.replay import NO_MOVE, HourRiders, Move, TurnedAway, hour_riders, play
+from velib.agent.evals.replay import (
+    NO_MOVE,
+    HourRiders,
+    Move,
+    TurnedAway,
+    hour_riders,
+    play_slices,
+)
 
 # 8 bikes in 10 docks. Hour 1: 1 pick-up, 4 returns. Hour 2: 3 returns. Hour 3: 5 pick-ups.
 FILLING = (HourRiders(1, 4), HourRiders(0, 3), HourRiders(5, 0))
+
+
+def play(start: int, docks: int, riders: tuple[HourRiders, ...], *moves: Move) -> TurnedAway:
+    """`play_slices` summed over the slices."""
+    lost = play_slices(start, docks, riders, *moves)
+    return TurnedAway(sum(one.no_bike for one in lost), sum(one.no_dock for one in lost))
+
+
+def test_each_slice_gives_the_riders_it_turned_away() -> None:
+    # 8 -> 11 (1 no dock) -> 13 (3 no dock) -> 5.
+    assert play_slices(8, 10, FILLING, NO_MOVE) == [
+        TurnedAway(0, 1),
+        TurnedAway(0, 3),
+        TurnedAway(0, 0),
+    ]
 
 
 def test_no_move_turns_away_the_returns_with_no_dock() -> None:

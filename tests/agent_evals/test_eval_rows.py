@@ -1,130 +1,17 @@
-"""The scorer's results as `agent.evals` rows: field names, which runs get a row, and the averages."""
+"""The scorer's results as `agent.evals` rows: field names, which days and hours get a row, and the totals."""
 
 import datetime
 import json
-import uuid
 
 import pytest
 
 from velib.agent import tables
 from velib.agent.evals import eval_rows, forecast_scores
-from velib.agent.evals.eval_rows import Card, Saved
 from velib.agent.job.run import RunSet
 
 REPLAY = RunSet(tables.RunKind.REPLAY, "night-a")
 T = datetime.datetime(2026, 12, 4, 8, tzinfo=datetime.UTC)
 HOUR = datetime.timedelta(hours=1)
-
-
-def _card(**changes: object) -> Card:
-    """A scored card on the need list that the agent kept, both saving 2 riders, with no trouble."""
-    base = {
-        "agent_run_id": uuid.uuid4(),
-        "clock": T,
-        "station_id": 7,
-        "on_need_list": True,
-        "changed": False,
-        "score": Saved(agent=2.0, code=2.0),
-        "outcome": None,
-        "outcome_at": None,
-    }
-    return Card(**(base | changes))  # ty: ignore[invalid-argument-type] # fields as given
-
-
-def test_move_saves_gives_outcome_at_in_utc_whatever_zone_the_database_used() -> None:
-    paris = datetime.timezone(datetime.timedelta(hours=1))
-    card = _card(outcome="full", outcome_at=(T + HOUR).astimezone(paris))
-    (row,) = eval_rows.move_saves([card], REPLAY)
-    assert row.details is not None
-    assert row.details["outcome_at"] == (T + HOUR).isoformat()
-
-
-def test_move_saves_writes_one_row_per_saved_run_with_its_trouble_and_reason() -> None:
-    # Unrounded: a fraction of a rider, from the hidden riders' estimate, stays as it is.
-    kept = _card(outcome="empty", outcome_at=T + 2 * HOUR, score=Saved(agent=1.25, code=2.0))
-    no_move = _card(on_need_list=False, score=Saved(agent=0.0, code=0.0), station_id=8)
-    left_out = _card(score="out_of_service", station_id=9)
-    rows = eval_rows.move_saves([kept, no_move, left_out], REPLAY)
-    assert [(row.agent_run_id, row.value) for row in rows] == [
-        (kept.agent_run_id, 1.25),
-        (no_move.agent_run_id, 0.0),
-        (left_out.agent_run_id, None),
-    ]
-    assert rows[0].details == {
-        "outcome": "empty",
-        "outcome_at": (T + 2 * HOUR).isoformat(),
-        "unscored": None,
-    }
-    assert rows[2].details == {"outcome": None, "outcome_at": None, "unscored": "out_of_service"}
-    first = rows[0]
-    assert (first.metric, first.run_kind, first.label) == ("move_saves", "replay", "night-a")
-    assert (first.paris_day, first.clock) == (None, None)
-    json.dumps(first.details)  # stored as JSON
-
-
-def test_code_saves_writes_only_the_runs_on_the_need_list() -> None:
-    listed = _card(score=Saved(agent=3.0, code=1.5), changed=True)
-    anomaly_only = _card(on_need_list=False, score=Saved(agent=0.0, code=0.0), station_id=8)
-    rows = eval_rows.code_saves([listed, anomaly_only], REPLAY)
-    assert [(row.metric, row.agent_run_id, row.value, row.details) for row in rows] == [
-        ("code_saves", listed.agent_run_id, 1.5, None)
-    ]
-
-
-def test_per_decision_averages_the_scored_cards_and_counts_the_changed_ones() -> None:
-    cards = [
-        _card(score=Saved(agent=4.0, code=1.0), changed=True),  # better by 3
-        _card(score=Saved(agent=-1.0, code=2.0), changed=True),  # worse by 3
-        _card(score=Saved(agent=2.0, code=2.0), changed=True),  # same
-        _card(score=Saved(agent=3.0, code=3.0)),  # kept
-        _card(score=Saved(agent=0.0, code=0.0), on_need_list=False),  # no move, off the list
-        _card(score="few_flow_marks", changed=True),
-    ]
-    row = eval_rows.per_decision(cards, REPLAY)
-    assert row.metric == "per_decision"
-    assert row.value == pytest.approx(8.0 / 5)
-    assert row.details == {
-        "code": pytest.approx(8.0 / 5),
-        "decisions": 5,
-        "changed": 3,
-        "better": 1,
-        "worse": 1,
-        "same": 1,
-    }
-    assert (row.agent_run_id, row.paris_day, row.clock) == (None, None, None)
-
-
-def test_per_decision_with_no_scored_card_has_no_average() -> None:
-    row = eval_rows.per_decision([_card(score="few_flow_marks")], REPLAY)
-    assert row.value is None
-    assert row.details == {
-        "code": None,
-        "decisions": 0,
-        "changed": 0,
-        "better": 0,
-        "worse": 0,
-        "same": 0,
-    }
-
-
-@pytest.mark.parametrize(
-    ("why", "reason"),
-    [
-        ("out_of_service", "out_of_service"),
-        ("missing_flows", "few_flow_marks"),
-        ("missing_status", "few_flow_marks"),
-        ("missing_hour", "few_flow_marks"),
-        ("no_reading", "few_flow_marks"),
-        ("missing_calendar", "few_flow_marks"),
-    ],
-)
-def test_every_reason_a_window_is_left_out_maps_to_the_specs_two(why: str, reason: str) -> None:
-    assert eval_rows.unscored_reason(why) == reason
-
-
-def test_an_unknown_reason_is_refused() -> None:
-    with pytest.raises(ValueError, match="dead_station"):
-        eval_rows.unscored_reason("dead_station")
 
 
 def _misses() -> list[forecast_scores.Miss]:
@@ -235,13 +122,10 @@ def test_day_saves_sums_the_stations_and_counts_the_hours_left_out() -> None:
         # Another estimate: read for neither the riders nor the hours left out.
         _day(1, DAY, "served_rate_x0.5", no_move=9.0, code=0.0, agent=0.0, unscored_hours=5),
     ]
-    rows = eval_rows.day_saves(days, {DAY: 5.0}, REPLAY)
+    rows = eval_rows.day_saves(days, REPLAY)
     assert [(row.metric, row.paris_day, row.clock, row.value, row.details) for row in rows] == [
-        ("day_saves", DAY, None, 2.0, {"code": 1.5, "hindsight": 5.0, "unscored_hours": 26})
+        ("day_saves", DAY, None, 2.0, {"code": 1.5, "unscored_hours": 26})
     ]
-    unbuilt = eval_rows.day_saves(days, {}, REPLAY)
-    assert unbuilt[0].details is not None
-    assert unbuilt[0].details["hindsight"] is None
 
 
 def _period_days(count: int) -> list[dict]:
@@ -257,15 +141,12 @@ def _period_days(count: int) -> list[dict]:
 
 
 def test_period_saves_totals_the_days_and_counts_the_days_won_against_code() -> None:
-    days = _period_days(5)
-    hindsight = {DAY + datetime.timedelta(days=n): 8.0 for n in range(5)}
-    row = eval_rows.period_saves(days, hindsight, REPLAY)
+    row = eval_rows.period_saves(_period_days(5), REPLAY)
     assert (row.metric, row.value) == ("period_saves", 20.0)
     details = row.details
     assert details is not None
     assert {key: details[key] for key in details if key not in ("low", "high")} == {
         "code": 17.0,
-        "hindsight": 40.0,
         "at_half": 5.0,
         "at_one_and_half": 15.0,
         "days": 5,
@@ -277,30 +158,8 @@ def test_period_saves_totals_the_days_and_counts_the_days_won_against_code() -> 
     assert details["low"] < 20.0 < details["high"]
 
 
-def test_period_saves_under_5_days_has_no_range_and_a_missing_hindsight_has_none() -> None:
-    days = _period_days(4)
-    row = eval_rows.period_saves(days, {DAY: 8.0}, REPLAY)
+def test_period_saves_under_5_days_has_no_range() -> None:
+    row = eval_rows.period_saves(_period_days(4), REPLAY)
     assert row.value == 14.0
     assert row.details is not None
-    assert (row.details["low"], row.details["high"], row.details["hindsight"]) == (None, None, None)
-
-
-def test_flags_in_time_holds_the_agents_deadline_figures() -> None:
-    deadline = {
-        "troubles": 7,
-        "flagged_before": 3,
-        "median_warning_hours": 2.0,
-        "flags": 9,
-        "flags_saw_trouble": 5,
-        "flags_truck": 1,
-        "flags_without_trouble": 3,
-    }
-    row = eval_rows.flags_in_time(deadline, REPLAY)
-    assert (row.metric, row.value) == ("flags_in_time", None)
-    assert row.details == {
-        "troubles": 7,
-        "flagged_before": 3,
-        "median_warning_hours": 2.0,
-        "flags": 9,
-        "flags_without_trouble": 3,
-    }
+    assert (row.details["low"], row.details["high"]) == (None, None)

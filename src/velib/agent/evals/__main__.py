@@ -1,4 +1,4 @@
-"""Command: score every saved decision of one replay label. `python -m velib.agent.evals --label L --out DIR`.
+"""Command: replay the days of one replay label with its saved decisions. `python -m velib.agent.evals --label L --out DIR`.
 
 Or, with no agent at all, code's need list against the averages rung on whole Paris
 days from the saved Timestral runs: `--code-days FIRST LAST` (dates, 2026-11-20).
@@ -7,13 +7,13 @@ Or the forecast metrics (accuracy against averages, honest chances) of the saved
 Timestral runs on those days: `--forecast-days FIRST LAST`, which writes summary.json.
 
 Or score every run set's saved runs and days and write the score rows the activity
-page reads to `agent.evals`: `--write-scores` (move_saves and day_saves_so_far). With
+page reads to `agent.evals`: `--write-scores` (day_saves_so_far). With
 `--live`, the live set alone: what the agent job's pod runs after each agent hour
 (velib.agent.evals.job_then_scores).
 
 Reads the database named by DATABASE_URL. Only `--write-scores` writes to it, and
-only to `agent.evals`. The other results go to DIR: decisions.csv, averages.csv,
-whole_day.csv, day_hours.csv, all_stations.csv, summary.json and report.md.
+only to `agent.evals`. The other results go to DIR: whole_day.csv, day_hours.csv,
+summary.json and report.md.
 """
 
 import argparse
@@ -74,8 +74,8 @@ async def _main(
         "move_eval_written",
         label=summary["label"],
         out_dir=str(out_dir),
-        decisions={
-            period: summary[period]["decisions"]
+        days={
+            period: summary[period]["days"]
             for period in ("dev", "held_out", "after")
             if period in summary
         },
@@ -124,7 +124,7 @@ async def _forecast_main(days: Sequence[datetime.date], out_dir: pathlib.Path) -
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Parse the arguments and score the label."""
-    parser = argparse.ArgumentParser(description="Score the saved move decisions of one label.")
+    parser = argparse.ArgumentParser(description="Replay the days of one label's saved moves.")
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--label", help="the replay label, such as trace-read-a")
     which.add_argument(

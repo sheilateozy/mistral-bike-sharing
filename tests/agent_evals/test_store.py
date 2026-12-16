@@ -49,9 +49,9 @@ async def test_a_rerun_replaces_each_row_by_its_key_and_never_adds_a_second(
     )
 
     def rows(saved: float, so_far: float) -> list[EvalRow]:
-        details = {"outcome": "full" if saved > 0 else None, "unscored": None}
+        details = {"claims": [{"text": "full by 9", "grounded": saved > 0}]}
         return [
-            EvalRow("move_saves", "replay", "set-a", saved, details, agent_run_id=RUN),
+            EvalRow("grounding", "replay", "set-a", saved, details, agent_run_id=RUN),
             # Live has no label; NULL is one key, not a new one each time.
             EvalRow("day_saves_so_far", "live", None, so_far, None, paris_day=DAY, clock=T),
             EvalRow("day_saves_so_far", "replay", "set-a", so_far, None, paris_day=DAY, clock=T),
@@ -64,17 +64,14 @@ async def test_a_rerun_replaces_each_row_by_its_key_and_never_adds_a_second(
         ("day_saves_so_far", None, "live", None, DAY, T, decimal.Decimal("3.125"), None),
         ("day_saves_so_far", None, "replay", "set-a", DAY, T, decimal.Decimal("3.125"), None),
         (
-            "move_saves",
+            "grounding",
             RUN,
             "replay",
             "set-a",
             None,
             None,
             decimal.Decimal("-0.25"),
-            {
-                "outcome": None,
-                "unscored": None,
-            },
+            {"claims": [{"text": "full by 9", "grounded": False}]},
         ),
     ]
 
@@ -116,6 +113,16 @@ async def test_the_writer_refuses_a_metric_it_does_not_know(
     assert await _stored(session_factory) == []
 
 
+@pytest.mark.parametrize("metric", ["move_saves", "code_saves", "per_decision", "flags_in_time"])
+async def test_the_writer_refuses_the_dropped_one_decision_metrics(
+    session_factory: SessionFactory, metric: str
+) -> None:
+    """No decision gets a score of its own any more: these names are refused like any unknown."""
+    dropped = EvalRow(metric, "live", None, 1.0, None, paris_day=DAY, clock=T)  # ty: ignore[invalid-argument-type] # a dropped name on purpose
+    with pytest.raises(ValueError, match=metric):
+        await save_rows(session_factory, [dropped])
+
+
 async def test_deleting_a_run_deletes_its_score_rows(session_factory: SessionFactory) -> None:
     await save(
         session_factory,
@@ -124,7 +131,7 @@ async def test_deleting_a_run_deletes_its_score_rows(session_factory: SessionFac
     )
     await save_rows(
         session_factory,
-        [EvalRow("move_saves", "replay", "set-a", 1.0, None, agent_run_id=RUN)],
+        [EvalRow("grounding", "replay", "set-a", 1.0, None, agent_run_id=RUN)],
     )
     async with session_factory() as session, session.begin():
         await session.execute(sqlalchemy.delete(tables.AgentRun))
@@ -140,7 +147,7 @@ async def test_a_live_row_whose_value_changes_is_written_with_a_warning(
     first = [
         EvalRow("day_saves_so_far", "live", None, 1.5, None, paris_day=DAY, clock=T),
         EvalRow("day_saves_so_far", "live", None, 2.0, None, paris_day=DAY, clock=T + HOUR),
-        EvalRow("move_saves", "live", None, 3.0, {"outcome": None}, agent_run_id=RUN),
+        EvalRow("grounding", "live", None, 3.0, None, agent_run_id=RUN),
         EvalRow("day_saves_so_far", "replay", "night-a", 1.0, None, paris_day=DAY, clock=T),
     ]
     await save_rows(session_factory, first)
@@ -157,7 +164,7 @@ async def test_a_live_row_whose_value_changes_is_written_with_a_warning(
     assert [
         (log["log_level"], log["metric"], log["key"], log["old"], log["new"]) for log in changed
     ] == [
-        ("warning", "move_saves", [str(RUN)], "3.0", None),
+        ("warning", "grounding", [str(RUN)], "3.0", None),
         (
             "warning",
             "day_saves_so_far",

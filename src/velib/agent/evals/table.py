@@ -22,17 +22,13 @@ import sqlalchemy.orm
 from velib.agent.tables import SCHEMA, RunKind
 from velib.models import TIMESTAMPTZ, Base
 
-# Every metric the spec names; only move_saves and day_saves_so_far are written today.
-# The writer refuses any other name; the table only refuses an empty one, so a name
-# that changes needs no migration.
+# Every metric the spec names; only day_saves_so_far is written today. The writer
+# refuses any other name; the table only refuses an empty one, so a name that changes
+# needs no migration.
 METRICS: Final = (
-    "move_saves",
-    "code_saves",
     "day_saves_so_far",
     "day_saves",
     "period_saves",
-    "per_decision",
-    "flags_in_time",
     "forecast_accuracy",
     "forecast_chances",
     "grounding",

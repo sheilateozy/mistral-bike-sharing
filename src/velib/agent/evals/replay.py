@@ -1,8 +1,8 @@
-"""The replay: play the real riders of the next 3 hours against a count and a move.
+"""The replay: play the real riders of some hours against a count and moves.
 
 Pure arithmetic, no database. Riders come in slices, each an hour or a quarter-hour;
-`play` counts in slices, and the caller turns a move's hour into a slice. See `play`
-for the rules.
+`play_slices` counts in slices, and the caller turns a move's hour into a slice. See
+`play_slices` for the rules.
 """
 
 import dataclasses
@@ -16,8 +16,8 @@ type Direction = Literal["add_bikes", "remove_bikes"]
 class Move:
     """A move: `bikes` bikes in `direction`, made at the start of slice `at_hour`.
 
-    For code, the agent and hindsight it is an hour (0, 1 or 2); `play` reads it as
-    the index of a slice, so in 15-minute play the caller multiplies it by 4 first.
+    For code and the agent it is an hour (0, 1 or 2) after the clock; `play_slices`
+    reads it as the index of a slice, so the caller turns it into one first.
     """
 
     direction: Direction | None
@@ -47,22 +47,6 @@ class TurnedAway:
     def total(self) -> float:
         """Both kinds together."""
         return self.no_bike + self.no_dock
-
-
-def play(
-    start: int,
-    docks: int,
-    riders: Sequence[HourRiders],
-    *moves: Move,
-) -> TurnedAway:
-    """Riders turned away when `riders` play, slice by slice, against a station of `start` bikes.
-
-    The total of `play_slices`.
-    """
-    lost = play_slices(start, docks, riders, *moves)
-    return TurnedAway(
-        no_bike=sum(one.no_bike for one in lost), no_dock=sum(one.no_dock for one in lost)
-    )
 
 
 def play_slices(
