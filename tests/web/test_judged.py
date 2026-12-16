@@ -19,6 +19,11 @@ from velib.web import judged
         ("Seen [w1\u2013w5, q2] here.", "Seen here."),
         # Brackets that hold anything else, and the rest of the text, stay as written.
         ("A range [2, 4] and [see above] stay.", "A range [2, 4] and [see above] stay."),
+        # A bracket that starts with a label but holds anything else stays too.
+        ("See [w1, see above] here.", "See [w1, see above] here."),
+        ("A [w1-well] word.", "A [w1-well] word."),
+        ("Cut [w5-] short.", "Cut [w5-] short."),
+        ("Twice [w1-w5-w9] over.", "Twice [w1-w5-w9] over."),
         ("No labels at all.", "No labels at all."),
         # Line breaks stay, and a reason never opens with a stray space.
         ("Line one\n[w1] Line two.", "Line one\n Line two."),
