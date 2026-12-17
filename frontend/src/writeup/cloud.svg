@@ -36,8 +36,7 @@
 
   <path d="M312 177C360 177 360 222 402 222" fill="none" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
   <path d="M312 255H402" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
-  <path d="M312 333C360 333 360 290 402 290" fill="none" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="222" y="386" font-size="12" fill="#8fa3bd">all calls out</text>
+  <path d="M318 333C362 333 360 290 402 290" fill="none" stroke="#7f93b0" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
 
   <!-- NAT -->
   <rect x="62" y="378" width="0" height="0"/>
