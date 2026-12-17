@@ -21,10 +21,10 @@
   <text x="80" y="194" font-size="13" fill="#b9c6d8">2 copies in 2 zones, always on</text>
   <rect x="62" y="222" width="250" height="66" rx="10" fill="#8ab4ff" fill-opacity="0.09" stroke="#8ab4ff" stroke-opacity="0.55" stroke-width="1.2"/>
   <text x="80" y="248" font-size="16" fill="#e8edf4">Forecast</text>
-  <text x="80" y="272" font-size="13" fill="#b9c6d8">CronJob, 8 past every hour</text>
+  <text x="80" y="272" font-size="13" fill="#b9c6d8">CronJob, every hour</text>
   <rect x="62" y="300" width="250" height="66" rx="10" fill="#ece7db" fill-opacity="0.09" stroke="#ece7db" stroke-opacity="0.55" stroke-width="1.2"/>
   <text x="80" y="326" font-size="16" fill="#e8edf4">Agent, then scores</text>
-  <text x="80" y="350" font-size="13" fill="#b9c6d8">CronJob, 8 past every hour</text>
+  <text x="80" y="350" font-size="13" fill="#b9c6d8">CronJob, every hour</text>
 
   <!-- database -->
   <rect x="408" y="186" width="176" height="138" rx="10" fill="#ffffff" fill-opacity="0.07"/>
@@ -37,9 +37,6 @@
   <path d="M312 177C360 177 360 222 402 222" fill="none" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
   <path d="M312 255H402" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
   <path d="M312 333C360 333 360 290 402 290" fill="none" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="322" y="168" font-size="12" fill="#8fa3bd">own login</text>
-  <text x="322" y="246" font-size="12" fill="#8fa3bd">own login</text>
-  <text x="322" y="356" font-size="12" fill="#8fa3bd">2 logins</text>
   <text x="222" y="386" font-size="12" fill="#8fa3bd">all calls out</text>
 
   <!-- NAT -->
