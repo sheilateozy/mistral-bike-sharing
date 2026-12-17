@@ -277,7 +277,7 @@ a {
   font-weight: 600;
 }
 
-.day-strip button:hover:not(:disabled) {
+.day-strip button:hover:not(:disabled, [aria-current="date"]) {
   background: var(--raise-2);
 }
 
@@ -2912,13 +2912,7 @@ table.accuracy {
 
 .metric-result .ranges .top {
   flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-
-.ranges-say {
-  max-width: 62ch;
-  color: var(--ink-soft);
-  font-size: 15px;
+  margin-bottom: 22px;
 }
 
 .ranges-pick {
