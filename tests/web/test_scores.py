@@ -699,4 +699,32 @@ async def test_a_day_shows_a_forecast_row_only_when_it_covers_that_day_alone(
         evals, [_row("forecast_accuracy", None, _accuracy(5.2, 2, "2026-12-04", "2026-12-05"))]
     )
     assert _scores(client, f"{PATH}&day=2026-12-04")["forecast"] is None
+    assert _scores(client, f"{PATH}&day=2026-12-05")["forecast"] is None
     assert _scores(client)["forecast"] is not None
+
+
+async def test_the_live_week_is_cut_by_paris_day(
+    both_weeks: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    live = {"run_kind": "live", "label": None}
+    await _save(
+        evals,
+        [
+            _day(DAY_ONE, "10", 6.0, [], **live),
+            _day(DAY_TWO, "3", 2.0, [], **live),
+            _row(
+                "forecast_accuracy",
+                None,
+                _accuracy(5.2, 2, "2026-12-04", "2026-12-05"),
+                **live,
+            ),
+            # A replay set's day is never the live week's.
+            _day(DAY_ONE, "500", 500.0, []),
+        ],
+    )
+    day = _scores(both_weeks, "/api/sources/live/scores?day=2026-12-05")
+    assert (day["saves"]["agent"], day["saves"]["code"]) == (3, 2)
+    assert [d["paris_day"] for d in day["saves"]["days"]] == ["2026-12-05"]
+    # The week's accuracy covers two days: never shown as one day's.
+    assert day["forecast"] is None
+    assert _scores(both_weeks, "/api/sources/live/scores")["saves"]["agent"] == 13
