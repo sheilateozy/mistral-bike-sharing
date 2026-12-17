@@ -289,8 +289,10 @@ shouldn't. Each answer is compared with the agent's bike move when there's no ev
 | Concert nearby           | 4,000 people arrive for a concert that evening, and are told to come by Vélib'         | Fewer bikes, to free docks for their returns           | Only 40 people are expected |
 | Concert on or off        | 5,000 people arrive for a concert that evening, and are told to come by Vélib'         | Fewer bikes, to free docks for their returns           | The concert is cancelled    |
 
-- **Event that matters:** 15 of 15 agent runs changed the bike move the right way.
-- **Event that doesn't matter:** 15 of 15 agent runs left it alone.
+- **Event that matters:** 15 of 15\* agent runs changed the bike move the right way.
+- **Event that doesn't matter:** 15 of 15\* agent runs left it alone.
+
+\* 5 cases × 3 trials.
 
 #### Does the agent file worthwhile reports?
 
