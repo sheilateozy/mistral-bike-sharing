@@ -63,7 +63,8 @@ export function ProposalTest() {
           /^./,
           (c) => c.toUpperCase(),
         )}{" "}
-        At half the estimate of hidden riders, the two are about level.
+        At half the estimate of hidden riders, the proposed move does slightly better:{" "}
+        {Math.round(given.saved_at_half)} riders saved against {Math.round(alone.saved_at_half)}.
       </p>
       <FinalDesign>The agent chooses the move</FinalDesign>
     </TestFigure>

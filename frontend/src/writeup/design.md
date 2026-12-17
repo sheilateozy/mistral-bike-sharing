@@ -35,16 +35,14 @@ The agent covers 10 stations, to keep it affordable for this take-home. I
 picked the stations where a move can help most. The history comes from a public archive of
 Vélib's live feed on
 [Hugging Face](https://huggingface.co/datasets/angelosaadeh/velib), which starts on 27
-October 2026, and from my own collector after that. So from 27 October to 11 December
-2026, I counted how many times a day each station ran out: it went from having
+October 2026, and from my own collector after that. From this history, I counted how many times a day each station ran out: it went from having
 bikes to being empty, or from having free docks to being full. Then I kept the 5 that filled most often and the 5 that emptied most often. The list is in
 `src/velib/agent/job/setup/day_stations.toml`.
 
 ## How it works
 
-**Timestral**, Mistral's time-series model, reads each station's history, hour by hour from
-27 October 2026 to the hour just past. From it, it forecasts the station's bikes, pick-ups
-and returns for the next 3 hours. From that forecast, **code** picks the stations
+**Timestral**, Mistral's time-series model, forecasts three things at each station for the
+next 3 hours: its bikes, pick-ups and returns. From that forecast, **code** picks the stations
 where riders would be turned away in that time if no bikes moved, and any whose trips look
 abnormal.
 
@@ -148,15 +146,31 @@ The code is in `src/velib/forecast/model/`: `inputs.py` builds what Timestral re
 
 ## Which stations the agent looks at
 
-Two lists, worked out by code with no LLM, decide which stations get an agent run this
-hour. Every station on either list gets one. `src/velib/agent/job/choosing/`.
+The agent runs where the forecast expects to turn someone away. An LLM run costs money and
+time, so it goes where riders are really at risk. Code, with no LLM, makes the list each
+hour. `src/velib/agent/job/choosing/`.
 
-**Stations where riders would be turned away.** Code takes the forecast and asks: if no
-bikes move, how many riders would find no bike or no free dock here in the next 3 hours? A
-station is listed when the answer is at least 1 rider. There's no limit on the list.
+**Stations where riders would be turned away.** For each of the ten stations, code takes
+the bikes there now and plays the next 3 hours forward with no bikes moved, using
+Timestral's average pick-ups and returns for each hour. A rider who would find no bike, or
+no free dock, counts as turned away. A station gets a run when that adds up to at least 1
+rider. The list puts the most riders first, and has no fixed length: a quiet hour can have
+no runs, and a busy one can have more than five.
 
-The list puts the most riders first, so an operator with few vans or little time knows
-where to start. The order doesn't decide who gets a run: every station on the list does.
+To pick that threshold, a fixed calculation's moves stood in for the agent's on 5 to 11
+December, at the ten stations:
+
+| Which stations get a run                            | Runs in the week | Riders saved |
+| --------------------------------------------------- | ---------------- | ------------ |
+| Any station with a 1% chance of filling or emptying | 1,431            | 368          |
+| At least 1 rider turned away (the rule used)        | 236              | 344          |
+| At least 2 riders turned away                       | 141              | 277          |
+
+So the rule keeps 93% of the riders saved with about a sixth of the runs. In 67 of the
+week's 168 hours, no station reached 1 rider. These riders saved come from the
+calculation's moves, not the agent's. And the rule was chosen on the same days, so this
+isn't a test of it. The setting is `min_turned_away` in
+`src/velib/agent/job/setup/day_settings.toml`.
 
 **Stations with abnormal trips.** These are stations whose trips have just done something
 Timestral didn't expect. Code takes the forecast made 3 hours ago, and compares its range
@@ -191,9 +205,9 @@ moves at all, an estimated 289 riders would have been turned away.
 The agent given a proposal kept it every time, so the proposal didn't add a second
 opinion: the agent just followed it.
 
-This is a small test: two development days, and one run of each agent. If hidden riders are
-half the estimate, the two are about level: 66 riders saved choosing alone, against 72 with
-a proposal. It doesn't show that the agent beats a simple rule. The test is in
+This is a small test: two development days, and one run of each agent. If hidden riders are half
+the estimate, the proposed move does slightly better: 73 riders saved, against 66
+choosing alone. It doesn't show that the agent beats a simple rule. The test is in
 `src/velib/evals/experiments/proposal/`.
 
 ## The agent
@@ -227,11 +241,11 @@ the agent found. `<results: to come>`
 
 **Did each design choice earn its place?** Each test sits beside the choice it settled.
 
-| Choice                                                  | Test                                       | Result                                                                          |
-| ------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------- |
-| Covariates in the forecast                              | With and without, 525 past hours           | Pick-ups and returns about 2% more accurate; no gain on bikes                   |
-| The agent chooses the move, with no calculated proposal | Both ways, 8 and 10 December, one run each | 161 riders saved against 95; about level if hidden riders are half the estimate |
-| `<more to come>`                                        |                                            |                                                                                 |
+| Choice                                                  | Test                                       | Result                                                                            |
+| ------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------- |
+| Covariates in the forecast                              | With and without, 525 past hours           | Pick-ups and returns about 2% more accurate; no gain on bikes                     |
+| The agent chooses the move, with no calculated proposal | Both ways, 8 and 10 December, one run each | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate |
+| `<more to come>`                                        |                                            |                                                                                   |
 
 ## System design
 
