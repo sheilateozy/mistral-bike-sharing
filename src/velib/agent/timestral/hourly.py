@@ -23,6 +23,7 @@ hour whose every try crashed has no run row at all: that also counts as missed.
 code and the same ask, for development runs of the agent. Each is saved as a replay run
 under that label, with its true start time: never as a live one. A replay looks for the
 hour's rows once and gets 35 minutes from its own start; a missed one saves nothing.
+An hour that has a finished forecast already, under any label, is not forecast again.
 
 Usage:
     python -m velib.agent.timestral.hourly --commit SHA [--clock 2026-12-15T14:00Z]
@@ -46,7 +47,7 @@ import structlog
 
 from velib import db, logs
 from velib.agent import tables
-from velib.agent.timestral import backfill, forecaster, inputs, load_backfill, store
+from velib.agent.timestral import backfill, forecaster, inputs, load_backfill, saved, store
 from velib.models import StationHour
 
 log = structlog.get_logger()
@@ -99,8 +100,7 @@ def clocks(
     last = last or first
     if not first <= last <= current:
         raise ValueError("a replay's hours run forwards and have all ended")
-    hour = datetime.timedelta(hours=1)
-    return [first + step * hour for step in range((last - first) // hour + 1)]
+    return saved.hours_between(first, last)
 
 
 def stations() -> list[int]:
@@ -335,7 +335,10 @@ def _clock(text: str) -> datetime.datetime:
 
 
 async def _main(arguments: argparse.Namespace, hours: Sequence[datetime.datetime]) -> int:
-    """Run the hours, one after the other; 1 when a replayed hour had no rows."""
+    """Run the hours, one after the other; 1 when a replayed hour had no rows.
+
+    A replay leaves out the hours whose forecast is saved already, whoever made it.
+    """
     url = os.environ.get(arguments.database_url_env, "")
     if not url:
         log.error("no_database_url", variable=arguments.database_url_env)
@@ -343,6 +346,12 @@ async def _main(arguments: argparse.Namespace, hours: Sequence[datetime.datetime
     missed = False
     hour_engine = engine(url)
     try:
+        if arguments.replay is not None:
+            asked = len(hours)
+            hours = await saved.missing_hours(db.make_session_factory(hour_engine), hours)
+            log.info("hours_to_forecast", asked=asked, missing=len(hours))
+            if not hours:
+                return 0
         model = await asyncio.to_thread(forecaster.load_model)
         for clock in hours:
             outcome = await run_hour(

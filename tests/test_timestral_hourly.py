@@ -26,7 +26,7 @@ from tests.test_timestral_inputs import (
 )
 from velib import db
 from velib.agent import tables
-from velib.agent.timestral import backfill, forecaster, hourly, inputs, load_backfill
+from velib.agent.timestral import backfill, forecaster, hourly, inputs, load_backfill, saved
 from velib.models import StationHour
 
 UTC = datetime.UTC
@@ -614,8 +614,54 @@ def test_only_a_missed_replay_fails_the_command(
     async def missed(*_args: Any, **_options: Any) -> str:
         return "missed"
 
+    async def every_hour(_sessions: SessionFactory, clocks: list[Any]) -> list[Any]:
+        return clocks
+
     monkeypatch.setattr(hourly, "run_hour", missed)
+    monkeypatch.setattr(saved, "missing_hours", every_hour)
     monkeypatch.setattr(forecaster, "load_model", lambda: None)
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://nobody@localhost/none")
     replay_options = ["--replay", label, "--clock", "2026-12-08T10:00Z"] if label else []
     assert hourly.main(["--commit", "abc", *replay_options]) == code
+
+
+async def test_an_hour_with_a_finished_forecast_of_any_kind_is_not_missing(
+    session_factory: SessionFactory,
+) -> None:
+    live, failed, loaded, none = (LAST_HOUR - step * HOUR for step in range(4))
+    ok = tables.ForecastRunStatus.OK
+    await save(
+        session_factory,
+        tables.ForecastRun,
+        [
+            run_row(live, ok),
+            run_row(failed, tables.ForecastRunStatus.FAILED),
+            {
+                **run_row(loaded, ok),
+                "forecast_run_id": load_backfill.run_id("backfill-dev-week", loaded),
+                "run_kind": "replay",
+                "label": "backfill-dev-week",
+            },
+        ],
+    )
+
+    hours = saved.hours_between(none, live)
+
+    assert await saved.missing_hours(session_factory, hours) == [none, failed]
+
+
+def test_a_replay_with_every_forecast_saved_never_loads_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def nothing(_sessions: SessionFactory, _clocks: list[Any]) -> list[Any]:
+        return []
+
+    def load_model() -> None:
+        raise AssertionError("the model was loaded for nothing")
+
+    monkeypatch.setattr(saved, "missing_hours", nothing)
+    monkeypatch.setattr(forecaster, "load_model", load_model)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://nobody@localhost/none")
+
+    options = ["--replay", "dev-day", "--clock", "2026-12-08T10:00Z"]
+    assert hourly.main(["--commit", "abc", *options]) == 0

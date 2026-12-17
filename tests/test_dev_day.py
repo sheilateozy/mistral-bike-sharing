@@ -21,23 +21,42 @@ def live(name: str) -> dict[str, Any]:
     return yaml.safe_load(CRONJOBS[name].read_text())
 
 
+ALL_SAVED = "checked 28 hours"
+
+
 def start(
-    tmp_path: pathlib.Path, *args: str, minute: int = 20, paused: bool = True
-) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
-    """Run the script against a fake cluster; give its result and the Job it created, if any."""
+    tmp_path: pathlib.Path,
+    *args: str,
+    minute: int = 20,
+    paused: bool = True,
+    checks: tuple[str, ...] = (ALL_SAVED,),
+) -> tuple[subprocess.CompletedProcess[str], list[dict[str, Any]]]:
+    """Run the script against a fake cluster; give its result and the Jobs it created, in order.
+
+    `checks` is what each check for saved forecasts prints, one after the other.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(parents=True)
     for name in CRONJOBS:
         cronjob = live(name)
         cronjob["spec"]["suspend"] = paused
         (tmp_path / f"{name}.json").write_text(json.dumps(cronjob))
+    for turn, said in enumerate(checks):
+        (tmp_path / f"check-{turn}").write_text(said + "\n")
     fakes = {
         "gcloud": "echo /nowhere",
         "date": f'case "$*" in *%M) echo {minute:02d} ;; *) echo 102030 ;; esac',
         "kubectl": f"""case " $* " in
   *" current-context "*) echo ctx ;;
   *" get cronjob "*) cat "{tmp_path}/$7.json" ;;
-  *" create -f - "*) cat >"{tmp_path}/created.json" ;;
+  *" get job "*) echo "Complete " ;;
+  *" logs "*)
+    said=$(ls "{tmp_path}"/said-* 2>/dev/null | wc -l | tr -d ' ')
+    touch "{tmp_path}/said-$said"
+    cat "{tmp_path}/check-$said" ;;
+  *" create -f - "*)
+    made=$(ls "{tmp_path}"/created-* 2>/dev/null | wc -l | tr -d ' ')
+    cat >"{tmp_path}/created-$made.json" ;;
 esac""",
     }
     for name, body in fakes.items():
@@ -50,17 +69,23 @@ esac""",
         check=False,
         env={"PATH": f"{bin_dir}:{os.environ['PATH']}"},
     )
-    created = tmp_path / "created.json"
-    return result, json.loads(created.read_text()) if created.exists() else None
+    return result, [
+        json.loads(created.read_text()) for created in sorted(tmp_path.glob("created-*.json"))
+    ]
 
 
 def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_scores_and_judges(
     tmp_path: pathlib.Path,
 ) -> None:
-    result, job = start(tmp_path, "agent", "2026-12-08")
+    result, jobs = start(tmp_path, "agent", "2026-12-08")
 
     assert result.returncode == 0, result.stderr
-    assert job is not None
+    # Every forecast is there, so none is made: the check, then the day.
+    check, job = jobs
+    assert check["spec"]["template"]["spec"]["containers"][0]["command"] == [
+        *("python", "-m", "velib.agent.timestral.saved"),
+        *("--clock", "2026-12-07T19:00Z", "--last-clock", "2026-12-08T22:00Z"),
+    ]
     pod = job["spec"]["template"]["spec"]
     live_pod = live("agent-job")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     command = pod["containers"][0].pop("command")
@@ -100,10 +125,10 @@ def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_scores_and_ju
 def test_the_forecasts_are_the_live_pod_for_the_day_and_the_4_hours_before_it(
     tmp_path: pathlib.Path, minute: int, minutes_left: int
 ) -> None:
-    result, job = start(tmp_path, "forecasts", "2026-12-08", minute=minute)
+    result, jobs = start(tmp_path, "forecasts", "2026-12-08", minute=minute)
 
     assert result.returncode == 0, result.stderr
-    assert job is not None
+    (job,) = jobs
     pod = job["spec"]["template"]["spec"]
     live_pod = live("forecast-hourly")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     live_pod["containers"][0]["args"] += [
@@ -119,10 +144,9 @@ def test_the_forecasts_are_the_live_pod_for_the_day_and_the_4_hours_before_it(
 def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
     tmp_path: pathlib.Path,
 ) -> None:
-    _, job = start(tmp_path, "agent", "2026-12-08", "22")
+    _, jobs = start(tmp_path, "agent", "2026-12-08", "22")
 
-    assert job is not None
-    command = job["spec"]["template"]["spec"]["containers"][0]["command"]
+    command = jobs[-1]["spec"]["template"]["spec"]["containers"][0]["command"]
     assert command[-2:] == ["2026-12-08T21:00Z", "2026-12-08T22:00Z"]
 
 
@@ -141,7 +165,45 @@ def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
 def test_it_starts_nothing_when_it_should_not(
     tmp_path: pathlib.Path, args: tuple[str, ...], minute: int, paused: bool
 ) -> None:
-    result, job = start(tmp_path, *args, minute=minute, paused=paused)
+    result, jobs = start(tmp_path, *args, minute=minute, paused=paused)
 
     assert result.returncode != 0
-    assert job is None
+    assert jobs == []
+
+
+def names(jobs: list[dict[str, Any]]) -> list[str]:
+    """Which step each Job is: the second word of its name."""
+    return [job["metadata"]["name"].split("-")[1] for job in jobs]
+
+
+def test_missing_forecasts_are_made_and_checked_before_the_agent_starts(
+    tmp_path: pathlib.Path,
+) -> None:
+    result, jobs = start(
+        tmp_path,
+        *("agent", "2026-12-08"),
+        checks=(f"missing 2026-12-08T10:00Z\n{ALL_SAVED}", ALL_SAVED),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert names(jobs) == ["check", "forecasts", "check", "agent"]
+
+
+@pytest.mark.parametrize(
+    ("checks", "steps"),
+    [
+        pytest.param(
+            (f"missing 2026-12-08T10:00Z\n{ALL_SAVED}",) * 2,
+            ["check", "forecasts", "check"],
+            id="still missing after the forecasts",
+        ),
+        pytest.param(("",), ["check"], id="a check that said nothing"),
+    ],
+)
+def test_the_agent_never_starts_without_every_forecast(
+    tmp_path: pathlib.Path, checks: tuple[str, ...], steps: list[str]
+) -> None:
+    result, jobs = start(tmp_path, "agent", "2026-12-08", checks=checks)
+
+    assert result.returncode != 0
+    assert names(jobs) == steps
