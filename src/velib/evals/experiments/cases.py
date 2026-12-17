@@ -80,25 +80,44 @@ async def run_case(
         clock = end - score.HOUR
         if clock in done:
             continue
-        for _ in range(TRIES):
-            hour = await run_hour(
-                clock,
-                stations=[case.station_id],
-                sessions=sessions,
-                tools=tools,
-                run_set=RunSet(tables.RunKind.REPLAY, label),
-                now=now,
-                wait=False,
-            )
-            cost += hour.cost_usd
-            if hour.status == tables.HourStatus.OK and all(
-                source == tables.DecisionSource.AGENT for source in hour.runs.values()
-            ):
-                break
-            log.warning("experiment_hour_again", label=label, clock=clock.isoformat())
-        else:
-            raise RuntimeError(f"{label}: the run at {clock.isoformat()} kept failing")
+        cost += await run_one_hour(
+            sessions, clock, case.station_id, label=label, tools=tools, now=now
+        )
     return cost
+
+
+async def run_one_hour(
+    sessions: Sessions,
+    clock: datetime.datetime,
+    station_id: int,
+    *,
+    label: str,
+    tools: Tools,
+    now: Callable[[], datetime.datetime],
+) -> float:
+    """Run one station's one hour as replay `label`, again if it fails; gives what it cost.
+
+    Raises:
+        RuntimeError: The run still failed after `TRIES` tries.
+    """
+    cost = 0.0
+    for _ in range(TRIES):
+        hour = await run_hour(
+            clock,
+            stations=[station_id],
+            sessions=sessions,
+            tools=tools,
+            run_set=RunSet(tables.RunKind.REPLAY, label),
+            now=now,
+            wait=False,
+        )
+        cost += hour.cost_usd
+        if hour.status == tables.HourStatus.OK and all(
+            source == tables.DecisionSource.AGENT for source in hour.runs.values()
+        ):
+            return cost
+        log.warning("experiment_hour_again", label=label, clock=clock.isoformat())
+    raise RuntimeError(f"{label}: the run at {clock.isoformat()} kept failing")
 
 
 async def _finished(sessions: Sessions, label: str) -> set[datetime.datetime]:
