@@ -166,7 +166,7 @@ def _check(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> No
         parser.error("say what to score: --label, --forecast-days or --write-scores")
     if arguments.label is not None and (days or arguments.live):
         parser.error("--label doesn't go with --forecast-days or --live")
-    if arguments.judge and arguments.write_scores:
+    if arguments.judge and (arguments.write_scores or days):
         parser.error("--judge goes with --label or --live only")
     if arguments.redo and not arguments.judge:
         parser.error("--redo goes with --judge only")
