@@ -49,13 +49,14 @@ where riders would be turned away in that time if no bikes moved, and any whose 
 abnormal.
 
 For each station that code picks, an **agent** on Mistral Large 4 combines Timestral's
-forecast with live data, because the forecast knows a usual day and live data knows today.
-Then it decides: add bikes, take some away, or leave the station alone, and by when.
+forecast with live data. The forecast learns only from the station's past trips, so it can't
+see what's different today: a concert ending nearby tonight, or a metro line that closed an
+hour ago. The agent then decides: add bikes, take some away, or leave the station alone,
+and by when.
 
 The forecast tells the agent, hour by hour, how likely the station is to run out, how many
-riders are coming, and how sure Timestral is. It can't know what's different about today: a concert ending nearby tonight, or a metro line
-that closed an hour ago. Live data fills that gap. It comes from two places: the web, and a
-curated bike-share database updated every hour.
+riders are coming, and how sure Timestral is. The live data comes from two places: the web,
+and a curated bike-share database updated every hour.
 
 Every fact the agent states cites the look-up it came from.
 
