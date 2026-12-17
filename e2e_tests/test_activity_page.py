@@ -1257,22 +1257,19 @@ def test_riders_saved_shows_the_day_s_bar_among_the_week_s_seven_days(
     assert bottom > drawn["zero"] + 1
 
 
-def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, str, dict, dict]:
-    """A set's hour with a card the judge called sound and one it called weak."""
+def _sound_card(page: playwright.sync_api.Page, base_url: str) -> tuple[str, str, dict[str, Any]]:
+    """A card whose move the judge called sound, with its set's label and its hour."""
     overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
     for run_set in overview["run_sets"]:
         for mark in run_set["hours"]:
             hour = page.request.get(
                 f"{base_url}/api/sources/development/hours/{mark['clock']}?label={run_set['label']}"
             ).json()
-            judged = [
-                s for s in hour["stations"] if s["decision"] and s["decision"]["move_verdict"]
-            ]
-            sound = next((s for s in judged if s["decision"]["move_verdict"]["sound"]), None)
-            weak = next((s for s in judged if not s["decision"]["move_verdict"]["sound"]), None)
-            if sound and weak:
-                return run_set["label"], mark["clock"], sound, weak
-    raise AssertionError("no hour has both a sound and a weak card")
+            for station in hour["stations"]:
+                verdict = station["decision"] and station["decision"]["move_verdict"]
+                if verdict and verdict["sound"] and station["display"] == "card":
+                    return run_set["label"], mark["clock"], station
+    raise AssertionError("the sets hold no card with sound reasoning")
 
 
 def _badges_on_their_lines(page: playwright.sync_api.Page, shown: str, count: int) -> None:
@@ -1363,12 +1360,23 @@ def test_a_click_on_a_judged_source_badge_pins_the_judges_evaluation_with_a_way_
 def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(
     page: playwright.sync_api.Page, base_url: str, names: dict[int, str]
 ) -> None:
-    label, clock, sound, weak = _judged_hour(page, base_url)
-    page.goto(f"{base_url}/?source=development&label={label}&hour={clock}")
-    for station, said, why in (
-        (sound, "sound agent reasoning", "The agent's reasoning is sound"),
+    label, clock, station = _sound_card(page, base_url)
+
+    # The sets may hold no weak verdict, so this card's is turned weak, in the browser only.
+    def weak(route: playwright.sync_api.Route) -> None:
+        hour = route.fetch().json()
+        for other in hour["stations"]:
+            if other["station_id"] == station["station_id"] and hour["clock"] == clock:
+                other["decision"]["move_verdict"]["sound"] = False
+        route.fulfill(json=hour)
+
+    for planted, said, why in (
+        (None, "sound agent reasoning", "The agent's reasoning is sound"),
         (weak, "weak agent reasoning", "The agent's reasoning is weak"),
     ):
+        if planted is not None:
+            page.route("**/api/sources/development/hours/**", planted)
+        page.goto(f"{base_url}/?source=development&label={label}&hour={clock}")
         # On a card the badge is a tick or a cross: its name and its box say it in words.
         card = page.get_by_role("article", name=names[station["station_id"]])
         badge = card.get_by_role("button", name=re.compile(f"^Move: {said}"))
@@ -1384,6 +1392,7 @@ def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(
         page.keyboard.press("Escape")
         expect(box).to_be_hidden()
         expect(badge).to_be_focused()
+    page.unroute_all(behavior="ignoreErrors")
 
 
 @pytest.mark.parametrize(
@@ -1587,18 +1596,15 @@ DAY_NAMES = ("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri")
 def test_the_agent_chooses_each_move_a_failed_run_has_none_and_a_late_one_is_being_worked_on(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    """Fake answers in the new shape, in the browser only: ranks of their own, a run that
-    failed after its retries, and a listed station whose run hasn't answered yet."""
+    """Planted answers, in the browser only: a run that failed after its retries, and a
+    listed station whose run hasn't answered yet."""
     clock = "2026-12-10T09:00:00Z"
     changed: dict[str, Any] = {}
 
-    def new_shape(route: playwright.sync_api.Route) -> None:
+    def planted(route: playwright.sync_api.Route) -> None:
         hour = route.fetch().json()
         ranked = []
         for station in hour["stations"]:
-            station["rank"] = (station.pop("proposal", None) or {}).get("rank")
-            if station["decision"]:
-                station["decision"].pop("decision", None)
             if station["display"] == "card" and station["rank"] is not None:
                 ranked.append(station)
         # Neighbouring hours are read too: only the hour on screen gets the planted runs.
@@ -1620,7 +1626,7 @@ def test_the_agent_chooses_each_move_a_failed_run_has_none_and_a_late_one_is_bei
         changed.update(failed=failed, waiting=waiting, shown=shown)
         route.fulfill(json=hour)
 
-    page.route("**/api/sources/development/hours/**", new_shape)
+    page.route("**/api/sources/development/hours/**", planted)
     page.set_viewport_size({"width": 1440, "height": 900})
     page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour={clock}")
     expect(page.get_by_role("article").first).to_be_visible()
