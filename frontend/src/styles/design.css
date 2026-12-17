@@ -32,6 +32,19 @@
   flex-wrap: wrap;
 }
 
+/* A headline too long for one line runs on as a sentence, the number inside it. */
+.metric-result .top.flow {
+  display: block;
+}
+
+.metric-result .top.flow b {
+  margin: 0 8px;
+}
+
+.metric-result .top.flow span {
+  white-space: normal;
+}
+
 /* The proposal test: one bar a way, each the riders turned away with no moves, the
    saved part filled; the way chosen in the agent's cream, the other quieter. */
 .metric-result .saved-of {

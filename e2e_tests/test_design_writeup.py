@@ -42,9 +42,7 @@ def test_riders_saved_is_set_apart_as_a_callout(
 ) -> None:
     """The business metric stands out from the paragraphs around it."""
     page.goto(f"{base_url}/{PAGE}")
-    callout = (
-        page.get_by_role("article").get_by_role("complementary").filter(has_text="riders saved")
-    )
+    callout = page.get_by_role("article").get_by_role("complementary", name="Key metric")
     expect(callout).to_have_count(1)
     expect(callout).to_contain_text("riders saved")
 
@@ -191,7 +189,7 @@ def test_each_design_test_sits_in_the_write_up_beside_its_choice(
     expect(box).to_have_count(1)
     expect(box.get_by_role("heading", level=4)).to_have_text("A design I tested and dropped")
     expect(box.get_by_role("figure")).to_have_count(1)
-    expect(box).to_contain_text("110 of 110")
+    expect(box).to_contain_text("over 95% of runs")
     assert box.evaluate(heading_before) == "citations"
 
 

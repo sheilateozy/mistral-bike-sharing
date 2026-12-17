@@ -206,18 +206,15 @@ label right after the fact it backs.
 #### A design I tested and dropped
 
 At first, code proposed each bike move, and the agent only decided whether to keep or change
-it. The code took Timestral's forecasts, tried every number of bikes to add or remove, and kept
+it. The code took Timestral's forecasts, tried every possible combination of bikes to add or remove, and kept
 the one that should turn away the fewest riders.
 
-Research backs this idea. LLMs are poor at working out amounts themselves: in
-[Large Language Newsvendor](https://arxiv.org/abs/2512.12552) (2025), LLMs ordered too much or
-too little stock, and GPT-4 drifted away from the right formula. And in
+I tested this first, and research backs the idea. In
 [AI Agents for Inventory Control](https://arxiv.org/abs/2602.12631) (2026), an LLM that saw a
-calculation's order and could override it did better than the calculation alone, and better
-than the LLM alone.
+calculation's stock order and could change it did better than the calculation alone, and
+better than the LLM working out the order by itself.
 
-However, this design made the agent very cautious: it kept the proposed bike move in 110 of
-110 runs. That made me curious. Could the agent do better if it had the wider job of choosing
+However, this design made the agent very cautious: it kept the proposed bike move in over 95% of runs. That made me curious. Could the agent do better if it had the wider job of choosing
 the bike move itself?
 
 [[test:proposal]]

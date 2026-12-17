@@ -86,7 +86,11 @@ const COMPONENTS: Components = {
   h2: ({ children }) => <h2 id={slug(children)}>{children}</h2>,
   h3: ({ children }) => <h3 id={slug(children)}>{children}</h3>,
   h4: ({ children }) => <h4 id={slug(children)}>{children}</h4>,
-  blockquote: ({ children }) => <aside className="callout">{children}</aside>,
+  blockquote: ({ children }) => (
+    <aside className="callout" aria-label="Key metric">
+      {children}
+    </aside>
+  ),
   img: ({ src = "", alt = "" }) => (
     <img
       className="diagram"
