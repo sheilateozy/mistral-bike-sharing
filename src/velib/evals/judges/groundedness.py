@@ -30,7 +30,7 @@ from velib.agent.station_agent import answer_checks
 from velib.evals.judges import ask_claude
 from velib.evals.judges.saved_runs import SavedRun, label_contents
 
-PROMPT_VERSION: Final = "grounding-2026-12-17.10"
+PROMPT_VERSION: Final = "grounding-2026-12-18.11"
 LIST_MODEL: Final = ask_claude.HAIKU
 # Gives the verdicts, so it is the row's `judged_by`.
 CHECK_MODEL: Final = ask_claude.SONNET
@@ -132,8 +132,6 @@ Answer supported = true for everything else. These are all fine:
 - a claim whose main point is shown, with a small extra detail that the content neither shows nor contradicts;
 - a claim that something wasn't found, when the look-up searched for it and showed none;
 - a claim that leaves a detail out.
-
-If you are unsure, answer true.
 
 Give why, in one sentence of plain English, then supported, true or false."""
 
