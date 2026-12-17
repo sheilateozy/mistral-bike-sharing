@@ -193,25 +193,44 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
     assert opened["places"] == {k: v for k, v in first["places"].items() if k in opened["places"]}
     assert "Danton - Serpente covers a card" in opened["problems"]
     # A press on a covered card brings it to the front and opens it; the card that was in
-    # front stays open behind it.
-    below = page.get_by_role("article", name="Vigée-Lebrun - Anselme Payen", exact=True)
-    below.click(position={"x": 228, "y": 30})
+    # front stays open behind it. The press lands on the covered card's top row, clear of
+    # the open one.
+    covered = page.evaluate(
+        """() => {
+            const cards = [...document.querySelectorAll(".float")];
+            const name = (f) => f.querySelector("h3").textContent;
+            const open = cards.find((f) => name(f) === "Danton - Serpente").getBoundingClientRect();
+            for (const f of cards.filter((f) => name(f) !== "Danton - Serpente")) {
+                const r = f.getBoundingClientRect();
+                if (r.right <= open.left || open.right <= r.left
+                    || r.bottom <= open.top || open.bottom <= r.top) continue;
+                const left = r.left < open.left ? r.left : Math.max(r.left, open.right);
+                const right = r.left < open.left ? Math.min(r.right, open.left) : r.right;
+                if (right - left > 24) return {name: name(f), x: (left + right) / 2 - r.left};
+            }
+            return null;
+        }"""
+    )
+    assert covered
+    below_name = covered["name"]
+    below = page.get_by_role("article", name=below_name, exact=True)
+    below.click(position={"x": covered["x"], "y": 30})
     expect(below.get_by_role("button", name="Show less")).to_be_visible()
     expect(danton.get_by_role("button", name="Show less")).to_be_visible()
-    front = """(name) => {
+    front = """([name, pair]) => {
         const [a, b] = [...document.querySelectorAll(".float")]
-            .filter((f) => ["Danton - Serpente", "Vigée-Lebrun - Anselme Payen"]
-                .includes(f.querySelector("h3").textContent))
+            .filter((f) => pair.includes(f.querySelector("h3").textContent))
             .map((f) => f.getBoundingClientRect());
         const x = (Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2;
         const y = (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2;
         return document.elementFromPoint(x, y).closest("article").ariaLabel === name;
     }"""
-    assert page.evaluate(front, "Vigée-Lebrun - Anselme Payen")
+    pair = ["Danton - Serpente", below_name]
+    assert page.evaluate(front, [below_name, pair])
     # Pressed again, the covered open card only comes forward; a front card nothing
     # covers closes.
     danton.get_by_role("heading", level=3).click()
-    assert page.evaluate(front, "Danton - Serpente")
+    assert page.evaluate(front, ["Danton - Serpente", pair])
     expect(danton.get_by_role("button", name="Show less")).to_be_visible()
     danton.get_by_role("heading", level=3).click()
     expect(danton.get_by_role("button", name="Show more")).to_be_visible()
@@ -1496,3 +1515,109 @@ def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(
         page.keyboard.press("Escape")
         expect(box).to_be_hidden()
         expect(badge).to_be_focused()
+
+
+@pytest.mark.parametrize(
+    ("width", "height"), [(1024, 600), (1152, 650), (1280, 650), (1440, 760), (1920, 950)]
+)
+def test_no_card_covers_another_or_the_pages_labels_at_any_laptop_or_monitor_size(
+    page: playwright.sync_api.Page, base_url: str, width: int, height: int
+) -> None:
+    """The day's busiest hours on short windows, browser bars taken off: no card covers
+    another card, the day total, the map key, the hour's notice or the headline, and none
+    runs off the window; from 1152 wide none covers a station's dot either. Under 700px
+    tall the key folds into a button that opens it over the map without moving a card. A
+    window made smaller without a reload lays the cards out again."""
+    page.set_viewport_size({"width": width, "height": height})
+    clear = """() => {
+        const box = (e) => e.getBoundingClientRect();
+        const hit = (a, b) => !(a.right <= b.left || b.right <= a.left
+            || a.bottom <= b.top || b.bottom <= a.top);
+        const labels = [...document.querySelectorAll(".headline, .mapstage .hour-notice")]
+            .filter((e) => box(e).height > 0);
+        return [...document.querySelectorAll(".float")].flatMap((f) => {
+            const r = box(f), name = f.querySelector("h3").textContent;
+            return [
+                ...labels.filter((l) => hit(r, box(l))).map((l) => `${name} covers ${l.className}`),
+                ...(r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight
+                    ? [`${name} runs off the window`] : []),
+            ];
+        });
+    }"""
+
+    def problems(dots: bool) -> list[str]:
+        found = _layout(page)["problems"] + page.evaluate(clear)
+        return [p for p in found if dots or not p.endswith("covers a dot")]
+
+    for clock, shown in (
+        ("2026-12-10T07:00:00Z", "08:00"),
+        ("2026-12-10T09:00:00Z", "10:00"),
+        ("2026-12-10T10:00:00Z", "11:00"),
+    ):
+        page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour={clock}")
+        expect(page.get_by_role("heading", level=1)).to_contain_text(
+            f"Thursday 10 December, {shown}"
+        )
+        assert problems(dots=width >= 1152) == [], (width, shown)
+    key = page.get_by_role("button", name="Key")
+    if height < 700:
+        # The key starts folded; a click opens it over the map and no card moves.
+        expect(page.get_by_role("list", name="Map key")).to_be_hidden()
+        places = _layout(page)["places"]
+        key.click()
+        expect(page.get_by_role("list", name="Map key")).to_be_visible()
+        assert _layout(page)["places"] == places
+        key.press("Escape")
+        expect(key).to_have_attribute("aria-expanded", "false")
+    else:
+        expect(key).to_be_hidden()
+        expect(page.get_by_role("list", name="Map key")).to_be_visible()
+    if width == 1920:
+        # The last hour, 11:00, with the window dragged down to the smallest laptop size.
+        page.set_viewport_size({"width": 1024, "height": 600})
+        page.wait_for_function(
+            """() => [...document.querySelectorAll(".float")].every(
+                (f) => f.getBoundingClientRect().right <= innerWidth)"""
+        )
+        assert problems(dots=False) == [], "after a resize"
+
+
+def test_an_ended_hour_says_its_scores_are_pending_until_they_come_or_a_day_passes(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """Made-up answers, in the browser only: an hour that ended an hour ago with its agent
+    decisions not yet judged says so under its title, without moving the map; the line goes
+    once a re-read brings the scores, and on its own once the hour ended a day ago."""
+    clock = "2026-12-10T09:00:00Z"
+    ended = datetime.datetime(2026, 12, 17, 3, 0, tzinfo=datetime.UTC)
+    scored = {"yet": False}
+
+    def unjudged(route: playwright.sync_api.Route) -> None:
+        response = route.fetch()
+        hour = response.json()
+        hour["finished_at"] = ended.isoformat()
+        if not scored["yet"]:
+            for station in hour["stations"]:
+                if station["decision"] and station["decision"]["source"] == "agent":
+                    station["decision"]["move_verdict"] = None
+        route.fulfill(response=response, json=hour)
+
+    page.clock.install(time=ended + datetime.timedelta(hours=1))
+    page.set_viewport_size({"width": 1440, "height": 760})
+    page.route("**/api/sources/development/hours/**", unjudged)
+    page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour={clock}")
+    pending = _headline(page).get_by_text("Evaluation scores pending")
+    expect(pending).to_be_visible()
+    where = "() => JSON.stringify(document.querySelector('.mapstage').getBoundingClientRect())"
+    stage = page.evaluate(where)
+    # The scores come: the next re-read brings them and the line goes; the map stays put.
+    scored["yet"] = True
+    page.clock.fast_forward("00:31")
+    expect(pending).to_have_count(0)
+    assert page.evaluate(where) == stage
+    # Unjudged again, but the hour ended more than a day ago: nothing is pending any more.
+    scored["yet"] = False
+    page.reload()
+    expect(pending).to_be_visible()
+    page.clock.fast_forward("24:00:00")
+    expect(pending).to_have_count(0)

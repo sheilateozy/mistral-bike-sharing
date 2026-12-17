@@ -26,11 +26,15 @@ const DOT = 13;
 const EDGE = 10;
 /** How far along its own side a card may slide past its dot: 0.5 is centred. */
 const SHIFTS = [0.5, 0.3, 0.7, 0.12, 0.88, 0, 1];
+/** More shifts, for a crowded hour: past the dot's corner, so a card may sit off to one side. */
+const WIDE_SHIFTS = [...SHIFTS, -0.25, 1.25, -0.6, 1.6];
 /** Distances tried between a dot and its card, nearest first. */
 const GAPS = [12, 26, 44, 66, 92, 124, 160, 205, 260, 330, 410];
-/** Costs that rule a place out, in order of how bad they are. */
-const COVERS = 1e6;
-const COVERS_DOT = 5e5;
+/** Costs that rule a place out, in order of how bad they are. A card on another card or on
+ * the page's labels costs more than any number of the others together, so a crowded hour
+ * gives up tidy lines before it covers a dot, and a dot before it stacks cards. */
+const COVERS = 1e9;
+const COVERS_DOT = 1e7;
 const LINE_THROUGH_CARD = 4e5;
 const LINES_CROSS = 3e5;
 
@@ -109,6 +113,8 @@ export type Options = {
   fixed?: Map<number, Rect>;
   /** How many orders to try the cards in. */
   attempts?: number;
+  /** Whether a card may also sit past its dot's corner: for a crowded hour. */
+  wide?: boolean;
 };
 
 /**
@@ -122,7 +128,7 @@ export type Options = {
 export function place(
   items: Item[],
   ground: Ground,
-  { stay, fixed = new Map(), attempts = stay ? 80 : 400 }: Options = {},
+  { stay, fixed = new Map(), attempts = stay ? 80 : 400, wide = false }: Options = {},
 ): Map<number, Rect> {
   const dot = (id: number) => ground.dots.get(id) ?? { x: ground.width / 2, y: ground.height / 2 };
   const size = new Map(items.map((item) => [item.id, item]));
@@ -138,7 +144,7 @@ export function place(
     const { w, h, open } = size.get(id) as Item;
     let best: { cost: number; rect: Rect } | null = null;
     for (const gap of GAPS) {
-      for (const shift of SHIFTS) {
+      for (const shift of wide ? WIDE_SHIFTS : SHIFTS) {
         const sides: [boolean, number, number][] = [
           [false, p.x + DOT + gap, p.y - h * shift],
           [false, p.x - DOT - gap - w, p.y - h * shift],
@@ -247,4 +253,25 @@ export function isClear(
           station !== id && overlaps(a, { x: q.x - DOT, y: q.y - DOT, w: 2 * DOT, h: 2 * DOT }),
       ),
   );
+}
+
+/**
+ * How badly a layout falls short of clear: a card on another card or on the page's
+ * labels, or off the stage, counts far more than a card on a station's dot, so a crowded
+ * hour gives up a dot before it stacks cards.
+ */
+export function clutter(at: Map<number, Rect>, ground: Ground): number {
+  const placed = [...at];
+  let total = 0;
+  placed.forEach(([id, a], i) => {
+    for (const [, b] of placed.slice(i + 1)) if (overlaps(a, b)) total += 1000;
+    for (const kept of ground.keep) if (overlaps(a, kept)) total += 1000;
+    if (a.x < 0 || a.y < 0 || a.x + a.w > ground.width || a.y + a.h > ground.height) total += 1000;
+    for (const [station, q] of ground.dots) {
+      if (station !== id && overlaps(a, { x: q.x - DOT, y: q.y - DOT, w: 2 * DOT, h: 2 * DOT })) {
+        total += 1;
+      }
+    }
+  });
+  return total;
 }

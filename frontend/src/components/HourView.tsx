@@ -12,6 +12,7 @@ import { addHours, dateInParis, dayInParis, hoursBetween, timeInParis } from "..
 import { setView } from "../url.ts";
 import { HourStepper } from "./HourStepper.tsx";
 import { ParisMap } from "./ParisMap.tsx";
+import { rereadEvery, scoresPending } from "./pending.ts";
 import { isBuiltExample } from "./runSets.ts";
 import { Failure, Loading } from "./States.tsx";
 import { DevControls, ViewLinks } from "./TopBar.tsx";
@@ -42,7 +43,7 @@ function useHourKeys(runSet: RunSet, clock: string | null, traceOpen: boolean) {
  * The stations that get a card at any hour of the Paris day around `clock`, each with the
  * most reports any of its cards carries that day, so each can have one home on the map all
  * day, sized for its tallest card. Null until every saved hour of the day has loaded.
- * Hours still running are read again every 10 seconds, like the hour on screen.
+ * Hours still running or waiting for scores are read again, like the hour on screen.
  */
 function useDayCards(
   source: SourceName,
@@ -57,8 +58,7 @@ function useDayCards(
     queries: clocks.map((at) => ({
       queryKey: ["hour", source, runSet.run_kind, runSet.label, at],
       queryFn: () => getHour(source, at, runSet.label),
-      refetchInterval: (query: { state: { data?: Hour } }) =>
-        query.state.data?.state === "running" ? 10_000 : false,
+      refetchInterval: (query: { state: { data?: Hour } }) => rereadEvery(query.state.data),
     })),
   });
   const key = `${source}|${runSet.run_kind}|${runSet.label ?? ""}|${day}`;
@@ -72,6 +72,16 @@ function useDayCards(
     }
   }
   return { day: key, ids };
+}
+
+/** The time now, read again every minute, so a day-old hour stops waiting on its own. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
 }
 
 /** One hour of one run set: the headline with its arrows, and the map with its cards. */
@@ -103,10 +113,11 @@ export function HourView({
       previous && previous.run_kind === runSet.run_kind && previous.label === runSet.label
         ? previous
         : undefined,
-    // While the agent is still working on the hour, look again every 10 seconds; stop
-    // once the hour has ended.
-    refetchInterval: (query) => (query.state.data?.state === "running" ? 10_000 : false),
+    // While the agent is still working on the hour, or its scores are still on the way,
+    // look again; stop once it is complete.
+    refetchInterval: (query) => rereadEvery(query.state.data),
   });
+  const now = useNow();
   const [hot, setHot] = useState<number | null>(null);
   useHourKeys(runSet, clock, traceOpen);
   // The day of the hour on screen, which may still be the last one while the next loads.
@@ -143,9 +154,14 @@ export function HourView({
     <main className="hour-main">
       {controls}
       <section className="headline" aria-label="This hour">
-        <h1>
-          {dayInParis(shown)}, {timeInParis(shown)}
-        </h1>
+        <div className="headline-title">
+          <h1>
+            {dayInParis(shown)}, {timeInParis(shown)}
+          </h1>
+          {data && !hour.isPlaceholderData && scoresPending(data, now) && (
+            <p className="scores-pending">Evaluation scores pending</p>
+          )}
+        </div>
         <HourStepper runSet={runSet} clock={clock} />
       </section>
       {hour.isError && <Failure error={hour.error} />}

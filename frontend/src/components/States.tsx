@@ -1,12 +1,21 @@
+import { type CSSProperties, useState } from "react";
 import { ApiError } from "../api.ts";
-import { Wheel } from "./Wheel.tsx";
+import { Bike } from "./Bike.tsx";
 
-/** A wait, with a turning wheel and what the page is doing. */
+/**
+ * A wait: a bicycle with turning wheels in the middle of the window (or of the trace panel),
+ * with no words on screen; a screen reader hears what the page is doing. Every wait's wheels
+ * turn on the same clock, so one wait following another looks like one animation.
+ */
 export function Loading({ what }: { what: string }) {
+  // Where the shared turn is now, read once when the wait appears.
+  const [delay] = useState(() => -(performance.now() % 1400));
   return (
-    <div className="state-box" role="status" aria-live="polite">
-      <Wheel size={34} spinning />
-      <p>{what}…</p>
+    <div className="loading-screen" role="status" aria-live="polite">
+      <div className="loading-bike" style={{ "--turn-delay": `${delay}ms` } as CSSProperties}>
+        <Bike size={120} />
+      </div>
+      <span className="visually-hidden">{what}…</span>
     </div>
   );
 }
