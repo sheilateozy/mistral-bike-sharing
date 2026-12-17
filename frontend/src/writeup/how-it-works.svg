@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 554" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 580" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>How it works</title>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0L10 5L0 10z" fill="#7f93b0"/>
     </marker>
   </defs>
-  <rect width="900" height="554" rx="18" fill="#172340"/>
+  <rect width="900" height="580" rx="18" fill="#172340"/>
 
   <!-- Three columns (x 40, 346, 612) and 112-tall boxes; each box's text is centred in it. -->
 
@@ -13,21 +13,24 @@
   <text x="40" y="52" font-size="14" fill="#8fa3bd">All the time</text>
 
   <rect x="40" y="76" width="270" height="112" rx="12" fill="#ffffff" fill-opacity="0.07"/>
-  <text x="60" y="105" font-size="17" fill="#e8edf4">Vélib' feed</text>
-  <text x="60" y="124" font-size="14" fill="#b9c6d8">bike data</text>
-  <text x="60" y="151" font-size="17" fill="#e8edf4">Open-Meteo</text>
-  <text x="60" y="170" font-size="14" fill="#b9c6d8">weather data</text>
+  <g text-anchor="middle">
+    <text x="175" y="105" font-size="17" fill="#e8edf4">Vélib' feed</text>
+    <text x="175" y="124" font-size="14" fill="#b9c6d8">bike data</text>
+    <text x="175" y="151" font-size="17" fill="#e8edf4">Open-Meteo</text>
+    <text x="175" y="170" font-size="14" fill="#b9c6d8">weather data</text>
+  </g>
   <path d="M310 132H338" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
   <rect x="346" y="76" width="230" height="112" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
-  <text x="366" y="124" font-size="17" fill="#e8edf4">Collector</text>
-  <text x="366" y="148" font-size="14" fill="#b9c6d8">reads every minute</text>
+  <text x="366" y="115" font-size="17" fill="#e8edf4">Collector</text>
+  <text x="366" y="139" font-size="14" fill="#b9c6d8">pulls live data</text>
+  <text x="366" y="157" font-size="14" fill="#b9c6d8">every minute</text>
   <path d="M576 132H604" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
   <rect x="612" y="76" width="248" height="112" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
   <text x="632" y="115" font-size="17" fill="#e8edf4">Postgres</text>
   <text x="632" y="139" font-size="14" fill="#b9c6d8">stores the data,</text>
-  <text x="632" y="157" font-size="14" fill="#b9c6d8">rolled up by the hour</text>
+  <text x="632" y="157" font-size="14" fill="#b9c6d8">aggregated by the hour</text>
 
   <!-- row 2: every hour -->
   <line x1="40" y1="218" x2="860" y2="218" stroke="#2f4262"/>
@@ -41,26 +44,30 @@
   <path d="M310 336H338" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
   <rect x="346" y="280" width="230" height="112" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
-  <text x="366" y="311" font-size="17" fill="#e8edf4">Code</text>
-  <text x="366" y="335" font-size="14" fill="#b9c6d8">riders turned away if no move</text>
-  <text x="366" y="353" font-size="14" fill="#b9c6d8">stations with abnormal trips</text>
-  <text x="366" y="371" font-size="14" fill="#b9c6d8">ranks them, riskiest first</text>
+  <text x="366" y="319" font-size="17" fill="#e8edf4">Code</text>
+  <text x="366" y="343" font-size="14" fill="#b9c6d8">determines which stations</text>
+  <text x="366" y="361" font-size="14" fill="#b9c6d8">the agent runs on</text>
   <path d="M576 336H604" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
   <rect x="612" y="280" width="248" height="112" rx="12" fill="#ece7db" fill-opacity="0.09" stroke="#ece7db" stroke-opacity="0.55" stroke-width="1.2"/>
   <text x="632" y="319" font-size="17" fill="#e8edf4">Agent</text>
-  <text x="632" y="343" font-size="14" fill="#b9c6d8">decides each station's move</text>
+  <text x="632" y="343" font-size="14" fill="#b9c6d8">decides each station's bike move</text>
   <text x="632" y="361" font-size="14" fill="#b9c6d8">reports anything abnormal</text>
   <path d="M818 280V196" stroke="#ece7db" stroke-opacity="0.7" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#a)"/>
   <text x="772" y="260" font-size="13" fill="#ece7db">reads</text>
+  <path d="M780 392V432" stroke="#ece7db" stroke-opacity="0.7" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#a)"/>
+  <text x="790" y="418" font-size="13" fill="#ece7db">reads</text>
 
   <!-- row 3 -->
-  <path d="M742 392V454Q742 464 732 464H584" fill="none" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
-  <rect x="346" y="414" width="230" height="112" rx="12" fill="#ffffff" fill-opacity="0.07"/>
-  <text x="366" y="453" font-size="17" fill="#e8edf4">Evaluation scores</text>
-  <text x="366" y="477" font-size="14" fill="#b9c6d8">replays the real day</text>
-  <text x="366" y="495" font-size="14" fill="#b9c6d8">uses LLM judges</text>
-  <path d="M346 470H318" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
-  <rect x="40" y="414" width="270" height="112" rx="12" fill="#ffffff" fill-opacity="0.07"/>
-  <text x="60" y="476" font-size="17" fill="#e8edf4">Activity dashboard</text>
+  <path d="M640 392V486Q640 496 630 496H584" fill="none" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect x="40" y="440" width="536" height="112" rx="12" fill="#ffffff" fill-opacity="0.07"/>
+  <text x="60" y="473" font-size="17" fill="#e8edf4">Evaluation scores</text>
+  <text x="60" y="501" font-size="14" fill="#e8edf4">Code graders</text>
+  <text x="60" y="520" font-size="14" fill="#b9c6d8">replay the real day</text>
+  <text x="300" y="501" font-size="14" fill="#e8edf4">LLM graders</text>
+  <text x="300" y="520" font-size="14" fill="#b9c6d8">judgement and groundedness</text>
+
+  <rect x="670" y="440" width="190" height="112" rx="12" fill="#ffffff" fill-opacity="0.07"/>
+  <text x="690" y="488" font-size="17" fill="#e8edf4">Live web data</text>
+  <text x="690" y="512" font-size="14" fill="#b9c6d8">events, closures, strikes</text>
 </svg>

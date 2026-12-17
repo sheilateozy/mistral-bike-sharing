@@ -17,7 +17,7 @@ import { slug } from "./slug.ts";
  */
 const DIAGRAMS: Record<string, { src: string; width: number; height: number }> = {
   "cloud.svg": { src: cloud, width: 880, height: 640 },
-  "how-it-works.svg": { src: howItWorks, width: 900, height: 554 },
+  "how-it-works.svg": { src: howItWorks, width: 900, height: 580 },
   "one-hour.svg": { src: oneHour, width: 880, height: 420 },
 };
 
@@ -74,6 +74,7 @@ const COMPONENTS: Components = {
   a: Link,
   h2: ({ children }) => <h2 id={slug(children)}>{children}</h2>,
   h3: ({ children }) => <h3 id={slug(children)}>{children}</h3>,
+  h4: ({ children }) => <h4 id={slug(children)}>{children}</h4>,
   blockquote: ({ children }) => <aside className="callout">{children}</aside>,
   img: ({ src = "", alt = "" }) => (
     <img
