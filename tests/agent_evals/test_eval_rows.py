@@ -23,21 +23,35 @@ def _misses() -> list[forecast_scores.Miss]:
             for step in (1, 2, 3):
                 found.append(
                     forecast_scores.Miss(
-                        day, 9, step, series, stuck=False, timestral=timestral, averages=averages
+                        day,
+                        9,
+                        step,
+                        series,
+                        stuck=False,
+                        timestral=timestral,
+                        averages=averages,
+                        station_id=1,
+                        clock=T,
+                        real=3,
+                        levels={},
                     )
                 )
     return found
 
 
 def test_forecast_accuracy_holds_each_series_and_step_and_the_days() -> None:
-    accuracy = json.loads(json.dumps(forecast_scores.accuracy(_misses())))
+    ranges = {"bikes": [[1, T.isoformat(), 3, 0, 1, 2, 3, 4, 5]], "pickups": [], "returns": []}
+    accuracy = json.loads(json.dumps(forecast_scores.accuracy(_misses()))) | {"ranges": ranges}
     row = eval_rows.forecast_accuracy(
         accuracy, REPLAY, datetime.date(2026, 12, 1), datetime.date(2026, 12, 2)
     )
     assert (row.metric, row.value) == ("forecast_accuracy", None)
     details = row.details
     assert details is not None
-    assert set(details) == {"bikes", "pickups", "returns", "days", "first_day", "last_day"}
+    assert set(details) == {
+        "bikes", "pickups", "returns", "days", "first_day", "last_day", "ranges",
+    }  # fmt: skip
+    assert details["ranges"] == ranges
     assert (details["days"], details["first_day"], details["last_day"]) == (
         2,
         "2026-12-01",
@@ -50,7 +64,9 @@ def test_forecast_accuracy_holds_each_series_and_step_and_the_days() -> None:
 
 
 def test_forecast_accuracy_with_no_case_has_no_percentage() -> None:
-    accuracy = json.loads(json.dumps(forecast_scores.accuracy([])))
+    accuracy = json.loads(json.dumps(forecast_scores.accuracy([]))) | {
+        "ranges": forecast_scores.ranges([])
+    }
     details = eval_rows.forecast_accuracy(accuracy, REPLAY, DAY, DAY).details
     assert details is not None
     assert details["bikes"]["1"] == {"timestral": None, "averages": None, "more_accurate": None}

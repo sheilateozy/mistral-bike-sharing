@@ -10,6 +10,7 @@ import type { DaySaves, Examples, ForecastAccuracy, Grounded, Judged, Saves } fr
 import { dateInParis, dayMonthInParis, timeInParis } from "../time.ts";
 import { setView, viewHref } from "../url.ts";
 import { moveText } from "./moves.ts";
+import { RangeCharts } from "./RangeCharts.tsx";
 import { wholeRiders } from "./scores.ts";
 import type { WeekDay } from "./week.ts";
 
@@ -593,7 +594,7 @@ function claimOf(cells: number[]): [string, string, string] {
   return [lead, range(low, high), "more accurate than the baseline"];
 }
 
-export function AccuracyPart({ forecast }: { forecast: ForecastAccuracy }) {
+export function AccuracyPart({ forecast, names }: { forecast: ForecastAccuracy; names: Names }) {
   const cells = forecast.rows.flatMap((row) =>
     row.more_accurate.filter((v): v is number => v !== null),
   );
@@ -646,6 +647,9 @@ export function AccuracyPart({ forecast }: { forecast: ForecastAccuracy }) {
           ))}
         </tbody>
       </table>
+      {forecast.ranges?.some((series) => series.hours.length > 0) && (
+        <RangeCharts ranges={forecast.ranges} names={names} manyDays={forecast.days > 1} />
+      )}
     </Metric>
   );
 }

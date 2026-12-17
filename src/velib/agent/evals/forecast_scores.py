@@ -13,11 +13,16 @@ flows are capped, so the accuracy is also given without those hours.
 The lead is averages' miss minus Timestral's (above 0: Timestral is closer). Its 95%
 range comes from resampling whole Paris days 2,000 times; a day is won when Timestral's
 average miss that day is the smaller.
+
+The ranges check a second thing: whether Timestral knows how sure it can be. Each
+forecast made 1 hour ahead is kept with its 10%, 50% and 90% ranges and the real number,
+so the page can count how often the real number lands inside.
 """
 
 import asyncio
 import dataclasses
 import datetime
+import decimal
 import itertools
 import json
 import pathlib
@@ -37,6 +42,10 @@ from velib.agent.job.needs import STEPS
 from velib.models import StationHour
 
 SERIES: Final = ("bikes", "bikes_unclipped", "pickups", "returns")
+# The ends of the 90%, 50% and 10% ranges, from the lowest level to the highest.
+RANGE_LEVELS: Final = tuple(
+    decimal.Decimal(level) for level in ("0.05", "0.25", "0.45", "0.55", "0.75", "0.95")
+)
 STUCK_MINUTES: Final = 5
 # Clocks made from 06:00 to 19:00 Paris, so every forecast is made inside 06:00 to 20:00.
 DAYTIME: Final = range(6, 20)
@@ -48,7 +57,8 @@ class Miss:
     """One forecast's absolute miss at one step: Timestral's middle and averages'.
 
     `paris_hour` is the clock's Paris hour; `stuck` marks a real hour with 5 or more
-    minutes empty or full.
+    minutes empty or full. `real` is the real number and `levels` every level of
+    Timestral's forecast of it, not clipped.
     """
 
     day: datetime.date
@@ -58,6 +68,34 @@ class Miss:
     stuck: bool
     timestral: float
     averages: float
+    station_id: int
+    clock: datetime.datetime
+    real: int
+    levels: needs.Levels
+
+
+def ranges(misses: Sequence[Miss]) -> dict[str, list[list[Any]]]:
+    """Each series' forecasts made 1 hour ahead, from the lowest middle to the highest.
+
+    One list a forecast, kept short because a live week has thousands: the station, the
+    clock it was made at, the real number, then its value at each of `RANGE_LEVELS`.
+    """
+    found: dict[str, list[list[Any]]] = {}
+    for series in ("bikes", "pickups", "returns"):
+        ahead = sorted(
+            (miss for miss in misses if miss.series == series and miss.step == 1),
+            key=lambda miss: (miss.levels[needs.MIDDLE], miss.station_id, miss.clock),
+        )
+        found[series] = [
+            [
+                miss.station_id,
+                miss.clock.isoformat(),
+                miss.real,
+                *(round(miss.levels[level], 6) for level in RANGE_LEVELS),
+            ]
+            for miss in ahead
+        ]
+    return found
 
 
 def _fit(row: StationHour | None) -> bool:
@@ -104,24 +142,36 @@ def station_cases(
         stuck = max(row.readings_empty, row.readings_full) >= STUCK_MINUTES
         middle = levels[needs.MIDDLE]
         pairs = {
-            "bikes": (clip(middle), clip(averages_count), row.bikes),
-            "bikes_unclipped": (middle, averages_count, row.bikes),
+            "bikes": (clip(middle), clip(averages_count), row.bikes, levels),
+            "bikes_unclipped": (middle, averages_count, row.bikes, levels),
             "pickups": (
                 forecast.pickups[step - 1][needs.MIDDLE],
                 usual[step - 1].pickups,
                 row.pickups,
+                forecast.pickups[step - 1],
             ),
             "returns": (
                 forecast.returns[step - 1][needs.MIDDLE],
                 usual[step - 1].returns,
                 row.returns,
+                forecast.returns[step - 1],
             ),
         }
         misses += [
             Miss(
-                day, paris_hour, step, series, stuck, abs(timestral - truth), abs(averages - truth)
+                day,
+                paris_hour,
+                step,
+                series,
+                stuck,
+                abs(timestral - truth),
+                abs(averages - truth),
+                now.station_id,
+                clock,
+                truth,
+                every_level,
             )
-            for series, (timestral, averages, truth) in pairs.items()
+            for series, (timestral, averages, truth, every_level) in pairs.items()
         ]
     return misses
 
@@ -238,7 +288,7 @@ async def live_accuracy(
 
     Every clock of those days with a live Timestral run whose 3 hours are built by
     `built`; a run made for a replay is never counted. Gives the clocks scored and the
-    accuracy (all clocks, stuck hours kept: the spec's figure).
+    accuracy (all clocks, stuck hours kept: the spec's figure) with the forecasts' `ranges`.
     """
     async with session_factory() as session:
         made = await session.scalars(
@@ -267,13 +317,13 @@ async def accuracy_at(
 
     All clocks, stuck hours kept. `live_only` reads live runs alone; otherwise a live
     run at a clock is preferred, then the newest replay run, as the agent's views do.
-    Gives the clocks that had a run, and the accuracy.
+    Gives the clocks that had a run, and the accuracy with the forecasts' `ranges`.
     """
     async with session_factory() as session:
         scored, misses = await _misses(session, clocks, stations, live_only=live_only)
     # Resampling every share 2,000 times is CPU work: off the loop.
     found = await asyncio.to_thread(accuracy, misses)
-    return scored, json.loads(json.dumps(found))
+    return scored, json.loads(json.dumps(found)) | {"ranges": ranges(misses)}
 
 
 async def _misses(
