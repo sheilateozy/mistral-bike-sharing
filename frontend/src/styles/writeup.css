@@ -91,15 +91,15 @@
   overflow-wrap: normal;
 }
 
-/* The business metric: a statement in the heading face, set off by space and two hairlines
-   rather than a box, so a reviewer can't miss what the agent is scored on. */
+/* The business metric: inside a dotted outline, so a reviewer can't miss what the agent is
+   scored on, without the weight of a filled box. */
 .writeup .callout {
-  margin: 44px 0 48px;
-  padding: 26px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  font: 400 24px / 1.45 var(--serif);
-  letter-spacing: -0.005em;
+  margin: 36px 0 40px;
+  padding: 24px 30px;
+  border: 2px dotted var(--ink-faint);
+  border-radius: var(--radius);
+  font-size: 19px;
+  line-height: 1.55;
   color: var(--ink);
 }
 
@@ -110,10 +110,6 @@
 .writeup .callout strong {
   font-weight: 600;
   color: var(--s-agent);
-  text-decoration: underline;
-  text-decoration-color: var(--s-code);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 6px;
 }
 
 /* Diagrams run a little wider than the text, on their own ground. */
