@@ -19,7 +19,7 @@ Each experiment has its own folder:
 | Folder | Question |
 |---|---|
 | `no_proposal/` | Does the agent do better starting from the calculation's proposed move, or choosing alone? |
-| `matched_pairs/` | Does the agent move other bikes when an event matters, and about the same when it doesn't? Both are compared with its move without an event. |
+| `matched_pairs/` | Does the agent leave the station with more or fewer bikes when an event matters, and about the same when it doesn't? Both are compared with its move without an event. |
 | `report_cases/` | Does the agent report what the operator must act on, and nothing else? One fault is planted. |
 
 Four files are shared by them:

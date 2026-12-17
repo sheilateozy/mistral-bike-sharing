@@ -67,6 +67,18 @@ def test_each_answer_is_right_for_one_kind_of_event_at_most(
     assert [kind for kind in Right if command.is_right(given, kind, -4)] == [right] * bool(right)
 
 
+def test_what_each_event_that_matters_should_change() -> None:
+    """People who leave, or whose metro is closed, take bikes; an audience that arrives returns them."""
+    assert {scene.name: scene.right("matters") for scene in SCENES} == {
+        "Crowd leaving a race": Right.MORE_BIKES,
+        "Metro line closed": Right.MORE_BIKES,
+        "March closing the street": Right.BLOCKED,
+        "Event too small to matter": Right.FEWER_BIKES,
+        "Event cancelled": Right.FEWER_BIKES,
+    }
+    assert {scene.right("does_not_matter") for scene in SCENES} == {Right.SAME}
+
+
 def test_without_an_event_no_page_is_made_up() -> None:
     assert all(scene.found("no_event") == [] for scene in SCENES)
 
