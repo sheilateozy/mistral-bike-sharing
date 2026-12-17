@@ -82,6 +82,12 @@ SETTINGS_A: Final = {
 CONTEXT_A: Final = (
     "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026.\n\n## The station\n\n35 docks."
 )
+# What a run saved before 18 December 2026 holds: its earlier answers and the note it was
+# left, in its context, and a note in its own answer. The agent has neither now.
+OLD_CONTEXT: Final = (
+    CONTEXT_A + "\n\n## Your earlier answers for this station\n\n- 08:00: add 4 bikes now."
+    "\n\n## Your note to yourself from your previous run, at 08:00\n\nNo strike today."
+)
 SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
 CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."
 REASON_A: Final = (
@@ -246,6 +252,7 @@ ANSWER: Final = {
         {"kind": "faulty_bikes", "faulty_bikes_count": 3, "reason": "3 bikes never left [q1]."}
     ],
 }
+OLD_ANSWER: Final = ANSWER | {"note_for_next_run": "No strike today [q1]."}
 NUDGE: Final = "Carry on with query_data or web_search if you need more, then end the run."
 
 
@@ -387,6 +394,12 @@ async def build(session_factory: SessionFactory) -> None:
                 clock=utc(12, 4, 7),
                 started_at=utc(12, 3, 8) + datetime.timedelta(minutes=8),
                 finished_at=utc(12, 3, 8) + datetime.timedelta(minutes=9),
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": OLD_CONTEXT},
+                    _assistant("As before.", _call("c1", "submit_decision", OLD_ANSWER)),
+                    _tool_message("c1", "submit_decision", {"accepted": True}),
+                ],
             ),
             # Run H ran under newer rules, so the trial set mixes two prompt versions.
             _agent_run(RUN_H, H, prompt_version=NEWER_PROMPT),
@@ -422,6 +435,13 @@ async def build(session_factory: SessionFactory) -> None:
                 result=REFUSED,
             ),
             _tool_call(4, "submit_decision", arguments=ANSWER, result={"accepted": True}),
+            _tool_call(
+                1,
+                "submit_decision",
+                agent_run_id=RUN_A_OTHER_SET,
+                arguments=OLD_ANSWER,
+                result={"accepted": True},
+            ),
         ],
     )
     await save(

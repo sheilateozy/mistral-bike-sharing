@@ -61,9 +61,8 @@ async def run_day(
 ) -> float:
     """Run every hour of one Paris day in order, as replay `label`; gives what it cost.
 
-    The agent runs where the job would run it. An hour with a failed run is run again.
-    An hour already
-    finished is skipped, so a stopped day carries on.
+    The agent runs where the job would run it. An hour with a failed run is run
+    again. An hour already finished is skipped, so a stopped day carries on.
 
     Raises:
         RuntimeError: An hour still has a failed run after `TRIES` tries.

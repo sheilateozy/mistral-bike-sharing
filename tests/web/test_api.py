@@ -416,6 +416,16 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
     assert trace["decision"]["reports"][0]["kind"]["kind"] == "faulty_bikes"
 
 
+def test_a_run_saved_with_a_note_and_earlier_answers_still_opens(
+    client: fastapi.testclient.TestClient,
+) -> None:
+    trace = _get(client, f"/api/sources/development/runs/{scene.RUN_A_OTHER_SET}")
+    assert trace["context"] == scene.OLD_CONTEXT
+    ((call,),) = [step["tools"] for step in trace["steps"]]
+    assert call["answer"]["move"]["bikes_needed"] == 4
+    assert "note_for_next_run" not in call["answer"]
+
+
 def test_a_failed_runs_trace_shows_its_error_and_no_move(
     client: fastapi.testclient.TestClient,
 ) -> None:

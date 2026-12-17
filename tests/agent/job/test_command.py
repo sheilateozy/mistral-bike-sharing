@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import pytest
+import sqlalchemy.pool
 import structlog.testing
 
 from velib.agent import tables
@@ -168,3 +169,14 @@ async def test_only_a_live_hour_judges_its_runs_and_it_starts_without_the_judges
     live, replay = hooks
     assert callable(live)
     assert replay is None
+
+
+@pytest.mark.usefixtures("wiring")
+@pytest.mark.parametrize(("live", "seconds"), [(True, 30), (False, 600)])
+async def test_a_past_hour_waits_longer_for_a_database_connection_than_a_live_one(
+    live: bool, seconds: int
+) -> None:
+    async with job_main.open_tools(lambda _clock: None, live=live) as opened:
+        pool = opened.sessions.kw["bind"].sync_engine.pool
+        assert isinstance(pool, sqlalchemy.pool.QueuePool)
+        assert pool.timeout() == seconds

@@ -445,12 +445,6 @@ def test_the_agent_is_told_code_checks_no_reason_s_length(task: StationTask) -> 
     assert "The move's reason may have at most 60 words and a report's reason at most 80" in flat
 
 
-NOTE_NO_LABELS = (
-    "Put no source labels in it, such as [q2] or [w1]: your next run numbers its own look-ups "
-    "afresh, so they point at nothing there."
-)
-
-
 # --- The owner's restructured text: two decisions first, no trucks, no code as an actor ---
 
 

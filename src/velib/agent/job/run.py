@@ -17,6 +17,7 @@ up with two sets of answers, and a replay can never touch a live hour.
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import datetime
 import pathlib
@@ -94,6 +95,8 @@ class Tools:
     `judge_run` judges each run that ends with the agent's own answer, once it is saved;
     None judges nothing (replays are judged by command). `task` builds each station's
     run; only a test of another setup (`velib.evals.experiments`) gives another one.
+    `turn` is held by each run from start to end: when many hours share one semaphore here,
+    it caps the runs at once. None waits for nothing.
     """
 
     model: ChatModel
@@ -101,6 +104,7 @@ class Tools:
     search_for: Callable[[datetime.datetime], SearchBackend]
     judge_run: JudgeRun | None = None
     task: Callable[[facts.StationFacts], StationTask] = StationTask
+    turn: asyncio.Semaphore | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -483,7 +487,8 @@ async def _station_task(
 
     If the full record can't be saved, a bare failed run with no move is saved instead.
     """
-    record = await _run_station(station, tools, now, stop_at)
+    async with tools.turn or contextlib.nullcontext():
+        record = await _run_station(station, tools, now, stop_at)
     try:
         source = await _save_answer(sessions, hour_id, station, record, run_set, now, tools.task)
     except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others

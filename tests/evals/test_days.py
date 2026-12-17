@@ -16,6 +16,7 @@ from tests.agent.job.test_command import MARKER, _said_anywhere, wiring
 from tests.agent.review.fakes import ListedSearch, pages
 from tests.support.agent_rows import save
 from velib.agent import tables
+from velib.agent.job import run as job_run
 from velib.agent.job.__main__ import Opened
 from velib.agent.job.run import Tools
 from velib.agent.review.tools import sql
@@ -127,12 +128,41 @@ async def test_hours_of_every_day_go_side_by_side_up_to_the_cap(
     assert len(steps) == 4
 
 
+async def test_the_agent_runs_of_every_hour_together_stay_under_one_cap(
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    steps: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(days, "RUNS_AT_ONCE", 1)
+    await scene.build(session_factory)
+    going = most = ran = 0
+
+    async def run_task(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal going, most, ran
+        going, ran = going + 1, ran + 1
+        most = max(most, going)
+        async with session_factory() as session:  # gives the other runs time to start
+            await session.execute(sqlalchemy.text("SELECT pg_sleep(0.05)"))
+        going -= 1
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(job_run, "run_task", run_task)
+
+    await days.run_days(DAYS[:1], "try", opened(session_factory, engine, StationModels()))
+
+    assert ran > 1
+    assert most == 1
+    assert len(steps) == 2
+
+
 async def test_a_day_that_breaks_stops_there_unscored_and_the_other_goes_on(
     session_factory: Sessions,
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
     steps: list[tuple[str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(days, "HOURS_AT_ONCE", 10)
     ran: list[str] = []
 
     async def hour(_clock: datetime.datetime, *, run_set: Any, **_kwargs: Any) -> None:

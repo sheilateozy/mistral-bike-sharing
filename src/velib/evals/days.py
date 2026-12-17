@@ -1,8 +1,8 @@
 """Command: run past days, many hours at the same time. `python -m velib.evals.days --label PREFIX DAY [DAY ...]`.
 
 Each Paris day is a replay set of its own, PREFIX-DAY. No run is shown what another one
-answered, so the hours of all the days run side by side, `HOURS_AT_ONCE` at a time. As soon
-as a day's last hour is done, its runs are judged and its score rows written, whatever the
+answered, so the hours of all the days run side by side, with at most `RUNS_AT_ONCE` agent
+runs going. As soon as a day's last hour is done, its runs are judged and its score rows written, whatever the
 other days are doing.
 
 One process runs them all, on one query runner: the login of the agent's own queries may
@@ -18,6 +18,7 @@ It spends API credit: Mistral and Exa for the runs, Claude for the judges.
 
 import argparse
 import asyncio
+import dataclasses
 import datetime
 import sys
 from collections.abc import Sequence
@@ -34,9 +35,11 @@ from velib.evals.moves.score import HOUR, day_hour_ends
 from velib.evals.saving import write
 from velib.shared.logs import configure_logging
 
-# Hours run at once, about 1.4 runs each: about the most runs at once that Mistral has been
-# seen to answer without refusing one (24, on 17 December 2026).
-HOURS_AT_ONCE: Final = 16
+# Runs at once, over all the hours: the most that Mistral has been seen to answer without
+# refusing one (on 17 December 2026).
+RUNS_AT_ONCE: Final = 24
+# Hours at once. An hour has about 1.4 runs, so this keeps the runs' turns full.
+HOURS_AT_ONCE: Final = 24
 # Days judged at once. Each judges 3 runs at a time, so this keeps the calls to Claude near
 # its rate limit, not far over it, when the days end together.
 DAYS_JUDGED_AT_ONCE: Final = 3
@@ -50,6 +53,8 @@ def _now() -> datetime.datetime:
 async def run_days(days: Sequence[datetime.date], prefix: str, opened: Opened) -> list[str]:
     """Run, judge and score each of `days` on its own label; give the labels that broke."""
     running, judging = asyncio.Semaphore(HOURS_AT_ONCE), asyncio.Semaphore(DAYS_JUDGED_AT_ONCE)
+    tools = dataclasses.replace(opened.tools, turn=asyncio.Semaphore(RUNS_AT_ONCE))
+    opened = dataclasses.replace(opened, tools=tools)
     labels = [f"{prefix}-{day.isoformat()}" for day in days]
     ended = await asyncio.gather(
         *(

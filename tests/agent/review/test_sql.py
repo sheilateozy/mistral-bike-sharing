@@ -194,10 +194,12 @@ async def test_a_time_gives_the_paris_day_and_hour_winter_and_summer(
 
 
 def test_named_rows_put_each_column_name_beside_its_value() -> None:
-    result = sql.QueryResult(columns=["ts", "bikes", "ts"], rows=[["a", 3, "b"], ["c", 0, "d"]])
+    result = sql.QueryResult(
+        columns=["ts", "bikes", "ts", "ts"], rows=[["a", 3, "b", "e"], ["c", 0, "d", "f"]]
+    )
     assert result.named_rows() == [
-        {"ts": "a", "bikes": 3, "ts_2": "b"},
-        {"ts": "c", "bikes": 0, "ts_2": "d"},
+        {"ts": "a", "bikes": 3, "ts_2": "b", "ts_3": "e"},
+        {"ts": "c", "bikes": 0, "ts_2": "d", "ts_3": "f"},
     ]
 
 
