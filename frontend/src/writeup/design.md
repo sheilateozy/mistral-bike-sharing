@@ -32,8 +32,11 @@ stricter on 1 January 2027. Fines came to €685,000 in 2025
 ## Focusing on 10 of Vélib's 1,525 stations
 
 The agent covers 10 stations, to keep it affordable for this take-home. I
-picked the stations where a move can help most. From 27 October to 11 December 2026, I
-counted how many times a day each station ran out: it went from having
+picked the stations where a move can help most. The history comes from a public archive of
+Vélib's live feed on
+[Hugging Face](https://huggingface.co/datasets/angelosaadeh/velib), which starts on 27
+October 2026, and from my own collector after that. So from 27 October to 11 December
+2026, I counted how many times a day each station ran out: it went from having
 bikes to being empty, or from having free docks to being full. Then I kept the 5 that filled most often and the 5 that emptied most often. The list is in
 `src/velib/agent/job/setup/day_stations.toml`.
 
@@ -64,8 +67,8 @@ Every fact it states cites the look-up it came from.
 1. **The collector** runs all the time. Every minute it reads Vélib's open data feed (bikes
    and free docks at each station) and the weather from Open-Meteo. It keeps every raw
    file, and builds 15-minute and hourly tables in Postgres. `src/velib/collector/`. The
-   history from before the collector started, back to 27 October 2026, was loaded once by
-   `src/velib/backfill/`.
+   history from before the collector started, back to 27 October 2026, was loaded once from a
+   public archive of the same feed on Hugging Face, by `src/velib/backfill/`.
 2. **The forecast** starts at 8 past every hour. Timestral forecasts the 10 stations' bikes,
    pick-ups and returns for the next 3 hours, as a range. `src/velib/forecast/`.
 3. **Code** turns the forecast into two lists, with no LLM. One holds every station where
