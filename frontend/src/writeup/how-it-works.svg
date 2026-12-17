@@ -22,9 +22,8 @@
   <path d="M310 132H338" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
   <rect x="346" y="76" width="230" height="112" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
-  <text x="366" y="115" font-size="17" fill="#e8edf4">Collector</text>
-  <text x="366" y="139" font-size="14" fill="#b9c6d8">Pulls live data</text>
-  <text x="366" y="157" font-size="14" fill="#b9c6d8">every minute</text>
+  <text x="366" y="122" font-size="17" fill="#e8edf4">Collector</text>
+  <text x="366" y="148" font-size="14" fill="#b9c6d8">Pulls live data every minute</text>
   <path d="M576 132H604" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
   <rect x="612" y="76" width="248" height="112" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>

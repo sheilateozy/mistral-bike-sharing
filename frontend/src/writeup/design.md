@@ -118,10 +118,6 @@ trips catches it. This is explained below under
 
 ### Timestral's covariates
 
-These are the other series Timestral reads beside each station's own.
-A _known_ covariate has values for the hours being forecast too. A _past_ one stops at the
-present.
-
 | Covariate                                  | Kind  | What it is                                                                                                                           | Why it's there                                                                                                                                                                                  |
 | ------------------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Weekend, public holiday, school holiday    | Known | 3 flags for each hour, each 0 or 1                                                                                                   | Riders ride differently on these days. Timestral reads every covariate as an amount, so a day type goes in as yes-or-no flags, not as a single code where Sunday would count as 6 times Monday. |
