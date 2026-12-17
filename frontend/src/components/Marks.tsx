@@ -209,7 +209,7 @@ export function SoundMark({
   const { hide, button, pop } = usePinned();
   const said = label ?? (verdict.sound ? "Sound reasoning" : "Weak reasoning");
   const agent = verdict.sound ? "sound agent reasoning" : "weak agent reasoning";
-  const title = `Why the agent's reasoning is ${verdict.sound ? "sound" : "weak"}`;
+  const title = `The agent's reasoning is ${verdict.sound ? "sound" : "weak"}`;
   return (
     <span className="sound-mark-wrap">
       <button

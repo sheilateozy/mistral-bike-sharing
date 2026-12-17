@@ -1476,8 +1476,8 @@ def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(
     label, clock, sound, weak = _judged_hour(page, base_url)
     page.goto(f"{base_url}/?source=development&label={label}&hour={clock}")
     for station, said, why in (
-        (sound, "sound agent reasoning", "Why the agent's reasoning is sound"),
-        (weak, "weak agent reasoning", "Why the agent's reasoning is weak"),
+        (sound, "sound agent reasoning", "The agent's reasoning is sound"),
+        (weak, "weak agent reasoning", "The agent's reasoning is weak"),
     ):
         # On a card the badge is a tick or a cross: its name and its box say it in words.
         card = page.get_by_role("article", name=names[station["station_id"]])
