@@ -234,10 +234,10 @@ the bike move itself?
 
 I evaluate the agent in 2 ways:
 
-- **A:** checks that run on every agent run, and on every Timestral forecast.
-- **B:** curated test sets, to check whether each agent design choice earns its place.
+- **A. Online evals:** checks that run on every agent run, and on every Timestral forecast.
+- **B. Offline evals:** curated test sets, to check whether each agent design choice earns its place.
 
-### A. Checks on every agent run
+### A. Online evals
 
 View each metric's score on the [_Evaluation scores_](?page=scores) tab.
 
@@ -263,7 +263,7 @@ agent. _Groundedness_ checks each claim against the source it cites.
 _Agent judgement_ reads the whole trace, and asks whether each decision follows from what
 the agent found.
 
-### B. Curated test sets for each design choice
+### B. Offline evals
 
 #### Does it act on news that matters, and only that?
 
