@@ -131,9 +131,13 @@ export function HourView({
     queryFn: () => getHour(source, clock ?? "", runSet.label),
     enabled: clock !== null,
     // While the next hour loads, keep the last one on screen, dimmed, but only from the
-    // same run set: another set's hour must never show under this set.
-    placeholderData: (previous) =>
-      previous && previous.run_kind === runSet.run_kind && previous.label === runSet.label
+    // same run set: another set's hour must never show under this set. Judged by the
+    // query's set, not the hour's own run kind: a live-week hour can be a past replay.
+    placeholderData: (previous, previousQuery) =>
+      previous &&
+      previousQuery?.queryKey[1] === source &&
+      previousQuery.queryKey[2] === runSet.run_kind &&
+      previousQuery.queryKey[3] === runSet.label
         ? previous
         : undefined,
     // While the agent is still working on the hour, or its scores are still on the way,

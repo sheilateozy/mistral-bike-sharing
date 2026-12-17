@@ -80,8 +80,7 @@ def test_the_switch_names_the_two_weeks_and_the_i_says_what_each_is(
     expect(note).to_be_hidden()
     about.hover()
     expect(note).to_have_text(
-        "Development runs: Used to improve the agent."
-        "Live runs: The take-home week, where the agent ran live on unseen days."
+        "Development runs: Used to improve the agent.Live runs: The take-home week."
     )
     page.keyboard.press("Escape")
     expect(note).to_be_hidden()

@@ -27,13 +27,18 @@ export interface Station {
   docks: number;
 }
 
-/** One clock hour that has a row in a run set. */
+/** One clock hour that has a row in a run set, and how it truly ran. */
 export interface HourMark {
   clock: string;
   state: HourState;
+  /** On the live week, "replay" for an hour run afterwards as a past set. */
+  run_kind: RunKind;
 }
 
-/** The live runs, or one labelled replay set. */
+/**
+ * The live week (the live job's hours and the past sets' hours, as one set with no
+ * label), or one labelled replay set.
+ */
 export interface RunSet {
   run_kind: RunKind;
   label: string | null;
@@ -282,7 +287,10 @@ export function getOverview(source: SourceName): Promise<Overview> {
   return getJson(`/api/sources/${source}/overview`);
 }
 
-/** One hour of the live set (`label` null) or of a replay set. */
+/**
+ * One hour of the live week (`label` null) or of a replay set. A live-week hour run
+ * afterwards comes back with its own run kind ("replay") and past label.
+ */
 export function getHour(source: SourceName, clock: string, label: string | null): Promise<Hour> {
   const query = label === null ? "" : `?label=${encodeURIComponent(label)}`;
   return getJson(`/api/sources/${source}/hours/${encodeURIComponent(clock)}${query}`);
