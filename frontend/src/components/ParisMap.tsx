@@ -265,7 +265,7 @@ export function ParisMap({
           // A crowded hour on a short screen: let cards sit past their dot's corner too.
           const wideNear = place(items, ground, { stay: atHome, wide: true });
           if (isClear(wideNear, keep, dots)) return wideNear;
-          const wideFresh = place(items, ground, { wide: true });
+          const wideFresh = place(items, ground, { wide: true, air: 4 });
           if (isClear(wideFresh, keep, dots)) return wideFresh;
           // Nothing is clear: the least cluttered, which covers a dot before it stacks cards.
           return [alone, near, fresh, wideNear, wideFresh].reduce((best, next) =>
