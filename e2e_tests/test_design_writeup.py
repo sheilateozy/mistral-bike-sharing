@@ -78,7 +78,7 @@ def test_a_section_link_opened_directly_lands_on_its_heading(
 ) -> None:
     """A section link pasted into a new tab opens at that section, below every diagram."""
     page.goto(f"{base_url}/{PAGE}#why-the-agent-chooses-the-bike-move-itself")
-    target = page.get_by_role("heading", level=2, name="Why the agent chooses the bike move itself")
+    target = page.get_by_role("heading", level=4, name="Why the agent chooses the bike move itself")
     expect(target).to_be_in_viewport()
     page.wait_for_load_state("networkidle")
     expect(target).to_be_in_viewport()
@@ -122,7 +122,7 @@ def test_a_link_to_a_section_scrolls_to_its_heading(
 ) -> None:
     """Headings carry GitHub-style anchors, and a link to one lands on it."""
     page.goto(f"{base_url}/{PAGE}")
-    target = page.get_by_role("heading", level=2, name="Why the agent chooses the bike move itself")
+    target = page.get_by_role("heading", level=4, name="Why the agent chooses the bike move itself")
     expect(target).to_have_attribute("id", "why-the-agent-chooses-the-bike-move-itself")
     expect(target).not_to_be_in_viewport()
     page.get_by_role("article").get_by_role(
@@ -166,17 +166,41 @@ def test_each_design_test_sits_in_the_write_up_beside_its_choice(
     views = page.get_by_role("navigation", name="Views")
     expect(views.get_by_role("link", name="Why this design")).to_have_count(0)
     covariates = article.get_by_role("figure", name="Timestral with or without covariates")
-    expect(covariates).to_contain_text("Final designUse covariates")
+    expect(covariates).to_contain_text("Design decision:Use covariates")
     proposal = article.get_by_role("figure", name="Agent with or without a proposed bike move")
-    expect(proposal).to_contain_text("Final designThe agent chooses the bike move")
+    expect(proposal).to_contain_text("Design decision:The agent chooses the bike move")
     # The rule set before the runs wasn't met, and the figure says so beside the numbers.
     expect(proposal).to_contain_text("73 riders saved against 66")
     expect(proposal).to_contain_text("this isn't proof that it is better")
     # Each sits in the section of the text that makes its choice.
     heading_before = """figure => {
         let node = figure.previousElementSibling;
-        while (node && !/^H[23]$/.test(node.tagName)) node = node.previousElementSibling;
+        while (node && !/^H[234]$/.test(node.tagName)) node = node.previousElementSibling;
         return node?.id;
     }"""
-    assert covariates.evaluate(heading_before) == "timestrals-covariates"
+    assert covariates.evaluate(heading_before) == "what-the-covariates-add"
     assert proposal.evaluate(heading_before) == "why-the-agent-chooses-the-bike-move-itself"
+
+
+def test_the_contents_open_from_a_button_and_jump_to_a_section(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """The contents stay hidden until asked for; a link in them lands on its section and
+    puts them away again."""
+    page.goto(f"{base_url}/{PAGE}")
+    contents = page.get_by_role("navigation", name="Contents")
+    expect(contents).to_be_hidden()
+    page.get_by_role("button", name="Contents").click()
+    expect(contents).to_be_visible()
+    expect(contents.get_by_role("link", name="The problem", exact=True)).to_be_visible()
+    expect(
+        contents.get_by_role("link", name="Step 2: Code decides which stations the agent looks at")
+    ).to_be_visible()
+    target = page.get_by_role("heading", level=3, name="Step 3: The agent runs")
+    expect(target).not_to_be_in_viewport()
+    contents.get_by_role("link", name="Step 3: The agent runs").click()
+    expect(target).to_be_in_viewport()
+    expect(contents).to_be_hidden()
+    page.get_by_role("button", name="Contents").click()
+    page.keyboard.press("Escape")
+    expect(contents).to_be_hidden()

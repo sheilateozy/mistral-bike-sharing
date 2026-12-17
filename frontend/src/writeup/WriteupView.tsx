@@ -5,8 +5,10 @@ import { ViewLinks } from "../common/TopBar.tsx";
 import { CovariatesTest } from "../design/CovariatesTest.tsx";
 import { ProposalTest } from "../design/ProposalTest.tsx";
 import { setView, type View, viewHref } from "../lib/url.ts";
+import { Contents } from "./Contents.tsx";
 import cloud from "./cloud.svg";
 import text from "./design.md?raw";
+import { contentsOf } from "./headings.ts";
 import howItWorks from "./how-it-works.svg";
 import oneHour from "./one-hour.svg";
 import { slug } from "./slug.ts";
@@ -31,6 +33,9 @@ const TEST_LINE = /^\[\[test:([a-z]+)\]\]$/m;
 
 /** The write-up cut at each test line: Markdown, then a test's name, then Markdown, and so on. */
 const PARTS = text.split(TEST_LINE);
+
+/** The sections and steps the contents list. */
+const ENTRIES = contentsOf(text);
 
 /** The change of view a `?page=...` link in the write-up asks for. */
 function tabChanges(href: string): Partial<View> {
@@ -116,6 +121,7 @@ export function WriteupView() {
       <div className="topline">
         <ViewLinks page="about" />
       </div>
+      <Contents entries={ENTRIES} />
       <article className="writeup">
         {PARTS.map((part, i) => {
           if (i % 2 === 0) {

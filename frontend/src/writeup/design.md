@@ -67,7 +67,7 @@ Every fact the agent states cites the look-up it came from.
 
 ![Data flows from the Vélib' and weather feeds through the collector into Postgres. Each hour Timestral forecasts, code decides which stations the agent runs on, the agent decides each one's bike move from the database and live web data, and code and LLM graders score the decisions.](how-it-works.svg)
 
-## Timestral's forecast: 3 series for each station
+### Step 1: Timestral's forecast
 
 Timestral forecasts 3 things for each station, for each of the next 3 hours:
 
@@ -116,7 +116,7 @@ their range instead. I checked this on 6 stations that were shut or stopped work
 normally in November: checking the bike count missed every one, and checking trips caught
 them. More on this under [Stations with abnormal trips](#stations-with-abnormal-trips).
 
-### Timestral's covariates
+#### Timestral's covariates
 
 | Covariate                                  | Kind  | What it is                                                                        | Why it's there                                                            |
 | ------------------------------------------ | ----- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -130,12 +130,11 @@ them. More on this under [Stations with abnormal trips](#stations-with-abnormal-
 #### What the covariates add
 
 I tested Timestral's accuracy with and without covariates, on 15,675 forecasts for each
-series. Covariates make pick-up and return forecasts about 2% more accurate, and make no
-clear difference to the bike count.
+series.
 
 [[test:covariates]]
 
-## Which stations the agent looks at
+### Step 2: Code decides which stations the agent looks at
 
 The agent runs where the forecast expects to turn someone away. An LLM run costs money and
 time, so it goes where riders are really at risk. Code, with no LLM, makes the list each
@@ -184,31 +183,7 @@ drop to zero, which is below the range.
 The levels were chosen to
 fire about once a day across the 10 stations: 26 first firings in 22 development days.
 
-## Why the agent chooses the bike move itself
-
-My first design had a calculation propose each bike move, and the agent keep or change it. I
-tested that against an agent that chooses the bike move itself, from the forecast,
-the database and the web.
-
-To score a bike move, I replay the real day and count the riders who would have found a bike
-or a free dock because of it. Part of that is an estimate: nobody records a rider who
-came to an empty station and found no bike, or to a full one and found no dock. So for the
-minutes a station was empty or full, I assume riders came at the station's usual rate.
-
-On 8 and 10 December, at the 10 stations, each agent ran once on Mistral Large 4. With no
-bike moves at all, an estimated 289 riders would have been turned away.
-
-[[test:proposal]]
-
-The agent given a proposal kept it every time, so the proposal didn't add a second
-opinion: the agent just followed it.
-
-This is a small test: 2 development days, and 1 run of each agent. If hidden riders are half
-the estimate, the proposed bike move does slightly better: 73 riders saved, against 66
-choosing alone. It doesn't show that the agent beats a simple rule. The test is in
-`src/velib/evals/experiments/proposal/`.
-
-## The agent
+### Step 3: The agent runs
 
 Each run of the agent looks at 1 station for 1 hour. It starts with a brief from code: the
 bikes and free docks now, the forecast, the station's usual hour, the weather, the calendar,
@@ -257,6 +232,30 @@ Each run starts knowing nothing. So it leaves a note of at most
 Mistral's client retries network and server errors. If the run still
 fails, the station gets no bike move, and the dashboard says so. The other stations carry on.
 `src/velib/agent/review/`.
+
+#### Why the agent chooses the bike move itself
+
+My first design had a calculation propose each bike move, and the agent keep or change it. I
+tested that against an agent that chooses the bike move itself, from the forecast,
+the database and the web.
+
+To score a bike move, I replay the real day and count the riders who would have found a bike
+or a free dock because of it. Part of that is an estimate: nobody records a rider who
+came to an empty station and found no bike, or to a full one and found no dock. So for the
+minutes a station was empty or full, I assume riders came at the station's usual rate.
+
+On 8 and 10 December, at the 10 stations, each agent ran once on Mistral Large 4. With no
+bike moves at all, an estimated 289 riders would have been turned away.
+
+[[test:proposal]]
+
+The agent given a proposal kept it every time, so the proposal didn't add a second
+opinion: the agent just followed it.
+
+This is a small test: 2 development days, and 1 run of each agent. If hidden riders are half
+the estimate, the proposed bike move does slightly better: 73 riders saved, against 66
+choosing alone. It doesn't show that the agent beats a simple rule. The test is in
+`src/velib/evals/experiments/proposal/`.
 
 ## How it's checked
 
