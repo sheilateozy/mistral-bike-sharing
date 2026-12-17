@@ -441,6 +441,7 @@ WORDING = {
     "grounding-2026-12-17.7": "a15093940df95bd0ca4cdc53a1b098bd5cb2c66ae462ba2adeeadacb27d8032c",
     # The same words, with step 2 moved from Haiku to Sonnet.
     "grounding-2026-12-17.8": "a15093940df95bd0ca4cdc53a1b098bd5cb2c66ae462ba2adeeadacb27d8032c",
+    "grounding-2026-12-17.9": "76246769a5e20592241d84350a55d40754138f4b19f857c6bcad2c63d4a6c1ce",
 }
 
 

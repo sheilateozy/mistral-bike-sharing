@@ -14,7 +14,6 @@ from tests.agent.review.station.factories import EARLIER, QUIET, anomaly_facts, 
 from velib.agent.review.station import prompt as prompt_module
 from velib.agent.review.station.prompt import LOOKUP_TOOLS
 from velib.agent.review.station.task import (
-    NOTE_REFUSED_ABOVE,
     PROMPT_VERSION,
     StationTask,
 )
@@ -38,7 +37,9 @@ def words(text: str) -> set[str]:
 def test_the_prompt_is_the_owner_s_instructions_alone(task: StationTask) -> None:
     prompt = task.system_prompt
     assert prompt == prompt_module.instructions(task.facts.anomaly_fired)
-    assert prompt.rstrip().endswith("- The note for the next run has at most 150 words.")
+    assert prompt.rstrip().endswith(
+        "because an anomaly fired." if task.facts.anomaly_fired else "- Every reason is filled."
+    )
     for gone in ("# Times", "# Which table has what", "# The tables you can query"):
         assert gone not in prompt
 
@@ -109,8 +110,8 @@ def test_the_instructions_carry_the_rules_learned_from_the_first_traces() -> Non
     # Reports only when the operator should act; most runs have none.
     assert 'If the honest ending is "no action needed", it isn\'t a report' in prompt
     assert "Most runs have nothing to report" in prompt
-    # A fact the note holds for the 3 hours is not looked up again; what can change is.
-    assert "is not looked up again" in prompt
+    # The note is trusted until the time it gives, so the next run doesn't search again.
+    assert "Take each fact in it as true until the time it gives, and don't look it up" in prompt
     # The agent can't see what the operator did.
     assert "never say whether it was carried out" in prompt
     assert "never subtract bikes you advised before" in prompt
@@ -175,7 +176,7 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
     # Moved on whenever the prompt, the tools or the station map changes.
-    assert PROMPT_VERSION == "station-2026-12-17.28"
+    assert PROMPT_VERSION == "station-2026-12-17.29"
     assert NEED.name == "station"
 
 
@@ -197,8 +198,22 @@ def test_the_brief_gives_the_station() -> None:
     assert "213688169" in brief
     assert "Godard - Rivoli" in brief
     assert "Bikes now: 18" in brief
-    assert "Docks: 20" in brief
+    assert "Docks working now: 20 (free: 2)" in brief
     assert "Why this station has a run" not in brief
+
+
+@pytest.mark.parametrize(
+    ("utc", "night"),
+    [
+        ("2026-12-04T23:00:00+00:00", " This is the night from Friday to Saturday."),
+        ("2026-12-05T04:00:00+00:00", " This is the night from Friday to Saturday."),
+        ("2026-12-05T05:00:00+00:00", ""),
+        ("2026-12-05T22:00:00+00:00", ""),
+    ],
+)
+def test_after_midnight_the_brief_says_which_night_it_is(utc: str, night: str) -> None:
+    brief = StationTask(station_facts(clock=datetime.datetime.fromisoformat(utc))).brief
+    assert f", a working day.{night}\n\n## The station" in brief
 
 
 def test_the_brief_says_where_the_station_is() -> None:
@@ -233,7 +248,7 @@ def test_the_brief_gives_chances_and_the_forecast_per_hour_with_paris_hour_label
         in brief
     )
     assert "| Pick-ups high | Pick-ups average | Returns low |" in brief
-    assert "and the average over all 21 levels, and the usual pick-ups and returns" in brief
+    assert "what riders would do if there were always a bike and a free dock for them" in brief
 
 
 def test_the_brief_gives_the_state_and_the_weather() -> None:
@@ -337,10 +352,12 @@ def test_only_the_newest_earlier_note_is_shown_with_its_time() -> None:
 
 def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     prompt = NEED.system_prompt
-    note_row = prompt[prompt.index("## The note for the next run\n\n") :].split("\n\n")[1]
+    note_row = prompt[prompt.index("## The note for the next run") : prompt.index("# How to cite")]
     # Why there is a note is said once, in "Your job", before the note is first named.
     assert "you start each run knowing nothing" in prompt[: prompt.index("# What to do")]
-    assert "Only the newest note is shown to you" in note_row
+    assert "Only the newest note is shown" in note_row
+    assert "until when it holds" in note_row
+    assert "a mistake here is repeated every hour" in note_row
     assert "copy forward what still holds" in note_row
     assert "operator" not in note_row
     for said in (
@@ -356,38 +373,18 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     ) in " ".join(prompt.split())
     flat = " ".join(prompt.split())
     assert "Aim for about" not in flat
-    # The search rule lives in the note paragraph only, with the re-check before a change.
-    assert "don't search for it again" not in flat
-    assert (
-        "and for what the note doesn't cover; check one of those again before you choose a "
-        "move because of it."
-    ) in flat
     assert (
         "**The earlier answers.** The context shows what you advised here in the last 6 hours. "
         "You can't see what the operator did with it, so never say whether it was carried out. The bikes now in the context is the real count: "
         "work from it, and never subtract bikes you advised before."
     ) in flat
     assert (
-        "and add what you found. A fact in your note that holds for the whole 3 hours, such as a "
-        "market open daily or a station closed for weeks, is not looked up again. Search only for "
-        "what could have changed since the note's check time, such as a strike, a march or a line "
-        "incident, and for what the note doesn't cover; check one of those again before you "
-        "choose a move because of it."
+        "Leave out what the context gives afresh every run: the bikes, the forecast, the weather "
+        "and your earlier advice."
     ) in flat
-    assert "at most 150" in flat
     # The default no longer asks for the checks in the reason.
     assert "Say in the reason what you checked" not in prompt
-    assert (
-        "In your reason, say what is happening at the station that calls for the move. What "
-        "you checked and found clear goes in the note for the next run."
-    ) in " ".join(prompt.split())
-
-
-@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
-def test_the_agent_never_reads_the_count_code_refuses_the_note_above(task: StationTask) -> None:
-    # Told 150; refused only above 170, which stays in code.
-    read = " ".join((task.system_prompt, task.brief, json.dumps(task.final_tool)))
-    assert not re.search(rf"\b{NOTE_REFUSED_ABOVE}\b", read)
+    assert "In your reason, say what is happening at the station that calls for the move." in flat
 
 
 def _flat(text: str) -> str:
@@ -437,13 +434,12 @@ def test_no_code_in_the_agent_package_mentions_faulty_bikes() -> None:
 
 
 FACTS_IN_A_REASON = (
-    '**Facts in a reason.** Say "all", "every", "since" or "through" only when every row '
-    "in that span shows it. Before you say it of the next 3 hours, compare the two averages in "
+    '**Facts in a reason.** Say "all", "every", "since" or "through" of some hours or some '
+    "stations only when every row shows it. Before you say it of the next 3 hours, compare the two averages in "
     'each row. If not, give the count: "returns beat pick-ups in 5 of the last 7 '
-    'hours". Give every time as a Paris time. In winter, the hourly row 14:00 UTC is 14:00 to '
-    "15:00 in Paris, and the 15-minute row 14:00 UTC is 14:45 to 15:00 in Paris. If your note "
+    'hours". Give every time as a Paris time. If your note '
     "or an earlier answer gives a figure that the context gives too, use the context's. State "
-    "a distance or a crowd size only when a source gives it."
+    "a distance or a crowd size, here or in the note, only when a source gives it."
 )
 
 
@@ -482,8 +478,8 @@ AGENT_TIME_RULES = (
     "- All times are in UTC, and a row is named by its END. An hourly row with `ts = 2026-12-12 "
     "14:00+00` is the hour from 13:00 to 14:00 UTC, which is 14:00 to 15:00 in Paris. A "
     "15-minute row with that `ts` is 13:45 to 14:00 UTC.\n"
-    "- For Paris time, don't do the sum by hand: read `paris_date` and `paris_hour`. "
-    "`paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief.\n"
+    "- Every time in a result comes with its Paris time beside it, such as `2026-12-12 14:00 UTC "
+    "= 15:00 on Sat 12 Dec in Paris`. For `ts`, that is when the row ENDS. `paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief.\n"
 )
 
 
@@ -498,10 +494,9 @@ def test_the_agent_is_told_code_checks_no_reason_s_length(task: StationTask) -> 
     checks = flat[flat.index("The checks are:") :]
     assert "reason has at most" not in checks
     assert "reason at most" not in checks
-    # However it is worded: the only word count in the checks is the note's.
-    assert re.findall(r"(\d+) words", checks) == ["150"]
+    # However it is worded: the checks give no word count.
+    assert re.findall(r"(\d+) words", checks) == []
     assert "- Every reason is filled." in checks
-    assert "- The note for the next run has at most 150 words." in checks
     # The lengths are still told, as instructions.
     assert "at most 25 words" in flat
     assert "The move's reason may have at most 60 words and a report's reason at most 80" in flat
@@ -748,13 +743,11 @@ def test_the_checks_are_one_unbroken_list_with_the_anomaly_line_only_when_it_fir
     start = prompt.index("The checks are:\n")
     listed = prompt[start:].splitlines()[1:]
     assert all(line.startswith("    - ") for line in listed), listed
-    expected = 6 if task.facts.anomaly_fired else 5
+    expected = 5 if task.facts.anomaly_fired else 4
     assert len(listed) == expected
     assert (ANOMALY_CHECK in prompt) is task.facts.anomaly_fired
     assert (
-        "    - Every reason is filled.\n"
-        + (ANOMALY_CHECK if task.facts.anomaly_fired else "")
-        + "    - The note for the next run has at most 150 words."
+        "    - Every reason is filled.\n" + (ANOMALY_CHECK if task.facts.anomaly_fired else "")
         in prompt
     )
     assert "0 means no bikes move.\n" in prompt

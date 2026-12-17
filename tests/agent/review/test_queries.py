@@ -8,7 +8,7 @@ from velib.agent.review.tools import queries, sql, statement
 
 # A run time well in the past, so the real clock can't pass for it.
 CLOCK = datetime.datetime(2026, 11, 28, 0, 30, tzinfo=datetime.UTC)
-MOMENT = "2026-11-28T00:30:00+00:00"
+MOMENT = "2026-11-28 00:30 UTC = 01:30 on Sat 28 Nov in Paris"
 
 
 @pytest.fixture
@@ -43,13 +43,13 @@ async def ask(clocked: queries.ClockedQueries, query: str) -> list:
         ("'now'::date", "2026-11-28"),
         ("'today'::date", "2026-11-28"),
         ("timestamp 'today'", "2026-11-28T00:00:00"),
-        ("'today'::timestamptz", "2026-11-28T00:00:00+00:00"),
+        ("'today'::timestamptz", "2026-11-28 00:00 UTC = 01:00 on Sat 28 Nov in Paris"),
         ("cast('tomorrow' as date)", "2026-11-29"),
         ("'yesterday'::date", "2026-11-27"),
-        ("'yesterday'::timestamptz", "2026-11-27T00:00:00+00:00"),
+        ("'yesterday'::timestamptz", "2026-11-27 00:00 UTC = 01:00 on Fri 27 Nov in Paris"),
         ("extract(epoch from now())::bigint", 1795825800),
         ("(now() - interval '1 day')::date", "2026-11-27"),
-        ("date_trunc('hour', now())", "2026-11-28T00:00:00+00:00"),
+        ("date_trunc('hour', now())", "2026-11-28 00:00 UTC = 01:00 on Sat 28 Nov in Paris"),
         ("now() at time zone 'Europe/Paris'", "2026-11-28T01:30:00"),
         # The hour in Paris, the way the refusal of a bare time of day tells the model to ask.
         ("extract(hour from now() at time zone 'Europe/Paris')::int", 1),
@@ -132,11 +132,20 @@ def test_a_clock_with_no_time_zone_is_refused(runner: sql.QueryRunner) -> None:
     ("asked", "answer"),
     [
         # A precision rounds the run's clock as it would round the real one.
-        ("current_timestamp", "2026-11-28T00:30:05.678912+00:00"),
-        ("current_timestamp(0)", "2026-11-28T00:30:06+00:00"),
-        ("current_timestamp(2)", "2026-11-28T00:30:05.680000+00:00"),
+        (
+            "current_timestamp",
+            "2026-11-28 00:30:05.678912 UTC = 01:30:05.678912 on Sat 28 Nov in Paris",
+        ),
+        ("current_timestamp(0)", "2026-11-28 00:30:06 UTC = 01:30:06 on Sat 28 Nov in Paris"),
+        (
+            "current_timestamp(2)",
+            "2026-11-28 00:30:05.680000 UTC = 01:30:05.680000 on Sat 28 Nov in Paris",
+        ),
         ("localtimestamp(1)", "2026-11-28T00:30:05.700000"),
-        ("'now'::timestamptz", "2026-11-28T00:30:05.678912+00:00"),
+        (
+            "'now'::timestamptz",
+            "2026-11-28 00:30:05.678912 UTC = 01:30:05.678912 on Sat 28 Nov in Paris",
+        ),
     ],
 )
 async def test_a_clock_with_a_fraction_of_a_second_keeps_it_or_rounds_it_as_asked(
@@ -172,6 +181,9 @@ async def test_the_run_time_as_the_brief_writes_it_can_take_an_interval(
     # An untyped '2026-11-28 00:30+00' - interval '48 hours' fails: the database reads
     # the text as an interval. The brief gives the typed form, and now() is typed too.
     typed = "select timestamptz '2026-11-28 00:30+00' - interval '48 hours', now() - interval '48 hours'"
-    assert await ask(clocked, typed) == ["2026-11-26T00:30:00+00:00", "2026-11-26T00:30:00+00:00"]
+    assert await ask(clocked, typed) == [
+        "2026-11-26 00:30 UTC = 01:30 on Thu 26 Nov in Paris",
+        "2026-11-26 00:30 UTC = 01:30 on Thu 26 Nov in Paris",
+    ]
     with pytest.raises(sql.QueryFailed, match="interval"):
         await ask(clocked, "select '2026-11-28 00:30+00' - interval '48 hours'")

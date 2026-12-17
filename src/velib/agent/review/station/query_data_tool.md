@@ -4,10 +4,13 @@ Run one read-only SQL query (a single SELECT) on the tables described below. The
 
 - Write each table's name alone, with no schema in front.
 - All times are in UTC, and a row is named by its END. An hourly row with `ts = 2026-12-12 14:00+00` is the hour from 13:00 to 14:00 UTC, which is 14:00 to 15:00 in Paris. A 15-minute row with that `ts` is 13:45 to 14:00 UTC.
-- For Paris time, don't do the sum by hand: read `paris_date` and `paris_hour`. `paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief.
+- Every time in a result comes with its Paris time beside it, such as `2026-12-12 14:00 UTC = 15:00 on Sat 12 Dec in Paris`. For `ts`, that is when the row ENDS. `paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief.
 - A missing row or a NULL means "not known", never zero.
-- `station_id` is the same id in every table.
-- When you join, put the table's alias in front of every column, and join with USING, so `ts` and `station_id` aren't ambiguous.
+- `station_id` is the same id in every table. No table has a column named `id`.
+- When you join, put the table's alias in front of every column. Join with `USING (station_id, ts)` only when both sides have both columns; otherwise use ON.
+- The newest hour is the row with `ts = now()` at a full hour. For it, write `ts > now() - interval '1 hour'`, not a subquery with MAX(ts), which can be too slow.
+- To get the newest rows with a LIMIT, order by `ts DESC`.
+- ROUND with decimals takes a numeric: `ROUND(x::numeric, 1)`.
 - now() and current_date give the time now. When your query used one, the result shows the query as it ran, with the time written out.
 - A quoted text that holds the word now, today, tomorrow or yesterday is refused: for a time, write now() or current_date. A time of day with no date (CURRENT_TIME, LOCALTIME, the types time and timetz) is refused too.
 
@@ -15,7 +18,7 @@ Run one read-only SQL query (a single SELECT) on the tables described below. The
 
 ## station_hourly: one station in one hour
 
-Key: `(station_id, ts)`. From 27 October 2026. It has no Paris time: join `calendar_hourly`.
+Key: `(station_id, ts)`. From 27 October 2026.
 
 | Column | Meaning |
 |---|---|
@@ -53,7 +56,7 @@ Key: `(station_id, ts)`. `bikes`, `docks`, `is_installed`, `is_renting`, `is_ret
 
 ## stations: names and places
 
-Key: `station_id`. `name`, `latitude`, `longitude`, and `capacity`, the docks it was built with.
+Key: `station_id`. `name`, `latitude`, `longitude`, and `capacity`, the docks it was built with. Some may be out of order, so the docks working now can be fewer.
 
 ## station_neighbours: which stations are near
 
@@ -61,7 +64,7 @@ Key: `(station_id, neighbour_id)`. `distance_m` is the distance in metres. It ho
 
 ## calendar_hourly: the Paris calendar, per hour
 
-Key: `ts`. It also covers hours to come.
+Key: `ts`, whole hours only: joining a 15-minute table to it loses three rows in four. It also covers hours to come.
 
 | Column | Meaning |
 |---|---|

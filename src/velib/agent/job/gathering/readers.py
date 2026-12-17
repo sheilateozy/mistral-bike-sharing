@@ -72,24 +72,32 @@ async def usual_hours(
     session: sqlalchemy.ext.asyncio.AsyncSession,
     station_ids: Sequence[int],
     as_of: datetime.datetime,
+    *,
+    at_least: int = 1,
 ) -> dict[tuple[int, int, bool], UsualHour]:
     """The usual riders per (station, Paris clock hour, is it a working day), as of `as_of`.
 
     The mean of the model-ready counts of `station_hourly_model` over every hour
     stamped at or before `as_of`. That view leaves hidden hours out (NULL), so an
     hour in which riders could not be served does not pull the mean down. A
-    Saturday, a Sunday and a public holiday are one kind of day. A key with no
-    row in history at all is absent.
+    Saturday, a Sunday and a public holiday are one kind of day. A side seen in fewer
+    than `at_least` hours is None. A key with no row in history at all is absent.
     """
     hours = MODEL_HOURS.c
     working_day = hours.day_type == DayType.WORKING_DAY
+
+    def mean(side: sqlalchemy.ColumnElement[float]) -> sqlalchemy.ColumnElement[float | None]:
+        """The side's mean, or NULL when fewer than `at_least` hours saw it."""
+        enough = sqlalchemy.func.count(side) >= at_least
+        return sqlalchemy.case((enough, sqlalchemy.func.avg(side)))
+
     found = await session.execute(
         sqlalchemy.select(
             hours.station_id,
             hours.paris_hour,
             working_day,
-            sqlalchemy.func.avg(hours.pickups_model),
-            sqlalchemy.func.avg(hours.returns_model),
+            mean(hours.pickups_model),
+            mean(hours.returns_model),
         )
         .where(hours.station_id.in_(station_ids), hours.ts <= as_of)
         .group_by(hours.station_id, hours.paris_hour, working_day)

@@ -124,8 +124,7 @@ async def test_a_run_searches_queries_and_keeps_the_draft(runner: sql.QueryRunne
     assert tool_content(record.messages[5]) == {
         "id": "q1",
         "row_count": 1,
-        "columns": ["total"],
-        "rows": [[60]],
+        "rows": [{"total": 60}],
     }
     assert tool_content(record.messages[7]) == {"accepted": True}
     # On its third call the model saw its own two replies, unchanged, and both results.
@@ -144,7 +143,8 @@ async def test_a_run_searches_queries_and_keeps_the_draft(runner: sql.QueryRunne
     ]
     assert [c.objective for c in calls] == ["Find the route.", "Total pick-ups so far?", None]
     assert calls[1].arguments == {"query": BALANCE, "objective": "Total pick-ups so far?"}
-    assert calls[1].result == tool_content(record.messages[5])
+    # The saved copy keeps the columns apart from the rows, as the activity page draws them.
+    assert calls[1].result == {"id": "q1", "row_count": 1, "columns": ["total"], "rows": [[60]]}
     assert calls[0].result == tool_content(record.messages[3])
     assert all(c.error is None and c.duration_ms >= 0 for c in calls)
 
@@ -384,7 +384,7 @@ async def test_arguments_that_arrive_as_an_object_work_like_a_json_string(
         says(call("submit_decision", decision="keep", reason="Nothing announced nearby.")),
     )
     record = await run(scripted, runner)
-    assert tool_content(record.messages[3])["rows"] == [[5]]
+    assert tool_content(record.messages[3])["rows"] == [{"n": 5}]
 
 
 async def test_a_decision_sent_with_other_calls_is_refused_and_the_others_run(
@@ -399,7 +399,7 @@ async def test_a_decision_sent_with_other_calls_is_refused_and_the_others_run(
     )
     record = await run(scripted, runner)
     assert (record.status, record.turns) == ("ok", 2)
-    assert tool_content(record.messages[3])["rows"] == [[19]]
+    assert tool_content(record.messages[3])["rows"] == [{"n": 19}]
     assert "on its own" in tool_content(record.messages[4])["error"]
     assert [(m["role"], m.get("tool_call_id")) for m in record.messages[3:5]] == [
         ("tool", "c1"),

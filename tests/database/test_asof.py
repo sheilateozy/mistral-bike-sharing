@@ -346,14 +346,14 @@ async def test_the_rows_at_and_before_the_clock_are_all_there(
         return (await ask(replay, query)).rows
 
     assert await rows("SELECT station_id, ts FROM station_status_15min ORDER BY 1, 2") == [
-        [1, "2026-12-10T01:15:00+00:00"],
-        [1, "2026-12-10T01:30:00+00:00"],
-        [2, "2026-12-10T01:15:00+00:00"],
-        [2, "2026-12-10T01:30:00+00:00"],
+        [1, "2026-12-10 01:15 UTC = 02:15 on Thu 10 Dec in Paris"],
+        [1, "2026-12-10 01:30 UTC = 02:30 on Thu 10 Dec in Paris"],
+        [2, "2026-12-10 01:15 UTC = 02:15 on Thu 10 Dec in Paris"],
+        [2, "2026-12-10 01:30 UTC = 02:30 on Thu 10 Dec in Paris"],
     ]
     assert await rows("SELECT count(*) FROM flows_15min") == [[4]]
     assert await rows("SELECT count(*), max(ts) FROM station_hourly") == [
-        [2, "2026-12-10T01:00:00+00:00"]
+        [2, "2026-12-10 01:00 UTC = 02:00 on Thu 10 Dec in Paris"]
     ]
     assert await rows(
         "SELECT station_id, pickups_model, network_pickups FROM station_hourly_model ORDER BY 1"
@@ -362,27 +362,27 @@ async def test_the_rows_at_and_before_the_clock_are_all_there(
     assert await rows("SELECT * FROM station_neighbours ORDER BY 1") == [[1, 2, 100], [2, 1, 100]]
     assert await rows("SELECT * FROM station_weather_point ORDER BY 1") == [[1, 0], [2, 0]]
     assert await rows("SELECT ts, steps, temperature_c FROM weather_actuals_hourly ORDER BY 1") == [
-        ["2026-12-10T01:00:00+00:00", 2, 5],
-        ["2026-12-10T02:00:00+00:00", 2, 5],
+        ["2026-12-10 01:00 UTC = 02:00 on Thu 10 Dec in Paris", 2, 5],
+        ["2026-12-10 02:00 UTC = 03:00 on Thu 10 Dec in Paris", 2, 5],
     ]
     assert await rows("SELECT DISTINCT fetched_at FROM weather_forecasts_hourly") == [
-        ["2026-12-10T00:50:00+00:00"]
+        ["2026-12-10 00:50 UTC = 01:50 on Thu 10 Dec in Paris"]
     ]
     # Both runs show; when they started and ended is never shown (test_asof_hourly_job).
     assert await rows("SELECT count(*) FROM forecast_runs") == [[2]]
     assert await rows("SELECT count(*) FROM forecasts") == [[2]]
     # The live hour before the clock and the live hour at it; never the replay set's.
     assert await rows("SELECT clock, station_id, bikes_needed FROM needs ORDER BY 1") == [
-        ["2026-12-10T00:30:00+00:00", 1, 4],
-        ["2026-12-10T01:30:00+00:00", 2, 6],
+        ["2026-12-10 00:30 UTC = 01:30 on Thu 10 Dec in Paris", 1, 4],
+        ["2026-12-10 01:30 UTC = 02:30 on Thu 10 Dec in Paris", 2, 6],
     ]
     assert await rows("SELECT clock, station_id, trips_real FROM anomalies ORDER BY 1") == [
-        ["2026-12-10T00:30:00+00:00", 1, 0],
-        ["2026-12-10T01:30:00+00:00", 2, 1],
+        ["2026-12-10 00:30 UTC = 01:30 on Thu 10 Dec in Paris", 1, 0],
+        ["2026-12-10 01:30 UTC = 02:30 on Thu 10 Dec in Paris", 2, 1],
     ]
     # Only before the clock: the clock's own hour is still deciding.
     assert await rows("SELECT clock, station_id, bikes_needed FROM decisions") == [
-        ["2026-12-10T00:30:00+00:00", 1, 4]
+        ["2026-12-10 00:30 UTC = 01:30 on Thu 10 Dec in Paris", 1, 4]
     ]
 
 

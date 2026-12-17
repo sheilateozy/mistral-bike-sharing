@@ -96,6 +96,8 @@ class _Outcome(NamedTuple):
     objective: str | None = None
     # Saved in the trace beside `result`, but never sent to the model.
     trace_only: dict[str, Any] | None = None
+    # What the model reads, where it is not `result` word for word.
+    shown: dict[str, Any] | None = None
 
 
 def _refused(arguments: dict[str, Any], why: str, objective: str | None = None) -> _Outcome:
@@ -154,7 +156,7 @@ class _Run[AnswerT: pydantic.BaseModel]:
                     result={**outcome.result, **(outcome.trace_only or {})},
                 )
             )
-            content = json.dumps(outcome.result, ensure_ascii=False)
+            content = json.dumps(outcome.shown or outcome.result, ensure_ascii=False)
             self.messages.append(
                 {"role": "tool", "name": name, "tool_call_id": call["id"], "content": content}
             )
@@ -210,9 +212,11 @@ class _Run[AnswerT: pydantic.BaseModel]:
         self._queries_answered += 1
         result_id = f"q{self._queries_answered}"
         self._result_ids.add(result_id)
+        head = {"id": result_id, "row_count": len(rows.rows), **about}
         return _Outcome(
             call.model_dump(),
-            {"id": result_id, "row_count": len(rows.rows), **about, **rows.model_dump()},
+            {**head, **rows.model_dump()},
+            shown={**head, "rows": rows.named_rows()},
             result_id=result_id,
             row_count=len(rows.rows),
             objective=call.objective,

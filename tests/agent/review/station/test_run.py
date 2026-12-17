@@ -67,7 +67,7 @@ async def test_a_bad_label_is_refused_by_name_and_the_fixed_answer_is_accepted(
         {"role": "user", "content": task.brief},
     ]
     assert scripted.tools[0] == (*LOOKUP_TOOLS, task.final_tool)
-    assert tool_content(record.messages[3])["rows"] == [[60]]
+    assert tool_content(record.messages[3])["rows"] == [{"total": 60}]
     assert tool_content(record.messages[5]) == {"error": "[q4] is not a result of this run."}
     assert tool_content(record.messages[7]) == {"accepted": True}
     assert record.answer == good

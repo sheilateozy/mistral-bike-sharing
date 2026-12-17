@@ -60,6 +60,9 @@ STALE_AFTER: Final = datetime.timedelta(minutes=36)
 NEVER_RAN_LOOKBACK: Final = datetime.timedelta(days=2)
 # How far back the station's earlier answers go.
 EARLIER_ANSWERS: Final = datetime.timedelta(hours=6)
+# The fewest past hours a "usual riders" figure may rest on. With one or two, a single busy
+# hour reads as the station's habit, and the agent once added 20 bikes because of it.
+USUAL_HOURS_AT_LEAST: Final = 5
 
 # The forecast wait's pause; a test swaps in one that moves a fake clock.
 _sleep = asyncio.sleep
@@ -654,7 +657,7 @@ async def _read_inputs(
             places=await inputs.station_places(session, ids),
             last_trip=await inputs.hours_since_last_trip(session, ids, clock),
             weather=await inputs.weather_ahead(session, ids, clock),
-            usual=await readers.usual_hours(session, ids, clock),
+            usual=await readers.usual_hours(session, ids, clock, at_least=USUAL_HOURS_AT_LEAST),
             calendar=await readers.calendar_hours(
                 session, [clock + step * HOUR for step in range(-2, 4)]
             ),

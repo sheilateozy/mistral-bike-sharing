@@ -4,7 +4,7 @@ import sqlalchemy.ext.asyncio
 
 from tests.agent.job import scene
 from velib.agent.job.choosing import anomaly, needs
-from velib.agent.job.gathering import inputs
+from velib.agent.job.gathering import inputs, readers
 
 HOUR = scene.HOUR
 
@@ -51,3 +51,18 @@ async def test_the_scene_gives_the_expected_lists(
         name="Fills Street", latitude=48.951, longitude=2.35, station_code="6022"
     )
     assert last_trip[scene.CALM] == 0
+
+
+async def test_usual_riders_seen_in_too_few_hours_are_not_known(
+    session_factory: sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
+) -> None:
+    # Two days of history: each clock hour was seen at most three times.
+    await scene.build(session_factory)
+    async with session_factory() as session:
+        seen = await readers.usual_hours(session, scene.STATIONS, scene.CLOCK)
+        sure = await readers.usual_hours(session, scene.STATIONS, scene.CLOCK, at_least=5)
+        twice = await readers.usual_hours(session, scene.STATIONS, scene.CLOCK, at_least=2)
+    assert seen.keys() == sure.keys()
+    assert all(usual.pickups and usual.returns for usual in seen.values())
+    assert {(usual.pickups, usual.returns) for usual in sure.values()} == {(None, None)}
+    assert any(usual.pickups == seen[key].pickups for key, usual in twice.items())

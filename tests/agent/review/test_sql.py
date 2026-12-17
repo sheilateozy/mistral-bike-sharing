@@ -172,7 +172,32 @@ async def test_times_come_back_in_utc_whatever_the_logins_time_zone(database_url
         as_of=AS_OF,
     )
     await engine.dispose()
-    assert result.rows == [["2026-11-28T00:30:00+00:00", "2026-11-27"]]
+    assert result.rows == [["2026-11-28 00:30 UTC = 01:30 on Sat 28 Nov in Paris", "2026-11-27"]]
+
+
+async def test_a_time_gives_the_paris_day_and_hour_winter_and_summer(
+    runner: sql.QueryRunner,
+) -> None:
+    result = await runner.run(
+        "select timestamptz '2026-12-05 23:15+00', timestamptz '2026-07-01 10:00+00',"
+        " timestamp '2026-12-05 23:15'",
+        as_of=AS_OF,
+    )
+    assert result.rows == [
+        [
+            "2026-12-05 23:15 UTC = 00:15 on Sun 6 Dec in Paris",
+            "2026-07-01 10:00 UTC = 12:00 on Wed 1 Jul in Paris",
+            "2026-12-05T23:15:00",
+        ]
+    ]
+
+
+def test_named_rows_put_each_column_name_beside_its_value() -> None:
+    result = sql.QueryResult(columns=["ts", "bikes", "ts"], rows=[["a", 3, "b"], ["c", 0, "d"]])
+    assert result.named_rows() == [
+        {"ts": "a", "bikes": 3, "ts_2": "b"},
+        {"ts": "c", "bikes": 0, "ts_2": "d"},
+    ]
 
 
 async def test_a_query_cannot_switch_its_own_transaction_back_to_read_write(
@@ -225,7 +250,7 @@ async def test_every_kind_of_value_comes_back_json_safe(runner: sql.QueryRunner)
             "NaN",
             "Infinity",
             None,
-            "2026-11-28T00:30:00+00:00",
+            "2026-11-28 00:30 UTC = 01:30 on Sat 28 Nov in Paris",
             "2026-11-28",
             "1:30:00",
             [1, 2],

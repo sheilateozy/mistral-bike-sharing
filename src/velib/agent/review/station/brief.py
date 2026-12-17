@@ -4,6 +4,7 @@ Times are Paris times only. An hour is written by its Paris start and end, such 
 "14:00-15:00". Forecast numbers are shown to one decimal; chances as whole percents.
 """
 
+import datetime
 import zoneinfo
 from collections.abc import Sequence
 from typing import Final
@@ -18,6 +19,8 @@ from velib.agent.review.station.facts import (
 )
 
 _PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
+# Until this Paris hour, the brief says which night it is.
+_NIGHT_ENDS: Final = 6
 _DIRECTION_WORDS: Final[dict[Direction, str]] = {"add_bikes": "add", "remove_bikes": "remove"}
 _ANOMALY_WORDS = {
     "quiet": "It went quiet: over the last 3 hours, its real trips (pick-ups plus returns) fell "
@@ -121,11 +124,15 @@ def _steps(facts: StationFacts) -> str:
         "## The next 3 hours\n\n"
         "Timestral's chance that the station is full, and that it is empty, at the end of each "
         "hour, and its forecast of the bike count then, at three levels: low (0.10), middle "
-        "(0.50) and high (0.90). A wide gap between low and high means Timestral is unsure.\n\n"
+        "(0.50) and high (0.90). A wide gap between low and high means Timestral is unsure. "
+        "A station can be full or empty for part of an hour and not at its end.\n\n"
         f"{chances}\n\n"
-        "Timestral's forecast of pick-ups and returns in each hour, at the same three "
-        "levels, and the average over all 21 levels, and the usual pick-ups and returns for that "
-        "hour and kind of day, from the averages approach.\n\n"
+        "Timestral's forecast of pick-ups and returns in each hour: what riders would do if "
+        "there were always a bike and a free dock for them. So it can point to a full or an "
+        "empty station when the chances above don't. It has the same three levels, and the "
+        "average over all 21 levels. The usual riders are the average for that clock hour, over "
+        "working days or over Saturdays, Sundays and holidays together, without the hours the "
+        "station could not serve them.\n\n"
         f"{riders}"
     )
 
@@ -258,6 +265,15 @@ def _ordinal(number: int) -> str:
     return f"{number}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(number, 'th') }"
 
 
+def _night(facts: StationFacts) -> str:
+    """Which night it is, from midnight to 06:00, when a date alone is easy to misread."""
+    now = facts.clock.astimezone(_PARIS)
+    if now.hour >= _NIGHT_ENDS:
+        return ""
+    before = now.date() - datetime.timedelta(days=1)
+    return f" This is the night from {before:%A} to {now:%A}."
+
+
 def _where(facts: StationFacts) -> list[str]:
     """The station's arrondissement and its place, each only when known."""
     lines = []
@@ -277,12 +293,15 @@ def render_brief(facts: StationFacts) -> str:
             f"- Name: {facts.name}",
             *_where(facts),
             f"- Bikes now: {facts.bikes_now}",
-            f"- Docks: {facts.docks} (free docks now: {facts.docks - facts.bikes_now})",
+            f"- Docks working now: {facts.docks} (free: {facts.docks - facts.bikes_now})",
         ]
     )
     sections = [
         "# Context",
-        f"It is {facts.paris_time} in Paris on {facts.paris_date}, a {facts.day_kind}.",
+        (
+            f"It is {facts.paris_time} in Paris on {facts.paris_date}, a {facts.day_kind}."
+            f"{_night(facts)}"
+        ),
         station,
         _steps(facts),
         _state(facts.state),

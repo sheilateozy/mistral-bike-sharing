@@ -50,7 +50,8 @@ _INSTRUCTIONS: Final = (
     (
         (
             "**Choosing the move.** Choose the move that should turn away the fewest riders "
-            "over the next 3 hours. 0 bikes means no move. In your reason,"
+            "over the next 3 hours. 0 bikes means no move. Work out the number afresh each "
+            "run, from the bikes there now and the riders forecast. In your reason,"
         ),
         (
             "**The default.** Keep the proposed move. It comes from the forecast, and the "
@@ -75,12 +76,12 @@ _INSTRUCTIONS: Final = (
         (
             "Let it change your number only when what you found is big next to the station's "
             "usual riders. If you can't say roughly how many riders it adds or removes here, "
-            "go by the forecast."
+            "go by the forecast and leave it out of the reason."
         ),
         (
             "Change the number only when what you found is big next to the station's usual "
             "riders. If you can't say roughly how many riders it adds or removes here, keep "
-            "the proposed move."
+            "the proposed move and leave it out of the reason."
         ),
     ),
     (
@@ -112,10 +113,6 @@ _INSTRUCTIONS: Final = (
             "Don't say whether you kept or changed the proposed move, and don't mention the "
             "calculation, the forecast model,"
         ),
-    ),
-    (
-        "check one of those again before you choose a move because of it.",
-        "check one of those again before you change a move because of it.",
     ),
     (
         (

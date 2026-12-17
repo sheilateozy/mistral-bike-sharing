@@ -17,7 +17,6 @@ from velib.agent.review.station.answer import (
     DecisionAnswer,
     MoveAnswer,
     ReportAnswer,
-    strip_citations,
 )
 from velib.agent.review.station.facts import StationFacts
 from velib.agent.review.tools.specs import tool
@@ -25,27 +24,20 @@ from velib.agent.review.tools.specs import tool
 TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION
 SUBMIT_DECISION: Final = "submit_decision"
-# The longest texts of an answer, in words, counted without citation labels: what
-# the agent is told. Code refuses only a note well over its limit (a model can't
-# count its own words exactly). A reason's length is an instruction only, never
-# refused or cut (owner, 16 Dec 2026).
-NOTE_MAX_WORDS: Final = 150
+# The longest reasons of an answer, in words, counted without citation labels: what the
+# agent is told. An instruction only, never refused or cut (owner, 16 Dec 2026). The note
+# has no limit (owner, 17 Dec 2026): all 25 answers refused in the stopped development
+# week were refused for a long note.
 MOVE_REASON_MAX_WORDS: Final = 60
 # With a report, the move's reason only says what the problem means for bikes here.
 MOVE_REASON_WITH_REPORT_MAX_WORDS: Final = 25
 REPORT_REASON_MAX_WORDS: Final = 80
-NOTE_REFUSED_ABOVE: Final = 170
 
 # The kinds of report every run may give, and those only a run where an anomaly fired may.
 REPORT_KINDS: Final = ("station_fault", "access_blocked", "other")
 ANOMALY_REPORT_KINDS: Final = ("unusual_demand", "ordinary", "unexplained")
 
 _CITE: Final = "Put a label right after each fact, such as [context], [q1] or [q1, w2]."
-
-
-def words(text: str | None) -> int:
-    """How many words `text` has, its citation labels left out."""
-    return len(strip_citations(text or "").split())
 
 
 def _strict_object(properties: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -141,26 +133,10 @@ class StationTask:
                     f"capacity: you can {'remove' if removing else 'add'} at most {room} bikes "
                     f"now ({self.facts.bikes_now} bikes and {self._room_in} free docks)."
                 )
-        problems += self._length_problems(answer)
         if self.facts.anomaly_fired and not answer.reports:
             problems.append(
                 "An anomaly fired at this station, so reports needs at least one item, "
                 "the first saying why it fired."
-            )
-        return problems
-
-    def _length_problems(self, answer: DecisionAnswer) -> list[str]:
-        """The note, if well over its word limit, counted without its labels.
-
-        Refused above `NOTE_REFUSED_ABOVE`; the message names the told limit.
-        """
-        problems = []
-        said = words(answer.note_for_next_run)
-        if said > NOTE_REFUSED_ABOVE:
-            problems.append(
-                f"note_for_next_run has {said} words; it may have at most "
-                f"{NOTE_MAX_WORDS}. Keep only what your next run would otherwise have to find "
-                "again."
             )
         return problems
 
@@ -232,12 +208,12 @@ class StationTask:
         )
         note = {
             "type": ["string", "null"],
-            "description": f"At most {NOTE_MAX_WORDS} words. A note you leave for yourself: you "
+            "description": "A note you leave for yourself: you "
             "will read it when you next run for this station, usually an hour later. It holds "
-            "what that run needn't find out again: each fact with the hours or dates it holds "
-            'for and when it was checked, such as "no transport strike today (checked 09:00)" '
-            'or "street market here until 13:30". No source labels: your next run numbers its '
-            "own look-ups afresh. Null when there is nothing worth passing on.",
+            "what that run needn't find out again, and that run takes it as true: each fact in "
+            "full, with its source's name, when it was checked and until when it holds, as "
+            "your instructions say. No source labels: your next run numbers its own look-ups "
+            "afresh. Null when there is nothing worth passing on.",
         }
         return tool(
             SUBMIT_DECISION,

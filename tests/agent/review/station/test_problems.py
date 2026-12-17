@@ -114,17 +114,12 @@ def _words(count: int) -> str:
     return "Bikes [context] " + " ".join(["pile"] * (count - 1)) + " [q1, w2]."
 
 
-# The agent is told 150 words for the note; code refuses only above 170, since a model
-# can't count its own words exactly. A refusal names the told limit. A reason's length
-# is an instruction only: code refuses none (owner, 16 Dec 2026).
+# A length is an instruction only: code refuses none (owner, 16 and 17 Dec 2026).
 
 
-def test_the_note_is_refused_only_above_170_words() -> None:
-    assert problems(note=_words(170)) == []
+def test_a_note_of_any_length_is_accepted() -> None:
+    assert problems(note=_words(1000)) == []
     assert problems(note="") == []
-    (found,) = problems(note=_words(171))
-    assert "note_for_next_run has 171 words" in found
-    assert "at most 150" in found
 
 
 def test_no_reason_is_refused_for_its_length_with_or_without_a_report() -> None:
@@ -145,13 +140,6 @@ def test_a_label_in_the_note_is_never_refused_real_or_made_up() -> None:
         }
     )  # fmt: skip
     assert answer_problems(task, answer, result_ids={"q1"}) == []
-
-
-def test_the_note_s_words_are_counted_after_its_labels_are_taken_out() -> None:
-    labelled = " ".join(f"word{n} [q{n + 1}]" for n in range(170))
-    assert problems(note=labelled) == []
-    (found,) = problems(note=_words(171))
-    assert "label" not in found
 
 
 def test_a_number_beyond_the_capacity_is_refused_in_the_prompt_s_words() -> None:

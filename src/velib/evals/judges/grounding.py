@@ -29,7 +29,7 @@ from velib.agent.review import checks
 from velib.evals.judges import claude
 from velib.evals.judges.saved_runs import SavedRun, label_contents
 
-PROMPT_VERSION: Final = "grounding-2026-12-17.8"
+PROMPT_VERSION: Final = "grounding-2026-12-17.9"
 LIST_MODEL: Final = claude.HAIKU
 # Gives the verdicts, so it is the row's `judged_by`.
 CHECK_MODEL: Final = claude.SONNET
@@ -44,8 +44,8 @@ AGENT_TIMES: Final = (
     "- All times are in UTC, and a row is named by its END. An hourly row with `ts = 2026-12-12 "
     "14:00+00` is the hour from 13:00 to 14:00 UTC, which is 14:00 to 15:00 in Paris. A "
     "15-minute row with that `ts` is 13:45 to 14:00 UTC.\n"
-    "- For Paris time, don't do the sum by hand: read `paris_date` and `paris_hour`. "
-    "`paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief."
+    "- Every time in a result comes with its Paris time beside it, such as `2026-12-12 14:00 UTC "
+    "= 15:00 on Sat 12 Dec in Paris`. For `ts`, that is when the row ENDS. `paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief."
 )
 # Two more of the agent's readings the checker must share with it: one from query_data's
 # description, one from its instructions; a test holds each in what the agent is given.
@@ -54,8 +54,7 @@ AGENT_READINGS: Final = (
     "free docks. So `readings_empty` is about the minutes the station was empty."
 )
 AGENT_NOTE: Final = (
-    "A fact in your note that holds for the whole 3 hours, such as a market open daily or a "
-    "station closed for weeks, is not looked up again."
+    "Take each fact in it as true until the time it gives, and don't look it up again."
 )
 PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 # A sentence ends at ".", "!" or "?" followed by a space or the end: never at a decimal
@@ -114,7 +113,7 @@ several hours also supports saying that chance holds through those hours.
 The agent is told of minute readings: "{AGENT_READINGS}" So a count of readings \
 with 0 bikes (or 0 free docks) is a count of minutes: 17 empty readings is 17 minutes empty.
 
-The agent is told: "{AGENT_NOTE}" and "A fact taken from the context cites [context]." So \
+The agent is told of its note: "{AGENT_NOTE}" And: "A fact taken from the context cites [context]." So \
 a fact stated anywhere in [context], including the earlier answers and the note shown \
 there, is supported by [context]. When the earlier answers or the note give a figure that \
 the brief's current facts about the station contradict, such as a number of docks, the \

@@ -21,6 +21,7 @@ import dataclasses
 import datetime
 import decimal
 import math
+import zoneinfo
 from collections.abc import Coroutine, Mapping, Sequence
 from typing import Any, Final
 
@@ -32,6 +33,8 @@ import sqlalchemy.pool
 import structlog
 
 logger = structlog.get_logger()
+
+_PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 
 # How long one query may run before the database stops it.
 QUERY_TIMEOUT: Final = datetime.timedelta(seconds=30)
@@ -65,6 +68,20 @@ class QueryResult(pydantic.BaseModel):
 
     columns: list[str]
     rows: list[list[Any]]
+
+    def named_rows(self) -> list[dict[str, Any]]:
+        """Each row with its column names beside its values, as the LLM reads it.
+
+        In a long row of bare values, an LLM takes one column for another. Columns that
+        share a name get a number: `ts`, `ts_2`.
+        """
+        names: list[str] = []
+        for column in self.columns:
+            name, number = column, 2
+            while name in names:
+                name, number = f"{column}_{number}", number + 1
+            names.append(name)
+        return [dict(zip(names, row, strict=True)) for row in self.rows]
 
 
 def make_query_engine(database_url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:
@@ -295,6 +312,18 @@ def _clock_text(as_of: datetime.datetime) -> str:
     return as_of.astimezone(datetime.UTC).isoformat()
 
 
+def _moment(value: datetime.datetime) -> str:
+    """A moment in UTC with its Paris time beside it, so the LLM never converts one by hand.
+
+    A time with no zone could be either, so it stays as it is.
+    """
+    if value.tzinfo is None:
+        return value.isoformat()
+    utc, paris = value.astimezone(datetime.UTC), value.astimezone(_PARIS)
+    clock = "%H:%M:%S.%f" if utc.microsecond else "%H:%M:%S" if utc.second else "%H:%M"
+    return f"{utc:%Y-%m-%d {clock}} UTC = {paris:{clock}} on {paris:%a} {paris.day} {paris:%b} in Paris"
+
+
 def _plain(value: Any) -> Any:
     """`value` as something JSON can hold: numbers stay numbers, the rest becomes text.
 
@@ -310,7 +339,9 @@ def _plain(value: Any) -> Any:
             if not value.is_finite():
                 return str(value)
             return int(value) if value == value.to_integral_value() else float(value)
-        case datetime.datetime() | datetime.date() | datetime.time():
+        case datetime.datetime():
+            return _moment(value)
+        case datetime.date() | datetime.time():
             return value.isoformat()
         case bytes() | memoryview():
             return bytes(value).hex()
