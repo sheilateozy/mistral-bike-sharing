@@ -14,13 +14,13 @@ from typing import Any, Final, Literal, NamedTuple
 import pydantic
 import structlog
 
-from velib.agent.review import tools
 from velib.agent.review.checks import answer_problems
 from velib.agent.review.model import ChatModel, ModelCallFailed
-from velib.agent.review.queries import ClockedQueries
-from velib.agent.review.search import LimitedSearch, SearchBackend, SearchFailed
-from velib.agent.review.sql import QueryFailed
 from velib.agent.review.task import Task
+from velib.agent.review.tools import specs as tools
+from velib.agent.review.tools.queries import ClockedQueries
+from velib.agent.review.tools.search import LimitedSearch, SearchBackend, SearchFailed
+from velib.agent.review.tools.sql import QueryFailed
 
 logger = structlog.get_logger()
 

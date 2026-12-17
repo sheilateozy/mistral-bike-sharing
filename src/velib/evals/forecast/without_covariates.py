@@ -26,9 +26,10 @@ from typing import Final
 import pyarrow.parquet
 import structlog
 
-from velib import db, logs
-from velib.agent.timestral import backfill, forecaster, inputs
-from velib.agent.timestral.inputs import CovariateGroup
+from velib.forecast.jobs import backfill
+from velib.forecast.model import forecaster, inputs
+from velib.forecast.model.inputs import CovariateGroup
+from velib.shared import db, logs
 
 log = structlog.get_logger()
 

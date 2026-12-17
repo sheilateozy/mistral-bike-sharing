@@ -20,7 +20,9 @@ import sqlalchemy.ext.asyncio
 
 from velib.agent import tables
 from velib.agent.tables import AgentRun, Need, NeedStatus, RunKind, StationDecision
-from velib.web import evals, judged, kinds, reading, schemas
+from velib.web import schemas
+from velib.web.activity import reading
+from velib.web.judging import evals, judged, kinds
 
 type Session = sqlalchemy.ext.asyncio.AsyncSession
 

@@ -5,7 +5,7 @@
 #   - Private until var.web_public is true: then anyone with the run.app address may
 #     open it, with no sign-in. Search engines are told not to list it.
 #   - Its own image (docker/web.Dockerfile), named by digest in var.web_image, which
-#     scripts/web_image.sh writes. With no image named, there is no service.
+#     scripts/release/web_image.sh writes. With no image named, there is no service.
 #   - It reads the live database as the `web` login (logins.tf), whose role reads
 #     the eight tables the page shows and nothing else. Both weeks read live.
 #   - The database takes connections only through Google's Auth Proxy (database.tf,
@@ -26,7 +26,7 @@
 
 variable "web_image" {
   description = <<-EOT
-    The activity page's image, by digest (…/velib/web@sha256:…). scripts/web_image.sh
+    The activity page's image, by digest (…/velib/web@sha256:…). scripts/release/web_image.sh
     writes it to web_image.auto.tfvars, which Git ignores. Null: no Cloud Run service.
   EOT
   type        = string

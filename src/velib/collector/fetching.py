@@ -17,9 +17,9 @@ import sqlalchemy.ext.asyncio
 import stamina
 import structlog
 
-from velib import db
 from velib.collector.schedule import Clock
-from velib.models import Feed, FetchLog
+from velib.shared import db
+from velib.shared.models import Feed, FetchLog
 
 log = structlog.get_logger()
 

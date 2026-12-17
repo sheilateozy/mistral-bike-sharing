@@ -1,6 +1,16 @@
 import "@fontsource-variable/fraunces/full.css";
 import "@fontsource-variable/figtree";
-import "./styles.css";
+import "./styles/base.css";
+import "./styles/header.css";
+import "./styles/cards.css";
+import "./styles/map.css";
+import "./styles/hour.css";
+import "./styles/states.css";
+import "./styles/trace.css";
+import "./styles/views.css";
+import "./styles/marks.css";
+import "./styles/scores.css";
+import "./styles/design.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

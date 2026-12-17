@@ -9,7 +9,7 @@ import sqlalchemy
 import sqlalchemy.dialects.postgresql
 import sqlalchemy.ext.asyncio
 
-from tests.agent_rows import SessionFactory, utc
+from tests.support.agent_rows import SessionFactory, utc
 from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client
 from velib.web.config import WebSettings

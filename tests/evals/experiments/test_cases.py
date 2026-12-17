@@ -9,13 +9,14 @@ import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from tests.agent_job import scene
-from tests.agent_job.models import StationModels
-from tests.agent_rows import save
-from tests.review.fakes import ListedSearch, pages
+from tests.agent.job import scene
+from tests.agent.job.models import StationModels
+from tests.agent.review.fakes import ListedSearch, pages
+from tests.support.agent_rows import save
 from velib.agent import tables
 from velib.agent.job import run
-from velib.agent.review import model, sql
+from velib.agent.review import model
+from velib.agent.review.tools import sql
 from velib.evals.experiments import cases
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]

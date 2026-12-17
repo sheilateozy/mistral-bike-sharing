@@ -37,7 +37,7 @@ from typing import cast
 import pytest
 import sqlalchemy
 
-from tests.agent_rows import (
+from tests.support.agent_rows import (
     HOUR,
     SessionFactory,
     save,
@@ -50,7 +50,7 @@ from velib.agent import tables
 from velib.evals import __main__ as evals_command
 from velib.evals.moves.replay import Move
 from velib.evals.moves.score import _applied, score_label
-from velib.models import Base, Flow, Station, StationHour, StationStatus
+from velib.shared.models import Base, Flow, Station, StationHour, StationStatus
 
 T = utc(12, 2, 8)
 FILLS, EMPTY, BROKEN, DEAD, WRONG, LATE = 11, 12, 13, 14, 15, 16

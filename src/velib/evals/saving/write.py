@@ -30,14 +30,14 @@ from collections.abc import Sequence
 import sqlalchemy
 
 from velib.agent import tables
-from velib.agent.job.needs import STEPS
+from velib.agent.job.choosing.needs import STEPS
 from velib.agent.job.run import RunSet
 from velib.evals.forecast import accuracy as forecast_scores
 from velib.evals.moves import score
 from velib.evals.moves.score import SessionFactory
 from velib.evals.saving import eval_rows, store
 from velib.evals.saving.eval_rows import EvalRow
-from velib.models import StationHour
+from velib.shared.models import StationHour
 
 
 async def write_scores(

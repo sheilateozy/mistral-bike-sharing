@@ -10,8 +10,8 @@ import sqlalchemy
 import sqlalchemy.exc
 import structlog
 
-from tests.agent_rows import HOUR, SessionFactory, save, utc
-from tests.test_agent_tables import agent_run
+from tests.database.test_agent_tables import agent_run
+from tests.support.agent_rows import HOUR, SessionFactory, save, utc
 from velib.agent import tables
 from velib.evals.saving.eval_rows import EvalRow
 from velib.evals.saving.store import save_rows

@@ -68,7 +68,7 @@ Reasoning effort, the turn limit and the tool definitions aren't saved on the `a
 
 ## Map
 
-`frontend/src/map/paris.json` is drawn from Paris open data (districts, and the Seine and canals), credited "Ville de Paris, ODbL". `scripts/build_paris_map.py` rebuilds it. No map service or account is needed.
+`frontend/src/hour/map/paris.json` is drawn from Paris open data (districts, and the Seine and canals), credited "Ville de Paris, ODbL". `scripts/page/build_paris_map.py` rebuilds it. No map service or account is needed.
 
 ## In the cloud
 
@@ -76,10 +76,10 @@ Reasoning effort, the turn limit and the tool definitions aren't saved on the `a
 
 Set it up in this order. Each step that changes the cloud needs the owner's go.
 
-1. **The role.** Release the collector with `scripts/deploy.sh`, which applies migration `affb63bd59f5` (role `web_ro`).
-2. **The image.** `scripts/web_image.sh` builds it in Cloud Build and writes its digest to `infra/web_image.auto.tfvars` (Git ignores it).
+1. **The role.** Release the collector with `scripts/release/deploy.sh`, which applies migration `affb63bd59f5` (role `web_ro`).
+2. **The image.** `scripts/release/web_image.sh` builds it in Cloud Build and writes its digest to `infra/web_image.auto.tfvars` (Git ignores it).
 3. **The service, private.** `terraform -chdir=infra plan -out=web.tfplan`, read it, then `terraform -chdir=infra apply web.tfplan`. This adds the `web` login and its password, the page's service account, the `velib-web` subnet, the Cloud Run API and the service.
-4. **The connection cap.** Rerun `scripts/limit_login_connections.py` as its docstring says, so `web` may hold at most 8 connections.
+4. **The connection cap.** Rerun `scripts/logins/limit_login_connections.py` as its docstring says, so `web` may hold at most 8 connections.
 5. **Check it,** still private, before anything else:
    - The proxy started and reached Google's API: the `cloud-sql-proxy` container's logs say it is ready for connections, with no errors.
    - The proxy reached the database, and both weeks load: run `gcloud run services proxy velib-web --region europe-west9 --port 8081`, open <http://127.0.0.1:8081>, and switch between the two weeks.

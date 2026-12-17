@@ -23,8 +23,8 @@ import json
 import uuid
 from typing import Any, Final
 
-from tests.agent_rows import SessionFactory, forecast_run, save, utc
-from velib.agent.job.settings import development_stations
+from tests.support.agent_rows import SessionFactory, forecast_run, save, utc
+from velib.agent.job.setup.settings import development_stations
 from velib.agent.tables import (
     AgentHour,
     AgentRun,
@@ -34,7 +34,7 @@ from velib.agent.tables import (
     StationDecision,
     ToolCall,
 )
-from velib.models import Station
+from velib.shared.models import Station
 
 STATIONS: Final = development_stations()
 A, B, C, D, E, F, G, H = STATIONS[:8]

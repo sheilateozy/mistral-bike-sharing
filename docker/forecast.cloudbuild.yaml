@@ -1,5 +1,5 @@
 # Builds docker/forecast.Dockerfile in Cloud Build and pushes it to Artifact Registry.
-# scripts/forecast_backfill.sh starts it; it never needs Docker on the laptop:
+# scripts/release/forecast_backfill.sh starts it; it never needs Docker on the laptop:
 #
 #   gcloud builds submit --config docker/forecast.cloudbuild.yaml \
 #     --ignore-file docker/forecast.gcloudignore \

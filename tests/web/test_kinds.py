@@ -7,7 +7,7 @@ import pytest
 
 from velib.agent.review.station import prompt
 from velib.agent.review.station.task import ANOMALY_REPORT_KINDS, REPORT_KINDS
-from velib.web.kinds import KINDS, heading, kind_of
+from velib.web.judging.kinds import KINDS, heading, kind_of
 
 
 def _prompt_text() -> str:

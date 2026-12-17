@@ -16,8 +16,8 @@ from typing import Any
 import pyarrow
 import pyarrow.parquet
 
-from velib.collector import tidy
-from velib.collector.stations import validate_each
+from velib.collector.feeds.stations import validate_each
+from velib.collector.tables import tidy
 
 # Stored in `backfill_log.source` for every row built from the archive.
 SOURCE = "huggingface:angelosaadeh/velib"

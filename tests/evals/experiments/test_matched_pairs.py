@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-from tests.review.fakes import ListedSearch, pages
+from tests.agent.review.fakes import ListedSearch, pages
 from velib.evals.experiments.made_up_pages import FACT, PlantedSearch
 from velib.evals.experiments.matched_pairs import __main__ as command
 from velib.evals.experiments.matched_pairs.scenes import SCENES, VERSIONS, Right, Scene

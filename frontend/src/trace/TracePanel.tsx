@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { getTrace, type SourceName, type Station, type Trace } from "../api.ts";
-import { moveText, moveTone } from "../components/moves.ts";
-import { Failure, Loading } from "../components/States.tsx";
-import { dayInParis, duration, timeInParis } from "../time.ts";
-import { setView } from "../url.ts";
+import { moveText, moveTone } from "../common/moves.ts";
+import { Failure, Loading } from "../common/States.tsx";
+import { getTrace, type SourceName, type Station, type Trace } from "../lib/api.ts";
+import { dayInParis, duration, timeInParis } from "../lib/time.ts";
+import { setView } from "../lib/url.ts";
 import { Decision } from "./Answer.tsx";
 import { FoldText, Markdown } from "./bits.tsx";
 import { CallDetail } from "./CallDetail.tsx";

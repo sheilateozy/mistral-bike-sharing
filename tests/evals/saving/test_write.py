@@ -9,10 +9,10 @@ import uuid
 import pytest
 import sqlalchemy
 
-from tests.agent_rows import HOUR, SessionFactory, save, save_calendar, station_hour, utc
+from tests.database.test_agent_tables import agent_run
 from tests.evals.forecast import test_accuracy as forecasts
 from tests.evals.moves.test_score import DAY_STATION, T, _decision, _need, _save_hours
-from tests.test_agent_tables import agent_run
+from tests.support.agent_rows import HOUR, SessionFactory, save, save_calendar, station_hour, utc
 from velib.agent import tables
 from velib.agent.job.run import RunSet
 from velib.evals import __main__ as evals_command
@@ -21,7 +21,7 @@ from velib.evals.saving import job_then_scores, write
 from velib.evals.saving.eval_rows import EvalRow
 from velib.evals.saving.table import Eval
 from velib.evals.saving.write import write_scores
-from velib.models import Flow, StationHour, StationStatus
+from velib.shared.models import Flow, StationHour, StationStatus
 
 NO_RUN_STATION = 99
 RUN_SET = RunSet(tables.RunKind.REPLAY, "write-test")

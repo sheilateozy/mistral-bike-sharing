@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # The forecast image: Timestral, PyTorch (CPU only) and the forecast back-fill.
-# Built in Cloud Build by docker/forecast.cloudbuild.yaml (scripts/forecast_backfill.sh
+# Built in Cloud Build by docker/forecast.cloudbuild.yaml (scripts/release/forecast_backfill.sh
 # starts it), not on a laptop: see deploy/forecast-backfill/README.md. Same layout as light.Dockerfile. Every base image is pinned by digest, so a
 # rebuild can't silently pick up a different one.
 
@@ -53,7 +53,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # for them. Everyone may read, nobody but root may write.
 RUN --mount=type=cache,target=/root/.cache/huggingface \
     HF_HOME=/root/.cache/huggingface /app/.venv/bin/python -c \
-    "from velib.agent.timestral import forecaster; forecaster.load_model()" \
+    "from velib.forecast.model import forecaster; forecaster.load_model()" \
     && mkdir -p /opt/hf \
     && cp -a /root/.cache/huggingface/hub /opt/hf/hub \
     && chmod -R a+rX /opt/hf
@@ -83,4 +83,4 @@ ENV PATH="/app/.venv/bin:$PATH" \
 
 USER 10001:10001
 
-CMD ["python", "-m", "velib.agent.timestral.backfill", "--help"]
+CMD ["python", "-m", "velib.forecast.jobs.backfill", "--help"]

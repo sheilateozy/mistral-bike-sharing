@@ -10,10 +10,10 @@ import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from tests.agent_job import scene
-from tests.agent_job.models import StationModels
-from tests.agent_rows import save
+from tests.agent.job import scene
+from tests.agent.job.models import StationModels
 from tests.evals.experiments.test_cases import FailsFirst, now, tools_of
+from tests.support.agent_rows import save
 from velib.agent import tables
 from velib.agent.review import model
 from velib.evals.experiments import cases, one_hour

@@ -1,21 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { getOverview, getSources, type RunSet, type Source } from "./api.ts";
-import { HourView } from "./components/HourView.tsx";
-import { defaultSet } from "./components/runSets.ts";
-import { ScoresView } from "./components/ScoresView.tsx";
-import { Failure, Loading } from "./components/States.tsx";
-import { DevControls } from "./components/TopBar.tsx";
-import {
-  daysOfSet,
-  runDays,
-  type Steps,
-  stepsFrom,
-  type WeekDay,
-  weekOf,
-} from "./components/week.ts";
-import { dateInParis } from "./time.ts";
+import { defaultSet } from "./common/runSets.ts";
+import { Failure, Loading } from "./common/States.tsx";
+import { DevControls } from "./common/TopBar.tsx";
+import { daysOfSet, runDays, type Steps, stepsFrom, type WeekDay, weekOf } from "./common/week.ts";
+import { DesignView } from "./design/DesignView.tsx";
+import { HourView } from "./hour/HourView.tsx";
+import { getOverview, getSources, type RunSet, type Source } from "./lib/api.ts";
+import { dateInParis } from "./lib/time.ts";
+import { useView, type View } from "./lib/url.ts";
+import { ScoresView } from "./scores/ScoresView.tsx";
 import { TracePanel } from "./trace/TracePanel.tsx";
-import { useView, type View } from "./url.ts";
 
 /**
  * What the page shows: the run set the view names (a link to an older set or a built
@@ -52,6 +46,13 @@ export function App() {
   const view = useView();
   const sources = useQuery({ queryKey: ["sources"], queryFn: getSources });
 
+  if (view.page === "design") {
+    return (
+      <div className="page">
+        <DesignView />
+      </div>
+    );
+  }
   if (sources.isPending) return <Loading what="Looking for the runs" />;
   if (sources.isError) return <Failure error={sources.error} />;
 

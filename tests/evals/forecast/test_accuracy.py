@@ -12,7 +12,8 @@ import uuid
 import pytest
 import sqlalchemy
 
-from tests.agent_rows import (
+from tests.evals.moves.test_score import _save_hours
+from tests.support.agent_rows import (
     HOUR,
     SessionFactory,
     forecast_run,
@@ -21,14 +22,13 @@ from tests.agent_rows import (
     station_hour,
     utc,
 )
-from tests.evals.moves.test_score import _save_hours
 from velib.agent import tables
-from velib.agent.job import needs
+from velib.agent.job.choosing import needs
 from velib.evals import __main__ as evals_command
 from velib.evals.forecast import accuracy as forecast_scores
 from velib.evals.forecast.accuracy import Miss
 from velib.evals.moves.replay import HourRiders
-from velib.models import StationHour
+from velib.shared.models import StationHour
 
 T = utc(12, 2, 8)
 DAY = datetime.date(2026, 12, 2)

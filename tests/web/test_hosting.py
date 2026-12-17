@@ -11,7 +11,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 import sqlalchemy.pool
 
-from tests.agent_rows import SessionFactory, utc
+from tests.support.agent_rows import SessionFactory, utc
 from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client, _get
 from velib.web.config import WebSettings
@@ -197,7 +197,7 @@ async def test_one_week_offered_keeps_all_four_though_the_other_names_a_database
 
 def test_the_database_lets_the_web_login_hold_every_copy_s_connections() -> None:
     spec = importlib.util.spec_from_file_location(
-        "limit_login_connections", REPO / "scripts/limit_login_connections.py"
+        "limit_login_connections", REPO / "scripts/logins/limit_login_connections.py"
     )
     assert spec is not None
     assert spec.loader is not None

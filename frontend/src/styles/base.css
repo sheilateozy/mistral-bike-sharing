@@ -1,0 +1,90 @@
+/*
+ * Blue hour over Paris. One deep ink-blue ground; each accent means one thing:
+ *   amber  add bikes (a station running empty)
+ *   teal   remove bikes (a station filling up)
+ *   rose   the operator must act, or something failed
+ */
+:root {
+  --ground: #172340;
+  --ground-deep: #111a32;
+  --raise: #1d2b4c;
+  --raise-2: #24355c;
+  --line: #2f4270;
+  --land: #1f2f56;
+  --land-edge: #34497b;
+  --water: #2c4c84;
+  --ink: #ece7db;
+  --ink-soft: #b0b9d3;
+  --ink-faint: #7e8aab;
+  --add: #f2b441;
+  --remove: #5fd0b0;
+  /* Pink: the judge found a problem (weak reasoning, a fact not backed), a missed hour,
+     an error. */
+  --alert: #f27d95;
+  /* Red: something is wrong at a station: the "!" of unusual trips, a report to act on.
+     Text or a "!" on it is white. */
+  --unusual: #e62222;
+  --on-unusual: #fff;
+  --focus: #ffe08a;
+  --serif: "Fraunces Variable", Georgia, serif;
+  --sans: "Figtree Variable", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --radius: 10px;
+  /* The Scores view's marks: the agent in the page's ink, the forecast alone in Timestral's blue. */
+  --s-agent: #ece7db;
+  --s-code: #8ab4ff;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-variation-settings:
+    "SOFT" 60,
+    "WONK" 1;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

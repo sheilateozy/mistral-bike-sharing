@@ -34,9 +34,9 @@
           "level": "error",
           "options": {
             "deniedGlobals": {
-              "fetch": "Call the backend through src/api.ts.",
-              "XMLHttpRequest": "Call the backend through src/api.ts.",
-              "EventSource": "Call the backend through src/api.ts."
+              "fetch": "Call the backend through src/lib/api.ts.",
+              "XMLHttpRequest": "Call the backend through src/lib/api.ts.",
+              "EventSource": "Call the backend through src/lib/api.ts."
             }
           }
         },
@@ -58,7 +58,7 @@
   },
   "overrides": [
     {
-      "includes": ["**/src/api.ts", "**/src/client/**"],
+      "includes": ["**/src/lib/api.ts", "**/src/client/**"],
       "linter": {
         "rules": {
           "style": {

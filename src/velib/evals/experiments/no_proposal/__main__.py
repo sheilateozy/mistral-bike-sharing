@@ -30,7 +30,7 @@ from velib.agent.review.station.task import StationTask
 from velib.evals.experiments import cases, one_hour
 from velib.evals.experiments.cases import Case, CaseScore
 from velib.evals.experiments.no_proposal.task import NoProposalTask
-from velib.logs import configure_logging
+from velib.shared.logs import configure_logging
 
 log = structlog.get_logger()
 

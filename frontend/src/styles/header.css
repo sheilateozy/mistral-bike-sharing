@@ -1,0 +1,368 @@
+/* ---------- Page frame ---------- */
+
+.page {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 20px clamp(20px, 2.6vw, 40px) 32px;
+}
+
+/* ---------- Headline, stepper and development controls ---------- */
+
+.headline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 32px;
+  flex-wrap: wrap;
+}
+
+.headline h1 {
+  font-size: clamp(1.7rem, 2.4vw, 2.3rem);
+  line-height: 1.1;
+}
+
+/* A quiet line under the hour while its scores are on the way. It hangs in the gap below
+   the title, so it comes and goes without moving the map or the cards. */
+.headline-title {
+  position: relative;
+}
+
+.scores-pending {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 14px;
+  white-space: nowrap;
+  color: var(--ink-faint);
+}
+
+.dev-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.86rem;
+}
+
+.switch {
+  display: inline-flex;
+  margin: 0;
+  border: 0;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--raise);
+}
+
+.switch button {
+  border: 0;
+  background: transparent;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.switch button[aria-pressed="true"] {
+  background: var(--raise-2);
+  color: var(--ink);
+}
+
+.switch button[data-state="down"] {
+  color: var(--ink-faint);
+}
+
+/* The info mark after the switch, and the note it opens below it, right-aligned. */
+.about-weeks {
+  position: relative;
+  display: inline-flex;
+}
+
+/* A 28px button, so it is easy to hit, drawing a 20px disc in the switch's track colour.
+   Hover and keyboard focus lighten the disc one step and the mark to the main ink. */
+.info {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: help;
+}
+
+.info-disc {
+  fill: var(--raise);
+  transition: fill 120ms;
+}
+
+.info-glyph-dot {
+  fill: var(--ink-soft);
+}
+
+.info-glyph-stem {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+.info:hover .info-disc,
+.info:focus-visible .info-disc {
+  fill: var(--raise-2);
+}
+
+.info:hover .info-glyph-dot,
+.info:focus-visible .info-glyph-dot {
+  fill: var(--ink);
+}
+
+.info:hover .info-glyph-stem,
+.info:focus-visible .info-glyph-stem {
+  stroke: var(--ink);
+}
+
+.about-note {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: -6px;
+  z-index: 20;
+  display: grid;
+  gap: 8px;
+  width: max-content;
+  max-width: 440px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--raise-2);
+  box-shadow: 0 14px 36px rgb(6 11 28 / 50%);
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+/* The gap between the "i" and its note still counts as on it, so the note stays open. */
+.about-note::before {
+  content: "";
+  position: absolute;
+  inset: -12px 0 auto;
+  height: 12px;
+}
+
+.about-note[hidden] {
+  display: none;
+}
+
+.about-note strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The week's seven days: one quiet row, the chosen day raised, a day with no runs dimmed. */
+.day-strip {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--raise);
+}
+
+.day-strip button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-strip .date {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.day-strip button:hover:not(:disabled, [aria-current="date"]) {
+  background: var(--raise-2);
+}
+
+.day-strip button[aria-current="date"] {
+  background: var(--focus);
+  color: var(--ground-deep);
+}
+
+.day-strip button[aria-current="date"] .date {
+  color: var(--ground-deep);
+}
+
+.day-strip button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stepper .arrow {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--land-edge);
+  background: var(--raise);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.stepper .arrow:hover:not(:disabled) {
+  background: var(--raise-2);
+}
+
+.stepper .arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.route {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.stop {
+  position: relative;
+  width: 18px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.stop:disabled {
+  cursor: default;
+}
+
+.stop::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  translate: -50% -50%;
+  background: var(--land-edge);
+}
+
+.stop[data-state="ok"]::before {
+  width: 10px;
+  height: 10px;
+  background: var(--ink-soft);
+}
+
+.stop[data-state="running"]::before {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+  border: 1.5px solid var(--ink-soft);
+}
+
+.stop[data-state="missed"]::before,
+.stop[data-state="no_record"]::before {
+  width: 8px;
+  height: 8px;
+  background: var(--alert);
+}
+
+.stop[aria-current="true"]::before {
+  width: 16px;
+  height: 16px;
+  background: var(--focus);
+  border: 0;
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--focus) 30%, transparent);
+}
+
+/* The hour on hover, above its stop. */
+.stop:hover::after,
+.stop:focus-visible::after {
+  content: attr(data-label);
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--ground-deep);
+  color: var(--ink);
+  font-size: 0.78rem;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.route-end {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The hour's notice gets its own line under the stepper, left-aligned with the cards. */
+.hour-notice {
+  margin: 0 0 12px;
+  min-height: 1.5em;
+  color: var(--ink-soft);
+}
+
+.hour-notice[data-tone="alert"] {
+  color: var(--alert);
+}
+
+/* ---------- The day's running total, above the map ---------- */
+
+/* Its block keeps its height when there's no score, so the map never jumps. */
+.day-total {
+  height: 112px;
+  display: grid;
+  place-items: center;
+}
+
+.day-total p {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.day-total .n {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 60px;
+  line-height: 0.95;
+  color: var(--ink);
+  font-variation-settings:
+    "SOFT" 60,
+    "opsz" 96;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.day-total .w {
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.day-total p[data-sign="neg"] .n,
+.day-total p[data-sign="neg"] .w {
+  color: var(--alert);
+}

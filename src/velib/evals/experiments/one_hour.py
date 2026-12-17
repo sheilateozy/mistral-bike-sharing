@@ -18,18 +18,19 @@ import anthropic
 import sqlalchemy
 import structlog
 
-from velib import db
 from velib.agent import tables
-from velib.agent.job import login
 from velib.agent.job.__main__ import LLM_SCHEMAS
 from velib.agent.job.run import Sessions, Tools
-from velib.agent.review import model, search, sql
+from velib.agent.job.setup import login
+from velib.agent.review import model
 from velib.agent.review.config import get_review_settings
-from velib.config import DatabaseSettings
+from velib.agent.review.tools import search, sql
 from velib.evals.experiments import cases
 from velib.evals.experiments.claude_model import CALL_SECONDS, ClaudeChatModel
 from velib.evals.judges.claude import OPUS
 from velib.evals.judges.config import get_judge_settings
+from velib.shared import db
+from velib.shared.config import DatabaseSettings
 
 log = structlog.get_logger()
 

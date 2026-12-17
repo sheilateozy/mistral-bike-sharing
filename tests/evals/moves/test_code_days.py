@@ -20,7 +20,8 @@ from typing import Any, cast
 
 import pytest
 
-from tests.agent_rows import (
+from tests.evals.moves.test_score import _rows, _save_hours
+from tests.support.agent_rows import (
     HOUR,
     SessionFactory,
     forecast_run,
@@ -29,10 +30,10 @@ from tests.agent_rows import (
     station_hour,
     utc,
 )
-from tests.evals.moves.test_score import _rows, _save_hours
 from velib.agent import tables
-from velib.agent.job import inputs, needs
-from velib.agent.job.settings import job_settings
+from velib.agent.job.choosing import needs
+from velib.agent.job.gathering import inputs
+from velib.agent.job.setup.settings import job_settings
 from velib.evals import __main__ as evals_command
 from velib.evals.moves import score
 from velib.evals.moves.replay import Move

@@ -16,7 +16,7 @@ Rules every table follows:
 - A row id (`forecast_run_id`, `hour_id`, `agent_run_id`) is a UUID that the
   writer makes itself, so it can write the child rows in the same transaction.
 
-The models sit on `velib.models.Base`, so Alembic compares them with the
+The models sit on `velib.shared.models.Base`, so Alembic compares them with the
 database like every other table.
 """
 
@@ -30,7 +30,7 @@ import sqlalchemy
 import sqlalchemy.dialects.postgresql
 import sqlalchemy.orm
 
-from velib.models import TIMESTAMPTZ, Base
+from velib.shared.models import TIMESTAMPTZ, Base
 
 SCHEMA = "agent"
 # The furthest hour a forecast run reaches.

@@ -1,5 +1,5 @@
 # An example overlay: the project-specific values the base leaves out.
-# scripts/deploy.sh writes the real one to deploy/overlays/live/ (ignored by Git)
+# scripts/release/deploy.sh writes the real one to deploy/overlays/live/ (ignored by Git)
 # from `terraform output`, so no project name is ever committed.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

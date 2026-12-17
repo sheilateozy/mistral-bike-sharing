@@ -1,6 +1,6 @@
 # Forecast back-fill on the cluster
 
-This folder runs the Timestral forecast back-fill (`velib.agent.timestral.backfill`)
+This folder runs the Timestral forecast back-fill (`velib.forecast.jobs.backfill`)
 as a Kubernetes Job on the GKE cluster, instead of on a laptop. It computes
 Timestral's forecasts for a range of past hourly clocks and writes one file per
 model call to the raw bucket, under `forecast-backfill/<label>/`.
@@ -20,7 +20,7 @@ Each pod runs two containers:
 - `cloud-sql-proxy`, the same database helper the collector uses. It logs in with
   the pod's Google identity (IAM login), so there is no database password anywhere.
 
-The Job reuses two things the collector's release (`scripts/deploy.sh`) owns: the
+The Job reuses two things the collector's release (`scripts/release/deploy.sh`) owns: the
 `collector` service account and the `collector-config` settings (`DATABASE_URL`,
 `RAW_BUCKET`, `INSTANCE_CONNECTION_NAME`). This folder doesn't list them as
 resources, so applying or deleting the Job never changes them. The release names
@@ -79,7 +79,7 @@ finished, failed or was deleted), usually within minutes.
 From the repo root, on a clean Git tree, after the collector is released:
 
 ```bash
-scripts/forecast_backfill.sh --label nov-dec
+scripts/release/forecast_backfill.sh --label nov-dec
 ```
 
 `--workers` defaults to 2. `--first` defaults to 2026-11-19T23:00Z (midnight in
@@ -168,7 +168,7 @@ delete it and run the script again with the same `--first`, `--last` and `--labe
 
 ```bash
 kubectl -n velib delete job forecast-backfill-<commit>
-scripts/forecast_backfill.sh --last <same as before> --label nov-dec
+scripts/release/forecast_backfill.sh --last <same as before> --label nov-dec
 ```
 
 Pass the same `--last` the first run used: its default moves with the clock.

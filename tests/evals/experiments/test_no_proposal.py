@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from tests.review.station.factories import anomaly_facts, station_facts
+from tests.agent.review.station.factories import anomaly_facts, station_facts
 from velib.agent.review import model
 from velib.agent.review.station import answer as station_answer
 from velib.agent.review.station.facts import StationFacts

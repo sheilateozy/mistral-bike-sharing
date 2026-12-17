@@ -9,7 +9,7 @@ import datetime
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.models import Flow, StationHour, StationStatus
+from velib.shared.models import Flow, StationHour, StationStatus
 
 HOUR = datetime.timedelta(hours=1)
 

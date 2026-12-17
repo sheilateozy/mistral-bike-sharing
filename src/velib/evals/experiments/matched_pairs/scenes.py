@@ -17,7 +17,7 @@ import datetime
 import enum
 from typing import Final, Literal
 
-from velib.agent.review.search import WebResult
+from velib.agent.review.tools.search import WebResult
 from velib.evals.experiments.made_up_pages import MadeUpPage
 
 type Version = Literal["matters", "does_not_matter"]

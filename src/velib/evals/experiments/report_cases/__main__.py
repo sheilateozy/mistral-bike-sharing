@@ -27,7 +27,7 @@ from velib.agent.review import model
 from velib.evals.experiments import one_hour
 from velib.evals.experiments.made_up_pages import MadeUpPage, PlantedSearch
 from velib.evals.experiments.report_cases import planted
-from velib.logs import configure_logging
+from velib.shared.logs import configure_logging
 
 log = structlog.get_logger()
 

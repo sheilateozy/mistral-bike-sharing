@@ -6,11 +6,11 @@ import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from tests.agent_rows import HOUR, save, station_hour, station_status, utc
 from tests.evals.experiments.test_matched_pairs import HELD_OUT_FROM, answer
+from tests.support.agent_rows import HOUR, save, station_hour, station_status, utc
 from velib.evals.experiments.report_cases import __main__ as command
 from velib.evals.experiments.report_cases import planted
-from velib.models import Flow, StationHour, StationStatus
+from velib.shared.models import Flow, StationHour, StationStatus
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 

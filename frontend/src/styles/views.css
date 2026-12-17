@@ -1,0 +1,23 @@
+/* ---------- The two views: agent decisions, and scores ---------- */
+
+.view-links {
+  display: flex;
+  gap: 22px;
+  font-size: 0.92rem;
+}
+
+.view-links a {
+  color: var(--ink-faint);
+  text-decoration: none;
+  padding: 4px 0;
+  border-bottom: 2px solid transparent;
+}
+
+.view-links a:hover {
+  color: var(--ink-soft);
+}
+
+.view-links a[aria-current="page"] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}

@@ -8,9 +8,10 @@ import pytest
 
 from tests.evals.forecast.test_accuracy import OTHER, STATION, T, _levels
 from velib.agent import tables
-from velib.agent.timestral import backfill, forecaster
 from velib.evals.forecast import covariates, without_covariates
 from velib.evals.forecast.accuracy import Miss
+from velib.forecast.jobs import backfill
+from velib.forecast.model import forecaster
 
 
 def _miss(
