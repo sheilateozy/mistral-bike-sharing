@@ -79,3 +79,12 @@ def test_the_alerts_look_at_the_live_jobs_own_pods_and_names_and_not_at_developm
         assert re.search(names[1], name)
         assert re.search(names[1], f"{name}-29958128")
     assert not re.search(names[1], "dev-agent-2026-12-10-045936")
+
+
+def test_a_job_started_by_hand_from_the_cronjob_sends_no_email() -> None:
+    """Kubernetes logs a Warning, UnexpectedJob, for `kubectl create job --from=cronjob/...`."""
+    warnings = re.search(
+        r'"jsonPayload\.type=\\"Warning\\"",(.*?)\]\)', ALERTS.read_text(), re.DOTALL
+    )
+    assert warnings
+    assert re.findall(r'"(.+)",', warnings[1]) == [r"NOT jsonPayload.reason=\"UnexpectedJob\""]
