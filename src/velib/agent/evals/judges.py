@@ -83,10 +83,10 @@ async def _check(
         async with asyncio.timeout(CHECK_SECONDS):
             if metric == "grounding":
                 grounded = await grounding.ground(run, asker)
-                row, spent = eval_rows.grounding(run, grounded), grounded.usage
+                row, cost = eval_rows.grounding(run, grounded), grounded.cost_usd
             else:
                 judged = await trace_judge.judge(run, asker)
-                row, spent = eval_rows.trace_judge(run, judged), judged.usage
+                row, cost = eval_rows.trace_judge(run, judged), judged.cost_usd
         await store.save_rows(session_factory, [row])
     except claude.CallFailed as failed:
         _not_judged(metric, run, str(failed))
@@ -103,7 +103,7 @@ async def _check(
         metric=metric,
         agent_run_id=str(run.agent_run_id),
         value=row.value,
-        cost_usd=round(claude.cost_usd(row.judged_by or "", spent), 4),
+        cost_usd=round(cost, 4),
     )
     return row
 

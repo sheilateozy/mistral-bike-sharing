@@ -230,16 +230,27 @@ async def test_a_run_s_value_is_its_share_of_supported_claims() -> None:
         },
         agent_run_id=RUN,
         clock=CLOCK,
-        judged_by="claude-haiku-5-5",
+        judged_by="claude-sonnet-5-5",
     )
     # Step 1 reads the move's reason and each report's reason, one call each; never the note.
     listed = fake.asked(Claims)
     assert [MOVE in request.user for request in listed] == [True, False]
     assert REPORT in listed[1].user
     assert not any(NOTE in request.user for request in fake.requests)
-    assert {(request.model, request.effort) for request in fake.requests} == {
-        ("claude-haiku-5-5", "medium")
-    }
+    # Haiku lists the claims; Sonnet checks each one.
+    assert {(r.model, r.effort) for r in listed} == {("claude-haiku-5-5", "medium")}
+    assert {(r.model, r.effort) for r in fake.asked(Support)} == {("claude-sonnet-5-5", "medium")}
+
+
+async def test_each_step_is_priced_on_its_own_model() -> None:
+    fake = _Fake()
+
+    found = await grounding.ground(_run(), fake)
+
+    # Two lists on Haiku and three checks on Sonnet, each 100 tokens in and 20 out.
+    lists = claude.cost_usd(claude.HAIKU, claude.Usage(200, 40, 0, 0))
+    checks = claude.cost_usd(claude.SONNET, claude.Usage(300, 60, 0, 0))
+    assert found.cost_usd == pytest.approx(lists + checks)
 
 
 async def test_a_run_with_no_claims_has_no_share_but_keeps_its_row() -> None:
@@ -387,7 +398,6 @@ def test_step_2_is_lenient_it_fails_only_a_claim_that_would_mislead() -> None:
     assert checker.endswith(
         "Give why, in one sentence of plain English, then supported, true or false."
     )
-    assert grounding.PROMPT_VERSION == "grounding-2026-12-17.7"
 
 
 @pytest.mark.parametrize(
@@ -429,6 +439,8 @@ def test_the_station_is_named_with_its_district_and_coordinates(
 WORDING = {
     "grounding-2026-12-16.6": "b9d4b94c5913d6936ca50c07431e2f0c7808aadb50a45be343bfc248ca093dbf",
     "grounding-2026-12-17.7": "a15093940df95bd0ca4cdc53a1b098bd5cb2c66ae462ba2adeeadacb27d8032c",
+    # The same words, with step 2 moved from Haiku to Sonnet.
+    "grounding-2026-12-17.8": "a15093940df95bd0ca4cdc53a1b098bd5cb2c66ae462ba2adeeadacb27d8032c",
 }
 
 

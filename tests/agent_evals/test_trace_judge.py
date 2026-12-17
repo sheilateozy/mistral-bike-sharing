@@ -299,7 +299,7 @@ def test_a_saved_verdict_loses_any_bracket_of_labels_only(written: str, saved: s
         move=Verdict(verdict="sound", reasons=written),
         reports=Verdict(verdict="not_sound", reasons=written),
     )
-    found = trace_judge.Judgement(verdict, claude.NO_USAGE)
+    found = trace_judge.Judgement(verdict, 0.0)
 
     details = eval_rows.trace_judge(_run(), found).details
 

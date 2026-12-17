@@ -181,7 +181,7 @@ async def test_a_run_is_judged_both_ways_and_both_rows_are_saved(
     await judges.judge_saved(session_factory, _Judges(), run.run, run.missing)
 
     assert await _stored(session_factory) == {
-        ("grounding", run_id): (1, "claude-haiku-5-5", "replay", LABEL, T),
+        ("grounding", run_id): (1, "claude-sonnet-5-5", "replay", LABEL, T),
         ("trace_judge", run_id): (1, "claude-sonnet-5-5", "replay", LABEL, T),
     }
 
@@ -372,7 +372,7 @@ async def test_the_live_hook_judges_the_record_it_is_handed(
     assert all(f"<station>S{STATION + 1}, at 48.8500, 2.3500</station>" in user for user in shown)
 
     assert await _stored(session_factory) == {
-        ("grounding", run_id): (1, "claude-haiku-5-5", "live", None, T),
+        ("grounding", run_id): (1, "claude-sonnet-5-5", "live", None, T),
         ("trace_judge", run_id): (1, "claude-sonnet-5-5", "live", None, T),
     }
 

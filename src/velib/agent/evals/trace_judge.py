@@ -143,10 +143,10 @@ def without_labels(verdict: Verdict) -> dict[str, str]:
 
 @dataclasses.dataclass(frozen=True)
 class Judgement:
-    """One run's verdict, and the tokens the calls took (both tries, if two)."""
+    """One run's verdict, and what the calls cost (both tries, if two)."""
 
     verdict: SoundVerdict
-    usage: claude.Usage
+    cost_usd: float
 
 
 async def judge(run: SavedRun, asker: claude.Asker) -> Judgement:
@@ -163,7 +163,7 @@ async def judge(run: SavedRun, asker: claude.Asker) -> Judgement:
         max_tokens=MAX_TOKENS,
     )
     reply = await claude.ask_twice(asker, request)
-    return Judgement(reply.answer, reply.usage)
+    return Judgement(reply.answer, claude.cost_usd(request.model, reply.usage))
 
 
 def _shown(run: SavedRun) -> str:

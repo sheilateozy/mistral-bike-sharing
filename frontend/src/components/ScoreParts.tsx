@@ -508,8 +508,8 @@ export function GroundedPart({ grounded, names }: { grounded: Grounded; names: N
       question="Is each claim the agent makes backed by the source it cites?"
       how={
         <p>
-          Claude Haiku 5.5 checks one claim at a time against its source. The operator acts on these
-          claims, so none can be made up.
+          Claude Sonnet 5.5 checks one claim at a time against its source. The operator acts on
+          these claims, so none can be made up.
         </p>
       }
     >

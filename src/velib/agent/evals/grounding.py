@@ -1,11 +1,11 @@
 """Grounded: do the facts in the agent's reasons come from the sources they cite? (spec, "Grounded")
 
-Two steps, both on Claude Haiku 5.5. Step 1 reads one reason (the move's, and each
+Two steps. Step 1, on Claude Haiku 5.5, reads one reason (the move's, and each
 report's) and lists its claims of fact, each copied word for word; a list with a text
 not in the reason is asked for once more. Code then gives each claim its labels: the
 next citation bracket in the claim's own sentence, or the one before it in that
-sentence if none follows. Step 2 checks each claim that has labels, alone: it gets the
-claim, its whole reason (to read it, never as proof), the station's name, the run's
+sentence if none follows. Step 2, on Claude Sonnet 5.5, checks each claim that has
+labels, alone: it gets the claim, its whole reason (to read it, never as proof), the station's name, the run's
 Paris date and time, and the content of its labels as the agent saw it.
 
 A claim in a sentence with no bracket has no label: it is unsupported, with no check.
@@ -29,7 +29,10 @@ from velib.agent.evals import claude
 from velib.agent.evals.saved_runs import SavedRun, label_contents
 from velib.agent.review import checks
 
-PROMPT_VERSION: Final = "grounding-2026-12-17.7"
+PROMPT_VERSION: Final = "grounding-2026-12-17.8"
+LIST_MODEL: Final = claude.HAIKU
+# Gives the verdicts, so it is the row's `judged_by`.
+CHECK_MODEL: Final = claude.SONNET
 EFFORT: Final[claude.Effort] = "medium"
 # Room for the thinking and the answer of one call.
 MAX_TOKENS: Final = 8_000
@@ -171,11 +174,11 @@ class Support(pydantic.BaseModel):
 
 @dataclasses.dataclass(frozen=True)
 class Grounding:
-    """One run's result: its share of supported claims (None with no claims), each claim, the tokens."""
+    """One run's result: its share of supported claims (None with no claims), each claim, the cost."""
 
     value: float | None
     claims: list[dict[str, Any]]
-    usage: claude.Usage
+    cost_usd: float
 
 
 async def ground(run: SavedRun, asker: claude.Asker) -> Grounding:
@@ -195,16 +198,17 @@ async def ground(run: SavedRun, asker: claude.Asker) -> Grounding:
         {"text": text, "labels": labels, "supported": found.supported, "why": found.why}
         for (text, _, labels), (found, _) in zip(pairs, checked, strict=True)
     ]
-    usage = sum((r.usage for r in lists), claude.NO_USAGE)
-    usage = sum((spent for _, spent in checked), usage)
+    listing = sum((listed.usage for listed in lists), claude.NO_USAGE)
+    checking = sum((spent for _, spent in checked), claude.NO_USAGE)
+    cost = claude.cost_usd(LIST_MODEL, listing) + claude.cost_usd(CHECK_MODEL, checking)
     supported = sum(1 for claim in claims if claim["supported"])
-    return Grounding(supported / len(claims) if claims else None, claims, usage)
+    return Grounding(supported / len(claims) if claims else None, claims, cost)
 
 
 async def _claims(reason: str, asker: claude.Asker) -> claude.Reply[Claims]:
     """Step 1 for one reason, asked once more if a text is not in the reason."""
     request = claude.Request(
-        model=claude.HAIKU,
+        model=LIST_MODEL,
         system=(LIST_INSTRUCTIONS,),
         user=f"<reason>\n{reason}\n</reason>",
         answer_type=Claims,
@@ -244,7 +248,7 @@ async def _check(
         for label in dict.fromkeys(labels)
     )
     request = claude.Request(
-        model=claude.HAIKU,
+        model=CHECK_MODEL,
         system=(CHECK_INSTRUCTIONS,),
         user=(
             f"<station>{run.station_place}</station>\n"

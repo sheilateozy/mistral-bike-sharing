@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from velib.agent.evals import claude, report, score, stats
-from velib.agent.evals.grounding import PROMPT_VERSION, Grounding
+from velib.agent.evals.grounding import CHECK_MODEL, PROMPT_VERSION, Grounding
 from velib.agent.evals.report import Row
 from velib.agent.evals.saved_runs import SavedRun
 from velib.agent.evals.trace_judge import PROMPT_VERSION as JUDGE_PROMPT_VERSION
@@ -59,7 +59,7 @@ def grounding(run: SavedRun, found: Grounding) -> EvalRow:
         {"claims": found.claims, "prompt_version": PROMPT_VERSION},
         agent_run_id=run.agent_run_id,
         clock=run.clock,
-        judged_by=claude.HAIKU,
+        judged_by=CHECK_MODEL,
     )
 
 
