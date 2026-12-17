@@ -67,7 +67,7 @@ Every fact the agent states cites the look-up it came from.
 
 ![Data flows from the Vélib' and weather feeds through the collector into Postgres. Each hour Timestral forecasts, code decides which stations the agent runs on, the agent decides each one's bike move from the database and live web data, and code and LLM graders score the decisions.](how-it-works.svg)
 
-### Step 1: Timestral's forecast
+### Step 1: Timestral forecasts
 
 Timestral forecasts 3 things for each station, for each of the next 3 hours:
 
@@ -114,7 +114,7 @@ say how many riders are coming, so the agent knows how many bikes to add or take
 still, and a count that stands still stays inside the forecast's range. Its trips drop below
 their range instead. I checked this on 6 stations that were shut or stopped working
 normally in November: checking the bike count missed every one, and checking trips caught
-them. More on this under [Stations with abnormal trips](#stations-with-abnormal-trips).
+them. More on this under [Stations that are abnormal](#stations-that-are-abnormal).
 
 #### Timestral's covariates
 
@@ -136,37 +136,24 @@ series.
 
 ### Step 2: Code decides which stations the agent looks at
 
-The agent runs where the forecast expects to turn someone away. An LLM run costs money and
-time, so it goes where riders are really at risk. Code, with no LLM, makes the list each
-hour. `src/velib/agent/job/choosing/`.
+The agent runs on a station when either is true:
+
+1. Riders would be turned away there in the next 3 hours.
+2. The station is abnormal.
 
 #### Stations where riders would be turned away
 
-For each of the 10 stations, code takes
-the bikes there now and plays the next 3 hours forward with no bikes moved, using
-Timestral's average pick-ups and returns for each hour. A rider who would find no bike, or
-no free dock, counts as turned away.
+For each station, code takes the bike count there now and plays the next 3 hours forward
+with no bikes moved, using Timestral's pick-up and return forecasts. That gives the number of riders who would be
+turned away. A rider is turned away when they come for a bike and the station is empty, or
+come to return one and it's full.
 
-A station gets a run when that adds up to at least 1
-rider. The list puts the most riders first, and has no fixed length: a quiet hour can have
-no runs, and a busy one can have more than 5.
+The agent runs on every station where at least 1 rider is expected to be turned away. The
+stations are ranked by how many, so the most urgent come first.
 
-To pick that threshold, a fixed calculation's bike moves stood in for the agent's on 5 to 11
-December, at the 10 stations:
+Quiet hours, especially at night, can have no agent runs at all.
 
-| Which stations get a run                            | Runs in the week | Riders saved |
-| --------------------------------------------------- | ---------------- | ------------ |
-| Any station with a 1% chance of filling or emptying | 1,431            | 368          |
-| At least 1 rider turned away (the rule used)        | 236              | 344          |
-| At least 2 riders turned away                       | 141              | 277          |
-
-So the rule keeps 93% of the riders saved with about a sixth of the runs. In 67 of the
-week's 168 hours, no station reached 1 rider. These riders saved come from the
-calculation's bike moves, not the agent's. And the rule was chosen on the same days, so this
-isn't a test of it. The setting is `min_turned_away` in
-`src/velib/agent/job/setup/day_settings.toml`.
-
-#### Stations with abnormal trips
+#### Stations that are abnormal
 
 These are stations whose trips have just done something
 Timestral didn't expect. Code takes the forecast made 3 hours ago, and compares its range
@@ -179,9 +166,6 @@ for those 3 hours with the real trips:
 Why trips, and not the bike count? If a station breaks, its count just stands still, at say
 8 bikes. That looks normal, because 8 is still inside the forecast's range. But its trips
 drop to zero, which is below the range.
-
-The levels were chosen to
-fire about once a day across the 10 stations: 26 first firings in 22 development days.
 
 ### Step 3: The agent runs
 
