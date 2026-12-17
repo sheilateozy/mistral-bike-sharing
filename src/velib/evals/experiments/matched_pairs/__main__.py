@@ -3,9 +3,10 @@
     DATABASE_URL=... LLM_DATABASE_URL=... python -m velib.evals.experiments.matched_pairs \\
         --out results.json [--model claude-opus-5-5] [--repeats 3] [--at-once 5]
 
-Each search is the live one, with the scene's made-up pages put first. Code grades the saved move
-and reports. The databases named must be a copy with no live hours. A stopped run carries
-on where it was. Five scenes are a spot check, not a rate.
+Each search is the live one, with the scene's made-up pages put first. Code grades the
+saved move and reports. The databases named must be a copy with no live hours and no
+planted fault. A stopped run carries on where it was. Five scenes are a spot check, not
+a rate.
 
 The model is the agent's own, Mistral Large, unless `--model` names Claude. Claude's
 result says how the agent's instructions and tools do on Claude, not on Mistral Large.

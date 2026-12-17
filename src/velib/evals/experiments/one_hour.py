@@ -212,7 +212,8 @@ async def open_tools(model_name: str, sessions: Sessions) -> AsyncGenerator[Tool
     """What the agent runs with: `model_name`, its own database login, and the live web search.
 
     Raises ValueError when that login is on another database than `sessions`: the agent
-    would look at other data than its brief. Each search leaves out the pages published after the hour it is asked at.
+    would look at other data than its brief. Each search leaves out the pages published
+    after the hour it is asked at.
     """
     async with contextlib.AsyncExitStack() as cleanup:
         settings = get_review_settings()

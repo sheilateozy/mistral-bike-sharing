@@ -3,7 +3,9 @@
 import contextlib
 import pathlib
 import uuid
+from unittest import mock
 
+import pydantic
 import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
@@ -13,6 +15,7 @@ from tests.agent_job.models import StationModels
 from tests.agent_rows import save
 from tests.evals.experiments.test_cases import FailsFirst, now, tools_of
 from velib.agent import tables
+from velib.agent.review import model
 from velib.evals.experiments import cases, one_hour
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
@@ -90,10 +93,13 @@ async def test_one_question_without_an_answer_does_not_stop_the_others(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory)
-    tools = tools_of(StationModels(fail=()), engine)
+    good, failing = (
+        tools_of(chat, engine) for chat in (StationModels(fail=()), FailsFirst(cases.TRIES))
+    )
     questions = [
-        (one_hour.Question(name, station, scene.CLOCK), tools)
-        for name, station in (("calm", scene.CALM), ("fills", scene.FILLS))
+        (one_hour.Question("no run", scene.CALM, scene.CLOCK), good),
+        (one_hour.Question("keeps failing", scene.FILLS, scene.CLOCK), failing),
+        (one_hour.Question("fills", scene.FILLS, scene.CLOCK), good),
     ]
     assert list(await one_hour.ask_all(session_factory, questions, at_once=1)) == ["fills"]
 
@@ -142,4 +148,26 @@ async def test_no_experiment_opens_a_database_with_live_hours(
     )
     with pytest.raises(ValueError, match="live hours"):
         async with one_hour.open_sessions():
+            pass
+
+
+@pytest.mark.parametrize("same", [True, False])
+async def test_the_agent_must_read_the_database_its_brief_comes_from(
+    session_factory: Sessions, database_url: str, monkeypatch: pytest.MonkeyPatch, same: bool
+) -> None:
+    """Else a planted fault would be in the brief and not in what the agent looks up."""
+    other = sqlalchemy.make_url(database_url).set(database="postgres")
+    url = database_url if same else other.render_as_string(hide_password=False)
+    settings = mock.Mock(
+        llm_database_url=pydantic.SecretStr(url),
+        exa_api_key=pydantic.SecretStr("none"),
+        mistral_api_key=pydantic.SecretStr("none"),
+    )
+    monkeypatch.setattr(one_hour, "get_review_settings", lambda: settings)
+    monkeypatch.setattr(one_hour.login, "check_query_login", mock.AsyncMock())
+    expected = (
+        contextlib.nullcontext() if same else pytest.raises(ValueError, match="two databases")
+    )
+    with expected:
+        async with one_hour.open_tools(model.MODEL, session_factory):
             pass
