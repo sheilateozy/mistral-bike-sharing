@@ -252,19 +252,24 @@ pattern for that hour, on the same kind of day.
 #### Do the agent's proposed bike moves save riders?
 
 A rider is saved when a bike move gives them a bike or a free dock that they would not have
-found otherwise. Each of the agent's proposed bike moves is replayed against the real day.
+found otherwise. The agent's proposed bike moves are replayed against the real day.
 
 Part of the replay is an estimate: nobody records a rider who came to an empty station and
 found no bike, or to a full one and found no dock. So for the minutes a station was empty or
 full, I assume riders came at the station's usual rate. It's the same hidden-rider problem as
 in [Where pick-ups and returns come from](#where-pick-ups-and-returns-come-from).
 
+#### Are the agent's claims grounded?
+
+Every agent run is read by 2 LLM judges on Claude, a different model family from the agent,
+so that the judges don't share the agent's biases.
+
+_Groundedness_, the first judge, checks each claim against the source it cites.
+
 #### Is the agent's reasoning sound?
 
-Every run is read by 2 judges on Claude, a different model family from the
-agent. _Groundedness_ checks each claim against the source it cites.
-_Agent judgement_ reads the whole trace, and asks whether each decision follows from what
-the agent found.
+_Agent judgement_, the second judge, reads the whole trace, and asks whether each decision
+follows from what the agent found.
 
 ### B. Offline evals
 
