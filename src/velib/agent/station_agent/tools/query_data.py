@@ -1,10 +1,14 @@
 """The LLM's way to the database: every query is checked, given the run's clock, then run."""
 
 import datetime
-from typing import Any
+from typing import Any, Final
 
 from velib.agent.station_agent.tools import check_sql
-from velib.agent.station_agent.tools.run_sql import QueryResult, QueryRunner
+from velib.agent.station_agent.tools.run_sql import QueryFailed, QueryResult, QueryRunner
+
+# The most rows one query may give the LLM. Past it, a result could fill the job's memory
+# and the model's context. The largest saved in the development runs had 189 rows.
+MAX_ROWS: Final = 1_000
 
 
 class ClockedQueries:
@@ -30,14 +34,24 @@ class ClockedQueries:
         """The rows of a prepared query; raises `QueryFailed` with a text for the LLM.
 
         Every relation the query names must be one the runner's login may read in
-        the runner's own schemas, or the query is refused before it is sent.
+        the runner's own schemas, or the query is refused before it is sent. A query
+        with more than `MAX_ROWS` rows fails and shows none: a part could pass for the whole.
         """
         readable = await self._runner.readable()
         for schema, name in prepared.relations:
             if not readable.allows(schema, name, prepared.ctes):
                 written = name if schema is None else f"{schema}.{name}"
                 raise check_sql.Refused(check_sql.NOT_IN_MAP.format(what=written))
-        return await self._runner.run(prepared.sql, as_of=self._clock)
+        # One row more than allowed, to tell a full answer from a longer one.
+        answer = await self._runner.run(
+            check_sql.at_most(prepared.sql, MAX_ROWS + 1), as_of=self._clock
+        )
+        if len(answer.rows) > MAX_ROWS:
+            raise QueryFailed(
+                f"This query returns more than {MAX_ROWS:,} rows, so none are shown. "
+                "Ask for sums and counts, or add a LIMIT."
+            )
+        return answer
 
     def about(self, prepared: check_sql.Prepared) -> dict[str, Any]:
         """What to tell the LLM, and to save, when its query was not run as written.

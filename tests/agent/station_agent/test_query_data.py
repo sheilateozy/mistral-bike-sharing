@@ -187,3 +187,47 @@ async def test_the_run_time_as_the_brief_writes_it_can_take_an_interval(
     ]
     with pytest.raises(run_sql.QueryFailed, match="interval"):
         await ask(clocked, "select '2026-11-28 00:30+00' - interval '48 hours'")
+
+
+async def test_an_answer_at_the_row_cap_comes_back_whole_and_in_order(
+    clocked: query_data.ClockedQueries,
+) -> None:
+    asked = clocked.prepare("select n from generate_series(1, 1000) as n order by n desc")
+    answer = await clocked.run(asked)
+    assert answer.rows == [[n] for n in range(1000, 0, -1)]
+
+
+async def test_an_answer_past_the_row_cap_is_refused_before_it_is_read_whole(
+    clocked: query_data.ClockedQueries,
+) -> None:
+    # 5 billion rows: reading them all would hit the time limit, and the error would say so.
+    asked = clocked.prepare(
+        "select n from generate_series(1, 100000) as n cross join generate_series(1, 50000) as m"
+    )
+    with pytest.raises(run_sql.QueryFailed, match="more than 1,000 rows, so none are shown"):
+        await clocked.run(asked)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select 1 as a, 2 as a",
+        "select 1 as a, 2 as a;",
+        "select 1 as a, 2 as a ; -- done;",
+        "select 1 as a, 2 as a -- no line break after this",
+        "with one as (select 1 as a) select a, 2 as a from one",
+        "(select 1 as a, 2 as a) union all (select 1, 2) limit 1",
+        "values (1, 2)",
+    ],
+)
+async def test_the_row_cap_changes_no_shape_of_select(
+    clocked: query_data.ClockedQueries, query: str
+) -> None:
+    assert await ask(clocked, query) == [1, 2]
+
+
+async def test_an_answer_with_no_rows_still_names_its_columns(
+    clocked: query_data.ClockedQueries,
+) -> None:
+    answer = await clocked.run(clocked.prepare("select day, pickups from rides where false"))
+    assert (answer.columns, answer.rows) == (["day", "pickups"], [])
