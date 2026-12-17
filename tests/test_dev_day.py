@@ -112,8 +112,8 @@ def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_scores_and_ju
     assert ran == [
         *(f"-m velib.agent.job --replay {label} --clock {hour}" for hour in hours),
         # This day's rows only: the live set's are never written again.
-        f"-m velib.agent.evals --write-scores --label {label}",
-        f"-m velib.agent.evals --judge --label {label}",
+        f"-m velib.evals --write-scores --label {label}",
+        f"-m velib.evals --judge --label {label}",
     ]
 
     # A failed hour stops the day: no more paid runs on top of it.

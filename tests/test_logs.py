@@ -3,7 +3,6 @@
 import datetime
 import json
 import logging
-from collections.abc import Iterator
 
 import pytest
 import structlog
@@ -13,18 +12,6 @@ import structlog.testing
 from velib.logs import configure_logging
 
 log = structlog.get_logger()
-
-
-@pytest.fixture(autouse=True)
-def reset_logging() -> Iterator[None]:
-    """Put structlog back to its defaults, so other tests' log capture is unaffected."""
-    root = logging.getLogger()
-    handlers, level = list(root.handlers), root.level
-    yield
-    structlog.reset_defaults()
-    structlog.contextvars.clear_contextvars()
-    root.handlers[:] = handlers
-    root.setLevel(level)
 
 
 def test_one_event_is_one_json_line_cloud_logging_understands(

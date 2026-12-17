@@ -79,7 +79,7 @@ class RunSet:
         return self.run_kind == tables.RunKind.LIVE
 
 
-# The live judges (velib.agent.evals.judges.live_hook), handed a run whose own answer
+# The live judges (velib.evals.judges.run.live_hook), handed a run whose own answer
 # is committed, with its set and its station's facts (name and clock). The job never imports the evals: they import it.
 type JudgeRun = Callable[[RunRecord, RunSet, facts.StationFacts], Awaitable[None]]
 
@@ -90,7 +90,7 @@ class Tools:
 
     `judge_run` judges each run that ends with the agent's own answer, once it is saved;
     None judges nothing (replays are judged by command). `task` builds each station's
-    run; only a test of another setup (`evals.no_proposal`) gives another one.
+    run; only a test of another setup (`velib.evals.experiments`) gives another one.
     """
 
     model: ChatModel

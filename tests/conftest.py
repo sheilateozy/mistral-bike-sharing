@@ -5,6 +5,7 @@ One Postgres container serves the whole test session. Its schema comes from
 gets its own async engine (on its own event loop) and starts with empty tables.
 """
 
+import logging
 import pathlib
 from collections.abc import AsyncIterator, Iterator
 
@@ -14,6 +15,8 @@ import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 import stamina
+import structlog
+import structlog.contextvars
 import testcontainers.community.postgres
 import testcontainers.core.config
 
@@ -31,6 +34,18 @@ def alembic_config(database_url: str) -> alembic.config.Config:
     config.attributes["database_url"] = database_url
     config.attributes["configure_logger"] = False
     return config
+
+
+@pytest.fixture(autouse=True)
+def reset_logging() -> Iterator[None]:
+    """Put logging back after each test: one that runs a command switches it on for all."""
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    yield
+    structlog.reset_defaults()
+    structlog.contextvars.clear_contextvars()
+    root.handlers[:] = handlers
+    root.setLevel(level)
 
 
 @pytest.fixture(scope="session")

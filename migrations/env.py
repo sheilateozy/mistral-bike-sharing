@@ -4,7 +4,7 @@ The database URL comes from the settings (DATABASE_URL), never from alembic.ini.
 Every table must be on `velib.models.Base.metadata`, because autogenerate only
 sees the tables there; a missing one looks like a table to drop. The collector's
 tables are defined in velib/models.py. The agent's are in velib/agent/tables.py, and
-the eval's score rows in velib/agent/evals/table.py; both are imported here so they
+the eval's score rows in velib/evals/saving/table.py; both are imported here so they
 are on the metadata too.
 """
 
@@ -13,9 +13,9 @@ import logging.config
 import alembic.context
 import sqlalchemy
 
-import velib.agent.evals.table
 import velib.agent.tables
 import velib.config
+import velib.evals.saving.table
 import velib.models
 
 config = alembic.context.config

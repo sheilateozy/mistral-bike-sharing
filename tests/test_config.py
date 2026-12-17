@@ -9,9 +9,9 @@ import pydantic_settings
 import pytest
 
 from velib import config
-from velib.agent.evals.config import JudgeSettings
 from velib.agent.review.config import ReviewSettings
 from velib.config import Settings
+from velib.evals.judges.config import JudgeSettings
 
 
 @pytest.fixture(autouse=True)

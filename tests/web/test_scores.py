@@ -16,8 +16,8 @@ from tests.agent_rows import SessionFactory, utc
 from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client
 from velib.agent import tables
-from velib.agent.evals.table import Eval
 from velib.agent.tables import Need
+from velib.evals.saving.table import Eval
 from velib.web import schemas
 from velib.web import scores as scores_read
 from velib.web.config import WebSettings

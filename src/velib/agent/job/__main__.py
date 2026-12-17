@@ -18,14 +18,14 @@ import sqlalchemy.ext.asyncio
 
 from velib import db
 from velib.agent import readers, tables
-from velib.agent.evals import judges
-from velib.agent.evals.claude import make_asker
 from velib.agent.job import login
 from velib.agent.job import settings as settings_file
 from velib.agent.job.run import RunSet, Tools, log_failure, run_hour
 from velib.agent.review import model, search, sql
 from velib.agent.review.config import get_review_settings
 from velib.config import DatabaseSettings
+from velib.evals.judges import run as judges
+from velib.evals.judges.claude import make_asker
 from velib.logs import configure_logging
 
 # The LLM's SQL reads only the clock-cut views, live and in a replay alike.

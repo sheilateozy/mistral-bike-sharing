@@ -4,7 +4,7 @@ Sound comes from the run's trace_judge row (see `velib.web.judged`). Grounded co
 from its grounding row: the facts the run's reasons state, each with the labels code
 gave it and whether its source backed it. A fact belongs to one citation bracket of
 one reason. The eval finds that bracket from the fact's text and its place in the
-reason (`labels_of` in `velib.agent.evals.grounding`); `bracket_of` follows the same
+reason (`labels_of` in `velib.evals.judges.grounding`); `bracket_of` follows the same
 rule, so a badge colours with the facts that rest on it, never by label alone.
 """
 

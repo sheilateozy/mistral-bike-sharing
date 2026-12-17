@@ -1,0 +1,33 @@
+# Evals
+
+Everything that tests this system. Each folder answers one question.
+
+| Folder | Question |
+|---|---|
+| `forecast/` | Is Timestral's forecast accurate, does it know how sure it can be, and what do its covariates add? |
+| `moves/` | How many riders do the bike moves save? Real riders are replayed against each move. |
+| `judges/` | Is the agent's reasoning sound, and are its claims grounded in what it found? Claude reads each run. |
+| `saving/` | No question: the table the scores are saved in, and the code that writes them after each hour. |
+| `experiments/` | One-off tests of a design choice. Nothing here runs with the hourly job. |
+
+The first four run on every run of the agent. `stats.py` is shared by them.
+
+## Experiments
+
+Each experiment has its own folder:
+
+| Folder | Question |
+|---|---|
+| `no_proposal/` | Does the agent do better starting from the calculation's proposed move, or choosing alone? |
+
+Two files are shared by all of them:
+
+- `cases.py` runs a version of the agent on one station's whole day, then counts the riders
+  its moves saved.
+- `claude_model.py` puts Claude in the agent's place. The agent itself runs on Mistral Large,
+  and so does an experiment unless it's told otherwise.
+
+To add one: make a folder, put what's different about the agent in `task.py`, and put the
+cases (picked before anything runs) and the command in `__main__.py`. Its tests go in
+`tests/evals/experiments/`. Run it on a copy of the database: `cases.py` refuses one that
+holds live hours.

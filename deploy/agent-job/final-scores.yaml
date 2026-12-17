@@ -4,7 +4,7 @@
 # week is whole. The forecasts made at 23:00 Paris on the 18th still lack their
 # second and third hours then: they aren't scored.
 #
-# It runs the live write alone (python -m velib.agent.evals --write-scores --live):
+# It runs the live write alone (python -m velib.evals --write-scores --live):
 # no agent job, no forecast wait, so it waits on nothing that has stopped. It writes
 # every score row of the live set, checks the live reports against the rows after
 # them, then judges every live run of the week still without a row (--all-runs),
@@ -109,7 +109,7 @@ spec:
               command:
                 - python
                 - -m
-                - velib.agent.evals
+                - velib.evals
                 - --write-scores
                 - --live
                 - --all-runs

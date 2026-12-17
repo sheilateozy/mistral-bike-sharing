@@ -168,6 +168,13 @@ def worker_jobs(jobs: Sequence[Job], worker: int, workers: int) -> list[Job]:
     return list(jobs[worker::workers])
 
 
+def first_steps(result: forecaster.Forecast) -> forecaster.Forecast:
+    """`result` cut to the first `STEPS` hours, the ones the hourly design reads."""
+    return dataclasses.replace(
+        result, values=result.values[:, :, :STEPS], target_hours=result.target_hours[:STEPS]
+    )
+
+
 def forecast_table(result: forecaster.Forecast, levels: Sequence[float]) -> pyarrow.Table:
     """One row per station, target, step and level of `result`, in long form.
 
@@ -261,9 +268,7 @@ async def run_jobs(
             forecaster.forecast, model, built, levels=KNOTS, targets=TARGETS
         )
         computed = timer()
-        result = dataclasses.replace(
-            result, values=result.values[:, :, :STEPS], target_hours=result.target_hours[:STEPS]
-        )
+        result = first_steps(result)
         data = await asyncio.to_thread(_parquet, forecast_table(result, KNOTS))
         timing = {
             "as_of": job.as_of.isoformat(),
@@ -373,7 +378,7 @@ def read_only_engine(url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:
     )
 
 
-def _clock(text: str) -> datetime.datetime:
+def clock_argument(text: str) -> datetime.datetime:
     """An ISO time with a time zone, as given on the command line."""
     moment = datetime.datetime.fromisoformat(text)
     if moment.tzinfo is None:
@@ -435,8 +440,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="the environment variable that holds the database URL (never printed)",
     )
     parser.add_argument("--out", required=True, help="gs://bucket/prefix or a local folder")
-    parser.add_argument("--first", type=_clock, required=True, help="the first clock, UTC")
-    parser.add_argument("--last", type=_clock, required=True, help="the last clock, UTC")
+    parser.add_argument("--first", type=clock_argument, required=True, help="the first clock, UTC")
+    parser.add_argument("--last", type=clock_argument, required=True, help="the last clock, UTC")
     parser.add_argument("--worker", type=int, default=0, help="this worker's index, from 0")
     parser.add_argument("--workers", type=int, default=1, help="how many workers share the plan")
     parser.add_argument("--commit", required=True, help="the repo commit, saved in the manifest")

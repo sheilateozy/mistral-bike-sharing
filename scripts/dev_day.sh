@@ -164,7 +164,7 @@ else
 for clock in "$@"; do
   python -m velib.agent.job --replay "$label" --clock "$clock" || exit 1
 done
-python -m velib.agent.evals --write-scores --label "$label" && python -m velib.agent.evals --judge --label "$label"'
+python -m velib.evals --write-scores --label "$label" && python -m velib.evals --judge --label "$label"'
   hours=()
   for ((hour = first_hour; hour < 24; hour++)); do hours+=("$(clock "$hour")"); done
   # shellcheck disable=SC2016 # $words is jq's variable

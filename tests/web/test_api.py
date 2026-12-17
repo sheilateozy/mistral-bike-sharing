@@ -16,8 +16,8 @@ import sqlalchemy.ext.asyncio
 
 from tests.agent_rows import SessionFactory, utc
 from tests.web import scene
-from velib.agent.evals.table import Eval
 from velib.agent.tables import AgentHour, RunKind
+from velib.evals.saving.table import Eval
 from velib.web import schemas, trace
 from velib.web.config import WebSettings, get_settings
 from velib.web.main import create_app, get_now
