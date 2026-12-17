@@ -23,7 +23,8 @@ And the operator is fined every week for stations that are often empty or often 
 stricter on 1 January 2027. Fines came to €685,000 in 2025
 ([Agemob, April 2026](https://agemob.fr/wp-content/uploads/2026/05/16-04-2026-Comites-des-usagers.zip)).
 
-> So this agent is scored on what matters most to the business: **riders saved**. A rider
+> Both costs start with a rider turned away. So the metric that matters most is the reverse:
+> **riders saved**. A rider
 > is saved when a bike move gives them a bike or a free dock that they would not have found
 > otherwise.
 
