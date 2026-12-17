@@ -1,8 +1,8 @@
 """The judges' one way to call Claude, and what counts as a failed call.
 
 Every eval that asks Claude (grounded, sound) sends a `Request` through an `Asker`: one
-call of `messages.parse()` on the async client, structured output to a Pydantic model,
-thinking left at the model's default (on), and the effort set in `output_config`. The
+streamed call on the async client, structured output to a Pydantic model, thinking left at
+the model's default (on) with no limit of ours, and the effort set in `output_config`. The
 SDK itself retries network and server errors (two more tries). After that, a call ends
 one of four ways:
 
@@ -37,8 +37,10 @@ HAIKU: Final = "claude-haiku-5-5"
 SONNET: Final = "claude-sonnet-5-5"
 OPUS: Final = "claude-opus-5-5"  # no judge uses it: the experiments do
 
-# One try's limit. A judge's call thinks and answers in at most 16,000 tokens: at
-# Sonnet's slowest about 2 minutes, the SDK's own estimate is under 8.
+# The API wants a limit in every call, so it gets the most these models can write (the
+# Models API says 128,000 for all three): nothing of ours ever cuts their thinking short.
+MOST_TOKENS: Final = 128_000
+# How long a stream may go silent before the try is given up.
 TIMEOUT_SECONDS: Final = 300.0
 # How long to wait after a rate limit when the API names no time.
 RATE_LIMIT_SECONDS: Final = 15.0
@@ -101,7 +103,6 @@ class Request[AnswerT: pydantic.BaseModel]:
     user: str
     answer_type: type[AnswerT]
     effort: Effort
-    max_tokens: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -132,7 +133,7 @@ class AnthropicAsker:
         self._wait = wait
 
     async def ask[AnswerT: pydantic.BaseModel](self, request: Request[AnswerT]) -> Reply[AnswerT]:
-        """One `messages.parse()` call; `stop_reason` is read before the answer.
+        """One streamed call, as the API asks for at this length; `stop_reason` comes first.
 
         A rate limit is no failure: the call waits as long as the API's `retry-after`
         says (`RATE_LIMIT_SECONDS` when it names no time) and is made again, until the
@@ -141,18 +142,20 @@ class AnthropicAsker:
         *plain, cached = request.system
         system: list[Any] = [{"type": "text", "text": part} for part in plain]
         system.append({"type": "text", "text": cached, "cache_control": {"type": "ephemeral"}})
+
+        async def once() -> anthropic.types.ParsedMessage[AnswerT]:
+            async with self._client.messages.stream(
+                model=request.model,
+                max_tokens=MOST_TOKENS,
+                system=system,
+                messages=[{"role": "user", "content": request.user}],
+                output_format=request.answer_type,
+                output_config={"effort": request.effort},
+            ) as stream:
+                return await stream.get_final_message()
+
         try:
-            response = await patiently(
-                lambda: self._client.messages.parse(
-                    model=request.model,
-                    max_tokens=request.max_tokens,
-                    system=system,
-                    messages=[{"role": "user", "content": request.user}],
-                    output_format=request.answer_type,
-                    output_config={"effort": request.effort},
-                ),
-                self._wait,
-            )
+            response = await patiently(once, self._wait)
         except pydantic.ValidationError as error:
             raise CutOff("the answer doesn't fit its model") from error
         except anthropic.APIError as error:
@@ -173,7 +176,7 @@ class AnthropicAsker:
 def make_asker() -> AnthropicAsker:
     """The real asker, with the key from the judge's settings; the client is made once.
 
-    Each try waits up to `TIMEOUT_SECONDS`, and the SDK tries twice more after a network
+    Each try may be silent for `TIMEOUT_SECONDS`, and the SDK tries twice more after a network
     or server error (its default, named here). A judge started in the agent job is also
     stopped with the hour's runs, whatever is left of this.
     """

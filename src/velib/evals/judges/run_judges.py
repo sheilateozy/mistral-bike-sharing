@@ -44,7 +44,8 @@ from velib.shared.database_tables import Station
 log = structlog.get_logger()
 
 METRICS: Final = ("grounding", "trace_judge")
-CHECK_SECONDS: Final = 180
+# Only a call that hangs should reach this: thinking itself has no limit.
+CHECK_SECONDS: Final = 900
 # How far back the live catch-up looks for runs with no row.
 CATCH_UP: Final = datetime.timedelta(hours=24)
 # Runs judged at once in a set; each run's two checks go at the same time too. Kept low

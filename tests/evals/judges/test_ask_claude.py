@@ -1,6 +1,8 @@
 """The judges' one way to call Claude: what is sent, and how each kind of failure comes back."""
 
+import contextlib
 import types
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import anthropic
@@ -19,7 +21,7 @@ class Verdict(pydantic.BaseModel):
 
 
 def _response(stop_reason: str, parsed: object = None) -> types.SimpleNamespace:
-    """A reply of `messages.parse()`, with fixed usage."""
+    """A streamed reply, with fixed usage."""
     usage = types.SimpleNamespace(
         input_tokens=1000,
         output_tokens=200,
@@ -36,13 +38,18 @@ class _Messages:
         self.outcome = outcome
         self.sent: list[dict[str, Any]] = []
 
-    async def parse(self, **sent: Any) -> object:
-        """Record the call; give or raise the outcome (the next one, if a list)."""
+    @contextlib.asynccontextmanager
+    async def stream(self, **sent: Any) -> AsyncGenerator[Any]:
+        """Record the call; its final message is the outcome (the next one, if a list)."""
         self.sent.append(sent)
         outcome = self.outcome.pop(0) if isinstance(self.outcome, list) else self.outcome
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return outcome
+
+        async def get_final_message() -> object:
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        yield types.SimpleNamespace(get_final_message=get_final_message)
 
 
 def _asker(outcome: object) -> tuple[ask_claude.AnthropicAsker, _Messages]:
@@ -60,7 +67,6 @@ def _request(**changes: Any) -> ask_claude.Request[Verdict]:
         user="<run>...</run>",
         answer_type=Verdict,
         effort="high",
-        max_tokens=16_000,
     )
     return request if not changes else ask_claude.Request(**{**request.__dict__, **changes})
 
@@ -79,7 +85,8 @@ async def test_a_finished_answer_comes_back_with_its_usage_and_the_call_sends_no
     )
     (sent,) = messages.sent
     assert sent["model"] == "claude-sonnet-5-5"
-    assert sent["max_tokens"] == 16_000
+    # The most the model can write: no limit of ours cuts its thinking short.
+    assert sent["max_tokens"] == 128_000
     assert sent["output_format"] is Verdict
     assert sent["output_config"] == {"effort": "high"}
     assert sent["messages"] == [{"role": "user", "content": "<run>...</run>"}]

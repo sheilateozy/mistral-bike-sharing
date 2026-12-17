@@ -85,11 +85,7 @@ async def test_one_call_sends_the_instructions_then_the_runs_own_saved_instructi
     await sound_reasoning.judge(_run(), judge)
 
     (request,) = judge.requests
-    assert (request.model, request.effort, request.max_tokens) == (
-        "claude-sonnet-5-5",
-        "high",
-        16_000,
-    )
+    assert (request.model, request.effort) == ("claude-sonnet-5-5", "high")
     assert request.answer_type is SoundVerdict
     # The run's saved instructions, not today's, and last, so they are cached.
     assert request.system == (

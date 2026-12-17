@@ -207,10 +207,10 @@ async def test_a_failed_check_writes_no_row_and_leaves_the_other_one(
     assert (failed["metric"], failed["why"]) == ("trace_judge", "refused: cyber")
 
 
-async def test_a_check_gets_three_minutes(
+async def test_a_check_gets_long_enough_that_only_a_hung_call_is_stopped(
     session_factory: SessionFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert judges.CHECK_SECONDS == 180
+    assert judges.CHECK_SECONDS == 900
     monkeypatch.setattr(judges, "CHECK_SECONDS", 0.05)
     run_id = await _saved_run(session_factory, 1)
     (run,) = await judges.unjudged(session_factory, run_kind="replay", label=LABEL)

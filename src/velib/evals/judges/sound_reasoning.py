@@ -6,8 +6,8 @@ answers one question twice: one verdict for the move and one for the reports, ea
 are answered for every run. Before them it fills in which way an event's crowd moves
 bikes, so that it works that out itself instead of taking the agent's word. The agent runs on a Mistral model, so the judge is from another family.
 
-One `messages.parse()` call per run, through `ask_claude`: thinking on (the model's
-default) at effort high, 16,000 tokens for the thinking and the answer. The system
+One call per run, through `ask_claude`: thinking on (the model's default) at effort high,
+with no limit on it. The system
 prompt is the judge's instructions (`INSTRUCTIONS`), then the run's own
 instructions as saved with it and its look-up tools' descriptions (what each table and
 column means), which are cached across runs. The user message is the
@@ -37,7 +37,6 @@ from velib.evals.judges.saved_runs import SavedRun
 
 PROMPT_VERSION: Final = "judge-2026-12-17.9"
 EFFORT: Final[ask_claude.Effort] = "high"
-MAX_TOKENS: Final = 16_000
 
 # The judge's instructions. A change here needs a new PROMPT_VERSION.
 INSTRUCTIONS: Final = """\
@@ -195,7 +194,6 @@ async def judge(run: SavedRun, asker: ask_claude.Asker) -> Judgement:
         user=_shown(run),
         answer_type=SoundVerdict,
         effort=EFFORT,
-        max_tokens=MAX_TOKENS,
     )
     reply = await ask_claude.ask_twice(asker, request)
     return Judgement(reply.answer, ask_claude.cost_usd(request.model, reply.usage))
