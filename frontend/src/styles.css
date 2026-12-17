@@ -277,7 +277,7 @@ a {
   font-weight: 600;
 }
 
-.day-strip button:hover:not(:disabled) {
+.day-strip button:hover:not(:disabled, [aria-current="date"]) {
   background: var(--raise-2);
 }
 
