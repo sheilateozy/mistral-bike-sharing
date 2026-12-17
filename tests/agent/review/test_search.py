@@ -12,7 +12,7 @@ import pytest
 import structlog.testing
 
 from tests.agent.review.fakes import ListedSearch
-from velib.agent.review.tools import search
+from velib.agent.review.tools import page_stamps, search
 
 KEY = pydantic.SecretStr("exa-test-key-123")
 # One answer in the shape Exa sends (https://exa.ai/docs/reference/search).
@@ -302,7 +302,8 @@ SAME_DAY = (
     "2026-12-10T00:00:00Z",  # the same, written another way: dropped
     "2026-12-10T09:15:00.000Z",  # a real time before the cutoff: kept
     "2026-12-09T00:00:00.000Z",  # the day before, time unknown: kept
-    "2026-12-10T18:33:00.000Z",  # after the cutoff, should Exa let it in: dropped
+    "2026-12-10T16:00:00.000Z",  # the cutoff itself: kept
+    "2026-12-10T16:00:01.000Z",  # a second after, should Exa let it in: dropped
     None,  # no date at all, so it may be from after: dropped
 )
 
@@ -322,15 +323,18 @@ async def test_a_replay_drops_pages_that_may_be_from_after_the_cutoff_and_logs_h
     assert [page.url for page in found.results] == [
         "https://example.org/2",
         "https://example.org/3",
+        "https://example.org/4",
     ]
     assert found.cost_usd == 0.007
     # Nothing tells the model; the log counts the drops.
     assert found.notices == []
-    (dropped,) = [log for log in logs if log["event"] == "review_search_undated_pages_dropped"]
+    (dropped,) = [
+        log for log in logs if log["event"] == "review_search_pages_not_before_cutoff_dropped"
+    ]
     assert dropped["dropped"] == 4
 
 
-async def test_a_cutoff_just_after_paris_midnight_drops_both_days_midnights() -> None:
+async def test_a_cutoff_just_after_paris_midnight_drops_the_utc_day_and_the_day_to_come() -> None:
     # 00:30 Paris on 11 December is 23:30 UTC on 10 December: the Paris day is the 11th,
     # the UTC day the 10th. A page dated either day with no time may come after the cutoff.
     exa = Exa(
@@ -396,6 +400,14 @@ WRITTEN_LATER = (
     "Modifié le 1er janvier 2027",
     "Aujourd\u2019hui, jeudi 17 décembre 2026",
     "Mise à jour le 3 décembre 2026. Mise à jour le 9 déc. 2026",
+    "Publié le 07/12/26 à 06h04 - Mis à jour le 18/12/26",
+    "Mis à jour à 10h30 le 18 décembre 2026",
+    "Mis à jour le jeu. 18 déc. 2026",
+    "Updated 10:31 AM GMT+1, December 18, 2026",
+    "Last updated: 18th December 2026",
+    "Updated on Friday, December 18th, 2026",
+    "Mis\u00a0à\u00a0jour le\u00a018/12/2026",
+    "Mis à jour le 18.12.2026",
 )
 WRITTEN_BEFORE = (
     "Mise à jour le 07/12/2026",
@@ -403,6 +415,13 @@ WRITTEN_BEFORE = (
     "Concert : samedi 12 décembre 2026 à 20h00",  # a date to come, not a stamp
     "Date du concert : vendredi 11 décembre 2026",
     "Updated every day. Next fair: 12 December 2026",
+    # A stamp word, then other words, then the day of something to come.
+    "Aujourd'hui, les syndicats appellent à la grève le 18 décembre 2026",
+    "Today the unions called a strike for December 18, 2026",
+    "La RATP a publié le programme du 20 décembre 2026",
+    "Updated schedule for December 20, 2026",
+    "Fares as of January 1, 2027 will rise",
+    "Posted dates: match on 20 December 2026",
     "Mise à jour le 31/02/2027",  # not a day
 )
 
@@ -426,7 +445,7 @@ async def test_a_replay_drops_a_page_whose_own_text_says_it_was_written_after_th
 async def test_a_stamp_in_the_title_counts_and_the_paris_day_is_the_one_compared() -> None:
     page = {
         "url": "https://example.org/a",
-        "title": "As of 9 December 2026",
+        "title": "Updated 9 December 2026",
         "publishedDate": FIRST_PUBLISHED,
         "highlights": ["x"],
     }
@@ -440,6 +459,44 @@ async def test_a_stamp_in_the_title_counts_and_the_paris_day_is_the_one_compared
             search.make_exa_client(KEY, httpx2.MockTransport(Exa(answer))), published_before=cutoff
         )
         assert len((await backend.search("x", "y")).results) == kept
+
+
+async def test_a_stamp_in_any_passage_counts() -> None:
+    page = {
+        "url": "https://example.org/a",
+        "publishedDate": FIRST_PUBLISHED,
+        "highlights": ["Trafic normal.", "Mise à jour le 9 décembre 2026"],
+    }
+    exa = Exa(httpx2.Response(200, json={"results": [page]}))
+    cutoff = datetime.datetime(2026, 12, 8, 9, tzinfo=datetime.UTC)
+    backend = search.ExaSearch(
+        search.make_exa_client(KEY, httpx2.MockTransport(exa)), published_before=cutoff
+    )
+
+    assert (await backend.search("x", "y")).results == []
+
+
+@pytest.mark.parametrize(
+    ("number", "names"),
+    [
+        (1, "janvier janv jan january"),
+        (2, "février fevrier févr fév february feb"),
+        (3, "mars mar march"),
+        (4, "avril avr april apr"),
+        (5, "mai may"),
+        (6, "juin june jun"),
+        (7, "juillet juil july jul"),
+        (8, "août aout august aug"),
+        (9, "septembre sept september sep"),
+        (10, "octobre oct october"),
+        (11, "novembre nov november"),
+        (12, "décembre decembre déc dec december"),
+    ],
+)
+def test_each_month_is_read_by_its_french_and_english_names(number: int, names: str) -> None:
+    for name in names.split():
+        day = datetime.date(2026, number, 4)
+        assert list(page_stamps.written_days(f"Mis à jour le 4 {name} 2026")) == [day], name
 
 
 async def test_a_live_search_keeps_a_page_whatever_its_text_says() -> None:

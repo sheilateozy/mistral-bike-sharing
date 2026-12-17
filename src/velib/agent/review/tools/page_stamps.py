@@ -26,21 +26,33 @@ _MONTHS: Final = (
     "d[ée]c|d[ée]cembre|december",
 )
 _WORD: Final = r"[^\W\d_]{3,9}"
-# One date, in the four ways pages write it: 17/12/2026 (day first, as in France),
+_ORDINAL: Final = r"(?:er|st|nd|rd|th)?"
+# One date, in the ways pages write it: 17/12/2026 or 17.12.26 (day first, as in France),
 # 2026-12-17, 17 décembre 2026, December 17, 2026.
 _DATES: Final = (
-    r"(?P<day>\d{1,2})/(?P<month>\d{1,2})/(?P<year>20\d\d)",
+    r"(?P<day>\d{1,2})[/.](?P<month>\d{1,2})[/.](?P<year>20\d\d|\d\d)(?!\d)",
     r"(?P<year>20\d\d)-(?P<month>\d\d)-(?P<day>\d\d)",
-    rf"(?P<day>\d{{1,2}})(?:er)?\s+(?P<month>{_WORD})\.?\s+(?P<year>20\d\d)",
-    rf"(?P<month>{_WORD})\.?\s+(?P<day>\d{{1,2}}),?\s+(?P<year>20\d\d)",
+    rf"(?P<day>\d{{1,2}}){_ORDINAL}\s+(?P<month>{_WORD})\.?\s+(?P<year>20\d\d)",
+    rf"(?P<month>{_WORD})\.?\s+(?P<day>\d{{1,2}}){_ORDINAL},?\s+(?P<year>20\d\d)",
 )
-# The words that make a date the day of writing, then at most 40 characters of the same
-# sentence. A bare date isn't one: it is usually the day of an event.
+# The words that make a date the day of writing.
 _STAMP: Final = (
-    r"\b(?:mise?s? à jour|màj|modifiée?|actualisée?|publiée?|updated?|modified|posted|as of"
-    r"|données du|incidents du|aujourd.hui|today)\b[^\n\d.]{0,40}?"
+    r"\b(?:mise?s?\s+à\s+jour|màj|modifiée?|actualisée?|publiée?|updated?|modified|posted"
+    r"|données\s+du|incidents\s+du|aujourd.hui|today)\b"
 )
-_STAMPED: Final = tuple(re.compile(_STAMP + date, re.IGNORECASE) for date in _DATES)
+# All that may stand between them and the date: signs, "le" or "on", a time and a weekday.
+# Any other word means the date is of something else: "publié le programme du 20 décembre".
+_WEEKDAY: Final = (
+    r"(?:lun|mar|mer|jeu|ven|sam|dim|mon|tue|wed|thu|fri|sat|sun)(?:[^\W\d_]{0,6})?\.?"
+)
+_TIME: Final = (
+    r"(?:à\s+|at\s+)?\d{1,2}\s?[h:]\s?(?:\d\d)?(?:\s?[ap]\.?m\.?)?(?:\s(?:GMT|UTC|CET)(?:[+-]\d)?)?"
+)
+_SIGNS: Final = r"[\s:,|*\-\u2013\u2014]{0,5}"
+_BETWEEN: Final = (
+    rf"{_SIGNS}(?:{_TIME})?{_SIGNS}(?:(?:le|on|the)\b)?{_SIGNS}(?:{_WEEKDAY}(?=[\s,]))?{_SIGNS}"
+)
+_STAMPED: Final = tuple(re.compile(_STAMP + _BETWEEN + date, re.IGNORECASE) for date in _DATES)
 
 
 def written_days(text: str) -> Iterator[datetime.date]:
@@ -58,7 +70,7 @@ def _day(year: str, month: str, day: str) -> datetime.date | None:
     if number is None:
         return None
     try:
-        return datetime.date(int(year), number, int(day))
+        return datetime.date(int(year) % 100 + 2000, number, int(day))
     except ValueError:
         return None
 

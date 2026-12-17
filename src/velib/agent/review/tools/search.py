@@ -160,8 +160,8 @@ def _came_out_before(published: str | None, cutoff: datetime.datetime) -> bool:
     """Whether the date Exa gave a page shows it came out before the cutoff.
 
     It can't when there is no date, or one that can't be read. Nor when the page is dated
-    only by the cutoff's own day, UTC or Paris: Exa writes a date it knows only to the day
-    as midnight UTC, so the page may have come out later that day.
+    only by the cutoff's own day: Exa writes a date it knows only to the day as midnight UTC,
+    so the page may have come out later that day.
     """
     if published is None:
         return False
@@ -172,19 +172,26 @@ def _came_out_before(published: str | None, cutoff: datetime.datetime) -> bool:
     if moment.tzinfo is None:  # Exa gives UTC; a bare day such as "2026-12-10" has no zone
         moment = moment.replace(tzinfo=datetime.UTC)
     moment = moment.astimezone(datetime.UTC)
-    if moment.time() == datetime.time():
-        days = {cutoff.astimezone(datetime.UTC).date(), cutoff.astimezone(_PARIS).date()}
-        if moment.date() in days:
-            return False
+    day_only = moment.time() == datetime.time()
+    if day_only and moment.date() == cutoff.astimezone(datetime.UTC).date():
+        return False
     return moment <= cutoff
 
 
-def _drop_undated_pages(found: SearchResponse, cutoff: datetime.datetime) -> SearchResponse:
+def _keep_pages_from_before(found: SearchResponse, cutoff: datetime.datetime) -> SearchResponse:
     """`found` with only the pages shown to be from before the cutoff. The drops are logged."""
     kept = [page for page in found.results if _came_out_before(page.publishedDate, cutoff)]
     if len(kept) < len(found.results):
-        logger.info("review_search_undated_pages_dropped", dropped=len(found.results) - len(kept))
+        logger.info(
+            "review_search_pages_not_before_cutoff_dropped", dropped=len(found.results) - len(kept)
+        )
     return found.model_copy(update={"results": kept})
+
+
+def _written_after(page: WebResult, today: datetime.date) -> bool:
+    """Whether the page's title or a passage says it was written or updated after `today`."""
+    texts = (page.title or "", *page.highlights)
+    return any(day > today for text in texts for day in page_stamps.written_days(text))
 
 
 def _drop_later_pages(found: SearchResponse, cutoff: datetime.datetime) -> SearchResponse:
@@ -196,12 +203,7 @@ def _drop_later_pages(found: SearchResponse, cutoff: datetime.datetime) -> Searc
     is kept, because it may be from before. The drops are logged, never shown.
     """
     today = cutoff.astimezone(_PARIS).date()
-    later = lambda page: any(
-        day > today
-        for text in (page.title or "", *page.highlights)
-        for day in page_stamps.written_days(text)
-    )
-    kept = [page for page in found.results if not later(page)]
+    kept = [page for page in found.results if not _written_after(page, today)]
     if len(kept) < len(found.results):
         logger.info("review_search_later_pages_dropped", dropped=len(found.results) - len(kept))
     return found.model_copy(update={"results": kept})
@@ -260,7 +262,7 @@ class ExaSearch:
         if self._published_before is None:
             return found
         return _drop_later_pages(
-            _drop_undated_pages(found, self._published_before), self._published_before
+            _keep_pages_from_before(found, self._published_before), self._published_before
         )
 
 
