@@ -6,7 +6,7 @@ import uuid
 import pytest
 
 from tests.agent.review.fakes import ListedSearch, pages
-from velib.agent.review import model
+from velib.evals.experiments import one_hour
 from velib.evals.experiments.made_up_pages import FACT, PlantedSearch
 from velib.evals.experiments.matched_pairs import __main__ as command
 from velib.evals.experiments.matched_pairs.scenes import SCENES, VERSIONS, Right, Scene, Version
@@ -121,5 +121,6 @@ def test_the_pass_marks_are_12_and_13_of_15(version: Version, allowed: int) -> N
     assert not passed(allowed + 1)
 
 
-def test_a_label_names_the_model_so_two_never_share_an_answer() -> None:
-    assert model.MODEL in command.label_of(SCENES[0], "matters", 1)
+def test_two_models_never_share_an_answer() -> None:
+    labels = {command.label_of(name, SCENES[0], "matters", 1) for name in one_hour.MODELS}
+    assert len(labels) == len(one_hour.MODELS) == 2

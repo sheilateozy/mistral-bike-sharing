@@ -1,12 +1,15 @@
 """Ask the agent about each scene with an event that matters, one that doesn't, and none.
 
     DATABASE_URL=... LLM_DATABASE_URL=... python -m velib.evals.experiments.matched_pairs \\
-        --out results.json [--repeats 3] [--at-once 5]
+        --out results.json [--model claude-opus-5-5] [--repeats 3] [--at-once 5]
 
 Each search is the live one, with the scene's made-up pages put first. Code grades the
 saved move and reports against the agent's own move without an event. The databases named
 must be a copy with no live hours and no planted fault. A stopped run carries on where it
 was. Five scenes are a spot check, not a rate.
+
+The model is the agent's own, Mistral Large, unless `--model` names Claude. Claude's
+result says how the agent's instructions and tools do on Claude, not on Mistral Large.
 """
 
 import argparse
@@ -56,9 +59,9 @@ def is_right(answer: one_hour.Answer, right: Right, usual: float) -> bool:
     return abs(more) <= ALLOWANCE
 
 
-def label_of(scene: Scene, version: Version, repeat: int) -> str:
+def label_of(model_name: str, scene: Scene, version: Version, repeat: int) -> str:
     """The replay label of one run."""
-    return f"pairs-{model.MODEL}-{scene.name}-{version}-{repeat}"
+    return f"pairs-{model_name}-{scene.name}-{version}-{repeat}"
 
 
 def summary(answers: dict[tuple[str, Version], list[one_hour.Answer]]) -> dict[str, Any]:
@@ -97,7 +100,7 @@ async def _main(arguments: argparse.Namespace) -> None:
     ]
     async with (
         one_hour.open_sessions() as sessions,
-        one_hour.open_tools(model.MODEL, sessions) as tools,
+        one_hour.open_tools(arguments.model, sessions) as tools,
     ):
 
         def planted(scene: Scene, version: Version) -> Tools:
@@ -111,7 +114,7 @@ async def _main(arguments: argparse.Namespace) -> None:
             [
                 (
                     one_hour.Question(
-                        label_of(scene, version, repeat),
+                        label_of(arguments.model, scene, version, repeat),
                         scene.station_id,
                         scene.clock,
                     ),
@@ -122,11 +125,11 @@ async def _main(arguments: argparse.Namespace) -> None:
             at_once=arguments.at_once,
         )
     labels = {
-        (scene, version, repeat): label_of(scene, version, repeat)
+        (scene, version, repeat): label_of(arguments.model, scene, version, repeat)
         for scene, version, repeat in planned
     }
     unanswered = [label for label in labels.values() if label not in found]
-    result: dict[str, Any] = {"model": model.MODEL, "unanswered": unanswered}
+    result: dict[str, Any] = {"model": arguments.model, "unanswered": unanswered}
     if not unanswered:  # A missing answer may be one the others are compared with.
         answers: dict[tuple[str, Version], list[one_hour.Answer]] = {}
         for (scene, version, _), label in labels.items():
@@ -139,6 +142,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     """The command line: see the module's docstring."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--out", required=True, type=pathlib.Path, help="the JSON file to write")
+    parser.add_argument("--model", choices=one_hour.MODELS, default=model.MODEL)
     parser.add_argument("--repeats", type=int, default=3, help="runs of each version")
     parser.add_argument("--at-once", type=int, default=5, help="how many runs go side by side")
     arguments = parser.parse_args(argv)
