@@ -241,6 +241,27 @@ def _rows(path: pathlib.Path) -> list[dict[str, str]]:
         return list(csv.DictReader(file))
 
 
+async def test_a_failed_run_is_no_move_even_where_its_row_holds_one(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """A failed run's row held the calculation's move until 17 December 2026."""
+    await _build(session_factory)
+    async with session_factory.begin() as session:
+        await session.execute(
+            sqlalchemy.update(tables.StationDecision)
+            .where(tables.StationDecision.station_id == FILLS)
+            .values(source=tables.DecisionSource.FAILED)
+        )
+    await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
+
+    (fills,) = [
+        row
+        for row in _rows(tmp_path / "whole_day.csv")
+        if (int(row["station_id"]), row["fill"]) == (FILLS, "served_rate")
+    ]
+    assert (float(fills["no_move"]), float(fills["agent"])) == (4.0, 4.0)
+
+
 async def test_the_whole_day_plays_the_agents_moves_with_hidden_riders_and_dead_stations(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:

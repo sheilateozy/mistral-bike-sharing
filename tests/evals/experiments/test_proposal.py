@@ -155,5 +155,21 @@ def test_the_comparison_adds_up_each_agents_days() -> None:
     assert found["choosing_alone"] == {"runs": 8, "saved": 140, "saved_at_half": 64}
 
 
+@pytest.mark.parametrize(
+    ("saved", "half", "met"), [(91, 66, True), (140, 64, False), (80, 70, False), (90, 65, False)]
+)
+def test_the_result_says_whether_it_met_the_rule_set_before_the_runs(
+    saved: float, half: float, met: bool
+) -> None:
+    def days(saved: float, half: float) -> list[DayScore]:
+        return [DayScore(runs=1, no_move=100, saved=saved, saved_at_half=half)]
+
+    found = command.summary(
+        {"with_proposal": days(90, 65), "choosing_alone": days(saved, half)}, kept=1
+    )
+    assert found["met_the_rule"] is met
+    assert ("isn't proof" in found["verdict"]) is not met
+
+
 def test_the_experiment_runs_on_the_agents_own_model() -> None:
     assert model.MODEL == "mistral-large-4-0"

@@ -43,6 +43,13 @@ log = structlog.get_logger()
 
 DAYS: Final = (datetime.date(2026, 12, 8), datetime.date(2026, 12, 10))
 AGENTS: Final = {"with_proposal": ProposalTask, "choosing_alone": StationTask}
+MET: Final = (
+    "Choosing alone saved more riders at both estimates, as the rule set before the runs asks."
+)
+NOT_MET: Final = (
+    "Choosing alone didn't save more riders at both estimates, as the rule set before the"
+    " runs asks, so this isn't proof that it is better."
+)
 
 
 def label_of(agent: str, day: datetime.date) -> str:
@@ -53,7 +60,8 @@ def label_of(agent: str, day: datetime.date) -> str:
 def summary(scores: Mapping[str, Sequence[DayScore]], kept: int) -> dict[str, Any]:
     """Riders each agent saved over `DAYS`, at the main estimate and at half the hidden riders.
 
-    `kept` is how many of the runs with a proposal kept it.
+    `kept` is how many of the runs with a proposal kept it. `verdict` says whether the
+    result met the rule set before the runs: choosing alone saves more at both estimates.
     """
     anyone = next(iter(scores.values()))
     found: dict[str, Any] = {
@@ -68,7 +76,9 @@ def summary(scores: Mapping[str, Sequence[DayScore]], kept: int) -> dict[str, An
             "saved_at_half": round(sum(one.saved_at_half for one in days), 1),
         }
     found["with_proposal"]["kept"] = kept
-    return found
+    given, alone = found["with_proposal"], found["choosing_alone"]
+    met = all(alone[estimate] > given[estimate] for estimate in ("saved", "saved_at_half"))
+    return found | {"met_the_rule": met, "verdict": MET if met else NOT_MET}
 
 
 async def _run_all(sessions: Sessions, tools: Tools) -> None:
@@ -93,12 +103,14 @@ async def _run_all(sessions: Sessions, tools: Tools) -> None:
 
 async def _kept(sessions: Sessions) -> int:
     """How many answers of the agent with a proposal kept it, read from what each run sent."""
-    calls, runs = tables.ToolCall, tables.AgentRun
+    # Through the saved decisions: an hour that was run again left its first runs behind.
+    calls, runs, made = tables.ToolCall, tables.AgentRun, tables.StationDecision
     labels = [label_of("with_proposal", day) for day in DAYS]
     async with sessions() as session:
         sent = await session.scalars(
             sqlalchemy.select(calls.arguments)
             .join(runs, runs.agent_run_id == calls.agent_run_id)
+            .join(made, made.agent_run_id == runs.agent_run_id)
             .where(runs.label.in_(labels), calls.tool == SUBMIT_DECISION, calls.ok)
         )
         return sum(answer["move"]["decision"] == "keep" for answer in sent)

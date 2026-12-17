@@ -132,7 +132,8 @@ def station_facts(
     """Everything one station's run is told at the start.
 
     `need` is what code worked out for the station even when it is not on the
-    list (an anomaly-only station), for its chances and forecast. `row` is the station's row ending at the clock, with a reading.
+    list (an anomaly-only station), for its chances and forecast. `row` is the station's
+    row ending at the clock, with a reading.
     `place` is the station's row in `public.stations`, None when it has none.
     """
     forecast = levels[station_id]

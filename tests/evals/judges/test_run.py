@@ -76,6 +76,7 @@ async def _saved_run(
     run_kind: str = "replay",
     label: str | None = LABEL,
     source: str = "agent",
+    run_status: str | None = None,
     clock: datetime.datetime = T,
     station: int | None = None,
     prompt_version: str = "station-1",
@@ -128,7 +129,7 @@ async def _saved_run(
                 label=label,
                 clock=clock,
                 finished_at=finished_at,
-                status="ok" if source == "agent" else "failed",
+                status=run_status or ("ok" if source == "agent" else "failed"),
                 messages=MESSAGES,
                 prompt_version=prompt_version,
             )
@@ -226,6 +227,8 @@ async def test_a_set_skips_what_is_judged_and_runs_without_the_agents_own_answer
     fresh = await _saved_run(session_factory, 1)
     half = await _saved_run(session_factory, 2)
     await _saved_run(session_factory, 3, source="failed")
+    # It ended well, but too late: the hour had already saved the station as failed.
+    await _saved_run(session_factory, 5, source="failed", run_status="ok")
     other = await _saved_run(session_factory, 4, label="another-label")
     found = {
         found.run.agent_run_id: found

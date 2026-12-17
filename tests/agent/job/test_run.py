@@ -254,6 +254,7 @@ async def _earlier_hour(
     back: int = 1,
     note: str | None = None,
     reports: list[dict[str, Any]] | None = None,
+    decision: str | None = None,
 ) -> None:
     """A saved hour `back` hours before the clock, with one decision for FILLS."""
     hour_id = uuid.uuid4()
@@ -277,6 +278,7 @@ async def _earlier_hour(
                 source=source,
                 on_need_list=True,
                 anomaly_fired=False,
+                decision=decision,
                 direction="remove_bikes",
                 bikes_needed=5,
                 by_when="now",
@@ -302,6 +304,9 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     await _earlier_hour(session_factory, "other-set", "agent", "From another set entirely.")
     await _earlier_hour(session_factory, "job-test", "failed", "From a failed run.", back=2)
     await _earlier_hour(
+        session_factory, "job-test", "agent", "A kept proposal.", back=3, decision="keep"
+    )
+    await _earlier_hour(
         session_factory, "job-test", "agent", "Six hours back.", back=6, note="A stale note."
     )
     await _earlier_hour(session_factory, "job-test", "agent", "Seven hours back.", back=7)
@@ -320,6 +325,7 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     # Only the agent's own answers, from the last 6 hours.
     assert "Six hours back." in fills_brief
     assert "From a failed run." not in fills_brief
+    assert "A kept proposal." not in fills_brief
     assert "Seven hours back." not in fills_brief
 
 

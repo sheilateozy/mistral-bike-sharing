@@ -320,7 +320,11 @@ def _score_world(
 async def _decided(
     session: sqlalchemy.ext.asyncio.AsyncSession, hour_ids: Sequence[uuid.UUID]
 ) -> list[Decided]:
-    """The agent's saved move at each station and clock of the hours."""
+    """The agent's saved move at each station and clock of the hours.
+
+    A failed run is no move, whatever its row holds: until 17 December 2026 it held the
+    calculation's move, which the agent never chose.
+    """
     found = await session.scalars(
         sqlalchemy.select(tables.StationDecision)
         .where(tables.StationDecision.hour_id.in_(hour_ids))
@@ -330,7 +334,9 @@ async def _decided(
         Decided(
             clock=made.clock,
             station_id=made.station_id,
-            agent=_move(made.clock, made.direction, made.bikes_needed, made.deadline_ts),
+            agent=NO_MOVE
+            if made.source == tables.DecisionSource.FAILED
+            else _move(made.clock, made.direction, made.bikes_needed, made.deadline_ts),
         )
         for made in found
     ]

@@ -263,8 +263,9 @@ async def _earlier_answers(
 ) -> list[facts.EarlierAnswer]:
     """The agent's own answers for this station in the last 6 hours, in this run set, oldest first.
 
-    A failed run left no answer, so it isn't there. Citation
-    brackets are stripped, because a label points at nothing in a new run.
+    A failed run left no answer, so it isn't there. Neither is an answer from before 17
+    December 2026 (the ones with a `decision`), whose move could be a calculation's.
+    Citation brackets are stripped, because a label points at nothing in a new run.
     """
     decisions, hours = tables.StationDecision, tables.AgentHour
     found = await session.scalars(
@@ -273,6 +274,7 @@ async def _earlier_answers(
         .where(
             decisions.station_id == station_id,
             decisions.source == tables.DecisionSource.AGENT,
+            decisions.decision.is_(None),
             decisions.clock >= clock - EARLIER_ANSWERS,
             decisions.clock < clock,
             hours.run_kind == run_set.run_kind,
