@@ -288,7 +288,7 @@ async def live_accuracy(
 
     Every clock of those days with a live Timestral run whose 3 hours are built by
     `built`; a run made for a replay is never counted. Gives the clocks scored and the
-    accuracy (all clocks, stuck hours kept: the spec's figure).
+    accuracy (all clocks, stuck hours kept: the spec's figure) with the forecasts' `ranges`.
     """
     async with session_factory() as session:
         made = await session.scalars(

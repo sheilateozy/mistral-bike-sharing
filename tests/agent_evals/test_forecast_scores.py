@@ -139,6 +139,43 @@ def test_the_ranges_are_the_forecasts_1_hour_ahead_from_the_lowest_middle_to_the
     }
 
 
+def test_the_ranges_are_in_order_of_the_middle_not_the_low_end_or_the_real_number() -> None:
+    def levels(low: float, middle: float) -> dict:
+        return _levels(low, 9, 0.5) | {needs.MIDDLE: middle}
+
+    misses = [
+        _miss(20, 1, 0, 0, real=0, levels=levels(1, 6)),
+        _miss(20, 1, 0, 0, real=8, levels=levels(3, 4), station_id=OTHER),
+    ]
+    found = forecast_scores.ranges(misses)["pickups"]
+    assert [station for station, *_ in found] == [OTHER, STATION]
+
+
+def test_the_ranges_hold_the_same_forecasts_the_accuracy_scores_1_hour_ahead() -> None:
+    misses = [
+        _miss(20, 1, 1, 2),
+        _miss(20, 1, 1, 2, stuck=True, station_id=OTHER),
+        _miss(21, 1, 1, 2, paris_hour=3, station_id=SKEW),
+        _miss(21, 2, 1, 2),
+    ]
+    found = forecast_scores.ranges(misses)["pickups"]
+    assert {station for station, *_ in found} == {STATION, OTHER, SKEW}
+    assert len(found) == forecast_scores.accuracy(misses)["pickups"][1]["cases"]
+
+
+def test_a_bike_range_past_the_docks_is_kept_as_forecast() -> None:
+    now = _row(T, bikes=3, docks=7)  # 10 docks in all
+    levels = _levels(-1, 12, 0.5)
+    forecast = needs.Forecast(
+        bikes=[levels] * 3, pickups=[_levels(0, 0, 0)] * 3, returns=[_levels(0, 0, 0)] * 3
+    )
+    real = [_row(T + step * HOUR, bikes=10, docks=0) for step in (1, 2, 3)]
+    misses = forecast_scores.station_cases(T, now, forecast, [HourRiders(1, 1)] * 3, real)
+    assert forecast_scores.ranges(misses)["bikes"] == [
+        [STATION, T.isoformat(), 10, -1, -1, -1, 12, 12, 12]
+    ]
+
+
 async def _build(
     session_factory: SessionFactory,
     clocks: list[datetime.datetime] | None = None,

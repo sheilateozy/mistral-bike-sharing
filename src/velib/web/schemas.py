@@ -505,7 +505,7 @@ class RangedForecast(pydantic.BaseModel):
     station_id: int
     clock: datetime.datetime
     real: int
-    levels: list[float]
+    levels: list[float] = pydantic.Field(min_length=6, max_length=6)
 
 
 class SeriesRanges(pydantic.BaseModel):
