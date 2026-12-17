@@ -10,8 +10,14 @@ Everything that tests this system. Each folder answers one question.
 | `saving/` | No question: the table the scores are saved in, and the code that writes them after each hour. |
 | `experiments/` | One-off tests of a design choice. Nothing here runs with the hourly job. |
 
-The first four run on every run of the agent. `stats.py` is shared by them. `days.py` runs past
-days through the hourly job's own code, at the same time, and scores each as it ends.
+The judges read each live run as soon as its answer is saved. After each live hour, `saving/`
+writes the forecast accuracy and the riders saved. The covariates test in `forecast/` is run by
+hand. `stats.py` is shared by them.
+
+`days.py` runs past days through the hourly job's own code. All the days run side by side, with
+at most 24 agent runs at once. Each day is judged and scored as soon as its last hour ends. Run
+it as `python -m velib.evals.days --label PREFIX DAY [DAY ...]`; each day is saved as
+`PREFIX-DAY`. `scripts/runs/dev_day.sh week` runs it on the cluster for 5 to 11 December.
 
 ## Experiments
 
@@ -33,7 +39,7 @@ Four files are shared by them:
 - `claude_model.py` puts Claude in the agent's place. The agent itself runs on Mistral Large,
   and so does an experiment unless it's told otherwise.
 
-To add one: make a folder, put what's different about the agent in `task.py`, and put the
+To add one: make a folder. If the agent differs, put what's different in `task.py`. Put the
 cases (picked before anything runs) and the command in `__main__.py`. Its tests go in
-`tests/evals/experiments/`. Run it on a copy of the database: `cases.py` refuses one that
-holds live hours.
+`tests/evals/experiments/`. Run it on a copy of the database: `cases.py` and `one_hour.py`
+refuse one that holds live hours.

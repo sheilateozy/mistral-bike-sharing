@@ -520,7 +520,7 @@ async def test_a_set_with_nothing_to_judge_never_makes_a_client(
 
 
 def test_report_cases_are_gone_from_the_command_and_the_metrics() -> None:
-    """Reports are judged on Sound only (owner, 16 December)."""
+    """Reports are judged on Sound only."""
     with pytest.raises(SystemExit):
         evals_command.main(["--report-cases"])
     assert not {"report_case", "report_held_up", "report_key"} & set(table.METRICS)

@@ -108,7 +108,7 @@ def _words(count: int) -> str:
     return "Bikes [context] " + " ".join(["pile"] * (count - 1)) + " [q1, w2]."
 
 
-# A length is an instruction only: code refuses none (owner, 16 and 17 Dec 2026).
+# A length is an instruction only: code refuses none.
 
 
 def test_no_reason_is_refused_for_its_length_with_or_without_a_report() -> None:

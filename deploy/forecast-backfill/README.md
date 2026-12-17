@@ -1,7 +1,7 @@
 # Forecast back-fill on the cluster
 
 This folder runs the Timestral forecast back-fill (`velib.forecast.jobs.backfill`)
-as a Kubernetes Job on the GKE cluster, instead of on a laptop. It computes
+as a Kubernetes Job on the GKE cluster. It computes
 Timestral's forecasts for a range of past hourly clocks and writes one file per
 model call to the raw bucket, under `forecast-backfill/<label>/`.
 
@@ -101,9 +101,9 @@ last whole UTC hour minus one hour. Pass any of them to choose another. The scri
 
 ## The image build
 
-The image is built in Cloud Build, never on a laptop. It holds PyTorch and
+The image is built in Cloud Build. It holds PyTorch and
 Timestral's 837 MB of weights: about 1.2 GB compressed. A local build also leaves
-about 7 GB of Docker cache behind, which once filled a laptop's disk. `docker/forecast.cloudbuild.yaml`
+about 7 GB of Docker cache behind. `docker/forecast.cloudbuild.yaml`
 runs `docker build` on `docker/forecast.Dockerfile` with BuildKit, and Cloud Build
 pushes the result as `<image_repository>/forecast:<commit>`. The script reads the
 pushed image's digest from the build's `results.images` and deploys that exact image.
@@ -186,3 +186,16 @@ class stays: without pods it starts no node and costs nothing. To remove it too:
 ```bash
 kubectl delete computeclass forecast-backfill
 ```
+
+## Load the files
+
+The Job only writes files. This loads them into `agent.forecast_runs` and
+`agent.forecasts`, one clock per transaction:
+
+```bash
+uv run python -m velib.forecast.jobs.load_backfill --database-url-env VAR \
+    --files gs://BUCKET/forecast-backfill/LABEL --label LABEL
+```
+
+Loading the same files again writes nothing new. The loader's docstring
+(`src/velib/forecast/jobs/load_backfill.py`) has the other options.

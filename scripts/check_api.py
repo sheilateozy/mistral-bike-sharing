@@ -1,6 +1,6 @@
-"""Commit check: load the FastAPI app and check its routes against the coding skill's rules.
+"""Commit check: load the FastAPI app and check its routes against this repo's API rules.
 
-Usage, from the backend folder: uv run python ../scripts/check_api.py
+Usage, from the repo root: uv run python scripts/check_api.py
 """
 
 import importlib

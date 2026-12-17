@@ -22,7 +22,8 @@ them there are no new hours to forecast.
    after; it is ready about 2 minutes later.
 3. **Forecasts and saves.** One run row and its forecast rows go in one
    transaction, so a reader never sees half an hour.
-4. **After.** The pod ends and GKE removes the node some minutes later.
+4. **After.** The pod ends. The agent job (`deploy/agent-job/`) runs on the same node
+   from 8 past, so GKE removes the node some minutes after both pods have ended.
 
 ## When something goes wrong
 
@@ -64,18 +65,20 @@ kubectl -n velib delete cronjob forecast-hourly                                 
 
 Runs already saved stay in the database either way.
 
-## Forecasting a past day again
+## Running past days again
 
-`scripts/runs/dev_day.sh agent DAY` runs one past development day. It first asks the database
-which of the day's forecasts are missing. Only those are made, in a copy of this CronJob's
-pod, and saved. Then the agent runs in a copy of its own pod. Both are saved as replays
-under the label `dev-day-DAY`. The login the agent's own SQL runs under can't read
+`scripts/runs/dev_day.sh agent DAY` runs one development day, 5 to 11 December. First it
+asks the database which of the day's forecasts are missing. It makes only those, in a copy
+of this CronJob's pod. Then it runs the day's hours in a copy of the agent job's pod. Both
+save replays under the label `dev-day-DAY`. `scripts/runs/dev_day.sh week` runs all seven
+days at once in one pod (`velib.evals.days`), under `dev-v3-DAY`. It makes no forecasts,
+so each day's must be saved first. Both need the agent-job CronJob paused. The login the agent's own SQL runs under can't read
 forecasts or past decisions (revision `a7d35c1e9f48`), so a live run never sees them.
 
 ## Every Job needs a small-disk compute class
 
 The project's SSD_TOTAL_GB quota is 250 GB and can't be raised. Autopilot's default
-nodes (two today) use 200 GB of it, a 100 GB pd-balanced boot disk each, and at least
+nodes (two) use 200 GB of it, a 100 GB pd-balanced boot disk each, and at least
 one of them always stays: GKE's own system pods (kube-dns, metrics-server and others) live on them
 and can't move to a custom compute class, whose nodes carry a `cloud.google.com/compute-class`
 taint. A pod that names no compute class may get a new default node, which needs
@@ -84,6 +87,8 @@ another 100 GB and is refused.
 So any new Job or CronJob must name a compute class with a small boot disk, like
 this one (`computeclass.yaml`, 40 GB), in its `nodeSelector`. Even then only one
 such node fits at a time (200 + 40 = 240; a second makes 280), so a job must not need
-its own node while the hourly forecast's node exists: from about 8 past until the
-pod ends and GKE removes the node, seen at about 15 past, and at worst about 40 past
-(the pod's 28-minute limit plus GKE's delay).
+its own node while the hourly forecast's node exists: from about 8 past until this
+pod and the agent job's pod have both ended and GKE has removed the node. At worst
+that is some minutes after 40 past, when the agent job's 32-minute limit ends. A pod
+may instead run with no compute class if it fits on the default nodes already there,
+as `scripts/runs/dev_day.sh week` does.

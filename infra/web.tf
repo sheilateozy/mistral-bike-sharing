@@ -40,8 +40,8 @@ variable "web_image" {
 
 variable "web_public" {
   description = <<-EOT
-    Whether anyone may open the activity page with no sign-in. Off until the owner's
-    separate go; while off, only accounts with roles/run.invoker can open it.
+    Whether anyone may open the activity page with no sign-in. Off until it is turned
+    on; while off, only accounts with roles/run.invoker can open it.
   EOT
   type        = bool
   default     = false

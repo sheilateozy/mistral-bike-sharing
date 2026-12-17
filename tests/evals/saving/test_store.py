@@ -207,7 +207,7 @@ async def test_a_judged_row_keeps_the_model_that_judged_it(
 async def test_a_report_key_row_is_refused_reports_are_judged_on_sound_only(
     session_factory: SessionFactory,
 ) -> None:
-    """The answer key was dropped (owner, 16 December): its metric is no longer known."""
+    """`report_key` is not a known metric, so the writer refuses it."""
     key = EvalRow(
         "report_key",  # ty: ignore[invalid-argument-type] # a name no longer known, on purpose
         "replay",

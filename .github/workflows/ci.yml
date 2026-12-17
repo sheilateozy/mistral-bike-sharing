@@ -1,8 +1,5 @@
-# CI: the same commit gate as a local commit (pre-commit run --all-files) on a clean
-# machine, plus checks that need the internet. Written by the coding skill.
-# setup_checks.py keeps this file in step with the gate while the checksum below
-# matches. Once you edit the file it's yours, and setup_checks.py leaves it alone.
-# coding-skill-checksum: f1aeea87970b3791
+# CI: this repo's commit gate (pre-commit run --all-files) on a clean machine, plus
+# checks that need the internet.
 name: CI
 
 on:
@@ -122,7 +119,8 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        # The same major version as Cloud SQL (infra/database.tf) and the tests.
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:

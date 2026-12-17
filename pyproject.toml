@@ -1,8 +1,7 @@
 [project]
 name = "velib"
 version = "0.1.0"
-description = "Data collector for the Vélib' Métropole bike-share network."
-# Mistral Workflows, which the forecasting worker will use, supports Python up to 3.14.
+description = "An hourly forecasting agent for Vélib' rebalancing: collectors, Timestral forecasts, an LLM agent, evals and an activity page."
 requires-python = ">=3.14,<3.15"
 dependencies = [
     "alembic>=1.20.1",
@@ -115,8 +114,8 @@ respect-type-ignore-comments = false
 error-on-warning = true  # also makes an unused `# ty: ignore` an error
 
 [dependency-groups]
-# Only the one-time history backfill reads Parquet archives, and it runs on a laptop.
-# Kept out of the main dependencies so the collector's image doesn't carry it.
+# Parquet, for the history back-fill, the forecast back-fill and its loader, and the
+# forecast evals. The forecast image installs it; the light image doesn't carry it.
 backfill = [
     "pyarrow>=22",
 ]
@@ -131,7 +130,6 @@ dev = [
     { include-group = "backfill" },
     { include-group = "forecast" },
     { include-group = "web" },
-    "httpx2>=2.18.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-socket>=0.8.1",

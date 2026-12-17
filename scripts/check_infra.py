@@ -12,7 +12,6 @@ Commands:
   reasons     every ignore comment in FILE... names a rule and ends with `# <why>`
 
 It uses only the standard library, so it runs before any project environment exists.
-The coding skill's setup_checks.py imports it too, to detect which checks a repo needs.
 """
 
 import os
@@ -241,8 +240,7 @@ def check_terraform(root: Path) -> None:
             if init.returncode != 0:
                 failures.append(
                     f"Terraform in {folder} isn't set up yet, and init failed:\n"
-                    f"{init.stdout}{init.stderr}\nRun: terraform -chdir={folder} init -backend=false "
-                    "(or rerun setup_checks.py)"
+                    f"{init.stdout}{init.stderr}\nRun: terraform -chdir={folder} init -backend=false"
                 )
                 continue
         result = run([terraform, f"-chdir={folder}", "validate", "-no-color"])
@@ -260,7 +258,7 @@ def check_tflint(root: Path) -> None:
     """Run tflint on every Terraform folder with the repo's .tflint.hcl."""
     config = root / ".tflint.hcl"
     if not config.is_file():
-        sys.exit("No .tflint.hcl at the repo root. Rerun setup_checks.py to add it.")
+        sys.exit("No .tflint.hcl at the repo root: restore it from Git.")
     command = [need("tflint"), "--recursive", f"--config={config.resolve()}", "--format=compact"]
     result = run([*command, "--no-color"], cwd=root)
     if result.returncode != 0:

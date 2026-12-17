@@ -1,5 +1,5 @@
-# Commit gate: lint, format and type checks, tests and the coding skill's own rules.
-# Written by the coding skill.
+# This repo's commit gate: lint, format and type checks, tests and the repo's own rules
+# (scripts/check_rules.py, scripts/check_api.py).
 # Fixers change files and fail the commit: re-add the files and commit again.
 repos:
   - repo: local
@@ -97,26 +97,26 @@ repos:
         types_or: [python, pyi]
         pass_filenames: false
       - id: rules
-        name: "Python code follows the coding skill's rules"
+        name: "Python code follows the repo's own rules"
         entry: "python3 scripts/check_rules.py"
         language: system
         types_or: [python, pyi]
       - id: biome
         name: "biome lint + format (auto-fixes what it safely can)"
-        entry: "bash -c 'cd frontend && test -x node_modules/.bin/biome -a -x node_modules/.bin/tsgolint || { echo \"The lint tools are not installed in frontend. Run: npm --prefix frontend ci (or rerun setup_checks.py)\"; exit 1; } && node_modules/.bin/biome check --write --no-errors-on-unmatched --files-ignore-unknown=true \"${@#frontend/}\"' --"
+        entry: "bash -c 'cd frontend && test -x node_modules/.bin/biome -a -x node_modules/.bin/tsgolint || { echo \"The lint tools are not installed in frontend. Run: npm --prefix frontend ci\"; exit 1; } && node_modules/.bin/biome check --write --no-errors-on-unmatched --files-ignore-unknown=true \"${@#frontend/}\"' --"
         language: system
         files: "^frontend/"
         types_or: [javascript, jsx, ts, tsx, json, css]
       - id: oxlint
         name: "oxlint, type-aware: unhandled promises, any, React render rules (whole frontend)"
-        entry: "bash -c 'cd frontend && test -x node_modules/.bin/biome -a -x node_modules/.bin/tsgolint || { echo \"The lint tools are not installed in frontend. Run: npm --prefix frontend ci (or rerun setup_checks.py)\"; exit 1; } && node_modules/.bin/oxlint --deny-warnings --report-unused-disable-directives'"
+        entry: "bash -c 'cd frontend && test -x node_modules/.bin/biome -a -x node_modules/.bin/tsgolint || { echo \"The lint tools are not installed in frontend. Run: npm --prefix frontend ci\"; exit 1; } && node_modules/.bin/oxlint --deny-warnings --report-unused-disable-directives'"
         language: system
         files: "^frontend/"
         types_or: [javascript, jsx, ts, tsx, json]
         pass_filenames: false
       - id: tsc
         name: "TypeScript type check (whole frontend)"
-        entry: "bash -c 'cd frontend && test -x node_modules/.bin/biome -a -x node_modules/.bin/tsgolint || { echo \"The lint tools are not installed in frontend. Run: npm --prefix frontend ci (or rerun setup_checks.py)\"; exit 1; } && node_modules/.bin/tsc -b'"
+        entry: "bash -c 'cd frontend && test -x node_modules/.bin/biome -a -x node_modules/.bin/tsgolint || { echo \"The lint tools are not installed in frontend. Run: npm --prefix frontend ci\"; exit 1; } && node_modules/.bin/tsc -b'"
         language: system
         files: "^frontend/"
         types_or: [ts, tsx]

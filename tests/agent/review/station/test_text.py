@@ -432,7 +432,7 @@ def test_query_data_gives_the_time_rules_the_eval_quotes() -> None:
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
 def test_the_agent_is_told_code_checks_no_reason_s_length(task: StationTask) -> None:
-    # Code checks a reason's labels and that it is filled, never its length (owner, 16 Dec).
+    # Code checks a reason's labels and that it is filled, never its length.
     flat = _flat(task.system_prompt)
     checks = flat[flat.index("The checks are:") :]
     assert "reason has at most" not in checks
@@ -445,7 +445,7 @@ def test_the_agent_is_told_code_checks_no_reason_s_length(task: StationTask) -> 
     assert "The move's reason may have at most 60 words and a report's reason at most 80" in flat
 
 
-# --- The owner's restructured text: two decisions first, no trucks, no code as an actor ---
+# --- The text's shape: two decisions first, no trucks, no code as an actor ---
 
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
@@ -532,7 +532,7 @@ def _strings_the_agent_can_read() -> str:
     return "\n".join(said)
 
 
-# Tables and columns the agent must never use, so never reads of (owner, 16 Dec).
+# Tables and columns the agent must never use, so never reads of.
 NEVER_NAMED = (
     "agent_runs",
     "tool_calls",

@@ -1,4 +1,4 @@
-"""Commit check for the coding skill's own rules that Ruff, ty and Biome don't cover.
+"""Commit check for this repo's own rules that Ruff, ty and Biome don't cover.
 
 Usage: python3 scripts/check_rules.py FILE.py...   (paths relative to the repo root)
 

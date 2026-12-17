@@ -1941,7 +1941,6 @@ backfill = [
 ]
 dev = [
     { name = "fastapi", extra = ["standard"] },
-    { name = "httpx2" },
     { name = "numpy" },
     { name = "pyarrow" },
     { name = "pytest" },
@@ -1984,7 +1983,6 @@ requires-dist = [
 backfill = [{ name = "pyarrow", specifier = ">=22" }]
 dev = [
     { name = "fastapi", extras = ["standard"], specifier = ">=0.168" },
-    { name = "httpx2", specifier = ">=2.18.1" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "pyarrow", specifier = ">=22" },
     { name = "pytest", specifier = ">=9.2.0" },

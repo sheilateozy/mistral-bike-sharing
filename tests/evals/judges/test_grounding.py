@@ -381,7 +381,7 @@ def test_step_1_lists_only_whole_facts_not_causes_meanings_or_scene_words() -> N
 
 
 def test_step_2_is_lenient_it_fails_only_a_claim_that_would_mislead() -> None:
-    """The owner's rule, word for word: plainly wrong or made up fails; the rest passes."""
+    """The judge's rule, word for word: plainly wrong or made up fails; the rest passes."""
     checker = " ".join(grounding.CHECK_INSTRUCTIONS.split())
 
     assert "Answer one question: would this claim mislead the operator who reads it?" in checker

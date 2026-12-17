@@ -374,7 +374,7 @@ async def test_an_anomaly_answered_unexplained_is_saved_as_not_explained(
 async def test_a_long_reason_is_saved_whole_for_the_move_and_the_report(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
-    # The agent is told how long a reason may be; code refuses no length (owner, 16 Dec).
+    # The agent is told how long a reason may be; code refuses no length.
     await scene.build(session_factory)
     move_reason = "The station fills [context] " + " ".join(f"m{n}" for n in range(300)) + "."
     report_reason = "Riders pile in [context] " + " ".join(f"r{n}" for n in range(300)) + "."

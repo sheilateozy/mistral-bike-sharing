@@ -1,4 +1,4 @@
-# tflint settings, written by the coding skill. Turn a rule off for one finding only:
+# tflint settings for the commit gate. Turn a rule off for one finding only:
 #   # tflint-ignore: <rule> # <why it's safe here>
 config {
   call_module_type = "local"

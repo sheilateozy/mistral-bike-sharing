@@ -26,7 +26,7 @@ locals {
   ])
 
   # Log lines of src/velib/agent/job/run.py and job_then_scores.py.
-  # tests/test_agent_alerts.py checks the code still logs each one.
+  # tests/release/test_agent_alerts.py checks the code still logs each one.
   agent_failure_events = [
     "agent_hour_missed",
     "agent_hours_never_ran",
