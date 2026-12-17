@@ -751,3 +751,43 @@ async def test_the_live_week_is_cut_by_paris_day(
     # The week's accuracy covers two days: never shown as one day's.
     assert day["forecast"] is None
     assert _scores(both_weeks, "/api/sources/live/scores")["saves"]["agent"] == 13
+
+
+async def test_a_day_reads_its_own_forecast_row_and_the_whole_set_reads_the_set_s(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    whole = _accuracy(5.2, 2, "2026-12-04", "2026-12-05")
+    await _save(
+        evals,
+        [
+            # Each Paris day's row has the set's details; only its day and figures differ.
+            _row(
+                "forecast_accuracy",
+                None,
+                whole | {"bikes": _accuracy(1.5, 2, "", "")["bikes"]},
+                paris_day=DAY_ONE,
+            ),
+            _row("forecast_accuracy", None, whole),
+        ],
+    )
+
+    def bikes(path: str) -> float | None:
+        forecast = _scores(client, path)["forecast"]
+        return None if forecast is None else forecast["rows"][0]["more_accurate"][0]
+
+    # A day reads its own row; the rows come day rows first, yet the set never reads one.
+    assert bikes(f"{PATH}&day=2026-12-04") == 1.5
+    assert bikes(PATH) == 5.2
+    # A day with no row of its own never borrows the two-day row.
+    assert bikes(f"{PATH}&day=2026-12-05") is None
+
+
+async def test_a_day_with_no_row_of_its_own_reads_a_set_row_of_that_day_alone(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    """A set scored before day rows existed: its one row covers the set's one day."""
+    await _save(
+        evals, [_row("forecast_accuracy", None, _accuracy(5.2, 1, "2026-12-04", "2026-12-04"))]
+    )
+    assert _scores(client, f"{PATH}&day=2026-12-04")["forecast"] is not None
+    assert _scores(client, f"{PATH}&day=2026-12-05")["forecast"] is None
