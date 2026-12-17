@@ -628,7 +628,9 @@ async def test_each_set_gets_its_forecast_accuracy_with_its_first_and_last_day(
         stored = {
             (row.run_kind, row.label): row
             for row in await session.scalars(
-                sqlalchemy.select(Eval).where(Eval.metric == "forecast_accuracy")
+                sqlalchemy.select(Eval).where(
+                    Eval.metric == "forecast_accuracy", Eval.paris_day.is_(None)
+                )
             )
         }
     assert set(stored) == {("replay", "write-test"), ("live", None)}
@@ -653,6 +655,44 @@ async def test_each_set_gets_its_forecast_accuracy_with_its_first_and_last_day(
         )
 
 
+@pytest.mark.parametrize("kind", [tables.RunKind.LIVE, tables.RunKind.REPLAY])
+async def test_each_paris_day_gets_its_own_accuracy_row_beside_the_sets(
+    session_factory: SessionFactory, kind: tables.RunKind
+) -> None:
+    """The page shows one day of the live week, so a day's row holds that day's forecasts
+    only. 23:00 UTC is already the next day in Paris."""
+    clocks = [utc(12, 15, 8), utc(12, 15, 23), utc(12, 16, 8)]
+    await save_calendar(session_factory, datetime.date(2026, 12, 12), 6)
+    await forecasts._build(session_factory, clocks=clocks, run_kind=kind)
+    run_set = RunSet(kind, None if kind == tables.RunKind.LIVE else "write-test")
+    hours = [_hour({"clock": clock, "run_kind": kind, "label": run_set.label}) for clock in clocks]
+    await save(session_factory, tables.AgentHour, hours)
+
+    await write_scores(session_factory, run_set, [forecasts.STATION])
+
+    async with session_factory() as session:
+        rows = await session.scalars(
+            sqlalchemy.select(Eval).where(Eval.metric == "forecast_accuracy")
+        )
+        found = {
+            row.paris_day: (
+                row.details["days"],
+                row.details["first_day"],
+                row.details["last_day"],
+                [hour[1] for hour in row.details["ranges"]["bikes"]],
+            )
+            for row in rows
+            if row.details is not None
+        }
+    first, second = datetime.date(2026, 12, 15), datetime.date(2026, 12, 16)
+    made = [clock.isoformat() for clock in clocks]
+    assert found == {
+        None: (2, first.isoformat(), second.isoformat(), made),
+        first: (1, first.isoformat(), first.isoformat(), made[:1]),
+        second: (1, second.isoformat(), second.isoformat(), made[1:]),
+    }
+
+
 async def test_a_replay_sets_accuracy_counts_ready_clocks_only_and_names_their_first_and_last_day(
     session_factory: SessionFactory,
 ) -> None:
@@ -671,7 +711,9 @@ async def test_a_replay_sets_accuracy_counts_ready_clocks_only_and_names_their_f
 
     async with session_factory() as session:
         row = await session.scalar(
-            sqlalchemy.select(Eval).where(Eval.metric == "forecast_accuracy")
+            sqlalchemy.select(Eval).where(
+                Eval.metric == "forecast_accuracy", Eval.paris_day.is_(None)
+            )
         )
     assert row is not None
     assert row.details is not None

@@ -4,8 +4,8 @@ Writes `day_saves_so_far`: one row per Paris day and hour of the set's days; the
 `day_saves`, one row per day whose last hour is built, and `period_saves`, one row for
 those days together. Code alone and the agent are scored on the hours the set ran,
 counted in both rows' details. And `forecast_accuracy`, one row for the forecasts of
-the set's clocks (live: every forecast made live on its days). No decision gets a
-score of its own.
+the set's clocks (live: every forecast made live on its days), then one row for each
+of its Paris days alone. No decision gets a score of its own.
 
 Every write scores the set again from the decisions that exist now and replaces its
 rows, so a score always matches the decision shown next to it. An hour is written
@@ -24,6 +24,8 @@ are replaced after its last write.
 A replay set can be run again on purpose; its rows then follow the new decisions.
 """
 
+import dataclasses
+import datetime
 from collections.abc import Sequence
 
 import sqlalchemy
@@ -68,11 +70,14 @@ async def write_scores(
 async def _forecast_accuracy(
     session_factory: SessionFactory, run_set: RunSet, stations: Sequence[int]
 ) -> list[EvalRow]:
-    """The set's forecast accuracy row, or none while no forecast of it can be scored.
+    """The set's forecast accuracy: one row for the set, then one for each Paris day of it.
+
+    A day's row is what the page shows while one day of the live week is open. No row
+    while no forecast can be scored.
 
     Live: the forecasts made live on the days the live set ran. A replay set: the
     forecasts at the clocks it ran, as its agent read them. Only a clock whose 3
-    hours are built is scored. The row names the first and last Paris day it covers.
+    hours are built is scored. Each row names the first and last Paris day it covers.
     """
     async with session_factory() as session:
         clocks = list(
@@ -89,20 +94,27 @@ async def _forecast_accuracy(
         built = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
     if built is None or not clocks:
         return []
-    if run_set.run_kind == tables.RunKind.LIVE:
-        days = {clock.astimezone(score.PARIS).date() for clock in clocks}
-        scored, accuracy = await forecast_scores.live_accuracy(
-            session_factory, stations, days=days, built=built
-        )
-    else:
-        ready = sorted(clock for clock in clocks if clock + STEPS * score.HOUR <= built)
-        days = {clock.astimezone(score.PARIS).date() for clock in ready}
-        scored, accuracy = await forecast_scores.accuracy_at(
-            session_factory, ready, stations, live_only=False
-        )
-    if not scored:
+    ready = sorted(clock for clock in clocks if clock + STEPS * score.HOUR <= built)
+    live = run_set.run_kind == tables.RunKind.LIVE
+    ran = sorted({clock.astimezone(score.PARIS).date() for clock in (clocks if live else ready)})
+
+    async def row(days: Sequence[datetime.date]) -> EvalRow | None:
+        if live:
+            scored, accuracy = await forecast_scores.live_accuracy(
+                session_factory, stations, days=days, built=built
+            )
+        else:
+            asked = [clock for clock in ready if clock.astimezone(score.PARIS).date() in days]
+            scored, accuracy = await forecast_scores.accuracy_at(
+                session_factory, asked, stations, live_only=False
+            )
+        return eval_rows.forecast_accuracy(accuracy, run_set, days[0], days[-1]) if scored else None
+
+    whole = await row(ran) if ran else None
+    if whole is None:
         return []
-    return [eval_rows.forecast_accuracy(accuracy, run_set, min(days), max(days))]
+    found = [(day, await row([day])) for day in ran]
+    return [whole] + [dataclasses.replace(one, paris_day=day) for day, one in found if one]
 
 
 async def run_sets(session_factory: SessionFactory) -> list[RunSet]:
