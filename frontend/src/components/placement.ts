@@ -115,6 +115,8 @@ export type Options = {
   attempts?: number;
   /** Whether a card may also sit past its dot's corner: for a crowded hour. */
   wide?: boolean;
+  /** The room kept between two cards: less only for a crowded hour. */
+  air?: number;
 };
 
 /**
@@ -128,7 +130,7 @@ export type Options = {
 export function place(
   items: Item[],
   ground: Ground,
-  { stay, fixed = new Map(), attempts = stay ? 80 : 400, wide = false }: Options = {},
+  { stay, fixed = new Map(), attempts = stay ? 80 : 400, wide = false, air = 10 }: Options = {},
 ): Map<number, Rect> {
   const dot = (id: number) => ground.dots.get(id) ?? { x: ground.width / 2, y: ground.height / 2 };
   const size = new Map(items.map((item) => [item.id, item]));
@@ -166,7 +168,7 @@ export function place(
           if (best && cost >= best.cost) continue;
           for (const kept of ground.keep) if (overlaps(rect, kept)) cost += COVERS;
           for (const [other, there] of at) {
-            if (other !== id && overlaps(rect, there, 10)) cost += COVERS;
+            if (other !== id && overlaps(rect, there, air)) cost += COVERS;
           }
           if (best && cost >= best.cost) continue;
           for (const [station, q] of ground.dots) {

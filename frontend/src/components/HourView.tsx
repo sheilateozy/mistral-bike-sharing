@@ -8,7 +8,7 @@ import {
   type SourceName,
   type Station,
 } from "../api.ts";
-import { addHours, dateInParis, dayInParis, hoursBetween, timeInParis } from "../time.ts";
+import { dateInParis, dayInParis, timeInParis } from "../time.ts";
 import { setView } from "../url.ts";
 import { HourStepper } from "./HourStepper.tsx";
 import { ParisMap } from "./ParisMap.tsx";
@@ -16,27 +16,26 @@ import { rereadEvery, scoresPending } from "./pending.ts";
 import { isBuiltExample } from "./runSets.ts";
 import { Failure, Loading } from "./States.tsx";
 import { DevControls, ViewLinks } from "./TopBar.tsx";
+import type { Steps, WeekDay } from "./week.ts";
 
-/** Left and right arrow keys step one hour, while no trace is open over the page. */
-function useHourKeys(runSet: RunSet, clock: string | null, traceOpen: boolean) {
+/**
+ * Left and right arrow keys step one hour, like the arrows, across into the next day with
+ * runs, while no trace is open over the page.
+ */
+function useHourKeys(steps: Steps | null, traceOpen: boolean) {
   useEffect(() => {
-    if (clock === null || traceOpen) return;
-    const first = runSet.first_clock;
-    const last = runSet.last_clock;
+    if (steps === null || traceOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) {
         return;
       }
-      if (event.key === "ArrowLeft" && first && hoursBetween(first, clock) > 0) {
-        setView({ hour: addHours(clock, -1) });
-      }
-      if (event.key === "ArrowRight" && last && hoursBetween(clock, last) > 0) {
-        setView({ hour: addHours(clock, 1) });
-      }
+      const to =
+        event.key === "ArrowLeft" ? steps.back : event.key === "ArrowRight" ? steps.next : null;
+      if (to) setView(to.newDay ? { label: null, hour: to.hour } : { hour: to.hour });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [clock, runSet, traceOpen]);
+  }, [steps, traceOpen]);
 }
 
 /**
@@ -88,7 +87,8 @@ function useNow(): number {
 export function HourView({
   sources,
   current,
-  sets,
+  week,
+  steps,
   runSet,
   clock,
   stations,
@@ -96,7 +96,8 @@ export function HourView({
 }: {
   sources: Source[];
   current: Source;
-  sets: RunSet[];
+  week: WeekDay[];
+  steps: Steps | null;
   runSet: RunSet;
   clock: string | null;
   stations: Station[];
@@ -119,14 +120,20 @@ export function HourView({
   });
   const now = useNow();
   const [hot, setHot] = useState<number | null>(null);
-  useHourKeys(runSet, clock, traceOpen);
+  useHourKeys(steps, traceOpen);
   // The day of the hour on screen, which may still be the last one while the next loads.
   const dayCards = useDayCards(source, runSet, hour.data?.clock ?? clock);
 
   const controls = (
     <div className="topline">
       <ViewLinks page="hours" />
-      <DevControls sources={sources} current={current} sets={sets} runSet={runSet} />
+      <DevControls
+        sources={sources}
+        current={current}
+        runSet={runSet}
+        week={week}
+        clock={hour.data?.clock ?? clock}
+      />
     </div>
   );
   if (clock === null) {
@@ -162,7 +169,7 @@ export function HourView({
             <p className="scores-pending">Evaluation scores pending</p>
           )}
         </div>
-        <HourStepper runSet={runSet} clock={clock} />
+        {steps && <HourStepper runSet={runSet} steps={steps} clock={clock} />}
       </section>
       {hour.isError && <Failure error={hour.error} />}
       {hour.isPending && <Loading what="Reading this hour" />}

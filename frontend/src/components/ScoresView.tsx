@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { getScores, type RunSet, type Scores, type Source, type Station } from "../api.ts";
+import { dateInParis } from "../time.ts";
 import { AccuracyPart, GroundedPart, Intro, JudgementPart, RidersPart } from "./ScoreParts.tsx";
 import { Failure, Loading } from "./States.tsx";
 import { DevControls, ViewLinks } from "./TopBar.tsx";
+import type { WeekDay } from "./week.ts";
 
 function hasAny(scores: Scores): boolean {
   return [scores.saves, scores.sound, scores.grounded, scores.forecast].some(
@@ -11,26 +13,30 @@ function hasAny(scores: Scores): boolean {
 }
 
 /**
- * The run set's scores, top to bottom: what the agent does, the riders it saves, its
- * judgement and groundedness, then Timestral's accuracy. Every figure is the set's; a
- * part whose rows aren't there yet isn't shown.
+ * The chosen day's scores, top to bottom: what the agent does, the riders it saves, its
+ * judgement and groundedness, then Timestral's accuracy. Every figure is that Paris
+ * day's runs' alone; a part whose rows aren't there yet isn't shown.
  */
 export function ScoresView({
   sources,
   current,
-  sets,
   runSet,
+  week,
+  clock,
   stations,
 }: {
   sources: Source[];
   current: Source;
-  sets: RunSet[];
   runSet: RunSet;
+  week: WeekDay[];
+  clock: string | null;
   stations: Station[];
 }) {
+  // The scope is one value: a Paris day now; the whole week may come later.
+  const day = clock === null ? null : dateInParis(clock);
   const scores = useQuery({
-    queryKey: ["scores", current.name, runSet.run_kind, runSet.label],
-    queryFn: () => getScores(current.name, runSet.label),
+    queryKey: ["scores", current.name, runSet.run_kind, runSet.label, day],
+    queryFn: () => getScores(current.name, runSet.label, day),
   });
   const names = new Map(stations.map((s) => [s.station_id, s.name]));
   const data = scores.data;
@@ -39,7 +45,13 @@ export function ScoresView({
     <main className="scores-main">
       <div className="topline">
         <ViewLinks page="scores" />
-        <DevControls sources={sources} current={current} sets={sets} runSet={runSet} />
+        <DevControls
+          sources={sources}
+          current={current}
+          runSet={runSet}
+          week={week}
+          clock={clock}
+        />
       </div>
       <div className="scores-page">
         <h1>The agent</h1>
@@ -48,12 +60,12 @@ export function ScoresView({
         {scores.isError && <Failure error={scores.error} />}
         {data && !hasAny(data) && (
           <div className="state-box" role="status">
-            <p>No scores for these runs yet.</p>
+            <p>No scores for this day yet.</p>
           </div>
         )}
         {data && (
           <div className="metrics">
-            {data.saves && <RidersPart saves={data.saves} />}
+            {data.saves && day && <RidersPart saves={data.saves} week={week} day={day} />}
             {data.sound && data.examples && (
               <JudgementPart judged={data.sound} examples={data.examples} names={names} />
             )}

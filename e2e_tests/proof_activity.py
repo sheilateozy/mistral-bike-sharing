@@ -53,16 +53,10 @@ def flow(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
     page.goto(f"{url}/?source=development")
     expect(page.get_by_role("heading", level=1)).to_contain_text("in Paris")
     proof.chapter("The hour view", "It opens on the runs made most recently")
-    sets = page.request.get(f"{url}/api/sources/development/overview").json()["run_sets"]
     proof.hold()
 
-    proof.chapter("Every set of runs, newest first", "Named by when it ran and what it covers")
-    page.get_by_role("button", name=re.compile("^Run set: ")).click()
-    choices = page.get_by_role("list", name="Run sets").get_by_role("button")
-    expect(choices.first).to_have_attribute("aria-current", "true")
-    proof.hold(3)
-    index = next(i for i, s in enumerate(sets) if s["label"] == "dev-job-check")
-    choices.nth(index).click()
+    proof.chapter("A run set by its link", "Older sets still open from their address")
+    page.goto(f"{url}/?source=development&label=dev-job-check&hour=2026-12-04T09:00:00Z")
     expect(page.get_by_role("heading", level=1)).to_contain_text("Friday 4 December, 10:00")
     proof.hold(2)
 

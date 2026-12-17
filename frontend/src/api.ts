@@ -422,7 +422,15 @@ export interface Scores {
 }
 
 /** The Scores view of the live set, or of replay set `label`. */
-export function getScores(source: SourceName, label: string | null): Promise<Scores> {
-  const query = label === null ? "" : `?${new URLSearchParams({ label }).toString()}`;
+/** The Scores view of a run set, cut to one Paris day ("2026-12-10") when `day` is given. */
+export function getScores(
+  source: SourceName,
+  label: string | null,
+  day: string | null,
+): Promise<Scores> {
+  const params = new URLSearchParams();
+  if (label !== null) params.set("label", label);
+  if (day !== null) params.set("day", day);
+  const query = params.size ? `?${params.toString()}` : "";
   return getJson(`/api/sources/${source}/scores${query}`);
 }

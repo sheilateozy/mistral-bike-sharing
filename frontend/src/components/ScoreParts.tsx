@@ -12,6 +12,7 @@ import { setView, viewHref } from "../url.ts";
 import { moveText } from "./moves.ts";
 import { RangeCharts } from "./RangeCharts.tsx";
 import { wholeRiders } from "./scores.ts";
+import type { WeekDay } from "./week.ts";
 
 type Names = Map<number, string>;
 
@@ -32,6 +33,11 @@ const weekdayDay = new Intl.DateTimeFormat("en-GB", {
   weekday: "short",
   day: "numeric",
 });
+
+/** "Dec", the month of a Paris calendar day. */
+function monthOf(day: string): string {
+  return new Date(`${day}T12:00:00Z`).toLocaleString("en-GB", { timeZone: "UTC", month: "short" });
+}
 
 /** A Paris calendar day ("2026-12-12") as "Sat 12". */
 function shortDay(day: string): string {
@@ -232,68 +238,66 @@ function LongBar({ value, scale }: { value: number; scale: Scale }) {
 }
 
 /**
- * Riders saved each day: two upright bars a day, the forecast alone's and the agent's,
- * on one scale from zero; a bar goes below the line when the moves did worse than none.
+ * Riders saved by Forecast + Agent, one upright bar a day across the week's seven days.
+ * Only the days in scope that have a score get a bar and its figure; a scored 0 shows
+ * "0", a day below zero goes under the line, and every other day keeps a faint label.
  */
-function Daily({ days }: { days: DaySaves[] }) {
-  const scale = scaleOf(days.flatMap((d) => [d.agent, d.code]));
+function WeekBars({ days, week }: { days: DaySaves[]; week: WeekDay[] }) {
+  const byDay = new Map(days.map((d) => [d.paris_day, d.agent]));
+  const scale = scaleOf(days.map((d) => d.agent));
   const below = scale.lo < 0;
   // From the top of the plot: where a value sits, in percent.
   const y = (value: number) => 100 - at(value, scale);
-  const headId = useId();
   return (
-    <figure className="daily" aria-labelledby={headId}>
-      <h3 id={headId}>Riders saved each day</h3>
-      <p className="split-key">
-        <span>
-          <i className="sq" data-who="code" />
-          Forecast alone
-        </span>
-        <span>
-          <i className="sq" />
-          Forecast + Agent
-        </span>
-      </p>
-      <ol style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
-        {days.map((day) => (
+    <ol
+      className="week-bars"
+      style={{ gridTemplateColumns: `repeat(${week.length}, minmax(0, 1fr))` }}
+    >
+      {week.map(({ day }) => {
+        const value = byDay.get(day);
+        const top = value === undefined ? 0 : y(Math.max(0, value));
+        const bottom = value === undefined ? 0 : y(Math.min(0, value));
+        return (
           <li
-            key={day.paris_day}
-            aria-label={`${shortDay(day.paris_day)}: forecast alone ${riders(day.code)}, forecast + agent ${riders(day.agent)}`}
+            key={day}
+            data-scored={value !== undefined}
+            aria-label={value === undefined ? undefined : `${shortDay(day)}: ${riders(value)}`}
+            aria-hidden={value === undefined ? true : undefined}
           >
             <span className="plot" data-below={below} aria-hidden="true">
-              {(
-                [
-                  ["code", day.code],
-                  ["agent", day.agent],
-                ] as const
-              ).map(([who, value]) => {
-                const top = y(Math.max(0, value));
-                const bottom = y(Math.min(0, value));
-                return (
-                  <span key={who} className="column" data-who={who}>
-                    {below && <span className="zero" style={{ top: `${y(0)}%` }} />}
-                    <i style={{ top: `${top}%`, height: `${bottom - top}%` }} />
-                    <b
-                      data-below={value < 0}
-                      style={value < 0 ? { top: `${bottom}%` } : { bottom: `${100 - top}%` }}
-                    >
-                      {riders(value)}
-                    </b>
-                  </span>
-                );
-              })}
+              {below && <span className="zero" style={{ top: `${y(0)}%` }} />}
+              {value !== undefined && (
+                <>
+                  <i style={{ top: `${top}%`, height: `${bottom - top}%` }} />
+                  <b
+                    data-below={value < 0}
+                    style={value < 0 ? { top: `${bottom}%` } : { bottom: `${100 - top}%` }}
+                  >
+                    {riders(value)}
+                  </b>
+                </>
+              )}
             </span>
             <span className="day" aria-hidden="true">
-              {shortDay(day.paris_day)}
+              {shortDay(day)}
             </span>
           </li>
-        ))}
-      </ol>
-    </figure>
+        );
+      })}
+    </ol>
   );
 }
 
-export function RidersPart({ saves }: { saves: Saves }) {
+/**
+ * Riders saved in scope: Forecast + Agent's total, its bar a day across the week, then
+ * the smaller comparison with the forecast alone. The total is the drawn days' sum,
+ * rounded once.
+ */
+export function RidersPart({ saves, week, day }: { saves: Saves; week: WeekDay[]; day: string }) {
+  const drawn = saves.days.filter((d) => d.paris_day === day);
+  const total = drawn.reduce((sum, d) => sum + d.agent, 0);
+  // "Thu 10 Dec", which never breaks across lines.
+  const date = `${shortDay(day)} ${monthOf(day)}`.replaceAll(" ", "\u00a0");
   const scale = scaleOf([saves.agent, saves.code]);
   return (
     <Metric
@@ -307,22 +311,25 @@ export function RidersPart({ saves }: { saves: Saves }) {
       }
       how={<p>We replay the real day as if the operator had made the recommended bike moves.</p>}
     >
-      {saves.result && <Lead sentence={saves.result} />}
-      <dl className="bars">
-        <div data-who="code">
-          <dt>Forecast alone</dt>
-          <dd>
-            <LongBar value={saves.code} scale={scale} />
-          </dd>
-        </div>
-        <div data-who="agent">
-          <dt>Forecast + Agent</dt>
-          <dd>
-            <LongBar value={saves.agent} scale={scale} />
-          </dd>
-        </div>
-      </dl>
-      {saves.days.length >= 2 && <Daily days={saves.days} />}
+      <Top figure={riders(total)} words={`riders saved by Forecast + Agent on ${date}`} />
+      <WeekBars days={drawn} week={week} />
+      <div className="compare">
+        {saves.result && <Lead sentence={saves.result} />}
+        <dl className="bars">
+          <div data-who="code">
+            <dt>Forecast alone</dt>
+            <dd>
+              <LongBar value={saves.code} scale={scale} />
+            </dd>
+          </div>
+          <div data-who="agent">
+            <dt>Forecast + Agent</dt>
+            <dd>
+              <LongBar value={saves.agent} scale={scale} />
+            </dd>
+          </div>
+        </dl>
+      </div>
     </Metric>
   );
 }

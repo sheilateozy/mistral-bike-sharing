@@ -406,13 +406,64 @@ def examples(judged: list[schemas.Judged]) -> schemas.Examples:
     )
 
 
-async def scores(session: Session, kind: RunKind, label: str | None) -> schemas.Scores:
-    """Everything the Scores view shows for run set (`kind`, `label`): every figure is the set's."""
+def _paris_day(clock: datetime.datetime) -> datetime.date:
+    """The Paris day an hour's clock falls on."""
+    return clock.astimezone(PARIS).date()
+
+
+def _in_scope(row: _Row, day: datetime.date) -> bool:
+    """Whether `row` belongs to Paris day `day` alone.
+
+    A day's row counts by its day, a run's row by its hour. The set's whole-period total
+    is never a day's. Forecast rows are chosen apart, by `_accuracy`.
+    """
+    if row.metric in ("period_saves", "forecast_accuracy"):
+        return False
+    if row.paris_day is not None:
+        return row.paris_day == day
+    return row.clock is not None and _paris_day(row.clock) == day
+
+
+def _covers_only(row: _Row, day: datetime.date) -> bool:
+    """Whether a forecast row's own days are `day` and no other."""
+    details = row.details if isinstance(row.details, Mapping) else {}
+    return details.get("first_day") == details.get("last_day") == day.isoformat()
+
+
+def _accuracy(rows: list[_Row], day: datetime.date | None) -> schemas.ForecastAccuracy | None:
+    """The forecast accuracy for the scope, never simply the first row found.
+
+    The set has one row for all its days (no `paris_day`) and, once scored again, one for
+    each Paris day. A day reads its own row; a set scored before those rows existed lends
+    its one row only when it covers that day alone. With no day, the set's own row.
+    """
+    found = [row for row in rows if row.metric == "forecast_accuracy"]
+    whole = [row for row in found if row.paris_day is None]
+    if day is None:
+        chosen = whole
+    else:
+        chosen = [row for row in found if row.paris_day == day] or [
+            row for row in whole if _covers_only(row, day)
+        ]
+    kept = _kept(chosen, _forecast)
+    return kept[0] if kept else None
+
+
+async def scores(
+    session: Session, kind: RunKind, label: str | None, day: datetime.date | None = None
+) -> schemas.Scores:
+    """Everything the Scores view shows for run set (`kind`, `label`).
+
+    `day` is the scope: with a Paris day, every figure is that day's runs' alone; with
+    none, the whole set's.
+    """
     rows = await _rows(session, kind, label) if await evals.present(session) else []
+    accuracy = _accuracy(rows, day)
+    if day is not None:
+        rows = [row for row in rows if _in_scope(row, day)]
     sound = _kept((r for r in rows if r.metric == "trace_judge"), _judged)
     decided = await _decided(session, [run.agent_run_id for run in sound])
     sound = [run.model_copy(update={"decided": decided.get(run.agent_run_id)}) for run in sound]
-    forecast = _kept((r for r in rows if r.metric == "forecast_accuracy"), _forecast)
     return schemas.Scores(
         run_kind=kind,
         label=label,
@@ -420,5 +471,5 @@ async def scores(session: Session, kind: RunKind, label: str | None) -> schemas.
         sound=sound or None,
         examples=examples(sound) if sound else None,
         grounded=grounded(rows),
-        forecast=forecast[0] if forecast else None,
+        forecast=accuracy,
     )

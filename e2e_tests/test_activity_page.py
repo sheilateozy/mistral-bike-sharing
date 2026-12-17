@@ -50,15 +50,14 @@ def _headline(page: playwright.sync_api.Page) -> playwright.sync_api.Locator:
     return headline
 
 
-def test_the_hour_shows_in_paris_time_with_the_run_set_by_the_switch(
+def test_the_hour_shows_in_paris_time_with_the_week_s_days_by_the_switch(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     _open_hour(page, base_url)
     _headline(page)
-    # The picker names the set from its data, never by its internal label.
-    picker = page.get_by_role("button", name=re.compile("^Run set: Run "))
-    expect(picker).to_be_visible()
-    expect(picker).not_to_contain_text(SET)
+    # The days name themselves; a set's internal label never shows.
+    expect(page.get_by_role("navigation", name="Days").get_by_role("button")).to_have_count(7)
+    expect(page.get_by_text(SET)).to_have_count(0)
     # A backtest never wears a "Live" or "Replay" label: only the switch names the weeks.
     expect(
         page.get_by_text(re.compile("replay|scratch|live database", re.IGNORECASE))
@@ -72,10 +71,10 @@ def test_the_switch_names_the_two_weeks_and_the_i_says_what_each_is(
     # An old link that names the scratch source opens the development week.
     page.goto(f"{base_url}/?source=scratch&label={SET}&hour={HOUR}")
     weeks = page.get_by_role("group", name="Runs")
-    expect(weeks.get_by_role("button", name="Development runs (5\u201311 Dec)")).to_have_attribute(
+    expect(weeks.get_by_role("button", name="Development runs", exact=True)).to_have_attribute(
         "aria-pressed", "true"
     )
-    expect(weeks.get_by_role("button", name="Live runs (12\u201318 Dec)")).to_be_visible()
+    expect(weeks.get_by_role("button", name="Live runs", exact=True)).to_be_visible()
     about = page.get_by_role("button", name="About development and live runs")
     note = page.get_by_role("tooltip")
     expect(note).to_be_hidden()
@@ -91,26 +90,6 @@ def test_the_switch_names_the_two_weeks_and_the_i_says_what_each_is(
     expect(note).to_be_visible()
     page.keyboard.press("Escape")
     expect(note).to_be_hidden()
-
-
-def test_the_closed_picker_names_the_days_a_set_covers(
-    page: playwright.sync_api.Page, base_url: str
-) -> None:
-    """One day by itself; several as a span, from the first to the last."""
-    sets = page.request.get(f"{base_url}/api/sources/development/overview").json()["run_sets"]
-
-    def day(clock: str) -> datetime.date:
-        return datetime.datetime.fromisoformat(clock).astimezone(PARIS).date()
-
-    several = next(s for s in sets if day(s["first_clock"]) != day(s["last_clock"]))
-    page.goto(f"{base_url}/?source=development&label={several['label']}")
-    expect(page.get_by_role("button", name=re.compile("^Run set: "))).to_have_text(
-        re.compile(r"· \w{3} \d+ \w{3} to \w{3} \d+ \w{3}$")
-    )
-    page.goto(f"{base_url}/{PAGE}")
-    expect(page.get_by_role("button", name=re.compile("^Run set: "))).to_have_text(
-        re.compile(r"· Fri 4 Dec$")
-    )
 
 
 def _layout(page: playwright.sync_api.Page) -> dict[str, Any]:
@@ -237,50 +216,6 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
     assert _layout(page)["places"]["Danton - Serpente"] == first["places"]["Danton - Serpente"]
 
 
-def test_the_run_list_puts_the_latest_run_first_with_its_hours(
-    page: playwright.sync_api.Page, base_url: str
-) -> None:
-    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
-    sets = overview["run_sets"]
-    newest = max((s for s in sets if s["last_run_at"]), key=lambda s: s["last_run_at"])
-    # Other sessions write runs to the development week's database while this runs: the page gets
-    # the same run sets this test read, so the two can't fall out of step.
-    page.route("**/api/sources/development/overview", lambda route: route.fulfill(json=overview))
-    page.goto(f"{base_url}/?source=development")
-    # The newest set heads the list, each named from its data; the page opens on the
-    # newest finished set of real runs, and a set still running says so.
-    page.get_by_role("button", name=re.compile("^Run set: ")).click()
-    choices = page.get_by_role("list", name="Run sets").get_by_role("button")
-    expect(choices).to_have_count(len(sets))
-    running = [any(h["state"] == "running" for h in s["hours"]) for s in sets]
-    opened = next(
-        i
-        for i, s in enumerate(sets)
-        if s["hours"] and not running[i] and not (s["label"] or "").startswith("built-examples")
-    )
-    expect(choices.nth(opened)).to_have_attribute("aria-current", "true")
-    # Every set of built examples says so, whatever its number; no other set does.
-    for i, s in enumerate(sets):
-        built = (s["label"] or "").startswith("built-examples")
-        expect(choices.nth(i).get_by_text("Built example", exact=False)).to_have_count(int(built))
-    for i, is_running in enumerate(running):
-        expect(choices.nth(i).get_by_text("running", exact=True)).to_have_count(int(is_running))
-    expect(choices.first).to_contain_text(
-        re.compile(r"^(Run|Built example, run) (today|yesterday|\w+ \d+ \w+), \d\d:\d\d")
-    )
-    runs = newest["station_runs"]
-    expect(choices.first).to_contain_text(f"{runs} station {'run' if runs == 1 else 'runs'}")
-    # No raw label anywhere; every entry with station runs names the rules they ran
-    # under, and one with none says so.
-    texts = choices.all_inner_texts()
-    assert not [label for label in (s["label"] for s in sets) if any(label in t for t in texts)]
-    for text, run_set in zip(texts, sets, strict=True):
-        if run_set["station_runs"]:
-            assert re.search(r"rules of \d+ \w+, v\d+", text), text
-        else:
-            assert "0 station runs" in text, text
-
-
 PLANTED = "One fault was planted in this hour's data, and the forecast was not recomputed."
 
 
@@ -299,26 +234,26 @@ def test_every_built_examples_hour_says_a_fault_was_planted_and_no_real_hour_doe
         expect(notice).to_have_count(int(run_set["label"] != SET))
 
 
-def test_a_set_switch_never_shows_the_old_sets_hour_under_the_new_one(
+def test_a_day_switch_never_shows_the_old_days_hour_under_the_new_one(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    sets = page.request.get(f"{base_url}/api/sources/development/overview").json()["run_sets"]
-    index, other = next((i, s["label"]) for i, s in enumerate(sets) if s["label"] != SET)
-    _open_hour(page, base_url)
+    page.goto(f"{base_url}/?source=development")
     expect(page.get_by_role("article").first).to_be_visible()
+    days = page.get_by_role("navigation", name="Days")
+    other = days.get_by_role("button", disabled=False).first
     held: list[playwright.sync_api.Route] = []
-    page.route(f"**/hours/**label={other}", held.append)
-    # Wait until the new set's hour is asked for and held, so it is still loading below.
-    with page.expect_request(f"**/hours/**label={other}"):
-        page.get_by_role("button", name=re.compile("^Run set: ")).click()
-        page.get_by_role("list", name="Run sets").get_by_role("button").nth(index).click()
+    page.route("**/api/sources/development/hours/**", held.append)
+    # Wait until the new day's hour is asked for and held, so it is still loading below.
+    with page.expect_request("**/api/sources/development/hours/**"):
+        other.click()
+    expect(other).to_have_attribute("aria-current", "date")
     expect(page.get_by_role("status")).to_contain_text("Reading this hour")
     expect(page.get_by_role("article")).to_have_count(0)
     expect(page.get_by_role("button", name=re.compile("checked"))).to_have_count(0)
     for route in held:
         route.continue_()
-    page.unroute(f"**/hours/**label={other}")
-    expect(page.get_by_role("article").first).to_be_visible()
+    page.unroute("**/api/sources/development/hours/**")
+    expect(page.get_by_role("heading", level=1)).to_be_visible()
 
 
 def test_each_station_with_a_run_has_a_card_in_the_operators_words(
@@ -755,37 +690,6 @@ def test_the_context_shows_the_note_the_run_was_given(
     expect(last).to_contain_text(note["written"].split(" ")[-1])
     expect(detail).to_contain_text(note["text"].split("\n")[0][:60])
     expect(detail).not_to_contain_text(f"Your note from {note['written']}")
-
-
-def test_a_running_set_is_marked_and_never_opened_first(
-    page: playwright.sync_api.Page, base_url: str
-) -> None:
-    """The development data has no running set, so the test makes the newest one look running."""
-    real = page.request.get(f"{base_url}/api/sources/development/overview").json()
-    newest = next(
-        s
-        for s in real["run_sets"]
-        if s["hours"] and not (s["label"] or "").startswith("built-examples")
-    )
-
-    def running(route: playwright.sync_api.Route) -> None:
-        body = route.fetch().json()
-        for run_set in body["run_sets"]:
-            if run_set["label"] == newest["label"]:
-                run_set["hours"][-1]["state"] = "running"
-        route.fulfill(json=body)
-
-    page.route("**/api/sources/development/overview", running)
-    page.goto(f"{base_url}/?source=development")
-    page.get_by_role("button", name=re.compile("^Run set: ")).click()
-    choices = page.get_by_role("list", name="Run sets").get_by_role("button")
-    marked = choices.filter(has=page.get_by_text("running", exact=True))
-    expect(marked).to_have_count(1)
-    expect(marked).not_to_have_attribute("aria-current", "true")
-    built = choices.filter(has_text="Built example")
-    expect(built.first).to_be_visible()
-    for choice in built.all():
-        expect(choice).not_to_have_attribute("aria-current", "true")
 
 
 PARIS = zoneinfo.ZoneInfo("Europe/Paris")
@@ -1254,9 +1158,9 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     expect(page.get_by_role("link", name="Evaluation scores")).to_have_attribute(
         "aria-current", "page"
     )
-    # Every figure is the set's: no date title and no choice of day.
+    # Every figure is the chosen day's: the strip of days chooses it, with no date title.
     expect(page.get_by_role("heading", level=1)).to_have_text(["The agent", "The forecast"])
-    expect(page.get_by_role("navigation", name="Days")).to_have_count(0)
+    expect(page.get_by_role("navigation", name="Days")).to_have_count(1)
     expect(page.get_by_role("table", name="The live data the agent checks")).to_be_visible()
 
     riders = page.get_by_role("region", name="Riders saved")
@@ -1345,47 +1249,40 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     expect(accuracy.get_by_role("row")).to_have_count(4)
 
 
-def test_riders_saved_each_day_shows_two_bars_a_day_on_one_scale_from_zero(
+def test_riders_saved_shows_the_day_s_bar_among_the_week_s_seven_days(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    days = [
-        {"paris_day": "2026-12-12", "agent": 55.0, "code": 52.0},
-        {"paris_day": "2026-12-13", "agent": -4.0, "code": 6.0},
-        {"paris_day": "2026-12-14", "agent": 163.0, "code": 148.0},
-    ]
-    saves = {"agent": 214.0, "code": 206.0, "days": days, "result": None}
+    """A fake day below zero: no real day has one, so the scores answer is made up here."""
+    days = [{"paris_day": "2026-12-08", "agent": -4.4, "code": 6.0}]
+    saves = {"agent": -4.4, "code": 6.0, "days": days, "result": None}
     scores = _scores_answer(saves=saves, sound=None, examples=None, grounded=None, forecast=None)
     page.route("**/api/sources/development/scores?*", lambda route: route.fulfill(json=scores))
-    page.goto(f"{base_url}/{PAGE}&page=scores")
-    chart = page.get_by_role("figure", name="Riders saved each day")
-    expect(chart.get_by_role("listitem")).to_have_count(3)
-    labels = chart.get_by_role("listitem").evaluate_all("days => days.map(d => d.ariaLabel)")
-    assert labels == [
-        "Sat 12: forecast alone 52, forecast + agent 55",
-        "Sun 13: forecast alone 6, forecast + agent \N{MINUS SIGN}4",
-        "Mon 14: forecast alone 148, forecast + agent 163",
-    ]
-    expect(chart.get_by_text("Mon 14", exact=True)).to_be_visible()
-    # Each bar's top and bottom, and the zero line's, as the chart draws them.
-    drawn = chart.evaluate(
-        """f => ({
-            bars: [...f.querySelectorAll(".column i")].map(b => {
+    page.goto(f"{base_url}/?source=development&hour=2026-12-08T09:00:00Z&page=scores")
+    riders = page.get_by_role("region", name="Riders saved")
+    # One total for Forecast + Agent, rounded once, saying what it covers.
+    expect(riders.get_by_text("riders saved by Forecast + Agent on Tue 8 Dec")).to_be_visible()
+    total = riders.get_by_role("paragraph").filter(has_text="riders saved by")
+    expect(total).to_have_text("\N{MINUS SIGN}4riders saved by Forecast + Agent on Tue 8 Dec")
+    # Seven slots, the chosen day alone with a bar; it hangs below the zero line.
+    week = riders.get_by_role("list").first
+    expect(week.get_by_role("listitem")).to_have_count(1)
+    expect(week.get_by_role("listitem")).to_have_attribute("aria-label", "Tue 8: \N{MINUS SIGN}4")
+    drawn = week.evaluate(
+        """w => ({
+            slots: w.children.length,
+            bars: [...w.querySelectorAll("li i")].map(b => {
                 const r = b.getBoundingClientRect();
                 return [r.top, r.bottom];
             }),
-            zero: f.querySelector(".zero").getBoundingClientRect().top,
+            zero: w.querySelector(".zero").getBoundingClientRect().top,
         })"""
     )
-    bars, zero = drawn["bars"], drawn["zero"]
-    # The day the agent did worse than no move: its bar hangs below the zero line.
-    below = bars[3]
-    assert below[0] >= zero - 1
-    assert below[1] > zero + 1
-    # One scale for every day: the tallest bar is the biggest figure.
-    heights = [bottom - top for top, bottom in bars]
-    assert max(heights) == heights[5]
-    # Totals at or below zero: no percentage, the bars alone.
-    expect(page.get_by_text(re.compile(r"more riders than"))).to_have_count(0)
+    assert drawn["slots"] == 7
+    [(top, bottom)] = drawn["bars"]
+    assert top >= drawn["zero"] - 1
+    assert bottom > drawn["zero"] + 1
+    # The smaller comparison stays below it, for the same day.
+    expect(riders.get_by_role("definition")).to_have_text(["6 riders", "\N{MINUS SIGN}4 riders"])
 
 
 def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, str, dict, dict]:
@@ -1621,3 +1518,95 @@ def test_an_ended_hour_says_its_scores_are_pending_until_they_come_or_a_day_pass
     expect(pending).to_be_visible()
     page.clock.fast_forward("24:00:00")
     expect(pending).to_have_count(0)
+    page.unroute_all(behavior="ignoreErrors")
+
+
+def _live_week(page: playwright.sync_api.Page) -> None:
+    """Fake a live week in this browser only: runs on Sun 13 at 08:00 and 09:00 and on Tue 15
+    from 00:00 to 02:00, all Paris time, in one live set. No database holds these."""
+    hours = [
+        {"clock": clock, "state": "ok"}
+        for clock in (
+            "2026-12-13T07:00:00Z",
+            "2026-12-13T08:00:00Z",
+            "2026-12-14T23:00:00Z",
+            "2026-12-15T00:00:00Z",
+            "2026-12-15T01:00:00Z",
+        )
+    ]
+    live = {
+        "run_kind": "live",
+        "label": None,
+        "hours": hours,
+        "first_clock": hours[0]["clock"],
+        "last_clock": hours[-1]["clock"],
+        "last_run_at": "2026-12-15T01:12:00Z",
+        "station_runs": 5,
+        "prompt_versions": [],
+    }
+
+    def sources(route: playwright.sync_api.Route) -> None:
+        body = route.fetch().json()
+        for source in body["sources"]:
+            if source["name"] == "live":
+                source.update(state="ready", message=None)
+        route.fulfill(json=body)
+
+    def overview(route: playwright.sync_api.Route) -> None:
+        dev = route.fetch(url=route.request.url.replace("/live/", "/development/")).json()
+        route.fulfill(json={**dev, "source": "live", "run_sets": [live]})
+
+    page.route("**/api/sources", sources)
+    page.route("**/api/sources/live/overview", overview)
+
+
+def test_the_day_strip_opens_a_day_and_the_arrows_run_on_across_midnight(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    _live_week(page)
+    page.goto(f"{base_url}/?source=development&hour=2026-12-08T21:00:00Z")
+    heading = page.get_by_role("heading", level=1)
+    expect(heading).to_contain_text("Tuesday 8 December, 22:00")
+    days = page.get_by_role("navigation", name="Days").get_by_role("button")
+    expect(days).to_have_text([f"{d}{n}" for d, n in zip(DAY_NAMES, range(5, 12), strict=True)])
+    tuesday = days.nth(3)
+    expect(tuesday).to_have_attribute("aria-current", "date")
+    # A day with no runs is dimmed and can't be opened.
+    expect(days.nth(1)).to_be_disabled()
+    # A new day keeps the time of day when it ran then.
+    days.nth(5).click()
+    expect(heading).to_contain_text("Thursday 10 December, 22:00")
+    expect(page).not_to_have_url(re.compile("label="))
+    # The scores follow the strip: the chosen day's alone.
+    with page.expect_request(re.compile(r"/scores\?.*day=2026-12-10")):
+        page.get_by_role("link", name="Evaluation scores").click()
+    expect(days.nth(5)).to_have_attribute("aria-current", "date")
+    page.get_by_role("link", name="Agent decisions").click()
+
+    # The live week, from fake answers: the newest day with runs opens on its last run.
+    page.get_by_role("button", name="Live runs", exact=True).click()
+    expect(heading).to_contain_text("Tuesday 15 December, 02:00")
+    expect(days).to_have_text([f"{d}{n}" for d, n in zip(DAY_NAMES, range(12, 19), strict=True)])
+    # A day that never ran at this time of day opens on its last run instead.
+    days.nth(1).click()
+    expect(heading).to_contain_text("Sunday 13 December, 09:00")
+    # The arrows walk across midnight to the next day with runs, skipping Monday.
+    for _ in range(14):
+        page.get_by_role("button", name="Next hour").click()
+    expect(heading).to_contain_text("Sunday 13 December, 23:00")
+    page.get_by_role("button", name="Next hour").click()
+    expect(heading).to_contain_text("Tuesday 15 December, 00:00")
+    page.keyboard.press("ArrowLeft")
+    expect(heading).to_contain_text("Sunday 13 December, 23:00")
+    # They stop only at the week's first and last hours with runs.
+    days.nth(3).click()
+    expect(heading).to_contain_text("Tuesday 15 December, 02:00")
+    expect(page.get_by_role("button", name="Next hour")).to_be_disabled()
+    days.nth(1).click()
+    page.get_by_role("button", name="Previous hour").click()
+    expect(heading).to_contain_text("Sunday 13 December, 08:00")
+    expect(page.get_by_role("button", name="Previous hour")).to_be_disabled()
+    page.unroute_all(behavior="ignoreErrors")
+
+
+DAY_NAMES = ("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri")

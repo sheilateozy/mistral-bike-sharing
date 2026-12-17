@@ -5,16 +5,46 @@ import { defaultSet } from "./components/runSets.ts";
 import { ScoresView } from "./components/ScoresView.tsx";
 import { Failure, Loading } from "./components/States.tsx";
 import { DevControls } from "./components/TopBar.tsx";
+import {
+  daysOfSet,
+  runDays,
+  type Steps,
+  stepsFrom,
+  type WeekDay,
+  weekOf,
+} from "./components/week.ts";
+import { dateInParis } from "./time.ts";
 import { TracePanel } from "./trace/TracePanel.tsx";
 import { useView, type View } from "./url.ts";
 
 /**
- * The run set the view names, or the one to open first: the newest finished set of
- * real runs. The server lists the sets newest first.
+ * What the page shows: the run set the view names (a link to an older set or a built
+ * example), or the chosen day's set; the hour on screen; and the week's days. With no
+ * hour, the newest day with runs opens at its last hour with a run.
  */
-function chooseSet(sets: RunSet[], view: View): RunSet | undefined {
+function choose(
+  source: Source,
+  sets: RunSet[],
+  view: View,
+): { runSet: RunSet | undefined; clock: string | null; week: WeekDay[]; steps: Steps | null } {
+  const week = weekOf(source.name, sets);
   const named = view.label === null ? undefined : sets.find((s) => s.label === view.label);
-  return named ?? defaultSet(sets);
+  if (named) {
+    const clock = view.hour ?? named.last_clock;
+    return {
+      runSet: named,
+      clock,
+      week,
+      steps: clock ? stepsFrom(daysOfSet(named), clock, true) : null,
+    };
+  }
+  const day =
+    view.hour === null
+      ? runDays(week).at(-1)
+      : week.find((one) => one.day === dateInParis(view.hour ?? ""));
+  const set = day?.set ?? defaultSet(sets);
+  const clock = view.hour ?? (day?.set ? day.runs.at(-1) : set?.last_clock) ?? null;
+  return { runSet: set, clock, week, steps: clock ? stepsFrom(week, clock) : null };
 }
 
 /** The page: the chosen source's hour, and a run's trace when one is open. */
@@ -48,7 +78,7 @@ function SourceDown({ sources, source }: { sources: Source[]; source: Source | u
     <main>
       <header className="headline">
         <h1>{source ? `${source.title}: nothing to show` : "No source is offered here"}</h1>
-        <DevControls sources={sources} current={source} sets={[]} runSet={undefined} />
+        <DevControls sources={sources} current={source} runSet={undefined} week={[]} clock={null} />
       </header>
       <div className="state-box" role="status">
         <p>{source?.message ?? "This server offers no runs to read."}</p>
@@ -73,9 +103,8 @@ function SourceView({ sources, source, view }: { sources: Source[]; source: Sour
   if (overview.isError) return <Failure error={overview.error} />;
 
   const sets = overview.data.run_sets;
-  const runSet = chooseSet(sets, view);
+  const { runSet, clock, week, steps } = choose(source, sets, view);
   if (!runSet) return <Failure error={new Error("There are no runs here yet.")} />;
-  const clock = view.hour ?? runSet.last_clock;
 
   return (
     <>
@@ -83,16 +112,18 @@ function SourceView({ sources, source, view }: { sources: Source[]; source: Sour
         <ScoresView
           sources={sources}
           current={source}
-          sets={sets}
           runSet={runSet}
+          week={week}
+          clock={clock}
           stations={overview.data.stations}
         />
       ) : (
         <HourView
           sources={sources}
           current={source}
-          sets={sets}
           runSet={runSet}
+          week={week}
+          steps={steps}
           clock={clock}
           stations={overview.data.stations}
           traceOpen={Boolean(view.run)}
