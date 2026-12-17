@@ -141,7 +141,16 @@
 
 .mark-pop {
   width: min(360px, calc(100vw - 16px));
+  padding: 0;
+}
+
+/* The box's text. One taller than the window scrolls here, under the close button. */
+.mark-pop-scroll {
+  display: block;
+  max-height: calc(100vh - 18px);
   padding: 14px 40px 16px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .mark-pop:popover-open {

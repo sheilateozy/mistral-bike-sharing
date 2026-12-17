@@ -1286,6 +1286,29 @@ def test_a_click_on_a_judged_source_badge_pins_the_judges_evaluation_with_a_way_
     expect(page).to_have_url(re.compile(r"step=answer.*cite=|cite=.*step=answer"))
 
 
+def test_a_judges_box_is_always_whole_on_screen_and_a_taller_one_scrolls(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour=2026-12-10T09:00:00Z")
+    cards = page.get_by_role("article")
+    expect(cards).to_have_count(8)
+    for name in ("Beaubourg - Michel-le-Comte", "Quai des Célestins - Henri IV"):
+        page.set_viewport_size({"width": 1280, "height": 800})
+        card = page.get_by_role("article", name=name, exact=True)
+        card.get_by_role("button", name=re.compile(r"Show the judge's evaluation$")).first.click()
+        box = page.get_by_role("dialog", name="The LLM judge's evaluation")
+        link = box.get_by_role("link", name=re.compile(r"in the trace$")).last
+        for height in (800, 560, 160):
+            page.set_viewport_size({"width": 1280, "height": height})
+            # Whole on screen, or, taller than the window, its last line a scroll away.
+            expect(box).to_be_in_viewport(ratio=1)
+            link.scroll_into_view_if_needed()
+            expect(link).to_be_in_viewport(ratio=1)
+            expect(box.get_by_role("button", name="Close")).to_be_in_viewport(ratio=1)
+        page.keyboard.press("Escape")
+
+
 def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(
     page: playwright.sync_api.Page, base_url: str, names: dict[int, str]
 ) -> None:
