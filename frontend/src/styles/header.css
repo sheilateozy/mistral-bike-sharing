@@ -38,6 +38,11 @@
   color: var(--ink-faint);
 }
 
+/* In a narrower window the hour dots wrap under the title: leave the line room of its own. */
+.headline:has(.scores-pending) {
+  row-gap: 44px;
+}
+
 .dev-controls {
   display: flex;
   align-items: center;
