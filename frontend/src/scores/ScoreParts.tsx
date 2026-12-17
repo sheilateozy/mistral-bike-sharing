@@ -6,6 +6,7 @@
  * with words too. Every figure is the run set's.
  */
 import { type ReactNode, useId, useState } from "react";
+import { Metric } from "../common/Metric.tsx";
 import { moveText } from "../common/moves.ts";
 import { wholeRiders } from "../common/scores.ts";
 import type { WeekDay } from "../common/week.ts";
@@ -71,32 +72,6 @@ function RunLink({ runId, children }: { runId: string; children: ReactNode }) {
     >
       {children}
     </a>
-  );
-}
-
-/** One metric: its name, question and how it's scored on the left; its result on the right. */
-function Metric({
-  id,
-  name,
-  question,
-  how,
-  children,
-}: {
-  id: string;
-  name: string;
-  question: ReactNode;
-  how: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="metric" id={id} aria-labelledby={`${id}-h`}>
-      <div className="metric-about">
-        <h2 id={`${id}-h`}>{name}</h2>
-        <p className="question">{question}</p>
-        {how}
-      </div>
-      <div className="metric-result">{children}</div>
-    </section>
   );
 }
 

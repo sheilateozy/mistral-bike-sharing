@@ -1,0 +1,133 @@
+/* ---------- Why this design ----------
+   One section a test, in the Scores view's layout. A dot is the gain, the line through it
+   its 95% range; a series with no clear difference is dimmed. */
+
+.gain-chart {
+  --name: 190px;
+  --figure: 130px;
+  margin-top: 34px;
+}
+
+.gain-ends,
+.gain-marks {
+  position: relative;
+  height: 24px;
+  margin: 0 calc(var(--figure) + 24px) 0 calc(var(--name) + 24px);
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.gain-ends span,
+.gain-marks span {
+  position: absolute;
+  white-space: nowrap;
+}
+
+.gain-marks {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.gain-marks span {
+  transform: translateX(-50%);
+}
+
+.gain-chart li {
+  display: grid;
+  grid-template-columns: var(--name) minmax(0, 1fr) var(--figure);
+  gap: 24px;
+  align-items: center;
+}
+
+.gain-chart li > p {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.gain-chart small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.gain-track {
+  position: relative;
+  height: 76px;
+}
+
+.gain-track span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--line);
+}
+
+.gain-track span[data-zero="true"] {
+  border-color: var(--ink-soft);
+}
+
+.gain-track i {
+  position: absolute;
+  top: calc(50% - 4px);
+  height: 8px;
+  border-radius: 4px;
+  background: var(--s-code);
+  opacity: 0.45;
+}
+
+.gain-track b {
+  position: absolute;
+  top: calc(50% - 9px);
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  border-radius: 50%;
+  background: var(--s-code);
+  box-shadow: 0 0 0 2px var(--ground);
+}
+
+.gain-chart li > .gain-figure {
+  font: 500 30px / 1.1 var(--serif);
+}
+
+.gain-chart li[data-clear="false"] .gain-figure {
+  color: var(--ink-soft);
+  font: 400 15px / 1.35 var(--sans);
+}
+
+.gain-chart li[data-clear="false"] :is(i, b) {
+  background: var(--ink-faint);
+}
+
+.gain-key {
+  width: 22px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--s-code);
+  opacity: 0.45;
+}
+
+.gain-key[data-dot] {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  opacity: 1;
+}
+
+.metric-result .chosen {
+  margin-top: 36px;
+  font-size: 17px;
+}
+
+.chosen b {
+  margin-right: 8px;
+  font-weight: 600;
+}
+
+.metric-result .tested {
+  margin-top: 6px;
+  color: var(--ink-soft);
+  font-size: 15px;
+}

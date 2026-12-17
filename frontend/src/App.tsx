@@ -3,6 +3,7 @@ import { defaultSet } from "./common/runSets.ts";
 import { Failure, Loading } from "./common/States.tsx";
 import { DevControls } from "./common/TopBar.tsx";
 import { daysOfSet, runDays, type Steps, stepsFrom, type WeekDay, weekOf } from "./common/week.ts";
+import { DesignView } from "./design/DesignView.tsx";
 import { HourView } from "./hour/HourView.tsx";
 import { getOverview, getSources, type RunSet, type Source } from "./lib/api.ts";
 import { dateInParis } from "./lib/time.ts";
@@ -45,6 +46,13 @@ export function App() {
   const view = useView();
   const sources = useQuery({ queryKey: ["sources"], queryFn: getSources });
 
+  if (view.page === "design") {
+    return (
+      <div className="page">
+        <DesignView />
+      </div>
+    );
+  }
   if (sources.isPending) return <Loading what="Looking for the runs" />;
   if (sources.isError) return <Failure error={sources.error} />;
 

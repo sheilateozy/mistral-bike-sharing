@@ -1,7 +1,8 @@
 """What do the covariates add? Timestral's saved forecasts against the same ones made without them.
 
     DATABASE_URL=... python -m velib.evals.forecast.covariates --saved hourly-20nov \\
-        --without DIR --first-day 2026-11-20 --last-day 2026-12-11 --out summary.json
+        --without DIR --first-day 2026-11-20 --last-day 2026-12-11 \\
+        --out frontend/src/design/covariates.json
 
 Both sides are scored on the same stations, clocks and hours, with the forecast eval's own
 rules for what counts (`accuracy.station_cases`). Two things are compared:
