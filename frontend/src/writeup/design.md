@@ -156,9 +156,8 @@ Quiet hours, especially at night, can have no agent runs at all.
 
 These are stations whose trips have just done something
 Timestral didn't expect. Code compares the real trips with
-Timestral's trip forecasts. A station is abnormal when its trips fall to the low end of
-Timestral's range (its 5% level) or below, or its pick-ups rise above the high end (its 95%
-level).
+Timestral's trip forecasts. A station is abnormal when its trips fall below
+Timestral's 5% level, or rise above its 95% level.
 
 ### Step 3: The agent runs
 
@@ -168,10 +167,10 @@ and its own answers from the last 6 hours.
 
 It decides 2 things:
 
-- **A bike move:** add or remove bikes, how many, by when, and why. 0 bikes means no bike move.
-- **Reports:** only what the operator should act on, such as a broken station or blocked
-  access. If abnormal trips brought the agent to the station, its first report says why:
-  abnormal demand, nothing out of the ordinary, or no explanation found.
+- **A bike move:** add or remove bikes, how many, by when, and why.
+- **Reports:** anything the agent thinks the operator should act on, such as a broken
+  station or blocked access. If abnormal trips brought the agent to this station, it must
+  also diagnose them: abnormal demand, nothing out of the ordinary, or no explanation found.
 
 To find what the forecast can't know, it has 2 tools:
 
@@ -182,33 +181,42 @@ To find what the forecast can't know, it has 2 tools:
 It ends by calling `submit_decision`, whose fields are fixed, so every answer has the same
 shape.
 
+#### Does it act on news that matters, and only that?
+
+I took 5 real stations at real hours, and made up web pages about an event near each. Each
+event comes in 2 versions that differ in 1 fact: one should change the bike move, and one
+shouldn't. Each answer is compared with the agent's bike move when there's no event at all.
+A bike move counts as changed when it's more than 3 bikes away from that.
+
+- **Event that matters:** 15 of 15 runs changed the bike move the right way.
+- **Event that doesn't matter:** 15 of 15 runs left it alone.
+
+These runs used Claude Opus 5.5, not Mistral Large 4, the agent's own model: 3 runs of each
+version. 5 scenes are a spot check, not a rate. The test is in
+`src/velib/evals/experiments/matched_pairs/`.
+
+#### Does it file the right reports?
+
+I took 5 hours, each with a known right answer. 3 are real as they are. 1 has a real surge,
+with a made-up concert page to explain it. In 1, I planted a fault: the station's count
+frozen for 4 hours, with no trips.
+
+- **Right answer:** 15 of 15 runs filed the right reports, or none when nothing was wrong.
+
+These runs also used Claude Opus 5.5, not Mistral Large 4: 3 runs of each hour. 5 hours are a
+spot check, not a rate. The test is in `src/velib/evals/experiments/report_cases/`.
+
 #### Every fact cites its source
 
-Each look-up gets a label: `[q1]` for a query, `[w1]` for a
-page a web search found, and `[context]` for the brief. The agent puts the label right after the fact it
-backs, so each fact can be traced on the [_Agent runs_](?page=hours) tab.
-
-#### Code checks the answer before it's saved
-
-- Every label must exist in that run.
-- A bike move of more than 0 bikes needs a direction and a time.
-- The bikes must fit: no more than the station has when taking bikes away, and no more than
-  its free docks when adding.
-- Every reason must be filled in.
-- A station with abnormal trips must have a report.
-
-If a check fails, the agent gets the problems back and submits again.
+Each tool call gets a label: `[q1]` for a database query, and `[w1]` for a page a web search
+found. The agent must give a reason for each decision, and that's where it cites: it puts
+the label right after the fact it backs, so each fact can be traced on the
+[_Agent runs_](?page=hours) tab.
 
 #### A note for the next run
 
 Each run starts knowing nothing. So it leaves a note of at most
 150 words for the next run at that station.
-
-#### When a run fails
-
-Mistral's client retries network and server errors. If the run still
-fails, the station gets no bike move, and the dashboard says so. The other stations carry on.
-`src/velib/agent/review/`.
 
 #### Why the agent chooses the bike move itself
 
@@ -271,11 +279,13 @@ the agent found. `<results: to come>`
 
 Each test sits beside the choice it settled.
 
-| Choice                                                       | Test                                     | Result                                                                            |
-| ------------------------------------------------------------ | ---------------------------------------- | --------------------------------------------------------------------------------- |
-| Covariates in the forecast                                   | With and without, 525 past hours         | Pick-ups and returns about 2% more accurate; no gain on bikes                     |
-| The agent chooses the bike move, with no calculated proposal | Both ways, 8 and 10 December, 1 run each | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate |
-| `<more to come>`                                             |                                          |                                                                                   |
+| Choice                                                       | Test                                                                  | Result                                                                                                |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Covariates in the forecast                                   | With and without, 525 past hours                                      | Pick-ups and returns about 2% more accurate; no gain on bikes                                         |
+| The agent chooses the bike move, with no calculated proposal | Both ways, 8 and 10 December, 1 run each                              | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate                     |
+| The agent reads the web for events                           | 5 made-up events, each in 2 versions, 3 runs each, on Claude Opus 5.5 | 15 of 15 changed the bike move for an event that matters; 15 of 15 left it alone for one that doesn't |
+| The agent reports only what the operator should act on       | 5 hours, 1 with a planted fault, 3 runs each, on Claude Opus 5.5      | 15 of 15 right                                                                                        |
+| `<more to come>`                                             |                                                                       |                                                                                                       |
 
 ## System design
 
