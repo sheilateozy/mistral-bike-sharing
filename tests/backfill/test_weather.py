@@ -12,12 +12,17 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.support.bulk import FileImporter
-from velib.backfill.loading import load
+from velib.backfill.loading import bulk_save
 from velib.backfill.tables import weather as backfill_weather
 from velib.collector import fetching
 from velib.collector.feeds.weather import GRID, MINUTELY_COLUMNS
-from velib.shared import db
-from velib.shared.models import BackfillLog, WeatherActual, WeatherForecast, WeatherModelRun
+from velib.shared import database
+from velib.shared.database_tables import (
+    BackfillLog,
+    WeatherActual,
+    WeatherForecast,
+    WeatherModelRun,
+)
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -235,7 +240,7 @@ async def test_loading_runs_twice_adds_nothing_and_never_changes_a_row_already_t
         "is_day": None,
     }
     async with session_factory() as session, session.begin():
-        await db.upsert(session, WeatherForecast, [live])
+        await database.upsert(session, WeatherForecast, [live])
     await fetch_runs(FakePastWeather(), tmp_path, RUN_03, RUN_03)
 
     first = await backfill_weather.load_runs(
@@ -399,7 +404,7 @@ async def test_runs_sent_as_one_file_load_the_same_rows_as_runs_sent_as_inserts(
         folder=tmp_path,
         session_factory=session_factory,
         before=LATER,
-        bulk=load.Bulk(importer, tmp_path / "stage", session_factory),
+        bulk=bulk_save.Bulk(importer, tmp_path / "stage", session_factory),
         runs_per_batch=2,
     )
 

@@ -8,8 +8,8 @@
 import { type ReactNode, useId, useState } from "react";
 import { Metric } from "../common/Metric.tsx";
 import { moveText } from "../common/moves.ts";
-import { wholeRiders } from "../common/scores.ts";
 import type { WeekDay } from "../common/week.ts";
+import { wholeRiders } from "../common/wholeRiders.ts";
 import type { DaySaves, Examples, ForecastAccuracy, Grounded, Judged, Saves } from "../lib/api.ts";
 import { dateInParis, dayMonthInParis, timeInParis } from "../lib/time.ts";
 import { setView, viewHref } from "../lib/url.ts";

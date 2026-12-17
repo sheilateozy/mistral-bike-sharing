@@ -45,7 +45,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Timestral's weights go into the image, not onto each pod at start. Each pod
 # would otherwise download 837 MB from the Hugging Face Hub before its first
 # forecast, and a run would depend on the Hub being up. The model's repo and
-# revision come from forecaster.load_model(), the same call the back-fill makes,
+# revision come from timestral.load_model(), the same call the back-fill makes,
 # so the image holds exactly the weights the code asks for. The cache mount keeps
 # the download between local builds; `cp -a` keeps the cache's links intact.
 # `chmod a+rX`: the Hub writes some cache files readable by their owner only
@@ -53,7 +53,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # for them. Everyone may read, nobody but root may write.
 RUN --mount=type=cache,target=/root/.cache/huggingface \
     HF_HOME=/root/.cache/huggingface /app/.venv/bin/python -c \
-    "from velib.forecast.model import forecaster; forecaster.load_model()" \
+    "from velib.forecast.model import timestral; timestral.load_model()" \
     && mkdir -p /opt/hf \
     && cp -a /root/.cache/huggingface/hub /opt/hf/hub \
     && chmod -R a+rX /opt/hf

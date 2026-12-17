@@ -8,7 +8,7 @@ import pydantic
 import pydantic_settings
 import pytest
 
-from velib.agent.review.config import ReviewSettings
+from velib.agent.station_agent.config import ReviewSettings
 from velib.evals.judges.config import JudgeSettings
 from velib.shared import config
 from velib.shared.config import Settings

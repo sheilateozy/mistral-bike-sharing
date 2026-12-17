@@ -32,14 +32,14 @@ import sqlalchemy
 import structlog
 
 from velib.agent import tables
-from velib.agent.job.choosing import needs
-from velib.agent.job.gathering import inputs
+from velib.agent.job.choose_stations import riders_turned_away
+from velib.agent.job.gather_facts import this_hour
 from velib.agent.job.setup.settings import development_stations
-from velib.evals import stats
+from velib.evals import confidence_range
 from velib.evals.forecast import accuracy
 from velib.evals.forecast.without_covariates import path_of
 from velib.forecast.jobs import backfill
-from velib.shared import db, logs
+from velib.shared import database, logs
 
 log = structlog.get_logger()
 
@@ -55,12 +55,12 @@ RANGES: Final = {
 type Pair = tuple[accuracy.Miss, accuracy.Miss]
 
 
-def file_levels(path: pathlib.Path) -> inputs.RunLevels:
+def file_levels(path: pathlib.Path) -> this_hour.RunLevels:
     """One file's forecasts, in the shape the saved ones are read in."""
-    found: inputs.RunLevels = {}
+    found: this_hour.RunLevels = {}
     for row in pyarrow.parquet.read_table(path).to_pylist():
         steps = found.setdefault(row["station_id"], {}).setdefault(
-            row["target"], [{} for _ in range(needs.STEPS)]
+            row["target"], [{} for _ in range(riders_turned_away.STEPS)]
         )
         steps[row["step"] - 1][decimal.Decimal(f"{row['level']:.2f}")] = row["value"]
     return found
@@ -87,7 +87,7 @@ def compare(pairs: Sequence[Pair]) -> dict[str, dict[str, Any]]:
             "with": _side([pair[0] for pair in cases]),
             "without": _side([pair[1] for pair in cases]),
             "extra_miss_without": _extra(days),
-            "extra_miss_range": stats.resampled_range(days, _extra),
+            "extra_miss_range": confidence_range.resampled_range(days, _extra),
             "days_better_with": sum((_extra([day]) or 0) > 0 for day in days),
         }
     return found
@@ -140,7 +140,7 @@ async def read_pairs(
             path = path_of(folder, clock)
             if not path.exists():
                 continue
-            with_them = await inputs.forecast_levels(session, run_id, stations)
+            with_them = await this_hour.forecast_levels(session, run_id, stations)
             without = await asyncio.to_thread(file_levels, path)
             pairs += paired(
                 await accuracy.misses_at(session, clock, stations, with_them),
@@ -154,7 +154,7 @@ async def _main(arguments: argparse.Namespace) -> None:
     engine = backfill.read_only_engine(os.environ["DATABASE_URL"])
     try:
         pairs = await read_pairs(
-            db.make_session_factory(engine),
+            database.make_session_factory(engine),
             saved=arguments.saved,
             folder=arguments.without,
             clocks=accuracy.day_clocks(arguments.first_day, arguments.last_day),

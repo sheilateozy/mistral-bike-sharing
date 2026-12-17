@@ -12,8 +12,8 @@ import structlog.testing
 from tests.support.fakes import MemoryObjectStore
 from tests.support.feeds import put_status, status_entry
 from velib.collector.feeds.stations import status_name
-from velib.collector.tables import flows, live_flows, tidy
-from velib.shared.models import Flow
+from velib.collector.tables import fifteen_minutes, live_flows, rider_flows
+from velib.shared.database_tables import Flow
 
 UTC = datetime.UTC
 MINUTE = datetime.timedelta(minutes=1)
@@ -246,9 +246,11 @@ async def test_the_rows_are_the_same_as_one_call_over_all_the_readings(
         await put_status(store, start + MINUTE * index, entries)
     names = await store.list_names("")
     readings = [
-        reading for name in names if (reading := await tidy._read_reading(store, name)) is not None
+        reading
+        for name in names
+        if (reading := await fifteen_minutes._read_reading(store, name)) is not None
     ]
-    expected = flows.flow_rows(readings, at(13, 45), at(14, 15))
+    expected = rider_flows.flow_rows(readings, at(13, 45), at(14, 15))
 
     await run(store, session_factory, at(14, 22))
 
@@ -295,7 +297,7 @@ async def test_a_failure_on_a_later_mark_keeps_the_marks_already_built(
 ) -> None:
     await put_minutes(store, at(13, 35), [5, 4])
     await put_minutes(store, at(13, 50), [4, 6])
-    real = flows.flow_rows
+    real = rider_flows.flow_rows
 
     def broken_after_1345(
         readings: object, first: datetime.datetime, last: datetime.datetime
@@ -304,7 +306,7 @@ async def test_a_failure_on_a_later_mark_keeps_the_marks_already_built(
             raise RuntimeError("flows are broken")
         return real(readings, first, last)  # ty: ignore[invalid-argument-type] # the test passes them through untouched
 
-    monkeypatch.setattr(flows, "flow_rows", broken_after_1345)
+    monkeypatch.setattr(rider_flows, "flow_rows", broken_after_1345)
 
     with pytest.raises(RuntimeError, match="flows are broken"):
         await run(store, session_factory, BEAT)
@@ -395,9 +397,11 @@ async def test_random_readings_give_the_same_rows_as_one_call_over_all_of_them(
         await put_status(store, stamp, random.sample(entries, random.choice([2, 3, 3, 3])))
     names = await store.list_names("")
     readings = [
-        reading for name in names if (reading := await tidy._read_reading(store, name)) is not None
+        reading
+        for name in names
+        if (reading := await fifteen_minutes._read_reading(store, name)) is not None
     ]
-    expected = flows.flow_rows(readings, at(12, 15), MARK)
+    expected = rider_flows.flow_rows(readings, at(12, 15), MARK)
 
     await run(store, session_factory, BEAT)
 

@@ -20,16 +20,16 @@ import structlog
 
 from velib.agent import tables
 from velib.agent.job.__main__ import LLM_SCHEMAS
-from velib.agent.job.run import Sessions, Tools
-from velib.agent.job.setup import login
-from velib.agent.review import model
-from velib.agent.review.config import get_review_settings
-from velib.agent.review.tools import search, sql
+from velib.agent.job.run_hour import Sessions, Tools
+from velib.agent.job.setup import check_login
+from velib.agent.station_agent import llm
+from velib.agent.station_agent.config import get_review_settings
+from velib.agent.station_agent.tools import run_sql, web_search
 from velib.evals.experiments import cases
 from velib.evals.experiments.claude_model import CALL_SECONDS, ClaudeChatModel
-from velib.evals.judges.claude import OPUS
+from velib.evals.judges.ask_claude import OPUS
 from velib.evals.judges.config import get_judge_settings
-from velib.shared import db
+from velib.shared import database
 from velib.shared.config import DatabaseSettings
 
 log = structlog.get_logger()
@@ -37,7 +37,7 @@ log = structlog.get_logger()
 # How the name of a database with a planted fault ends.
 PLANTED: Final = "_planted"
 # The models an experiment may run on: the agent's own, and Claude.
-MODELS: Final = (model.MODEL, OPUS)
+MODELS: Final = (llm.MODEL, OPUS)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -190,9 +190,9 @@ async def check_database(sessions: Sessions, *, planted: bool) -> None:
 @contextlib.asynccontextmanager
 async def open_sessions(*, planted: bool = False) -> AsyncGenerator[Sessions]:
     """Sessions on the database DATABASE_URL names, once `check_database` lets it through."""
-    engine = db.make_engine(DatabaseSettings().database_url)
+    engine = database.make_engine(DatabaseSettings().database_url)
     try:
-        sessions = db.make_session_factory(engine)
+        sessions = database.make_session_factory(engine)
         await check_database(sessions, planted=planted)
         yield sessions
     finally:
@@ -209,25 +209,25 @@ async def open_tools(model_name: str, sessions: Sessions) -> AsyncGenerator[Tool
     """
     async with contextlib.AsyncExitStack() as cleanup:
         settings = get_review_settings()
-        query_engine = sql.make_query_engine(settings.llm_database_url.get_secret_value())
+        query_engine = run_sql.make_query_engine(settings.llm_database_url.get_secret_value())
         cleanup.push_async_callback(query_engine.dispose)
-        await login.check_query_login(query_engine)
+        await check_login.check_query_login(query_engine)
         async with query_engine.connect() as connection, sessions() as session:
             name = sqlalchemy.select(sqlalchemy.func.current_database())
             if await connection.scalar(name) != await session.scalar(name):
                 raise ValueError("DATABASE_URL and LLM_DATABASE_URL name two databases")
-        exa = search.make_exa_client(settings.exa_api_key)
+        exa = web_search.make_exa_client(settings.exa_api_key)
         cleanup.push_async_callback(exa.aclose)
-        chat: model.ChatModel
+        chat: llm.ChatModel
         if model_name == OPUS:
             key = get_judge_settings().anthropic_api_key.get_secret_value()
             claude = anthropic.AsyncAnthropic(api_key=key, timeout=CALL_SECONDS, max_retries=2)
             cleanup.push_async_callback(claude.close)
             chat = ClaudeChatModel(claude)
         else:
-            chat = model.MistralChatModel(model.make_mistral_client(settings.mistral_api_key))
+            chat = llm.MistralChatModel(llm.make_mistral_client(settings.mistral_api_key))
         yield Tools(
             model=chat,
-            queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
-            search_for=lambda at: search.ExaSearch(exa, at),
+            queries=run_sql.QueryRunner(query_engine, LLM_SCHEMAS),
+            search_for=lambda at: web_search.ExaSearch(exa, at),
         )

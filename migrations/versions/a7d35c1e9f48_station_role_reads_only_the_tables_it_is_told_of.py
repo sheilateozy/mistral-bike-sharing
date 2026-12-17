@@ -9,7 +9,7 @@ each hour, the live one or else the newest replay: `forecast_runs`, `forecasts`,
 the agent could have read a development run's answers as the station's history.
 
 So the role keeps the nine it is told of and loses the rest. The job's start-up check
-(velib/agent/job/setup/login.py) holds the same list. The views stay for other readers.
+(velib/agent/job/setup/check_login.py) holds the same list. The views stay for other readers.
 
 It takes no lock on a table: REVOKE changes only the views' rights.
 

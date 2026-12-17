@@ -6,9 +6,9 @@ import { getTrace, type SourceName, type Station, type Trace } from "../lib/api.
 import { dayInParis, duration, timeInParis } from "../lib/time.ts";
 import { setView } from "../lib/url.ts";
 import { Decision } from "./Answer.tsx";
-import { FoldText, Markdown } from "./bits.tsx";
 import { CallDetail } from "./CallDetail.tsx";
 import { callMeta, labelsOf, type StepItem, stepsOf } from "./steps.ts";
+import { FoldText, Markdown } from "./textBlocks.tsx";
 
 function close() {
   setView({ run: null, step: null, cite: null });

@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 
 from tests.evals.experiments.test_matched_pairs import answer
-from velib.agent.review import model
+from velib.agent.station_agent import llm
 from velib.evals.experiments import one_hour
 from velib.evals.experiments.matched_pairs import __main__ as matched_pairs
 from velib.evals.experiments.report_cases import __main__ as report_cases
@@ -39,7 +39,7 @@ async def test_report_cases_refuses_an_ordinary_copy_before_it_plants(
 
 @COMMANDS
 @pytest.mark.parametrize(
-    ("chosen", "runs_on"), [([], model.MODEL), (["--model", one_hour.OPUS], one_hour.OPUS)]
+    ("chosen", "runs_on"), [([], llm.MODEL), (["--model", one_hour.OPUS], one_hour.OPUS)]
 )
 def test_a_question_without_an_answer_is_named_and_fails_the_command(
     command: types.ModuleType,

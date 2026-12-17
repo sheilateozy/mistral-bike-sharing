@@ -9,7 +9,7 @@ import sqlalchemy
 
 from tests.support.archive_files import Station, write_hugging_face
 from velib.backfill import __main__ as backfill_main
-from velib.shared.models import BackfillLog, StationStatus
+from velib.shared.database_tables import BackfillLog, StationStatus
 
 UTC = datetime.UTC
 

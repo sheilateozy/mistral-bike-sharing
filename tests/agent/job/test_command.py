@@ -12,8 +12,8 @@ import structlog.testing
 from velib.agent import tables
 from velib.agent.job import __main__ as job_main
 from velib.agent.job.__main__ import NotThisHour, plan
-from velib.agent.job.run import RunSet
-from velib.agent.review.config import get_review_settings
+from velib.agent.job.run_hour import RunSet
+from velib.agent.station_agent.config import get_review_settings
 
 NOW = datetime.datetime(2026, 12, 15, 9, 8, 30, tzinfo=datetime.UTC)
 CURRENT = datetime.datetime(2026, 12, 15, 9, tzinfo=datetime.UTC)
@@ -65,7 +65,7 @@ def wiring(monkeypatch: pytest.MonkeyPatch) -> None:
     async def narrow(_engine: Any) -> None:
         """The login check passes: these addresses are never reached."""
 
-    monkeypatch.setattr(job_main.login, "check_query_login", narrow)
+    monkeypatch.setattr(job_main.check_login, "check_query_login", narrow)
 
 
 def _said_anywhere(logs: Sequence[Mapping[str, Any]], text: str) -> bool:
@@ -133,12 +133,12 @@ async def test_a_query_login_wider_than_the_station_agent_s_stops_the_hour_befor
     ran: list[datetime.datetime] = []
 
     async def too_wide(_engine: Any) -> None:
-        raise job_main.login.QueryLoginTooWide("asof.forecast_scores")
+        raise job_main.check_login.QueryLoginTooWide("asof.forecast_scores")
 
     async def records(clock: datetime.datetime, **_kwargs: Any) -> None:
         ran.append(clock)
 
-    monkeypatch.setattr(job_main.login, "check_query_login", too_wide)
+    monkeypatch.setattr(job_main.check_login, "check_query_login", too_wide)
     monkeypatch.setattr(job_main, "run_hour", records)
 
     with structlog.testing.capture_logs() as logs:

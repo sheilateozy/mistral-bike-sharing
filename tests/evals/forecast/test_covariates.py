@@ -11,7 +11,7 @@ from velib.agent import tables
 from velib.evals.forecast import covariates, without_covariates
 from velib.evals.forecast.accuracy import Miss
 from velib.forecast.jobs import backfill
-from velib.forecast.model import forecaster
+from velib.forecast.model import timestral
 
 
 def _miss(
@@ -50,7 +50,7 @@ def test_a_saved_file_reads_back_as_the_saved_forecasts_do(tmp_path: pathlib.Pat
     """Three hours are kept of those asked, and every level comes back under its own key."""
     hours = 5
     values = numpy.arange(3 * hours * len(backfill.KNOTS), dtype=float).reshape(1, 3, hours, -1)
-    made = forecaster.Forecast(
+    made = timestral.Forecast(
         as_of=T,
         station_ids=(STATION,),
         target_hours=tuple(T + datetime.timedelta(hours=n + 1) for n in range(hours)),
@@ -63,7 +63,7 @@ def test_a_saved_file_reads_back_as_the_saved_forecasts_do(tmp_path: pathlib.Pat
     )
     found = covariates.file_levels(path)
     assert set(found[STATION]) == set(tables.Target)
-    for number, target in enumerate(forecaster.Target):
+    for number, target in enumerate(timestral.Target):
         steps = found[STATION][target]
         assert len(steps) == 3
         assert list(steps[2]) == list(tables.KNOTS)

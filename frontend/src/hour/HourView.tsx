@@ -17,7 +17,7 @@ import { dateInParis, dayInParis, timeInParis } from "../lib/time.ts";
 import { setView } from "../lib/url.ts";
 import { HourStepper } from "./HourStepper.tsx";
 import { ParisMap } from "./map/ParisMap.tsx";
-import { rereadEvery, scoresPending } from "./pending.ts";
+import { rereadEvery, scoresPending } from "./refreshTiming.ts";
 
 /**
  * Left and right arrow keys step one hour, like the arrows, across into the next day with

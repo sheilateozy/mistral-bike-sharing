@@ -42,9 +42,9 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 import structlog
 
-from velib.backfill.loading import load
+from velib.backfill.loading import bulk_save
 from velib.collector.feeds import weather
-from velib.shared.models import WeatherActual, WeatherForecast, WeatherModelRun
+from velib.shared.database_tables import WeatherActual, WeatherForecast, WeatherModelRun
 
 log = structlog.get_logger()
 
@@ -236,21 +236,21 @@ async def _write_batch(
 ) -> int:
     """Add the batch's new rows and one log row per run; returns the forecast rows added."""
     if staged:
-        new = await load.merge_staged(
+        new = await bulk_save.merge_staged(
             session, WeatherForecast, expected=len(batch.forecasts), count_by="fetched_at"
         )
     else:
         new = collections.Counter[Hashable]()
         for known_at in batch.built:
-            new[known_at] = await load.insert_new(
+            new[known_at] = await bulk_save.insert_new(
                 session,
                 WeatherForecast,
                 [row for row in batch.forecasts if row["fetched_at"] == known_at],
             )
-    await load.insert_new(session, WeatherModelRun, batch.model_runs)
+    await bulk_save.insert_new(session, WeatherModelRun, batch.model_runs)
     for known_at, (name, rows_built) in batch.built.items():
         session.add(
-            load.log_entry(
+            bulk_save.log_entry(
                 dataset=FORECASTS_DATASET,
                 source=FORECASTS_SOURCE,
                 batch=name,
@@ -267,9 +267,9 @@ async def load_runs(
     last: datetime.datetime,
     *,
     folder: pathlib.Path,
-    session_factory: load.SessionFactory,
+    session_factory: bulk_save.SessionFactory,
     before: datetime.datetime,
-    bulk: load.Bulk | None = None,
+    bulk: bulk_save.Bulk | None = None,
     again: bool = False,
     runs_per_batch: int = 8,
 ) -> int:
@@ -283,11 +283,15 @@ async def load_runs(
     time, each batch in one transaction with one log row per run. With `bulk`, a
     batch's forecast rows travel as one file that the database imports itself. Only
     one bulk load of the table may run at a time: a second raises
-    load.AlreadyRunningError.
+    bulk_save.AlreadyRunningError.
     """
-    lock = load.only_run(session_factory, WeatherForecast) if bulk else contextlib.nullcontext()
+    lock = (
+        bulk_save.only_run(session_factory, WeatherForecast) if bulk else contextlib.nullcontext()
+    )
     async with lock:
-        done = set() if again else await load.logged_batches(session_factory, FORECASTS_DATASET)
+        done = (
+            set() if again else await bulk_save.logged_batches(session_factory, FORECASTS_DATASET)
+        )
         wanted = [
             run
             for run in _runs(first, last)
@@ -299,11 +303,11 @@ async def load_runs(
             if not batch.forecasts:
                 continue
             if bulk:
-                await load.stage(bulk, WeatherForecast, batch.forecasts)
+                await bulk_save.stage(bulk, WeatherForecast, batch.forecasts)
             async with session_factory() as session, session.begin():
                 added += await _write_batch(session, batch, staged=bulk is not None)
         if bulk:
-            await load.drop_stages(session_factory, [WeatherForecast])
+            await bulk_save.drop_stages(session_factory, [WeatherForecast])
     return added
 
 
@@ -313,7 +317,7 @@ async def backfill_actuals(
     *,
     client: httpx2.AsyncClient,
     folder: pathlib.Path,
-    session_factory: load.SessionFactory,
+    session_factory: bulk_save.SessionFactory,
 ) -> int:
     """Fetch and load the weather that happened on the UTC days `first` to `last`; returns rows added.
 
@@ -344,9 +348,9 @@ async def backfill_actuals(
         if not rows:
             continue
         async with session_factory() as session, session.begin():
-            inserted = await load.insert_new(session, WeatherActual, rows)
+            inserted = await bulk_save.insert_new(session, WeatherActual, rows)
             session.add(
-                load.log_entry(
+                bulk_save.log_entry(
                     dataset=ACTUALS_DATASET,
                     source=ACTUALS_SOURCE,
                     batch=batch,

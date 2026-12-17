@@ -34,13 +34,13 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from velib.agent import tables
-from velib.agent.job.choosing import needs
-from velib.agent.job.choosing.needs import STEPS
-from velib.agent.job.gathering import inputs, readers
-from velib.evals import stats
-from velib.evals.moves.replay import HourRiders
-from velib.evals.moves.score import HELD_OUT, PARIS, SessionFactory, day_hour_ends
-from velib.shared.models import StationHour
+from velib.agent.job.choose_stations import riders_turned_away
+from velib.agent.job.choose_stations.riders_turned_away import STEPS
+from velib.agent.job.gather_facts import history, this_hour
+from velib.evals import confidence_range
+from velib.evals.riders_saved.replay_riders import HourRiders
+from velib.evals.riders_saved.score_days import HELD_OUT, PARIS, SessionFactory, day_hour_ends
+from velib.shared.database_tables import StationHour
 
 SERIES: Final = ("bikes", "bikes_unclipped", "pickups", "returns")
 # The ends of the 90%, 50% and 10% ranges, from the lowest level to the highest.
@@ -72,7 +72,7 @@ class Miss:
     station_id: int
     clock: datetime.datetime
     real: int
-    levels: needs.Levels
+    levels: riders_turned_away.Levels
 
 
 def ranges(misses: Sequence[Miss]) -> dict[str, list[list[Any]]]:
@@ -85,7 +85,7 @@ def ranges(misses: Sequence[Miss]) -> dict[str, list[list[Any]]]:
     for series in ("bikes", "pickups", "returns"):
         ahead = sorted(
             (miss for miss in misses if miss.series == series and miss.step == 1),
-            key=lambda miss: (miss.levels[needs.MIDDLE], miss.station_id, miss.clock),
+            key=lambda miss: (miss.levels[riders_turned_away.MIDDLE], miss.station_id, miss.clock),
         )
         found[series] = [
             [
@@ -106,7 +106,7 @@ def _fit(row: StationHour | None) -> bool:
     """
     return (
         row is not None
-        and row.flow_marks == readers.FLOW_MARKS_IN_AN_HOUR
+        and row.flow_marks == history.FLOW_MARKS_IN_AN_HOUR
         and not row.marks_out_of_service
     )
 
@@ -114,7 +114,7 @@ def _fit(row: StationHour | None) -> bool:
 def station_cases(
     clock: datetime.datetime,
     now: StationHour,
-    forecast: needs.Forecast,
+    forecast: riders_turned_away.Forecast,
     usual: Sequence[HourRiders] | None,
     real: Sequence[StationHour | None],
 ) -> list[Miss]:
@@ -141,18 +141,18 @@ def station_cases(
         if usual is None or not _fit(row) or row.pickups is None or row.returns is None:
             continue  # no averages forecast, or flows that can't be trusted (the None checks narrow types)
         stuck = max(row.readings_empty, row.readings_full) >= STUCK_MINUTES
-        middle = levels[needs.MIDDLE]
+        middle = levels[riders_turned_away.MIDDLE]
         pairs = {
             "bikes": (clip(middle), clip(averages_count), row.bikes, levels),
             "bikes_unclipped": (middle, averages_count, row.bikes, levels),
             "pickups": (
-                forecast.pickups[step - 1][needs.MIDDLE],
+                forecast.pickups[step - 1][riders_turned_away.MIDDLE],
                 usual[step - 1].pickups,
                 row.pickups,
                 forecast.pickups[step - 1],
             ),
             "returns": (
-                forecast.returns[step - 1][needs.MIDDLE],
+                forecast.returns[step - 1][riders_turned_away.MIDDLE],
                 usual[step - 1].returns,
                 row.returns,
                 forecast.returns[step - 1],
@@ -194,7 +194,7 @@ def accuracy(
             cases = [miss for miss in kept if miss.series == series and miss.step == step]
             by_day = [list(group) for _, group in itertools.groupby(
                 sorted(cases, key=lambda miss: miss.day), key=lambda miss: miss.day)]  # fmt: skip
-            span = stats.resampled_range(by_day, _lead)
+            span = confidence_range.resampled_range(by_day, _lead)
             found[series][step] = {
                 "cases": len(cases),
                 "days": len(by_day),
@@ -224,9 +224,9 @@ async def usual_ahead(
     The hours match by Paris clock hour and kind of day. A station is None if any of
     the 3 hours lacks its usual pick-ups or returns: then it has no averages forecast.
     """
-    seen = await readers.usual_hours(session, stations, clock)
+    seen = await history.usual_hours(session, stations, clock)
     ends = [clock + step * HOUR for step in range(1, STEPS + 1)]
-    calendar = await readers.calendar_hours(session, ends)
+    calendar = await history.calendar_hours(session, ends)
     found: dict[int, list[HourRiders] | None] = {}
     for station in stations:
         hours = []
@@ -360,11 +360,11 @@ async def _misses(
     misses: list[Miss] = []
     scored = 0
     for clock in clocks:
-        run = await inputs.forecast_run(session, clock, live_only=live_only)
+        run = await this_hour.forecast_run(session, clock, live_only=live_only)
         if run is None:
             continue
         scored += 1
-        levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
+        levels = await this_hour.forecast_levels(session, run.forecast_run_id, stations)
         misses += await misses_at(session, clock, stations, levels)
     return scored, misses
 
@@ -373,16 +373,16 @@ async def misses_at(
     session: sqlalchemy.ext.asyncio.AsyncSession,
     clock: datetime.datetime,
     stations: Sequence[int],
-    levels: inputs.RunLevels,
+    levels: this_hour.RunLevels,
 ) -> list[Miss]:
     """Every miss of the forecast `levels` made at `clock`, against the 3 real hours after it."""
     misses: list[Miss] = []
     ends = [clock + step * HOUR for step in range(STEPS + 1)]
-    hours = await readers.real_hours(session, stations, ends)
+    hours = await history.real_hours(session, stations, ends)
     usual = await usual_ahead(session, stations, clock)
     for station_id in stations:
         now = hours.get((station_id, clock))
-        forecast = inputs.station_now(station_id, now, levels).forecast
+        forecast = this_hour.station_now(station_id, now, levels).forecast
         if now is None or now.bikes is None or now.docks is None or forecast is None:
             continue
         misses += station_cases(

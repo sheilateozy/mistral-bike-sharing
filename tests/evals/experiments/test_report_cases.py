@@ -11,7 +11,7 @@ from tests.support.agent_rows import HOUR, save, station_hour, station_status, u
 from velib.evals.experiments import one_hour
 from velib.evals.experiments.report_cases import __main__ as command
 from velib.evals.experiments.report_cases import planted
-from velib.shared.models import Flow, StationHour, StationStatus
+from velib.shared.database_tables import Flow, StationHour, StationStatus
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 

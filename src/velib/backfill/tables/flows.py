@@ -1,6 +1,6 @@
 """Backfill `flows_15min` from the public minute archive, one UTC day at a time.
 
-The rows are built by `velib.collector.tables.flows.flow_rows`, the same function a live job
+The rows are built by `velib.collector.tables.rider_flows.flow_rows`, the same function a live job
 would call. The archive has a reading about every minute, and starts on
 27 October 2026.
 """
@@ -15,11 +15,11 @@ from typing import Any
 
 import structlog
 
-from velib.backfill import archives
-from velib.backfill.loading import load
+from velib.backfill import minute_archive
+from velib.backfill.loading import bulk_save
 from velib.backfill.tables.stations import FIRST_MARK
-from velib.collector.tables import flows, tidy
-from velib.shared.models import Flow
+from velib.collector.tables import fifteen_minutes, rider_flows
+from velib.shared.database_tables import Flow
 
 log = structlog.get_logger()
 
@@ -35,26 +35,26 @@ def build_day(
     """The flow rows of every mark in the UTC day (00:00 to 23:45) that is before `before`.
 
     Marks before the minute archive's first whole window get none. Raises
-    archives.ArchiveEndsEarlyError when the archive stops at or before the last minute the
+    minute_archive.ArchiveEndsEarlyError when the archive stops at or before the last minute the
     day's last mark needs (the 5 minutes after it included): a van visit cut off
     there would be stored as riders. Reads files and uses the CPU; touches no
     database.
     """
     start = datetime.datetime.combine(day, datetime.time(), datetime.UTC)
     first = max(start, FIRST_MARK)
-    last = min(start + _DAY, before) - tidy.STEP
+    last = min(start + _DAY, before) - fifteen_minutes.STEP
     rows: list[dict[str, Any]] = []
     if first <= last:
-        archives.require_past(root, last + flows.CONTEXT_AFTER)
+        minute_archive.require_past(root, last + rider_flows.CONTEXT_AFTER)
     while first <= last:
-        slice_last = min(first + _SLICE - tidy.STEP, last)
-        readings, _ = archives.readings(
+        slice_last = min(first + _SLICE - fifteen_minutes.STEP, last)
+        readings, _ = minute_archive.readings(
             root,
-            first - flows.WINDOW - flows.CONTEXT_BEFORE,
-            slice_last + flows.CONTEXT_AFTER,
+            first - rider_flows.WINDOW - rider_flows.CONTEXT_BEFORE,
+            slice_last + rider_flows.CONTEXT_AFTER,
         )
-        rows += flows.flow_rows(readings, first, slice_last)
-        first = slice_last + tidy.STEP
+        rows += rider_flows.flow_rows(readings, first, slice_last)
+        first = slice_last + fifteen_minutes.STEP
     return rows
 
 
@@ -64,8 +64,8 @@ async def backfill_flows(
     last: datetime.date,
     *,
     before: datetime.datetime,
-    session_factory: load.SessionFactory,
-    bulk: load.Bulk | None = None,
+    session_factory: bulk_save.SessionFactory,
+    bulk: bulk_save.Bulk | None = None,
     again: bool = False,
     executor: concurrent.futures.Executor | None = None,
     build_ahead: int = 4,
@@ -77,15 +77,15 @@ async def backfill_flows(
     the table is never changed. With `bulk`, a day's rows travel as one file that
     the database imports itself. Each day is one transaction with its log row. A
     day the archive doesn't cover to its end stops the run with
-    archives.ArchiveEndsEarlyError; the days before it stay loaded. Only
+    minute_archive.ArchiveEndsEarlyError; the days before it stay loaded. Only
     one bulk load of the table may run at a time: a second raises
-    load.AlreadyRunningError.
+    bulk_save.AlreadyRunningError.
     """
-    if tidy._floor(before) != before:
+    if fifteen_minutes._floor(before) != before:
         raise ValueError(f"{before.isoformat()} is not on a quarter hour")
-    lock = load.only_run(session_factory, Flow) if bulk else contextlib.nullcontext()
+    lock = bulk_save.only_run(session_factory, Flow) if bulk else contextlib.nullcontext()
     async with lock:
-        done = set() if again else await load.logged_batches(session_factory, DATASET)
+        done = set() if again else await bulk_save.logged_batches(session_factory, DATASET)
         days = [first + _DAY * offset for offset in range((last - first).days + 1)]
         days = [day for day in days if day.isoformat() not in done]
         loop = asyncio.get_running_loop()
@@ -99,17 +99,19 @@ async def backfill_flows(
                 log.info("flow_day_empty", day=day.isoformat())
                 continue
             if bulk:
-                await load.stage(bulk, Flow, rows)
+                await bulk_save.stage(bulk, Flow, rows)
             async with session_factory() as session, session.begin():
                 if bulk:
-                    new = await load.merge_staged(session, Flow, expected=len(rows), count_by="ts")
+                    new = await bulk_save.merge_staged(
+                        session, Flow, expected=len(rows), count_by="ts"
+                    )
                     inserted = sum(new.values())
                 else:
-                    inserted = await load.insert_new(session, Flow, rows)
+                    inserted = await bulk_save.insert_new(session, Flow, rows)
                 session.add(
-                    load.log_entry(
+                    bulk_save.log_entry(
                         dataset=DATASET,
-                        source=archives.SOURCE,
+                        source=minute_archive.SOURCE,
                         batch=day.isoformat(),
                         times=[row["ts"] for row in rows],
                         rows_inserted=inserted,
@@ -118,5 +120,5 @@ async def backfill_flows(
             added += inserted
             log.info("flow_day_loaded", day=day.isoformat(), rows=len(rows), inserted=inserted)
         if bulk:
-            await load.drop_stages(session_factory, [Flow])
+            await bulk_save.drop_stages(session_factory, [Flow])
     return added

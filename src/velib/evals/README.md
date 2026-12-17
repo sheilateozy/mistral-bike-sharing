@@ -5,14 +5,14 @@ Everything that tests this system. Each folder answers one question.
 | Folder | Question |
 |---|---|
 | `forecast/` | Is Timestral's forecast accurate, does it know how sure it can be, and what do its covariates add? |
-| `moves/` | How many riders do the bike moves save? Real riders are replayed against each move. |
+| `riders_saved/` | How many riders do the bike moves save? Real riders are replayed against each move. |
 | `judges/` | Is the agent's reasoning sound, and are its claims grounded in what it found? Claude reads each run. |
 | `saving/` | No question: the table the scores are saved in, and the code that writes them after each hour. |
 | `experiments/` | One-off tests of a design choice. Nothing here runs with the hourly job. |
 
 The judges read each live run as soon as its answer is saved. After each live hour, `saving/`
 writes the forecast accuracy and the riders saved. The covariates test in `forecast/` is run by
-hand. `stats.py` is shared by them.
+hand. `confidence_range.py` is shared by them.
 
 `days.py` runs past days through the hourly job's own code. All the days run side by side, with
 at most 24 agent runs at once. Each day is judged and scored as soon as its last hour ends. Run

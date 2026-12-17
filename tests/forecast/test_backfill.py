@@ -15,11 +15,11 @@ import sqlalchemy.exc
 import sqlalchemy.pool
 
 from tests.database.test_hourly_views import SessionFactory
-from tests.forecast.test_forecaster import FakeModel, make_inputs
-from tests.forecast.test_inputs import BASTILLE, HISTORY, ODEON, seed
+from tests.forecast.test_timestral import FakeModel, make_inputs
+from tests.forecast.test_timestral_inputs import BASTILLE, HISTORY, ODEON, seed
 from tests.support.fakes import MemoryObjectStore
 from velib.forecast.jobs import backfill
-from velib.forecast.model import forecaster, inputs
+from velib.forecast.model import timestral, timestral_inputs
 
 UTC = datetime.UTC
 HOUR = datetime.timedelta(hours=1)
@@ -76,14 +76,14 @@ def test_bikes_alone_skip_the_demand_call_and_the_model_is_asked_for_the_hours_g
     built = make_inputs()
     three = dataclasses.replace(built, target_hours=built.target_hours[:3])
 
-    result = forecaster.forecast(
-        model, three, levels=backfill.KNOTS, targets=(forecaster.Target.BIKES_AVAILABLE,)
+    result = timestral.forecast(
+        model, three, levels=backfill.KNOTS, targets=(timestral.Target.BIKES_AVAILABLE,)
     )
 
     assert len(model.calls) == 1
     assert model.calls[0].context.shape[1] == 1
     assert model.calls[0].prediction_length == 3
-    assert result.targets == (forecaster.Target.BIKES_AVAILABLE,)
+    assert result.targets == (timestral.Target.BIKES_AVAILABLE,)
     assert result.values.shape == (2, 1, 3, 21)
 
 
@@ -109,11 +109,11 @@ async def test_each_call_sees_exactly_what_was_known_at_its_own_clock(
             {"clock": EARLY},
         )
     async with session_factory() as session:
-        only_the_past = await inputs.build_inputs(
+        only_the_past = await timestral_inputs.build_inputs(
             session, BOTH, EARLY, horizon_hours=backfill.ASKED_STEPS
         )
     direct = FakeModel()
-    forecaster.forecast(direct, only_the_past, levels=backfill.KNOTS)
+    timestral.forecast(direct, only_the_past, levels=backfill.KNOTS)
 
     assert len(model.calls) == 4  # two jobs, each a demand call and an availability call
     for seen, expected in zip(model.calls[:2], direct.calls, strict=True):
@@ -222,7 +222,7 @@ def test_out_is_a_bucket_prefix_or_a_folder(tmp_path: pathlib.Path) -> None:
     bucket, prefix = backfill.open_store("gs://raw-bucket/forecast-backfill/hourly-v1")
     folder, none = backfill.open_store(str(tmp_path))
 
-    assert isinstance(bucket, backfill.storage.GcsObjectStore)
+    assert isinstance(bucket, backfill.raw_files.GcsObjectStore)
     assert (bucket.bucket_name, prefix) == ("raw-bucket", "forecast-backfill/hourly-v1/")
     assert isinstance(folder, backfill.FolderStore)
     assert none == ""

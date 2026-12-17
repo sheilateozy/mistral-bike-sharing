@@ -7,22 +7,24 @@ Data flows down this list: the collector saves it, Timestral forecasts from it, 
 | `collector/` | Always on. Fetches the Vélib' and weather feeds and builds the tables. | `feeds/` fetches; `tables/` builds the 15-minute rows, rider flows and hourly rows |
 | `backfill/` | Run once. Loads the past, from before the collector started. | `loading/` writes rows in bulk; `tables/` has one module for each kind of past row |
 | `forecast/` | Timestral. Forecasts bikes, pick-ups and returns every hour. | `model/` is Timestral, its inputs and covariates; `jobs/` are the commands; `saving/` is the saved forecasts |
-| `agent/` | The agent. Each hour, it picks the stations where the forecast turns away at least 1 rider in the next 3 hours, or where trips look unusual. Then an LLM chooses what to do at each one. | `job/` runs one hour; `review/` is the LLM's work on one station |
+| `agent/` | The agent. Each hour, it picks the stations where the forecast turns away at least 1 rider in the next 3 hours, or where trips look unusual. Then an LLM chooses what to do at each one. | `job/` runs one hour; `station_agent/` is the LLM's work on one station |
 | `evals/` | Says how good the forecasts and decisions are. | See [its README](evals/README.md) |
-| `web/` | The server behind the activity page. | `activity/` is the hour view; `judging/` is the judges' marks. See [its README](web/README.md) |
+| `web/` | The server behind the activity page. | `hour_view/` is the hour view and the judges' marks; `scores_view.py` is the Scores view. See [its README](web/README.md) |
 | `shared/` | What they all use: settings, the database, its tables, logs, file storage. | |
 
 ## Inside the agent
 
 | Folder or file | What it holds |
 |---|---|
-| `agent/job/run.py` | One hour from start to finish |
+| `agent/job/run_hour.py` | One hour from start to finish |
 | `agent/job/setup/` | The job's settings, its stations, its database login |
-| `agent/job/gathering/` | Reads the hour's data and writes each station's context |
-| `agent/job/choosing/` | Works out which stations need the agent, and in what order |
-| `agent/review/station/` | The agent's instructions, its context, and the answer it must give |
-| `agent/review/tools/` | Its two tools: SQL queries, and web search |
-| `agent/review/` | The loop that runs the LLM, and the checks on its answer |
+| `agent/job/gather_facts/` | Reads the hour's data and writes each station's context |
+| `agent/job/choose_stations/` | Works out which stations need the agent, and in what order |
+| `agent/station_agent/loop.py` | The loop that calls the LLM and its tools until it answers |
+| `agent/station_agent/prompts/` | What the LLM reads: the instructions, the context, and the SQL tool's description |
+| `agent/station_agent/station_task.py` | Builds `submit_decision`, the structured answer, for one station and hour |
+| `agent/station_agent/answer.py` and `answer_checks.py` | The fields of that answer, and the checks on it |
+| `agent/station_agent/tools/` | Its two tools: SQL queries, and web search |
 | `agent/tables.py` | The tables for the saved forecasts, and for the agent's runs and decisions |
 
 ## Outside this folder

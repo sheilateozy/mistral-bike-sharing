@@ -10,13 +10,13 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.agent.job import scene
-from tests.agent.job.models import StationModels
-from tests.agent.review.fakes import ListedSearch, pages
+from tests.agent.job.scripted_models import StationModels
+from tests.agent.station_agent.fakes import ListedSearch, pages
 from tests.support.agent_rows import save
 from velib.agent import tables
-from velib.agent.job import run
-from velib.agent.review import model
-from velib.agent.review.tools import sql
+from velib.agent.job import run_hour
+from velib.agent.station_agent import llm
+from velib.agent.station_agent.tools import run_sql
 from velib.evals.experiments import cases
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
@@ -34,18 +34,18 @@ class FailsFirst(StationModels):
 
     async def complete(
         self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
-    ) -> model.ModelReply:
+    ) -> llm.ModelReply:
         """Fail the first calls, then answer as a station's model does."""
         self.calls += 1
         if self.calls <= self._failures:
-            raise model.ModelCallFailed("No reply.")
+            raise llm.ModelCallFailed("No reply.")
         return await super().complete(messages, tools, cache_key)
 
 
-def tools_of(chat: model.ChatModel, engine: sqlalchemy.ext.asyncio.AsyncEngine) -> run.Tools:
-    return run.Tools(
+def tools_of(chat: llm.ChatModel, engine: sqlalchemy.ext.asyncio.AsyncEngine) -> run_hour.Tools:
+    return run_hour.Tools(
         model=chat,
-        queries=sql.QueryRunner(engine, ("asof",)),
+        queries=run_sql.QueryRunner(engine, ("asof",)),
         search_for=lambda _clock: ListedSearch(pages("Nothing on")),
     )
 
@@ -57,7 +57,9 @@ def now() -> datetime.datetime:
 @pytest.fixture
 def one_hour(monkeypatch: pytest.MonkeyPatch) -> None:
     """A day of one hour, the scene's."""
-    monkeypatch.setattr(cases.score, "day_hour_ends", lambda _day: [scene.CLOCK + cases.score.HOUR])
+    monkeypatch.setattr(
+        cases.score_days, "day_hour_ends", lambda _day: [scene.CLOCK + cases.score_days.HOUR]
+    )
 
 
 @pytest.mark.usefixtures("one_hour")

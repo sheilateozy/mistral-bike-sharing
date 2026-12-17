@@ -28,11 +28,11 @@ import sqlalchemy
 
 from velib.agent import tables
 from velib.agent.job.__main__ import Opened, open_tools
-from velib.agent.job.run import RunSet, Sessions, log_failure, run_hour
-from velib.evals.judges import run as judges
-from velib.evals.judges.claude import make_asker
-from velib.evals.moves.score import HOUR, day_hour_ends
-from velib.evals.saving import write
+from velib.agent.job.run_hour import RunSet, Sessions, log_failure, run_hour
+from velib.evals.judges import run_judges as judges
+from velib.evals.judges.ask_claude import make_asker
+from velib.evals.riders_saved.score_days import HOUR, day_hour_ends
+from velib.evals.saving import score_writer
 from velib.shared.logs import configure_logging
 
 # Runs at once, over all the hours: the most that Mistral has been seen to answer without
@@ -100,7 +100,7 @@ async def _run_day(
                 opened.sessions, make_asker, run_kind=run_set.run_kind, label=label
             )
             # Here too: scoring reads a lot, and the other days' hours need the connections.
-            await write.write_scores(opened.sessions, run_set, opened.stations)
+            await score_writer.write_scores(opened.sessions, run_set, opened.stations)
     except Exception as error:  # noqa: BLE001 - one day's failure must not stop the others; its text can hold the database's address
         # A task group wraps what broke an hour; the first is what to look at.
         cause = error.exceptions[0] if isinstance(error, ExceptionGroup) else error

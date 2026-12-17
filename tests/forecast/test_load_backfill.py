@@ -12,12 +12,12 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.database.test_hourly_views import SessionFactory
-from tests.forecast.test_forecaster import FakeModel
-from tests.forecast.test_inputs import BASTILLE, HISTORY, ODEON, seed
+from tests.forecast.test_timestral import FakeModel
+from tests.forecast.test_timestral_inputs import BASTILLE, HISTORY, ODEON, seed
 from tests.support.fakes import MemoryObjectStore
 from velib.agent import tables
 from velib.forecast.jobs import backfill, load_backfill
-from velib.forecast.model import forecaster
+from velib.forecast.model import timestral
 
 LABEL = "hourly-backfill-test"
 PREFIX = "fb/"
@@ -459,7 +459,7 @@ async def test_a_step_beyond_the_files_is_refused() -> None:
 
 
 def test_the_live_load_keeps_every_knot_of_every_target() -> None:
-    assert set(load_backfill.KEPT_LEVELS) == set(forecaster.Target)
+    assert set(load_backfill.KEPT_LEVELS) == set(timestral.Target)
     assert all(levels == tables.KNOTS for levels in load_backfill.KEPT_LEVELS.values())
     assert load_backfill.per_station_clock() == PER_STATION_CLOCK == 189
     assert load_backfill.per_station_clock(1) == 63

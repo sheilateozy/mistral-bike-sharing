@@ -38,7 +38,7 @@
 #   4. this CronJob.
 # If this CronJob runs with any other query login by mistake (an older copy of this
 # file used llm_replay, which reads nothing since revision 4e7b65011bee), the job
-# stops at start with QueryLoginTooWide and runs no agent (velib/agent/job/setup/login.py):
+# stops at start with QueryLoginTooWide and runs no agent (velib/agent/job/setup/check_login.py):
 # it never falls back to another login.
 #
 # It runs on the hourly forecast's machine (compute class forecast-hourly), which
@@ -188,7 +188,7 @@ spec:
                     secretKeyRef:
                       name: agent-job-keys
                       key: EXA_API_KEY
-                # The judges' key (velib.evals.judges.claude): grounded and sound,
+                # The judges' key (velib.evals.judges.ask_claude): grounded and sound,
                 # after each station's answer and in the score write's catch-up.
                 - name: ANTHROPIC_API_KEY
                   valueFrom:

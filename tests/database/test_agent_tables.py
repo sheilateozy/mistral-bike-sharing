@@ -27,8 +27,8 @@ from velib.agent.tables import (
     StationDecision,
     ToolCall,
 )
-from velib.shared import db
-from velib.shared.models import Base
+from velib.shared import database
+from velib.shared.database_tables import Base
 
 UTC = datetime.UTC
 AGENT_REVISION = "8a3eed4069b1"
@@ -484,7 +484,7 @@ ONE_OF_EACH: list[tuple[type[Base], Row]] = [
 async def save(session_factory: SessionFactory, model: type[Base], rows: Sequence[Row]) -> None:
     """Upsert `rows` into `model`'s table."""
     async with session_factory() as session, session.begin():
-        await db.upsert(session, model, rows)
+        await database.upsert(session, model, rows)
 
 
 async def save_parents_of(session_factory: SessionFactory, model: type[Base]) -> None:

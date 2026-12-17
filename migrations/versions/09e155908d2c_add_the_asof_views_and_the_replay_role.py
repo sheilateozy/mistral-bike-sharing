@@ -76,7 +76,7 @@ Known limits, left as they are:
 - The agent's rows are trusted to honour their own `as_of`. A run's `settings`
   JSON and a replay's `label` are shown as written.
 - The cut holds only while the clock stays where the backend set it, and the
-  query gate (src/velib/agent/review/tools/statement.py) is what keeps it there. A
+  query gate (src/velib/agent/station_agent/tools/check_sql.py) is what keeps it there. A
   query that calls a function in field form, `(x).f`, with a U&-escaped name and
   SQL inside a text (`ts_stat`), gets past the gate, moves the clock, reads rows
   after it and sets it back; its docstring says how. Anyone can also read these

@@ -15,8 +15,8 @@ from tests.support.agent_rows import SessionFactory, utc
 from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client, _get
 from velib.web.config import WebSettings
+from velib.web.databases import Sources
 from velib.web.schemas import SourceName
-from velib.web.sources import Sources
 
 # Written out, not read from the code under test, so that weakening either fails here.
 CONNECTIONS_PER_COPY = 4

@@ -1,10 +1,10 @@
 """Live flows: keep `flows_15min` growing from the raw minute status files.
 
-The rows come from `velib.collector.tables.flows.flow_rows`, the same function the history load
+The rows come from `velib.collector.tables.rider_flows.flow_rows`, the same function the history load
 called, so a live row and a history row mean the same thing.
 
 A mark's rows are built once, when they can no longer change. The van rule looks
-5 minutes past the mark (`flows.CONTEXT_AFTER`): a fall of 6 bikes at 13:59 is
+5 minutes past the mark (`rider_flows.CONTEXT_AFTER`): a fall of 6 bikes at 13:59 is
 riders, unless 6 more go at 14:01. So the 14:00 mark is built from 14:07 on, and
 the job's own beat is 7 minutes after each quarter hour.
 
@@ -24,10 +24,10 @@ import sqlalchemy
 import structlog
 
 from velib.collector.feeds.stations import STATUS_PREFIX, status_name
-from velib.collector.tables import flows, tidy
-from velib.shared import db
-from velib.shared.models import Flow
-from velib.shared.storage import ObjectStore
+from velib.collector.tables import fifteen_minutes, rider_flows
+from velib.shared import database
+from velib.shared.database_tables import Flow
+from velib.shared.raw_files import ObjectStore
 
 log = structlog.get_logger()
 
@@ -37,7 +37,7 @@ log = structlog.get_logger()
 # minutes past the end of the minutes the van rule needs, those files have landed.
 # Measured on 13 Dec 2026: 243 files landed 0 to 61 seconds after their timestamp.
 LANDING_TIME = datetime.timedelta(minutes=2)
-SETTLED_AFTER = flows.CONTEXT_AFTER + LANDING_TIME
+SETTLED_AFTER = rider_flows.CONTEXT_AFTER + LANDING_TIME
 _ONE_SECOND = datetime.timedelta(seconds=1)  # raw file names have whole seconds
 # What the table's columns can hold: INTEGER for the four counts, SMALLINT for `steps`.
 _INT32_MAX = 2**31 - 1
@@ -65,28 +65,28 @@ def _storable(rows: list[dict[str, object]]) -> list[dict[str, object]]:
 
 
 async def _readings(
-    mark: datetime.datetime, *, store: ObjectStore, seen: dict[str, tidy._Reading | None]
-) -> list[tidy._Reading]:
+    mark: datetime.datetime, *, store: ObjectStore, seen: dict[str, fifteen_minutes._Reading | None]
+) -> list[fifteen_minutes._Reading]:
     """Every readable raw file `flow_rows` needs for `mark`, oldest first.
 
     `seen` holds the files earlier marks of this run already read, by name;
     consecutive marks share 10 minutes of files. Files older than this mark needs
     are dropped from it.
     """
-    start = status_name(mark - flows.WINDOW - flows.CONTEXT_BEFORE + _ONE_SECOND)
+    start = status_name(mark - rider_flows.WINDOW - rider_flows.CONTEXT_BEFORE + _ONE_SECOND)
     names = await store.list_names(
-        STATUS_PREFIX, start=start, end=status_name(mark + flows.CONTEXT_AFTER + _ONE_SECOND)
+        STATUS_PREFIX, start=start, end=status_name(mark + rider_flows.CONTEXT_AFTER + _ONE_SECOND)
     )
     for name in [name for name in seen if name < start]:
         del seen[name]
     for name in names:
         if name not in seen:
-            seen[name] = await tidy._read_reading(store, name)
+            seen[name] = await fifteen_minutes._read_reading(store, name)
     return [reading for name in names if (reading := seen[name]) is not None]
 
 
 async def keep_up(
-    beat: datetime.datetime, *, store: ObjectStore, session_factory: tidy.SessionFactory
+    beat: datetime.datetime, *, store: ObjectStore, session_factory: fifteen_minutes.SessionFactory
 ) -> None:
     """The timer job: build the flow rows of every mark after the newest one in the table.
 
@@ -106,20 +106,20 @@ async def keep_up(
         newest = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(Flow.ts)))
     if newest is None:
         names = await store.list_names(STATUS_PREFIX)
-        stamps = (stamp for name in names if (stamp := tidy._stamp_of(name)) is not None)
+        stamps = (stamp for name in names if (stamp := fifteen_minutes._stamp_of(name)) is not None)
         oldest = next(stamps, None)
         if oldest is None:
             return
-        mark = tidy._mark_of(oldest)
+        mark = fifteen_minutes._mark_of(oldest)
     else:
-        mark = newest + flows.WINDOW
-    latest = tidy._floor(beat - SETTLED_AFTER)
-    seen: dict[str, tidy._Reading | None] = {}
+        mark = newest + rider_flows.WINDOW
+    latest = fifteen_minutes._floor(beat - SETTLED_AFTER)
+    seen: dict[str, fifteen_minutes._Reading | None] = {}
     while mark <= latest:
         readings = await _readings(mark, store=store, seen=seen)
-        rows = _storable(flows.flow_rows(readings, mark, mark))
+        rows = _storable(rider_flows.flow_rows(readings, mark, mark))
         if rows:
             async with session_factory() as session, session.begin():
-                await db.upsert(session, Flow, rows)
+                await database.upsert(session, Flow, rows)
         log.info("flows_built", mark=mark.isoformat(), rows=len(rows), readings=len(readings))
-        mark += flows.WINDOW
+        mark += rider_flows.WINDOW

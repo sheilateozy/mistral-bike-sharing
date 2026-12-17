@@ -26,17 +26,17 @@ from typing import Final
 import pyarrow.parquet
 import structlog
 
-from velib.evals.moves import score
+from velib.evals.riders_saved import score_days
 from velib.forecast.jobs import backfill
-from velib.forecast.model import forecaster, inputs
-from velib.forecast.model.inputs import CovariateGroup
-from velib.shared import db, logs
+from velib.forecast.model import timestral, timestral_inputs
+from velib.forecast.model.timestral_inputs import CovariateGroup
+from velib.shared import database, logs
 
 log = structlog.get_logger()
 
 # The first clock of the held-out week: midnight in Paris on its first day.
 HELD_OUT_FROM: Final = datetime.datetime.combine(
-    score.HELD_OUT[0], datetime.time(), score.PARIS
+    score_days.HELD_OUT[0], datetime.time(), score_days.PARIS
 ).astimezone(datetime.UTC)
 
 
@@ -47,7 +47,7 @@ def path_of(out: pathlib.Path, clock: datetime.datetime) -> pathlib.Path:
 
 async def make(
     session_factory: backfill.SessionFactory,
-    model: forecaster.QuantileModel,
+    model: timestral.QuantileModel,
     clocks: Sequence[datetime.datetime],
     stations: Sequence[int],
     groups: Collection[CovariateGroup],
@@ -61,11 +61,11 @@ async def make(
             continue
         started = time.perf_counter()
         async with session_factory() as session:
-            built = await inputs.build_inputs(
+            built = await timestral_inputs.build_inputs(
                 session, stations, clock, horizon_hours=backfill.ASKED_STEPS
             )
         result = await asyncio.to_thread(
-            forecaster.forecast,
+            timestral.forecast,
             model,
             built,
             groups,
@@ -111,9 +111,9 @@ async def _main(arguments: argparse.Namespace) -> int:
     clocks = [job.as_of for job in jobs][: arguments.limit]
     engine = backfill.read_only_engine(os.environ["DATABASE_URL"])
     try:
-        model = await asyncio.to_thread(forecaster.load_model)
+        model = await asyncio.to_thread(timestral.load_model)
         made = await make(
-            db.make_session_factory(engine),
+            database.make_session_factory(engine),
             model,
             clocks,
             jobs[0].station_ids,

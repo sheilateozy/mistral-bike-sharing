@@ -3,7 +3,7 @@
 `scripts/runs/dev_day.sh` runs it on the cluster before a development day's agent runs, and
 `hourly --replay` asks the same before it loads the model. A saved forecast counts
 whoever made it: the live job, an earlier development run or the back-fill, as the agent
-reads any of them (`velib.agent.job.gathering.inputs.forecast_run`).
+reads any of them (`velib.agent.job.gather_facts.this_hour.forecast_run`).
 
 Usage, with the database's URL in DATABASE_URL:
     python -m velib.forecast.saving.saved --clock 2026-12-07T19:00Z --last-clock 2026-12-08T22:00Z
@@ -22,7 +22,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from velib.agent import tables
-from velib.shared import db
+from velib.shared import database
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -54,9 +54,9 @@ async def missing_hours(
 async def _main(first: datetime.datetime, last: datetime.datetime) -> None:
     """Print the hours with no forecast."""
     clocks = hours_between(first, last)
-    engine = db.make_engine(os.environ["DATABASE_URL"])
+    engine = database.make_engine(os.environ["DATABASE_URL"])
     try:
-        missing = await missing_hours(db.make_session_factory(engine), clocks)
+        missing = await missing_hours(database.make_session_factory(engine), clocks)
     finally:
         await engine.dispose()
     for clock in missing:

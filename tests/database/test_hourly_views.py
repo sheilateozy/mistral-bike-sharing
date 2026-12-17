@@ -8,8 +8,8 @@ import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.shared import db
-from velib.shared.models import (
+from velib.shared import database
+from velib.shared.database_tables import (
     Base,
     CalendarDay,
     NetworkHour,
@@ -37,7 +37,7 @@ def at(hour: int, minute: int = 0, day: int = 12) -> datetime.datetime:
 async def save(session_factory: SessionFactory, model: type[Base], rows: Sequence[Row]) -> None:
     """Upsert `rows` into `model`'s table."""
     async with session_factory() as session, session.begin():
-        await db.upsert(session, model, rows)
+        await database.upsert(session, model, rows)
 
 
 async def ask(session_factory: SessionFactory, sql: str, **values: object) -> list[Row]:

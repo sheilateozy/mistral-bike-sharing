@@ -11,15 +11,15 @@ import sqlalchemy.ext.asyncio
 import structlog.testing
 
 from tests.agent.job import scene
-from tests.agent.job.models import StationModels
+from tests.agent.job.scripted_models import StationModels
 from tests.agent.job.test_command import MARKER, _said_anywhere, wiring
-from tests.agent.review.fakes import ListedSearch, pages
+from tests.agent.station_agent.fakes import ListedSearch, pages
 from tests.support.agent_rows import save
 from velib.agent import tables
-from velib.agent.job import run as job_run
+from velib.agent.job import run_hour as job_run
 from velib.agent.job.__main__ import Opened
-from velib.agent.job.run import Tools
-from velib.agent.review.tools import sql
+from velib.agent.job.run_hour import Tools
+from velib.agent.station_agent.tools import run_sql
 from velib.evals import days
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
@@ -38,7 +38,7 @@ def opened(sessions: Sessions, engine: Any, models: StationModels) -> Opened:
         sessions=sessions,
         tools=Tools(
             model=models,
-            queries=sql.QueryRunner(engine, ("asof",)),
+            queries=run_sql.QueryRunner(engine, ("asof",)),
             search_for=lambda _clock: ListedSearch(pages("Nothing on")),
         ),
     )
@@ -66,7 +66,7 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
         return []
 
     monkeypatch.setattr(days.judges, "judge_set", judge)
-    monkeypatch.setattr(days.write, "write_scores", write)
+    monkeypatch.setattr(days.score_writer, "write_scores", write)
     return done
 
 

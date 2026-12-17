@@ -13,8 +13,8 @@ import sqlalchemy
 import structlog
 
 from velib.agent import tables
-from velib.agent.job.run import RunSet, Sessions, Tools, run_hour
-from velib.evals.moves import score
+from velib.agent.job.run_hour import RunSet, Sessions, Tools, run_hour
+from velib.evals.riders_saved import score_days
 
 log = structlog.get_logger()
 
@@ -69,8 +69,8 @@ async def run_day(
     """
     done = await _finished(sessions, label)
     cost = 0.0
-    for end in score.day_hour_ends(day):
-        clock = end - score.HOUR
+    for end in score_days.day_hour_ends(day):
+        clock = end - score_days.HOUR
         if clock not in done:
             cost += await run_one_hour(sessions, clock, stations, label=label, tools=tools, now=now)
     return cost
@@ -141,11 +141,11 @@ async def score_day(
     sources = await _sources(sessions, day, label)
     if not sources or set(sources) != {tables.DecisionSource.AGENT}:
         raise ValueError(f"{label}: not every run of {day} gave its own answer")
-    found = await score.score_run_set(
+    found = await score_days.score_run_set(
         sessions, run_kind=tables.RunKind.REPLAY, label=label, stations=stations
     )
     rows = [row for row in found.days if row["paris_date"] == day.isoformat()]
-    main = [row for row in rows if row["fill"] == score.MAIN_FILL]
+    main = [row for row in rows if row["fill"] == score_days.MAIN_FILL]
     if len(main) != len(stations) or any(row["unscored_hours"] for row in main):
         raise ValueError(f"{label}: {day} can't be scored whole")
     return DayScore(
@@ -160,7 +160,7 @@ async def score_day(
 
 async def _sources(sessions: Sessions, day: datetime.date, label: str) -> list[str]:
     """Whether each saved decision of replay `label` on one Paris day is the agent's, or failed."""
-    ends = score.day_hour_ends(day)
+    ends = score_days.day_hour_ends(day)
     decisions, hours = tables.StationDecision, tables.AgentHour
     async with sessions() as session:
         found = await session.scalars(
@@ -169,7 +169,7 @@ async def _sources(sessions: Sessions, day: datetime.date, label: str) -> list[s
             .where(
                 hours.run_kind == tables.RunKind.REPLAY,
                 hours.label == label,
-                decisions.clock >= ends[0] - score.HOUR,
+                decisions.clock >= ends[0] - score_days.HOUR,
                 decisions.clock < ends[-1],
             )
         )

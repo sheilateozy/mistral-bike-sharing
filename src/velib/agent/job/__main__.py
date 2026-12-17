@@ -19,16 +19,16 @@ from typing import Final
 import sqlalchemy.ext.asyncio
 
 from velib.agent import tables
-from velib.agent.job.gathering import readers
-from velib.agent.job.run import RunSet, Sessions, Tools, log_failure, run_hour
-from velib.agent.job.setup import login
+from velib.agent.job.gather_facts import history
+from velib.agent.job.run_hour import RunSet, Sessions, Tools, log_failure, run_hour
+from velib.agent.job.setup import check_login
 from velib.agent.job.setup import settings as settings_file
-from velib.agent.review import model
-from velib.agent.review.config import get_review_settings
-from velib.agent.review.tools import search, sql
-from velib.evals.judges import run as judges
-from velib.evals.judges.claude import make_asker
-from velib.shared import db
+from velib.agent.station_agent import llm
+from velib.agent.station_agent.config import get_review_settings
+from velib.agent.station_agent.tools import run_sql, web_search
+from velib.evals.judges import run_judges as judges
+from velib.evals.judges.ask_claude import make_asker
+from velib.shared import database
 from velib.shared.config import DatabaseSettings
 from velib.shared.logs import configure_logging
 
@@ -60,7 +60,7 @@ def plan(clock: datetime.datetime | None, replay: str | None, now: datetime.date
 
     Raises `NotThisHour` for a live run of any hour but the current one.
     """
-    current = readers.last_hour_end(now)
+    current = history.last_hour_end(now)
     if replay is None:
         if clock not in (None, current):
             raise NotThisHour(
@@ -78,7 +78,7 @@ def _clock(text: str) -> datetime.datetime:
     if moment.tzinfo is None:
         raise argparse.ArgumentTypeError("give the clock with its time zone, such as ...T13:00Z")
     moment = moment.astimezone(datetime.UTC)
-    if moment != readers.last_hour_end(moment):
+    if moment != history.last_hour_end(moment):
         raise argparse.ArgumentTypeError("the clock must be a whole hour")
     return moment
 
@@ -114,25 +114,27 @@ async def open_tools(
     async with contextlib.AsyncExitStack() as cleanup:
         review_settings = get_review_settings()
         stations = await asyncio.to_thread(settings_file.development_stations)
-        engine = db.make_engine(
+        engine = database.make_engine(
             DatabaseSettings().database_url, wait_seconds=30 if live else REPLAY_WAIT_SECONDS
         )
         cleanup.push_async_callback(engine.dispose)
-        query_engine = sql.make_query_engine(review_settings.llm_database_url.get_secret_value())
+        query_engine = run_sql.make_query_engine(
+            review_settings.llm_database_url.get_secret_value()
+        )
         cleanup.push_async_callback(query_engine.dispose)
         # Before any run: a login that can see the run set stops the hour here.
-        await login.check_query_login(query_engine)
-        exa = search.make_exa_client(review_settings.exa_api_key)
+        await check_login.check_query_login(query_engine)
+        exa = web_search.make_exa_client(review_settings.exa_api_key)
         cleanup.push_async_callback(exa.aclose)
-        mistral = model.make_mistral_client(review_settings.mistral_api_key)
+        mistral = llm.make_mistral_client(review_settings.mistral_api_key)
         sessions = sqlalchemy.ext.asyncio.async_sessionmaker(engine, expire_on_commit=False)
         yield Opened(
             stations=stations,
             sessions=sessions,
             tools=Tools(
-                model=model.MistralChatModel(mistral),
-                queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
-                search_for=lambda clock: search.ExaSearch(exa, published_before(clock)),
+                model=llm.MistralChatModel(mistral),
+                queries=run_sql.QueryRunner(query_engine, LLM_SCHEMAS),
+                search_for=lambda clock: web_search.ExaSearch(exa, published_before(clock)),
                 # Live runs are judged as each answer is saved; replays by command.
                 judge_run=judges.live_hook(sessions, make_asker) if live else None,
             ),

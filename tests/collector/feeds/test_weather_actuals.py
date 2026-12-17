@@ -15,8 +15,8 @@ from tests.collector.feeds.test_weather import FOLDER, POINTS, forecast_rows, ru
 from tests.support.fakes import MemoryObjectStore
 from tests.support.open_meteo_fake import BEAT, STEP_TIMES, FakeOpenMeteo, all_bodies, seamless_body
 from velib.collector.feeds import weather
-from velib.shared import db
-from velib.shared.models import WeatherActual
+from velib.shared import database
+from velib.shared.database_tables import WeatherActual
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -44,7 +44,7 @@ async def seed_actual(session_factory: SessionFactory, target_time: datetime.dat
     row: dict[str, Any] = dict.fromkeys(ACTUAL_COLUMNS, 1)
     row.update(point=0, target_time=target_time, is_day=True)
     async with session_factory() as session, session.begin():
-        await db.upsert(session, WeatherActual, [row])
+        await database.upsert(session, WeatherActual, [row])
 
 
 async def test_a_fetch_saves_the_weather_that_happened_for_every_point_and_past_step(
@@ -197,11 +197,11 @@ async def test_a_database_outage_never_stops_the_answers_from_being_saved(
     store: MemoryObjectStore,
 ) -> None:
     # Nothing listens on port 1, so every connection is refused at once.
-    engine = db.make_engine("postgresql+psycopg://nobody@127.0.0.1:1/nothing")
+    engine = database.make_engine("postgresql+psycopg://nobody@127.0.0.1:1/nothing")
     fake = FakeOpenMeteo(all_bodies())
 
     with pytest.raises(sqlalchemy.exc.OperationalError):
-        await run_fetch(fake, store, db.make_session_factory(engine))
+        await run_fetch(fake, store, database.make_session_factory(engine))
     await engine.dispose()
 
     assert len(store.objects) == 5

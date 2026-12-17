@@ -16,7 +16,7 @@ from tests.support.fakes import FakeClock, MemoryObjectStore
 from tests.support.feeds import feed_body, information_entry, status_entry
 from velib.collector import fetching
 from velib.collector.feeds import stations
-from velib.shared.models import Feed, FetchLog, Station
+from velib.shared.database_tables import Feed, FetchLog, Station
 
 BEAT = datetime.datetime(2026, 12, 12, 9, 15, tzinfo=datetime.UTC)
 STAMP = datetime.datetime(2026, 12, 12, 9, 14, 47, tzinfo=datetime.UTC)

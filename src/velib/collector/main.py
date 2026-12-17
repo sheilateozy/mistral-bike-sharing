@@ -31,9 +31,9 @@ import structlog
 from velib.collector import fetching
 from velib.collector.feeds import stations, weather
 from velib.collector.schedule import Clock, SystemClock, run_every, run_job
-from velib.collector.tables import hourly, live_flows, tidy
-from velib.shared import config, db, logs
-from velib.shared.storage import GcsObjectStore, ObjectStore
+from velib.collector.tables import fifteen_minutes, hourly, live_flows
+from velib.shared import config, database, logs
+from velib.shared.raw_files import GcsObjectStore, ObjectStore
 
 log = structlog.get_logger()
 
@@ -87,7 +87,7 @@ def timetable(
         ),
         Timed(
             "tidy",
-            functools.partial(tidy.tidy, store=store, session_factory=session_factory),
+            functools.partial(fifteen_minutes.tidy, store=store, session_factory=session_factory),
             period=15 * MINUTE,
             offset=MINUTE,
             run_limit_seconds=600,
@@ -222,7 +222,7 @@ async def serve(settings: config.Settings) -> None:
     """Connect to the real bucket, database and feeds, and run until asked to stop."""
     stop = stop_on_signals()
     clock = SystemClock()
-    engine = db.make_engine(settings.database_url)
+    engine = database.make_engine(settings.database_url)
     try:
         async with fetching.make_http_client() as client:
             jobs = timetable(
@@ -230,7 +230,7 @@ async def serve(settings: config.Settings) -> None:
                 clock=clock,
                 store=GcsObjectStore(settings.raw_bucket),
                 client=client,
-                session_factory=db.make_session_factory(engine),
+                session_factory=database.make_session_factory(engine),
             )
             await run(jobs, stop=stop, clock=clock)
     finally:
