@@ -101,8 +101,9 @@ pick-ups or returns unknown.
 #### Why forecast trips, and not just bikes
 
 The bike count says which way a station is
-heading and when it gets there. But it can't size a move. The count stops at 0 and at the
-number of docks, so an empty station looks the same whether 2 riders or 20 wanted a bike.
+heading and when it gets there. But it can't size a move. The count can't go below 0, or above the
+station's number of docks. So once a station is empty, it shows 0 whether 2 riders or 20
+wanted a bike.
 
 Pick-ups and returns say how many riders are coming, which the agent needs to size a move. They also spot
 a station that has gone wrong, as the anomaly list below shows. Compared with the
