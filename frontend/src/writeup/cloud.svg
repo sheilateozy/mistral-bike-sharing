@@ -29,10 +29,10 @@
   <!-- database -->
   <rect x="408" y="186" width="176" height="138" rx="10" fill="#ffffff" fill-opacity="0.07"/>
   <text x="426" y="214" font-size="16" fill="#e8edf4">Cloud SQL</text>
-  <text x="426" y="240" font-size="13" fill="#b9c6d8">Postgres 17</text>
-  <text x="426" y="260" font-size="13" fill="#b9c6d8">private address only</text>
-  <text x="426" y="280" font-size="13" fill="#b9c6d8">standby in a 2nd zone</text>
-  <text x="426" y="300" font-size="13" fill="#b9c6d8">nightly backups</text>
+  <text x="426" y="240" font-size="13" fill="#b9c6d8">PostgreSQL 17 database</text>
+  <text x="426" y="260" font-size="13" fill="#b9c6d8">Private address only</text>
+  <text x="426" y="280" font-size="13" fill="#b9c6d8">Standby in a 2nd zone</text>
+  <text x="426" y="300" font-size="13" fill="#b9c6d8">Nightly backups</text>
 
   <path d="M312 177C360 177 360 222 402 222" fill="none" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
   <path d="M312 255H402" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
