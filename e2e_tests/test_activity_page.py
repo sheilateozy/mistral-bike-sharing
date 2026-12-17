@@ -8,6 +8,7 @@ expect from the API, so a rerun of that replay doesn't break them.
 
 import datetime
 import re
+import urllib.parse
 import zoneinfo
 from typing import Any
 
@@ -894,7 +895,7 @@ def test_a_tool_the_page_does_not_know_shows_no_empty_input_or_output(
         expect(detail.get_by_role("heading", name=gone)).to_have_count(0)
 
 
-def test_the_day_total_sits_above_the_map_in_whole_riders(
+def test_the_total_above_the_map_adds_up_the_week_s_earlier_days(
     page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any]
 ) -> None:
     # This test alone gives the hour a made-up total, so it doesn't depend on the data.
@@ -903,10 +904,18 @@ def test_the_day_total_sits_above_the_map_in_whole_riders(
         re.compile(r"/api/sources/development/hours/2026-12-04T08(:|%3A)00(:|%3A)00Z"),
         lambda route: route.fulfill(json=hour),
     )
+    # Two earlier days count; the day on screen and a later one don't.
+    saved = {"2026-12-02": 50.2, "2026-12-03": -10.1, "2026-12-04": 70, "2026-12-05": 90}
+    page.route(
+        "**/api/sources/development/day-saves?*",
+        lambda route: route.fulfill(
+            json=[{"paris_day": day, "agent": agent} for day, agent in saved.items()]
+        ),
+    )
     _open_hour(page, base_url)
     expect(page.get_by_text("riders so far")).to_be_visible()
-    expect(page.get_by_text("38", exact=True)).to_be_visible()
-    expect(page.get_by_text("37.6")).to_have_count(0)
+    # 50.2 - 10.1 + 37.6, rounded once.
+    expect(page.get_by_text("78", exact=True)).to_be_visible()
 
 
 def test_a_click_on_a_card_shows_more_and_less_but_never_on_its_links(
@@ -1010,8 +1019,6 @@ def _scores_answer(**changed: object) -> dict:
         for n in range(30)
     ]
     return {
-        "run_kind": "replay",
-        "label": SET,
         "saves": {"agent": 55.3, "days": [{"paris_day": "2026-12-04", "agent": 55.3}]},
         "updated_to": None,
         "sound": sound,
@@ -1041,26 +1048,24 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     page.route("**/api/sources/development/scores?*", lambda route: route.fulfill(json=scores))
     page.goto(f"{base_url}/{PAGE}")
     page.get_by_role("link", name="Evaluation scores").click()
-    # How far the scores have come, in one quiet line by the day strip.
+    # How far the scores have come, in one quiet line by the switch.
     expect(page.get_by_text("Scores updated to Thu 3 Dec", exact=True)).to_be_visible()
     expect(page.get_by_role("link", name="Evaluation scores")).to_have_attribute(
         "aria-current", "page"
     )
-    # Every figure is the chosen day's: the strip of days chooses it, with no date title.
+    # Every figure is the whole week's, so there are no days to choose here.
     expect(page.get_by_role("heading", level=1)).to_have_text(["The agent", "The forecast"])
-    expect(page.get_by_role("navigation", name="Days")).to_have_count(1)
+    expect(page.get_by_role("navigation", name="Days")).to_have_count(0)
     # What the agent does is told on the design tab, not here.
     expect(page.get_by_role("table", name="The live data the agent checks")).to_have_count(0)
 
     riders = page.get_by_role("region", name="Riders saved")
     total = riders.get_by_role("paragraph").filter(has_text="riders saved by")
     expect(total).to_have_text(
-        "55riders saved by the agent\N{RIGHT SINGLE QUOTATION MARK}s moves on Fri 4 Dec"
+        "55riders saved by the agent\N{RIGHT SINGLE QUOTATION MARK}s bike moves this week"
     )
     # The agent chooses its own moves: no comparison with a calculated one.
     expect(riders.get_by_text(re.compile("Forecast alone|more riders than"))).to_have_count(0)
-    # One day: no daily chart.
-    expect(riders.get_by_role("heading", name="Riders saved each day")).to_have_count(0)
     expect(page.get_by_text(re.compile(r"\bcode\b", re.IGNORECASE))).to_have_count(0)
 
     judgement = page.get_by_role("region", name="Agent judgement")
@@ -1137,12 +1142,15 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     expect(accuracy.get_by_role("row")).to_have_count(4)
 
 
-def test_riders_saved_shows_the_day_s_bar_among_the_week_s_seven_days(
+def test_riders_saved_shows_the_week_s_total_and_a_bar_for_each_scored_day(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """A fake day below zero: no real day has one, so the scores answer is made up here."""
-    days = [{"paris_day": "2026-12-08", "agent": -4.4}]
-    saves = {"agent": -4.4, "days": days}
+    days = [
+        {"paris_day": "2026-12-07", "agent": 10.2},
+        {"paris_day": "2026-12-08", "agent": -4.4},
+    ]
+    saves = {"agent": 5.8, "days": days}
     scores = _scores_answer(saves=saves, sound=None, examples=None, grounded=None, forecast=None)
     page.route("**/api/sources/development/scores?*", lambda route: route.fulfill(json=scores))
     page.goto(f"{base_url}/?source=development&hour=2026-12-08T09:00:00Z&page=scores")
@@ -1150,14 +1158,18 @@ def test_riders_saved_shows_the_day_s_bar_among_the_week_s_seven_days(
     # One total, rounded once, saying what it covers.
     total = riders.get_by_role("paragraph").filter(has_text="riders saved by")
     expect(total).to_have_text(
-        "\N{MINUS SIGN}4riders saved by the agent\N{RIGHT SINGLE QUOTATION MARK}s moves on Tue 8 Dec"
+        "6riders saved by the agent\N{RIGHT SINGLE QUOTATION MARK}s bike moves this week"
     )
     # No day's scores are all in yet: no "updated to" line.
     expect(page.get_by_text(re.compile("^Scores updated to"))).to_have_count(0)
-    # Seven slots, the chosen day alone with a bar; it hangs below the zero line.
+    # Seven slots, each scored day with its bar, whichever day the hours were on; the day
+    # below zero hangs under the line.
     week = riders.get_by_role("list").first
-    expect(week.get_by_role("listitem")).to_have_count(1)
-    expect(week.get_by_role("listitem")).to_have_attribute("aria-label", "Tue 8: \N{MINUS SIGN}4")
+    expect(week.get_by_role("listitem")).to_have_count(2)
+    expect(week.get_by_role("listitem").first).to_have_attribute("aria-label", "Mon 7: 10")
+    expect(week.get_by_role("listitem").last).to_have_attribute(
+        "aria-label", "Tue 8: \N{MINUS SIGN}4"
+    )
     drawn = week.evaluate(
         """w => ({
             slots: w.children.length,
@@ -1169,7 +1181,7 @@ def test_riders_saved_shows_the_day_s_bar_among_the_week_s_seven_days(
         })"""
     )
     assert drawn["slots"] == 7
-    [(top, bottom)] = drawn["bars"]
+    [_, (top, bottom)] = drawn["bars"]
     assert top >= drawn["zero"] - 1
     assert bottom > drawn["zero"] + 1
 
@@ -1475,11 +1487,14 @@ def test_the_day_strip_opens_a_day_and_the_arrows_run_on_across_midnight(
     days.nth(5).click()
     expect(heading).to_contain_text("Thursday 10 December, 22:00")
     expect(page).not_to_have_url(re.compile("label="))
-    # The scores follow the strip: the chosen day's alone.
-    with page.expect_request(re.compile(r"/scores\?.*day=2026-12-10")):
+    # The scores are the whole week's: every day's set is asked for, whatever day is open.
+    with page.expect_request("**/api/sources/development/scores?*") as asked:
         page.get_by_role("link", name="Evaluation scores").click()
-    expect(days.nth(5)).to_have_attribute("aria-current", "date")
+    labels = urllib.parse.parse_qs(urllib.parse.urlsplit(asked.value.url).query)["label"]
+    assert len(labels) == len(set(labels)) > 1
+    # Back on the runs, the day is still the one chosen.
     page.get_by_role("link", name="Agent runs").click()
+    expect(days.nth(5)).to_have_attribute("aria-current", "date")
 
     # The live week, from fake answers: the newest day with runs opens on its last run.
     page.get_by_role("button", name="Live runs", exact=True).click()

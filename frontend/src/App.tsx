@@ -116,7 +116,6 @@ function SourceView({ sources, source, view }: { sources: Source[]; source: Sour
           current={source}
           runSet={runSet}
           week={week}
-          clock={clock}
           stations={overview.data.stations}
         />
       ) : (

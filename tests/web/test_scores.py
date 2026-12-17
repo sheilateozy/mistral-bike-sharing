@@ -21,6 +21,8 @@ from velib.web import scores as scores_read
 from velib.web.config import WebSettings
 
 PATH = f"/api/sources/development/scores?label={scene.LABEL}"
+# Two sets together, as the page asks for the development week: one set a day.
+BOTH = f"{PATH}&label={scene.OLDER_LABEL}"
 A, B, C, D, E, F, G = scene.STATIONS[:7]
 DAY_ONE = datetime.date(2026, 12, 4)
 DAY_TWO = datetime.date(2026, 12, 5)
@@ -133,21 +135,6 @@ async def test_riders_saved_come_from_the_day_rows_of_this_set_alone(
     }
 
 
-async def test_the_period_row_gives_the_total_when_there_is_one(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    await _save(
-        evals,
-        [
-            _day(DAY_ONE, "10", []),
-            _row("period_saves", "11.5", {"days": 1, "low": None, "high": None}),
-        ],
-    )
-    saves = _scores(client)["saves"]
-    assert saves["agent"] == 11.5
-    assert len(saves["days"]) == 1
-
-
 async def test_sound_and_grounded_read_one_row_a_run_with_its_station_and_hour(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
@@ -225,7 +212,11 @@ def _accuracy(bikes: float, days: int, first: str, last: str) -> dict:
 
     def steps(*values: float | None) -> dict:
         return {
-            str(step): {"timestral": 1.0, "averages": 1.1, "more_accurate": value}
+            str(step): {
+                "timestral": None if value is None else 100.0 - value,
+                "averages": 100.0,
+                "more_accurate": value,
+            }
             for step, value in enumerate(values, start=1)
         }
 
@@ -373,7 +364,6 @@ async def test_every_figure_is_the_whole_set_s_and_each_finished_day_is_listed(
         [
             _day(DAY_TWO, "-2", []),
             _day(DAY_ONE, "10", []),
-            _row("period_saves", "8", {"days": 2}),
             judge(scene.RUN_A, utc(12, 3, 23)),
             judge(scene.RUN_B, utc(12, 5, 8)),
         ],
@@ -422,10 +412,21 @@ async def both_weeks(
         yield test_client
 
 
+async def test_the_live_week_s_day_saves_are_its_own(
+    both_weeks: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    path = "/api/sources/live/day-saves"
+    assert both_weeks.get(path).json() == []
+    live = {"run_kind": "live", "label": None}
+    await _save(evals, [_day(DAY_ONE, "10", [], **live), _day(DAY_TWO, "500", [])])
+    assert both_weeks.get(path).json() == [{"paris_day": "2026-12-04", "agent": 10}]
+    assert both_weeks.get(f"{path}?label=trial").status_code == 404
+
+
 def test_live_takes_no_label(both_weeks: fastapi.testclient.TestClient) -> None:
     assert both_weeks.get("/api/sources/live/scores?label=trial").status_code == 404
     scores = _scores(both_weeks, "/api/sources/live/scores")
-    assert (scores["run_kind"], scores["label"], scores["saves"]) == ("live", None, None)
+    assert scores["saves"] is None
 
 
 def test_live_takes_no_label_and_development_needs_one(
@@ -620,7 +621,7 @@ def test_each_part_is_picked_by_its_own_verdict_and_its_own_doing() -> None:
     assert _ids(scores_read.examples([older]).reports_sound) == []
 
 
-async def test_scores_are_updated_to_the_newest_day_with_a_day_row_whatever_day_is_shown(
+async def test_scores_are_updated_to_the_newest_day_with_a_day_row(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     def judge(run: object, clock: datetime.datetime) -> dict:
@@ -646,150 +647,70 @@ async def test_scores_are_updated_to_the_newest_day_with_a_day_row_whatever_day_
         ],
     )
     assert _scores(client)["updated_to"] == "2026-12-05"
-    # The earlier day chosen: its own figures, but the scores still reach the newest day.
-    day_one = _scores(client, f"{PATH}&day=2026-12-04")
-    assert (day_one["updated_to"], day_one["saves"]["agent"]) == ("2026-12-05", 10)
 
 
-async def test_a_day_scope_shows_only_that_paris_day_s_rows(
+async def test_the_week_adds_up_every_set_asked_for_and_no_other(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
-    def judge(run: object, clock: datetime.datetime) -> dict:
-        details = {"verdict": "sound", "reasons": "Fine.", "judge_prompt_version": "1"}
-        return _row("trace_judge", "1", details, agent_run_id=run, clock=clock)
+    def judge(run: object, sound: str, label: str) -> dict:
+        details = {"verdict": sound, "reasons": "Fine.", "judge_prompt_version": "1"}
+        return _row("trace_judge", "1", details, agent_run_id=run, label=label)
 
-    def grounding(run: object, clock: datetime.datetime, supported: bool) -> dict:
-        claim = {"text": "A claim.", "labels": ["q1"], "supported": supported, "why": "q1"}
-        return _row("grounding", "1", {"claims": [claim]}, agent_run_id=run, clock=clock)
+    def grounding(run: object, label: str, *supported: bool) -> dict:
+        claims = [{"text": "A claim.", "labels": ["q1"], "supported": s} for s in supported]
+        return _row("grounding", "1", {"claims": claims}, agent_run_id=run, label=label)
 
+    older = scene.OLDER_LABEL
     await _save(
         evals,
         [
-            _day(DAY_ONE, "10.4", []),
             _day(DAY_TWO, "-2", []),
-            # The set's whole-period total is never a day's.
-            _row("period_saves", "8", {"days": 2}),
-            # 23:00 UTC on 3 Dec is 00:00 in Paris on 4 Dec: day one.
-            judge(scene.RUN_A, utc(12, 3, 23)),
-            judge(scene.RUN_B, utc(12, 5, 8)),
-            grounding(scene.RUN_A, utc(12, 3, 23), False),
-            grounding(scene.RUN_B, utc(12, 5, 8), True),
+            _day(DAY_ONE, "10.4", [], label=older),
+            _day(datetime.date(2026, 12, 6), "500", [], label="another"),
+            _day(datetime.date(2026, 12, 7), "500", [], run_kind="live", label=None),
+            judge(scene.RUN_A, "sound", scene.LABEL),
+            judge(scene.RUN_B, "not_sound", older),
+            grounding(scene.RUN_A, scene.LABEL, True, False),
+            grounding(scene.RUN_B, older, True),
         ],
     )
-    day = _scores(client, f"{PATH}&day=2026-12-04")
-    saves = day["saves"]
-    assert saves["agent"] == 10.4
-    assert [d["paris_day"] for d in saves["days"]] == ["2026-12-04"]
-    assert [s["agent_run_id"] for s in day["sound"]] == [str(scene.RUN_A)]
-    assert (day["grounded"]["claims"], day["grounded"]["supported"]) == (1, 0)
-    # A day with no rows of its own shows no part, never the set's.
-    empty = _scores(client, f"{PATH}&day=2026-12-06")
-    assert (empty["saves"], empty["sound"], empty["grounded"]) == (None, None, None)
-    # With no scope, every figure is still the whole set's.
-    assert _scores(client)["saves"]["agent"] == 8
-    assert client.get(f"{PATH}&day=4-12-2026").status_code == 422
+    week = _scores(client, BOTH)
+    assert week["saves"]["agent"] == pytest.approx(8.4)
+    assert [(d["paris_day"], d["agent"]) for d in week["saves"]["days"]] == [
+        ("2026-12-04", 10.4),
+        ("2026-12-05", -2),
+    ]
+    assert sorted(run["move"]["sound"] for run in week["sound"]) == [False, True]
+    assert [len(week["examples"][verdict]) for verdict in ("move_sound", "move_weak")] == [1, 1]
+    assert (week["grounded"]["claims"], week["grounded"]["supported"]) == (3, 2)
+    assert week["updated_to"] == "2026-12-05"
+    # The running total above the map adds up the same days.
+    assert client.get(BOTH.replace("/scores?", "/day-saves?")).json() == week["saves"]["days"]
+    # One set alone is still its own.
+    assert _scores(client)["saves"]["agent"] == -2
 
 
-async def test_a_day_shows_a_forecast_row_only_when_it_covers_that_day_alone(
+async def test_the_week_s_accuracy_comes_from_the_sets_average_misses_not_their_percentages(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
-    await _save(
-        evals, [_row("forecast_accuracy", None, _accuracy(5.2, 1, "2026-12-04", "2026-12-04"))]
-    )
-    assert (
-        _scores(client, f"{PATH}&day=2026-12-04")["forecast"]["rows"][0]["more_accurate"][0] == 5.2
-    )
-    assert _scores(client, f"{PATH}&day=2026-12-05")["forecast"] is None
-    async with evals.begin() as connection:
-        await connection.execute(sqlalchemy.delete(Eval))
-    # A row over several days (the live week's) is never shown as one day's figure.
-    await _save(
-        evals, [_row("forecast_accuracy", None, _accuracy(5.2, 2, "2026-12-04", "2026-12-05"))]
-    )
-    assert _scores(client, f"{PATH}&day=2026-12-04")["forecast"] is None
-    assert _scores(client, f"{PATH}&day=2026-12-05")["forecast"] is None
-    assert _scores(client)["forecast"] is not None
+    clock = "2026-12-04T08:00:00+00:00"
 
+    def day(label: str, at: str, timestral: float | None, averages: float, middle: float) -> dict:
+        cell = {"timestral": timestral, "averages": averages, "more_accurate": 0}
+        forecast = [A, clock, 3, 0, 1, middle - 0.1, middle + 0.1, 8, 9]
+        details = {series: dict.fromkeys("123", cell) for series in scores_read.SERIES}
+        ranges = {series: [forecast] for series in scores_read.SERIES}
+        whole = details | {"days": 1, "first_day": at, "last_day": at, "ranges": ranges}
+        return _row("forecast_accuracy", None, whole, label=label)
 
-async def test_the_live_week_is_cut_by_paris_day(
-    both_weeks: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    live = {"run_kind": "live", "label": None}
-    await _save(
-        evals,
-        [
-            _day(DAY_ONE, "10", [], **live),
-            _day(DAY_TWO, "3", [], **live),
-            _row(
-                "forecast_accuracy",
-                None,
-                _accuracy(5.2, 2, "2026-12-04", "2026-12-05"),
-                **live,
-            ),
-            # A replay set's day is never the live week's.
-            _day(DAY_ONE, "500", []),
-        ],
-    )
-    day = _scores(both_weeks, "/api/sources/live/scores?day=2026-12-05")
-    assert day["saves"]["agent"] == 3
-    assert [d["paris_day"] for d in day["saves"]["days"]] == ["2026-12-05"]
-    # The week's accuracy covers two days: never shown as one day's.
-    assert day["forecast"] is None
-    assert _scores(both_weeks, "/api/sources/live/scores")["saves"]["agent"] == 13
-
-
-async def test_a_day_reads_its_own_forecast_row_and_the_whole_set_reads_the_set_s(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    whole = _accuracy(5.2, 2, "2026-12-04", "2026-12-05")
-    await _save(
-        evals,
-        [
-            # Each Paris day's row has the set's details; only its day and figures differ.
-            _row(
-                "forecast_accuracy",
-                None,
-                whole | {"bikes": _accuracy(1.5, 2, "", "")["bikes"]},
-                paris_day=DAY_ONE,
-            ),
-            _row("forecast_accuracy", None, whole),
-        ],
-    )
-
-    def bikes(path: str) -> float | None:
-        forecast = _scores(client, path)["forecast"]
-        return None if forecast is None else forecast["rows"][0]["more_accurate"][0]
-
-    # A day reads its own row; the rows come day rows first, yet the set never reads one.
-    assert bikes(f"{PATH}&day=2026-12-04") == 1.5
-    assert bikes(PATH) == 5.2
-    # A day with no row of its own never borrows the two-day row.
-    assert bikes(f"{PATH}&day=2026-12-05") is None
-
-
-async def test_a_day_with_no_row_of_its_own_reads_a_set_row_of_that_day_alone(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    """A set scored before day rows existed: its one row covers the set's one day."""
-    await _save(
-        evals, [_row("forecast_accuracy", None, _accuracy(5.2, 1, "2026-12-04", "2026-12-04"))]
-    )
-    assert _scores(client, f"{PATH}&day=2026-12-04")["forecast"] is not None
-    assert _scores(client, f"{PATH}&day=2026-12-05")["forecast"] is None
-
-
-async def test_a_day_s_own_row_wins_over_a_set_row_of_that_day_alone(
-    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    whole = _accuracy(5.2, 1, "2026-12-04", "2026-12-04")
-    own = whole | {"bikes": _accuracy(1.5, 1, "", "")["bikes"]}
-    await _save(
-        evals,
-        [
-            _row("forecast_accuracy", None, whole),
-            _row("forecast_accuracy", None, own, paris_day=DAY_ONE),
-        ],
-    )
-    day = _scores(client, f"{PATH}&day=2026-12-04")["forecast"]
-    assert day["rows"][0]["more_accurate"][0] == 1.5
-    assert _scores(client)["forecast"]["rows"][0]["more_accurate"][0] == 5.2
+    # 50% better on a day of small misses, 10% worse on a day of large ones.
+    one = day(scene.LABEL, "2026-12-04", 0.5, 1.0, middle=5)
+    two = day(scene.OLDER_LABEL, "2026-12-05", 11.0, 10.0, middle=2)
+    # A set's row of one of its days is not read: it would count that day twice.
+    await _save(evals, [one, two, one | {"paris_day": DAY_ONE}])
+    week = _scores(client, BOTH)["forecast"]
+    # 11 missed against 11.5: 4.5% worse. The mean of the percentages would say 20% better.
+    assert week["rows"][0]["more_accurate"] == [pytest.approx(-4.545455)] * 3
+    assert (week["days"], week["first_day"], week["last_day"]) == (2, "2026-12-04", "2026-12-05")
+    # Every forecast of both days, from the lowest to the highest.
+    assert [hour["levels"][2] for hour in week["ranges"][0]["hours"]] == [1.9, 4.9]

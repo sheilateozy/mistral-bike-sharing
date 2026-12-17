@@ -20,8 +20,8 @@ function magnitude(n: number): string {
   return Math.abs(n).toLocaleString("en-GB");
 }
 
-/** The day's running total above the map, "Saves / 38 / riders so far"; the space stays when unscored. */
-export function DayTotal({ saves: exact }: { saves: number | null }) {
+/** The week's running total above the map, "Saves / 38 / riders so far"; the space stays when unscored. */
+export function WeekTotal({ saves: exact }: { saves: number | null }) {
   const saves = exact === null ? null : wholeRiders(exact);
   return (
     <div className="day-total">

@@ -3,8 +3,9 @@ import { useEffect, useState } from "react";
 import { isBuiltExample } from "../common/runSets.ts";
 import { Failure, Loading } from "../common/States.tsx";
 import { DevControls, ViewLinks } from "../common/TopBar.tsx";
-import type { Steps, WeekDay } from "../common/week.ts";
+import { labelsOf, type Steps, type WeekDay } from "../common/week.ts";
 import {
+  getDaySaves,
   getHour,
   type Hour,
   type RunSet,
@@ -73,6 +74,27 @@ function useDayCards(
   return { day: key, ids };
 }
 
+/**
+ * Riders saved from the week's first day to the end of `hour`: the earlier days' totals,
+ * then the day's own running total. So it never starts again at midnight, and the week's
+ * last hour holds the same total as the Scores view. Null until both have loaded, and for
+ * an hour with no score yet.
+ */
+function useSavedSoFar(source: SourceName, week: WeekDay[], hour: Hour | undefined): number | null {
+  const labels = labelsOf(week);
+  const days = useQuery({
+    queryKey: ["day-saves", source, labels],
+    queryFn: () => getDaySaves(source, labels),
+    // A day's total comes once its last hour is scored.
+    refetchInterval: 5 * 60_000,
+  });
+  if (!hour || hour.day_saves_so_far === null || !days.data) return null;
+  const today = dateInParis(hour.clock);
+  return days.data
+    .filter((one) => one.paris_day < today)
+    .reduce((sum, one) => sum + one.agent, hour.day_saves_so_far);
+}
+
 /** The time now, read again every minute, so a day-old hour stops waiting on its own. */
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -118,6 +140,7 @@ export function HourView({
     // look again; stop once it is complete.
     refetchInterval: (query) => rereadEvery(query.state.data),
   });
+  const saved = useSavedSoFar(source, week, hour.data);
   const now = useNow();
   const [hot, setHot] = useState<number | null>(null);
   useHourKeys(steps, traceOpen);
@@ -177,6 +200,7 @@ export function HourView({
         <ParisMap
           stations={stations}
           hour={data}
+          saved={saved}
           day={dayCards.day}
           dayCards={dayCards.ids}
           busy={hour.isPlaceholderData}

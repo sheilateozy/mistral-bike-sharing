@@ -15,6 +15,7 @@ from typing import Annotated, Final
 
 import fastapi
 import fastapi.responses
+import pydantic
 import sqlalchemy.exc
 import starlette.types
 
@@ -159,20 +160,37 @@ async def hour(
         return await reading.hour(session, clock.astimezone(datetime.UTC), label)
 
 
-@api.get("/sources/{name}/scores")
-async def scores(
+def _week_labels(
     name: schemas.SourceName,
-    sources: ReadyDep,
-    label: Annotated[str | None, fastapi.Query(max_length=200)] = None,
-    day: datetime.date | None = None,
-) -> schemas.Scores:
-    """The Scores view of the live set, or of replay set `label`; of Paris day `day` alone if given."""
-    kind = reading.KIND_OF_SOURCE[name]
-    # Live shows the live set only (no label); development shows replay sets only (a label).
-    if (kind == RunKind.LIVE) != (label is None):
+    label: Annotated[
+        list[Annotated[str, pydantic.StringConstraints(max_length=200)]] | None,
+        fastapi.Query(max_length=31),
+    ] = None,
+) -> list[str]:
+    """The run sets of one week: replay sets `label`, one each day, or none for the live set."""
+    # Live shows the live set only (no label); development shows replay sets only (labels).
+    if (reading.KIND_OF_SOURCE[name] == RunKind.LIVE) != (not label):
         raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
+    return label or []
+
+
+type WeekDep = Annotated[list[str], fastapi.Depends(_week_labels)]
+
+
+@api.get("/sources/{name}/scores")
+async def scores(name: schemas.SourceName, sources: ReadyDep, labels: WeekDep) -> schemas.Scores:
+    """The Scores view of one week, every day together."""
     async with sources.session(name) as session:
-        return await scores_read.scores(session, kind, label, day)
+        return await scores_read.scores(session, reading.KIND_OF_SOURCE[name], labels)
+
+
+@api.get("/sources/{name}/day-saves")
+async def day_saves(
+    name: schemas.SourceName, sources: ReadyDep, labels: WeekDep
+) -> list[schemas.DaySaves]:
+    """Riders saved on each scored day of one week, for the running total above the map."""
+    async with sources.session(name) as session:
+        return await scores_read.day_saves(session, reading.KIND_OF_SOURCE[name], labels)
 
 
 @api.get("/sources/{name}/runs/{agent_run_id}")

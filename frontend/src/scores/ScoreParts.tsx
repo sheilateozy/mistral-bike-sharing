@@ -3,7 +3,7 @@
  * name, question and how it's scored on the left, and its figure and chart on the
  * right. The agent's marks are in the page's cream and Timestral's forecast in
  * blue; pink marks weak reasoning and a claim that isn't backed, always
- * with words too. Every figure is the run set's.
+ * with words too. Every figure is over the whole week.
  */
 import { type ReactNode, useId, useState } from "react";
 import { Metric } from "../common/Metric.tsx";
@@ -34,11 +34,6 @@ const weekdayDay = new Intl.DateTimeFormat("en-GB", {
   weekday: "short",
   day: "numeric",
 });
-
-/** "Dec", the month of a Paris calendar day. */
-function monthOf(day: string): string {
-  return new Date(`${day}T12:00:00Z`).toLocaleString("en-GB", { timeZone: "UTC", month: "short" });
-}
 
 /** A Paris calendar day ("2026-12-12") as "Sat 12". */
 function shortDay(day: string): string {
@@ -115,7 +110,7 @@ function at(value: number, scale: Scale): number {
 
 /**
  * Riders saved by the agent's moves, one upright bar a day across the week's seven days.
- * Only the days in scope that have a score get a bar and its figure; a scored 0 shows
+ * Only the days that have a score get a bar and its figure; a scored 0 shows
  * "0", a day below zero goes under the line, and every other day keeps a faint label.
  */
 function WeekBars({ days, week }: { days: DaySaves[]; week: WeekDay[] }) {
@@ -165,14 +160,10 @@ function WeekBars({ days, week }: { days: DaySaves[]; week: WeekDay[] }) {
 }
 
 /**
- * Riders saved in scope: the agent's total, then its bar a day across the week. The
- * total is the drawn days' sum, rounded once.
+ * Riders saved over the week: the agent's total, then its bar for each day. The total is
+ * the days' sum, rounded once.
  */
-export function RidersPart({ saves, week, day }: { saves: Saves; week: WeekDay[]; day: string }) {
-  const drawn = saves.days.filter((d) => d.paris_day === day);
-  const total = drawn.reduce((sum, d) => sum + d.agent, 0);
-  // "Thu 10 Dec", which never breaks across lines.
-  const date = `${shortDay(day)} ${monthOf(day)}`.replaceAll(" ", "\u00a0");
+export function RidersPart({ saves, week }: { saves: Saves; week: WeekDay[] }) {
   return (
     <Metric
       id="riders"
@@ -185,8 +176,8 @@ export function RidersPart({ saves, week, day }: { saves: Saves; week: WeekDay[]
       }
       how={<p>We simulate the real day as if the operator had made the recommended bike moves.</p>}
     >
-      <Top figure={riders(total)} words={`riders saved by the agent’s moves on ${date}`} />
-      <WeekBars days={drawn} week={week} />
+      <Top figure={riders(saves.agent)} words="riders saved by the agent’s bike moves this week" />
+      <WeekBars days={saves.days} week={week} />
     </Metric>
   );
 }

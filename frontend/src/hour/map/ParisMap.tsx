@@ -5,7 +5,7 @@ import type { Hour, Station, StationHour } from "../../lib/api.ts";
 import { setView } from "../../lib/url.ts";
 import paris from "./paris.json";
 import { clutter, type Item, isClear, leader, type Point, place, type Rect } from "./placement.ts";
-import { DayTotal } from "./Score.tsx";
+import { WeekTotal } from "./Score.tsx";
 import { StationCard } from "./StationCard.tsx";
 
 /** Where a latitude and longitude fall on the map drawing (same projection as the shapes). */
@@ -137,6 +137,7 @@ function keepClear(stage: HTMLElement): Rect[] {
 export function ParisMap({
   stations,
   hour,
+  saved,
   day,
   dayCards,
   busy,
@@ -146,6 +147,8 @@ export function ParisMap({
 }: {
   stations: Station[];
   hour: Hour;
+  /** Riders saved from the week's first day to the end of this hour, or null when unscored. */
+  saved: number | null;
   /** The run set and Paris day on screen. */
   day: string;
   /**
@@ -396,7 +399,7 @@ export function ParisMap({
         </svg>
       )}
       <div className="stage-total keep-clear">
-        <DayTotal saves={hour.day_saves_so_far} />
+        <WeekTotal saves={saved} />
       </div>
       {notice}
       <MapKey judged={judged} />

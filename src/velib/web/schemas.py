@@ -374,7 +374,7 @@ class Trace(pydantic.BaseModel):
     evals: None = None
 
 
-# --- The Scores view: one run set's score rows (agent.evals) and what the agent decided ---
+# --- The Scores view: a week's score rows (agent.evals) and what the agent decided ---
 
 
 class DaySaves(pydantic.BaseModel):
@@ -385,10 +385,7 @@ class DaySaves(pydantic.BaseModel):
 
 
 class Saves(pydantic.BaseModel):
-    """Riders saved over the set: the total, and each day (oldest first).
-
-    `days` is empty when the set has only its period row.
-    """
+    """Riders saved over the week: the total, and each day (oldest first)."""
 
     agent: float
     days: list[DaySaves]
@@ -438,7 +435,7 @@ class FailedClaim(pydantic.BaseModel):
 
 
 class Grounded(pydantic.BaseModel):
-    """The facts the set's runs stated: how many, how many their sources backed, and the rest."""
+    """The facts the week's runs stated: how many, how many their sources backed, and the rest."""
 
     claims: int
     supported: int
@@ -476,23 +473,21 @@ class SeriesRanges(pydantic.BaseModel):
 
 
 class ForecastAccuracy(pydantic.BaseModel):
-    """Timestral against the baseline over the set's own days."""
+    """Timestral against the baseline over the week's days."""
 
     days: int
-    # The Paris days the row covers, when it names them.
+    # The first and last Paris days covered, when the rows name them.
     first_day: datetime.date | None
     last_day: datetime.date | None
     rows: list[AccuracyRow]
-    # None for a row saved before the ranges were.
+    # None when every row was saved before the ranges were.
     ranges: list[SeriesRanges] | None
 
 
 class Scores(pydantic.BaseModel):
-    """Everything the Scores view shows for one run set. A part is None until its rows exist."""
+    """Everything the Scores view shows for one week. A part is None until its rows exist."""
 
-    run_kind: RunKind
-    label: str | None
-    # The newest Paris day the set has scores for; None before its first whole day.
+    # The newest Paris day with scores; None before its first whole day.
     updated_to: datetime.date | None
     saves: Saves | None
     sound: list[Judged] | None

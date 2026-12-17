@@ -1,4 +1,7 @@
-"""The Scores view's read: one run set's score rows from agent.evals.
+"""The Scores view's read: the score rows of one week's run sets from agent.evals.
+
+The live week is one set. The development week is one set a day, so the view reads
+several sets together: every figure is over all of them.
 
 The eval build writes the rows (spec, "The score rows"); the page only reads them. A
 part whose rows aren't there yet is None, and the page leaves it out. A row whose
@@ -10,8 +13,7 @@ import datetime
 import logging
 import math
 import uuid
-import zoneinfo
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Final
 
 import pydantic
@@ -30,12 +32,10 @@ logger = logging.getLogger(__name__)
 # The metrics the view reads; every other row of the set is left alone.
 METRICS: Final = (
     "day_saves",
-    "period_saves",
     "trace_judge",
     "grounding",
     "forecast_accuracy",
 )
-PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 SERIES: Final = ("bikes", "pickups", "returns")
 STEPS: Final = ("1", "2", "3")
 # The most examples the view shows of one verdict.
@@ -102,8 +102,10 @@ def _kept[T](rows: Iterable[_Row], read: Callable[[_Row], T]) -> list[T]:
     return kept
 
 
-async def _rows(session: Session, kind: RunKind, label: str | None) -> list[_Row]:
-    """The set's rows of `METRICS`, with each run's station; run rows in their run's hour order."""
+async def _rows(
+    session: Session, kind: RunKind, labels: Sequence[str], metrics: Sequence[str] = METRICS
+) -> list[_Row]:
+    """The sets' rows of `metrics`, with each run's station; run rows in their run's hour order."""
     table = evals.EVALS
     found = await session.execute(
         sqlalchemy.select(
@@ -117,7 +119,7 @@ async def _rows(session: Session, kind: RunKind, label: str | None) -> list[_Row
         )
         .outerjoin(AgentRun, AgentRun.agent_run_id == table.c.agent_run_id)
         .where(
-            table.c.metric.in_(METRICS),
+            table.c.metric.in_(metrics),
             # A rerun hour replaces its decisions but keeps the old runs: those no longer count.
             sqlalchemy.or_(
                 table.c.agent_run_id.is_(None),
@@ -127,7 +129,8 @@ async def _rows(session: Session, kind: RunKind, label: str | None) -> list[_Row
                     )
                 ),
             ),
-            evals._same_set(kind, label),
+            table.c.run_kind == kind,
+            table.c.label.in_(labels) if labels else table.c.label.is_(None),
         )
         .order_by(
             table.c.metric,
@@ -157,21 +160,13 @@ def _day(row: _Row) -> schemas.DaySaves:
     return schemas.DaySaves(paris_day=row.paris_day, agent=row.value)
 
 
-def _period(row: _Row) -> float:
-    """A period_saves row: the riders saved over the set."""
-    if row.value is None or not math.isfinite(row.value):
-        raise _Odd("a period row needs its value")
-    return row.value
-
-
 def saves(rows: list[_Row]) -> schemas.Saves | None:
-    """Riders saved: the period row's total if there is one, else the days' sums."""
+    """Riders saved: each day's, oldest first, and their sum."""
     days = _kept((r for r in rows if r.metric == "day_saves"), _day)
-    periods = _kept((r for r in rows if r.metric == "period_saves"), _period)
-    if not days and not periods:
+    if not days:
         return None
     return schemas.Saves(
-        agent=periods[0] if periods else sum(day.agent for day in days),
+        agent=sum(day.agent for day in days),
         days=sorted(days, key=lambda day: day.paris_day),
     )
 
@@ -216,7 +211,7 @@ def _claims(row: _Row) -> list[tuple[bool, schemas.FailedClaim]]:
 
 
 def grounded(rows: list[_Row]) -> schemas.Grounded | None:
-    """The facts of the set's runs: how many their sources backed, and the ones that failed."""
+    """The facts of the sets' runs: how many their sources backed, and the ones that failed."""
     claims = [
         claim
         for run in _kept((r for r in rows if r.metric == "grounding"), _claims)
@@ -231,26 +226,88 @@ def grounded(rows: list[_Row]) -> schemas.Grounded | None:
     )
 
 
-def _forecast(row: _Row) -> schemas.ForecastAccuracy:
-    """The forecast_accuracy row: more_accurate for each series and step, and the ranges."""
+class _Accuracy(pydantic.BaseModel):
+    """A forecast_accuracy row: each series' average misses by step, and the ranges."""
+
+    days: int
+    first_day: datetime.date | None
+    last_day: datetime.date | None
+    # For each series and step: Timestral's average miss and the baseline's, None with no case.
+    misses: dict[str, list[tuple[float, float] | None]]
+    ranges: list[schemas.SeriesRanges] | None
+
+
+def _accuracy(row: _Row) -> _Accuracy:
+    """What a forecast_accuracy row holds."""
     details = _mapping(row.details)
     first, last = details.get("first_day"), details.get("last_day")
-    return schemas.ForecastAccuracy(
+
+    def missed(series: str, step: str) -> tuple[float, float] | None:
+        cell = _mapping(_mapping(details[series])[step])
+        timestral, averages = _maybe_number(cell["timestral"]), _maybe_number(cell["averages"])
+        return None if timestral is None or averages is None else (timestral, averages)
+
+    return _Accuracy(
         days=int(_number(details["days"])),
         first_day=None if first is None else datetime.date.fromisoformat(_text(first)),
         last_day=None if last is None else datetime.date.fromisoformat(_text(last)),
+        misses={series: [missed(series, step) for step in STEPS] for series in SERIES},
+        ranges=None if details.get("ranges") is None else _ranges(_mapping(details["ranges"])),
+    )
+
+
+def _more_accurate(misses: Iterable[tuple[float, float] | None]) -> float | None:
+    """How much smaller Timestral's average miss is than the baseline's, in percent.
+
+    Over several sets, from the mean of their average misses: every set counts the same.
+    Never the mean of their percentages, which a day with a tiny baseline miss would swing.
+    """
+    found = [pair for pair in misses if pair is not None]
+    averages = sum(averages for _, averages in found)
+    if not averages:
+        return None
+    return round((averages - sum(timestral for timestral, _ in found)) / averages * 100, 6)
+
+
+def forecast(rows: list[_Row]) -> schemas.ForecastAccuracy | None:
+    """The forecast accuracy over the sets, from each set's own row.
+
+    A set has one row for all its days (no `paris_day`), read here, and one for each of
+    its Paris days, left alone.
+    """
+    sets = _kept(
+        (r for r in rows if r.metric == "forecast_accuracy" and r.paris_day is None), _accuracy
+    )
+    if not sets:
+        return None
+    with_ranges = [found.ranges for found in sets if found.ranges is not None]
+    return schemas.ForecastAccuracy(
+        days=sum(found.days for found in sets),
+        first_day=min((f.first_day for f in sets if f.first_day), default=None),
+        last_day=max((f.last_day for f in sets if f.last_day), default=None),
         rows=[
             schemas.AccuracyRow(
                 series=series,
                 more_accurate=[
-                    _maybe_number(_mapping(_mapping(details[series])[step]).get("more_accurate"))
-                    for step in STEPS
+                    _more_accurate(found.misses[series][step] for found in sets)
+                    for step in range(len(STEPS))
                 ],
             )
             for series in SERIES
         ],
-        ranges=None if details.get("ranges") is None else _ranges(_mapping(details["ranges"])),
+        ranges=[_together(some) for some in zip(*with_ranges, strict=True)] or None,
     )
+
+
+def _together(some: Sequence[schemas.SeriesRanges]) -> schemas.SeriesRanges:
+    """One series' forecasts of several sets, from the lowest middle to the highest.
+
+    The middle isn't saved, so it's halfway between the two ends of the 10% range.
+    """
+    hours = [hour for one in some for hour in one.hours]
+    if len(some) > 1:
+        hours.sort(key=lambda hour: hour.levels[2] + hour.levels[3])
+    return schemas.SeriesRanges(series=some[0].series, hours=hours)
 
 
 def _ranges(saved: Mapping[str, Any]) -> list[schemas.SeriesRanges]:
@@ -324,76 +381,36 @@ def examples(judged: list[schemas.Judged]) -> schemas.Examples:
     )
 
 
-def _paris_day(clock: datetime.datetime) -> datetime.date:
-    """The Paris day an hour's clock falls on."""
-    return clock.astimezone(PARIS).date()
+async def day_saves(
+    session: Session, kind: RunKind, labels: Sequence[str]
+) -> list[schemas.DaySaves]:
+    """Riders saved on each scored day of the run sets of `labels`, oldest first.
 
-
-def _in_scope(row: _Row, day: datetime.date) -> bool:
-    """Whether `row` belongs to Paris day `day` alone.
-
-    A day's row counts by its day, a run's row by its hour. The set's whole-period total
-    is never a day's. Forecast rows are chosen apart, by `_accuracy`.
+    With no label, the live set's.
     """
-    if row.metric in ("period_saves", "forecast_accuracy"):
-        return False
-    if row.paris_day is not None:
-        return row.paris_day == day
-    return row.clock is not None and _paris_day(row.clock) == day
+    if not await evals.present(session):
+        return []
+    found = saves(await _rows(session, kind, labels, ("day_saves",)))
+    return found.days if found else []
 
 
-def _covers_only(row: _Row, day: datetime.date) -> bool:
-    """Whether a forecast row's own days are `day` and no other."""
-    details = row.details if isinstance(row.details, Mapping) else {}
-    return details.get("first_day") == details.get("last_day") == day.isoformat()
+async def scores(session: Session, kind: RunKind, labels: Sequence[str]) -> schemas.Scores:
+    """Everything the Scores view shows, over all the run sets of `labels` together.
 
-
-def _accuracy(rows: list[_Row], day: datetime.date | None) -> schemas.ForecastAccuracy | None:
-    """The forecast accuracy for the scope, never simply the first row found.
-
-    The set has one row for all its days (no `paris_day`) and, once scored again, one for
-    each Paris day. A day reads its own row; a set scored before those rows existed lends
-    its one row only when it covers that day alone. With no day, the set's own row.
+    Each label holds its own days. With no label, the live set.
     """
-    found = [row for row in rows if row.metric == "forecast_accuracy"]
-    whole = [row for row in found if row.paris_day is None]
-    if day is None:
-        chosen = whole
-    else:
-        chosen = [row for row in found if row.paris_day == day] or [
-            row for row in whole if _covers_only(row, day)
-        ]
-    kept = _kept(chosen, _forecast)
-    return kept[0] if kept else None
-
-
-async def scores(
-    session: Session, kind: RunKind, label: str | None, day: datetime.date | None = None
-) -> schemas.Scores:
-    """Everything the Scores view shows for run set (`kind`, `label`).
-
-    `day` is the scope: with a Paris day, every figure is that day's runs' alone; with
-    none, the whole set's.
-    """
-    rows = await _rows(session, kind, label) if await evals.present(session) else []
-    accuracy = _accuracy(rows, day)
-    # A day's row is written once all its hours are run and judged, so the newest day
-    # with one is how far the set's scores go, whatever day is shown.
-    updated_to = max(
-        (row.paris_day for row in rows if row.metric == "day_saves" and row.paris_day), default=None
-    )
-    if day is not None:
-        rows = [row for row in rows if _in_scope(row, day)]
+    rows = await _rows(session, kind, labels) if await evals.present(session) else []
     sound = _kept((r for r in rows if r.metric == "trace_judge"), _judged)
     decided = await _decided(session, [run.agent_run_id for run in sound])
     sound = [run.model_copy(update={"decided": decided.get(run.agent_run_id)}) for run in sound]
+    saved = saves(rows)
     return schemas.Scores(
-        run_kind=kind,
-        label=label,
-        updated_to=updated_to,
-        saves=saves(rows),
+        # A day's row is written once all its hours are run and judged, so the newest
+        # day with one is how far the scores go.
+        updated_to=saved.days[-1].paris_day if saved else None,
+        saves=saved,
         sound=sound or None,
         examples=examples(sound) if sound else None,
         grounded=grounded(rows),
-        forecast=accuracy,
+        forecast=forecast(rows),
     )

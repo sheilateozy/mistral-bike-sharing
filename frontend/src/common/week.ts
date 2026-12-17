@@ -81,6 +81,11 @@ export function daysOfSet(set: RunSet): WeekDay[] {
   }));
 }
 
+/** The run sets the week's days show: one a day in development, none for the live set, which has no label. */
+export function labelsOf(week: WeekDay[]): string[] {
+  return [...new Set(week.flatMap((one) => one.set?.label ?? []))];
+}
+
 /** The days with runs, oldest first. */
 export function runDays(week: WeekDay[]): WeekDay[] {
   return week.filter((one) => one.runs.length > 0);

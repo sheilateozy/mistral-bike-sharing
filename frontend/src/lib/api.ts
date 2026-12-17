@@ -294,7 +294,7 @@ export function getTrace(source: SourceName, runId: string): Promise<Trace> {
   return getJson(`/api/sources/${source}/runs/${encodeURIComponent(runId)}`);
 }
 
-// --- The Scores view: one run set's score rows and the agent's changes ---
+// --- The Scores view: a week's score rows ---
 
 /** One day's riders saved by the agent's moves. */
 export interface DaySaves {
@@ -302,7 +302,7 @@ export interface DaySaves {
   agent: number;
 }
 
-/** Riders saved over the scope: the total, and each day (oldest first). */
+/** Riders saved over the week: the total, and each day (oldest first). */
 export interface Saves {
   agent: number;
   days: DaySaves[];
@@ -387,8 +387,6 @@ export interface ForecastAccuracy {
 
 /** Everything the Scores view shows; a part is null until its rows exist. */
 export interface Scores {
-  run_kind: RunKind;
-  label: string | null;
   saves: Saves | null;
   sound: Judged[] | null;
   examples: Examples | null;
@@ -398,15 +396,17 @@ export interface Scores {
   updated_to: string | null;
 }
 
-/** The Scores view of a run set, cut to one Paris day ("2026-12-10") when `day` is given. */
-export function getScores(
-  source: SourceName,
-  label: string | null,
-  day: string | null,
-): Promise<Scores> {
-  const params = new URLSearchParams();
-  if (label !== null) params.set("label", label);
-  if (day !== null) params.set("day", day);
-  const query = params.size ? `?${params.toString()}` : "";
-  return getJson(`/api/sources/${source}/scores${query}`);
+/** The Scores view of the run sets of `labels` together; with none, of the live week. */
+export function getScores(source: SourceName, labels: string[]): Promise<Scores> {
+  return getJson(`/api/sources/${source}/scores${labelQuery(labels)}`);
+}
+
+/** Riders saved on each scored day of the run sets of `labels`; with none, of the live week. */
+export function getDaySaves(source: SourceName, labels: string[]): Promise<DaySaves[]> {
+  return getJson(`/api/sources/${source}/day-saves${labelQuery(labels)}`);
+}
+
+function labelQuery(labels: string[]): string {
+  const params = new URLSearchParams(labels.map((label) => ["label", label]));
+  return params.size ? `?${params.toString()}` : "";
 }
