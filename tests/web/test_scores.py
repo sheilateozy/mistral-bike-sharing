@@ -641,3 +641,62 @@ def test_each_part_is_picked_by_its_own_verdict_and_its_own_doing() -> None:
     # Runs judged under the older shape have no report verdict, so they give no example.
     older = runs[0].model_copy(update={"reports": None})
     assert _ids(scores_read.examples([older]).reports_sound) == []
+
+
+async def test_a_day_scope_shows_only_that_paris_day_s_rows(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    def judge(run: object, clock: datetime.datetime) -> dict:
+        details = {"verdict": "sound", "reasons": "Fine.", "judge_prompt_version": "1"}
+        return _row("trace_judge", "1", details, agent_run_id=run, clock=clock)
+
+    def grounding(run: object, clock: datetime.datetime, supported: bool) -> dict:
+        claim = {"text": "A claim.", "labels": ["q1"], "supported": supported, "why": "q1"}
+        return _row("grounding", "1", {"claims": [claim]}, agent_run_id=run, clock=clock)
+
+    await _save(
+        evals,
+        [
+            _day(DAY_ONE, "10.4", 6.0, []),
+            _day(DAY_TWO, "-2", 4.0, []),
+            # The set's whole-period total is never a day's.
+            _row("period_saves", "8", {"code": 10.0, "days": 2}),
+            # 23:00 UTC on 3 Dec is 00:00 in Paris on 4 Dec: day one.
+            judge(scene.RUN_A, utc(12, 3, 23)),
+            judge(scene.RUN_B, utc(12, 5, 8)),
+            grounding(scene.RUN_A, utc(12, 3, 23), False),
+            grounding(scene.RUN_B, utc(12, 5, 8), True),
+        ],
+    )
+    day = _scores(client, f"{PATH}&day=2026-12-04")
+    saves = day["saves"]
+    assert (saves["agent"], saves["code"]) == (10.4, 6)
+    assert [d["paris_day"] for d in saves["days"]] == ["2026-12-04"]
+    assert [s["agent_run_id"] for s in day["sound"]] == [str(scene.RUN_A)]
+    assert (day["grounded"]["claims"], day["grounded"]["supported"]) == (1, 0)
+    # A day with no rows of its own shows no part, never the set's.
+    empty = _scores(client, f"{PATH}&day=2026-12-06")
+    assert (empty["saves"], empty["sound"], empty["grounded"]) == (None, None, None)
+    # With no scope, every figure is still the whole set's.
+    assert _scores(client)["saves"]["agent"] == 8
+    assert client.get(f"{PATH}&day=4-12-2026").status_code == 422
+
+
+async def test_a_day_shows_a_forecast_row_only_when_it_covers_that_day_alone(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await _save(
+        evals, [_row("forecast_accuracy", None, _accuracy(5.2, 1, "2026-12-04", "2026-12-04"))]
+    )
+    assert (
+        _scores(client, f"{PATH}&day=2026-12-04")["forecast"]["rows"][0]["more_accurate"][0] == 5.2
+    )
+    assert _scores(client, f"{PATH}&day=2026-12-05")["forecast"] is None
+    async with evals.begin() as connection:
+        await connection.execute(sqlalchemy.delete(Eval))
+    # A row over several days (the live week's) is never shown as one day's figure.
+    await _save(
+        evals, [_row("forecast_accuracy", None, _accuracy(5.2, 2, "2026-12-04", "2026-12-05"))]
+    )
+    assert _scores(client, f"{PATH}&day=2026-12-04")["forecast"] is None
+    assert _scores(client)["forecast"] is not None
