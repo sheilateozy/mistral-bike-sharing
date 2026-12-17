@@ -185,7 +185,7 @@ Why trips, and not the bike count? If a station breaks, its count just stands st
 8 bikes. That looks normal, because 8 is still inside the forecast's range. But its trips
 drop to zero, which is below the range.
 
-I tested this on 6 real stations that broke in November. The bike count's check missed
+I tested this on 6 real stations that were shut or stopped working normally in November. The bike count's check missed
 them, and the trips' check caught them.
 
 The levels were chosen to
