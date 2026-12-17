@@ -55,10 +55,9 @@
   <text x="660" y="380" font-size="15" fill="#e8edf4">Claude: the judges</text>
 
   <!-- page -->
-  <rect x="62" y="430" width="250" height="100" rx="10" fill="#ffffff" fill-opacity="0.07"/>
+  <rect x="62" y="430" width="250" height="74" rx="10" fill="#ffffff" fill-opacity="0.07"/>
   <text x="80" y="458" font-size="16" fill="#e8edf4">Activity dashboard</text>
-  <text x="80" y="482" font-size="13" fill="#b9c6d8">Cloud Run, 1 to 2 copies</text>
-  <text x="80" y="502" font-size="13" fill="#b9c6d8">private until web_public is on</text>
+  <text x="80" y="482" font-size="13" fill="#b9c6d8">Google Cloud Run, 1 to 2 copies</text>
   <path d="M312 470C366 470 362 330 402 316" fill="none" stroke="#7f93b0" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
   <text x="372" y="440" font-size="12" fill="#8fa3bd">read-only login,</text>
   <text x="372" y="456" font-size="12" fill="#8fa3bd">into the private network</text>
