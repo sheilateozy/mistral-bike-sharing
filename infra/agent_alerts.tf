@@ -2,7 +2,8 @@
 # address as the other alerts. They are log-match alerts, like the forecast job's
 # (forecast_alerts.tf says how those behave, what they cost and what they can't see).
 #
-#   the job gave up on an hour, or its score write failed      -> alert 1 (its own log line)
+#   the job gave up on an hour, couldn't save a station's
+#   decision, or its score write failed                        -> alert 1 (its own log line)
 #   every try crashed or ran out of time, or a start was missed -> alert 2 (Job or CronJob event)
 #   the hour "finished", but a station's agent run failed and
 #   code's proposal was saved in its place                     -> alert 3 (the hour's last log line)
@@ -11,7 +12,8 @@
 # once, the hour still ends as finished, and alerts 1 and 2 stay quiet.
 #
 # What none of them sees: a CronJob left suspended, and a run that finished without
-# web search because Exa refused it (the run's own trace shows that).
+# web search because Exa refused it (the run's own trace shows that), and a judge
+# that failed (`station_judges_failed`): the run it judges is safe.
 # Development runs carry another pod label and Job name, so they send nothing.
 
 locals {
@@ -28,6 +30,7 @@ locals {
   agent_failure_events = [
     "agent_hour_missed",
     "agent_hours_never_ran",
+    "station_not_saved",
     "eval_scores_failed",
     "eval_scores_timed_out",
   ]
@@ -52,14 +55,15 @@ locals {
   ])
 }
 
-# Alert 1: the job logged that an hour was missed, or that the score write failed.
+# Alert 1: the job logged that an hour was missed, that a station's decision wasn't
+# saved, or that the score write failed.
 resource "google_monitoring_alert_policy" "agent_hour_missed" {
-  display_name = "Velib: hourly agent missed an hour or couldn't write its scores"
+  display_name = "Velib: hourly agent missed an hour or couldn't save its results"
   combiner     = "OR"
   severity     = "ERROR"
 
   conditions {
-    display_name = "The agent job logged a missed hour or a failed score write"
+    display_name = "The agent job logged a missed hour or a failed save"
 
     condition_matched_log {
       filter = "${local.agent_logs} AND jsonPayload.event=(\"${join("\" OR \"", local.agent_failure_events)}\")"
@@ -88,6 +92,7 @@ resource "google_monitoring_alert_policy" "agent_hour_missed" {
 
       - `agent_hour_missed`: no live forecast for the hour arrived by 25 past, so no agent ran. The hour is never filled in later. Check the forecast job first.
       - `agent_hours_never_ran`: earlier live hours have no agent run at all; the line gives the first and last. They are saved as missed.
+      - `station_not_saved`: one station has no saved decision for the hour; the others are safe. The line names the station. It can't be run later.
       - `eval_scores_failed`, `eval_scores_timed_out`: the hour itself is safe. The next hour writes its scores too. Look into it if this comes twice in a row.
 
       What the pod logged: `kubectl -n velib logs job/$${log.extracted_label.job} -c agent --tail 50`
@@ -135,7 +140,9 @@ resource "google_monitoring_alert_policy" "agent_job_failed" {
     subject   = "Velib agent: $${log.extracted_label.reason} on $${log.extracted_label.object}"
     mime_type = "text/markdown"
     content   = <<-EOT
-      Kubernetes reported `$${log.extracted_label.reason}` for `$${log.extracted_label.object}`. A live agent hour can't be run later.
+      Kubernetes reported `$${log.extracted_label.reason}` for `$${log.extracted_label.object}`. For `agent-job`, the live hour can't be run later.
+
+      For `agent-final-scores` (once, at 01:25 Paris on 19 December) nothing is lost: it only writes scores and judges runs already saved, so it can be started again by hand.
 
       - `BackoffLimitExceeded`: the first try and both retries failed.
       - `DeadlineExceeded`: the Job ran into its time limit, or its pod never got a machine.
@@ -143,7 +150,7 @@ resource "google_monitoring_alert_policy" "agent_job_failed" {
 
       Check, in order:
       1. `kubectl -n velib describe job $${log.extracted_label.object}` (or `describe cronjob agent-job`)
-      2. `kubectl -n velib logs -l app.kubernetes.io/name=agent-job -c agent --tail 50`
+      2. `kubectl -n velib logs -l app.kubernetes.io/name=agent-job -c agent --tail 50` (for the final scores: `name=agent-final-scores -c scores`)
     EOT
   }
 }
