@@ -164,11 +164,6 @@ a {
   color: var(--ink-faint);
 }
 
-.switch .days {
-  font-weight: 400;
-  color: var(--ink-faint);
-}
-
 /* The info mark after the switch, and the note it opens below it, right-aligned. */
 .about-weeks {
   position: relative;
@@ -255,85 +250,49 @@ a {
   font-weight: 600;
 }
 
-/* The run set list: a raised pill with its own chevron, so it reads as something to open. */
-/* The run set picker: a pill that opens a list of sets, each named on two lines. */
-.set-picker {
-  position: relative;
-}
-
-.picker {
+/* The week's seven days: one quiet row, the chosen day raised, a day with no runs dimmed. */
+.day-strip {
   display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font: inherit;
-  color: var(--ink);
-  background: var(--raise-2);
-  border: 1px solid var(--land-edge);
-  border-radius: 999px;
-  padding: 5px 14px;
-  cursor: pointer;
-}
-
-.picker:hover,
-.picker[aria-expanded="true"] {
-  background: var(--line);
-}
-
-.set-list {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 30;
-  width: max-content;
-  max-width: 520px;
-  padding: 8px;
-  background: var(--raise);
-  border: 1px solid var(--land-edge);
-  border-radius: 12px;
-  box-shadow: 0 18px 40px color-mix(in oklab, black 45%, transparent);
-}
-
-.set-list-note {
-  margin: 2px 10px 6px;
-  color: var(--ink-faint);
-  font-size: 0.78rem;
-}
-
-.set-list ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.set-choice {
-  display: grid;
   gap: 2px;
-  width: 100%;
-  text-align: left;
-  font: inherit;
-  color: var(--ink);
-  background: none;
-  border: 0;
-  border-radius: 8px;
-  padding: 8px 10px;
-  cursor: pointer;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--raise);
 }
 
-.set-choice:hover {
+.day-strip button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-strip .date {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.day-strip button:hover:not(:disabled) {
   background: var(--raise-2);
 }
 
-.set-choice[aria-current="true"] {
-  background: color-mix(in oklab, var(--focus) 16%, transparent);
+.day-strip button[aria-current="date"] {
+  background: var(--focus);
+  color: var(--ground-deep);
 }
 
-.set-when {
-  font-size: 0.95rem;
+.day-strip button[aria-current="date"] .date {
+  color: var(--ground-deep);
 }
 
-.set-covers {
-  color: var(--ink-faint);
-  font-size: 0.8rem;
+.day-strip button:disabled {
+  cursor: default;
+  opacity: 0.35;
 }
 
 .stepper {
@@ -2044,13 +2003,6 @@ section.next-note hr {
   cursor: default;
 }
 
-/* A set the job is still working on, quietly marked in the list. */
-.set-running {
-  margin-left: 8px;
-  color: var(--focus);
-  font-size: 0.78rem;
-}
-
 /* ---------- The two views: agent decisions, and scores ---------- */
 
 .view-links {
@@ -2625,7 +2577,7 @@ table.live {
 }
 
 .bars .track .zero,
-.daily .zero {
+.week-bars .zero {
   position: absolute;
   background: var(--ink-faint);
 }
@@ -2636,81 +2588,52 @@ table.live {
   width: 1px;
 }
 
-/* Riders saved each day: two upright bars a day, the figure above each. */
-.daily {
-  margin: 48px 0 0;
-}
-
-.daily h3 {
-  font: 500 20px / 1.3 var(--serif);
-  margin-bottom: 10px;
-}
-
-.daily .split-key {
-  margin-bottom: 8px;
-}
-
-.metric-result .sq[data-who="code"] {
-  background: var(--s-code);
-}
-
-.daily ol {
+/* Riders saved by Forecast + Agent: a bar a day across the week, the figure above it. */
+.week-bars {
   display: grid;
-  gap: 12px;
-  margin: 0;
+  gap: 10px;
+  margin: 18px 0 0;
   padding: 0;
   list-style: none;
 }
 
-.daily li {
+.week-bars li {
   display: grid;
   gap: 10px;
 }
 
-.daily .plot {
+.week-bars .plot {
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 32px));
-  justify-content: center;
-  gap: 4px;
-  height: 200px;
-  /* Room for the figures above the tallest bar. */
+  height: 150px;
+  /* Room for the figure above the tallest bar. */
   padding-top: 24px;
   border-bottom: 1px solid var(--line);
 }
 
-.daily .plot[data-below="true"] {
+.week-bars .plot[data-below="true"] {
   padding-bottom: 24px;
   border-bottom: 0;
 }
 
-/* The zero line runs through both columns of a day and the gap between them. */
-.daily .column .zero {
-  left: -4px;
-  right: -4px;
+.week-bars .zero {
+  left: 0;
+  right: 0;
   height: 1px;
 }
 
-.daily .column {
-  position: relative;
-}
-
-.daily .column i {
+.week-bars i {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 50%;
+  width: 34px;
+  translate: -50% 0;
   background: var(--s-agent);
   border-radius: 3px 3px 0 0;
 }
 
-.daily .column[data-who="code"] i {
-  background: var(--s-code);
-}
-
-.daily .column b {
+.week-bars b {
   position: absolute;
   left: 50%;
-  transform: translateX(-50%);
+  translate: -50% 0;
   padding-bottom: 4px;
   font-size: 14px;
   font-weight: 600;
@@ -2719,15 +2642,29 @@ table.live {
   font-variant-numeric: tabular-nums;
 }
 
-.daily .column b[data-below="true"] {
+.week-bars b[data-below="true"] {
   padding: 4px 0 0;
 }
 
-.daily .day {
+.week-bars .day {
   text-align: center;
   color: var(--ink-soft);
   font-size: 15px;
   white-space: nowrap;
+}
+
+.week-bars li[data-scored="false"] .day {
+  color: var(--ink-faint);
+  opacity: 0.6;
+}
+
+/* The smaller comparison under the week: the forecast alone beside Forecast + Agent. */
+.compare {
+  margin-top: 40px;
+}
+
+.compare .top.lead b {
+  font-size: 2rem;
 }
 
 /* A bar split in two: the good share in cream, the rest in pink. */

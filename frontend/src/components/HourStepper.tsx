@@ -1,6 +1,7 @@
 import type { HourState, RunSet } from "../api.ts";
-import { addHours, dateInParis, hoursBetween, timeInParis } from "../time.ts";
+import { addHours, dateInParis, timeInParis } from "../time.ts";
 import { setView } from "../url.ts";
+import type { Step, Steps } from "./week.ts";
 
 /** What an hour's stop says on hover. */
 const STATE_WORDS: Record<HourState | "none", string> = {
@@ -16,12 +17,19 @@ const STATE_WORDS: Record<HourState | "none", string> = {
  * hours with runs filled, missed hours in the alert colour, the rest faint. It sits
  * in the page, under the headline, so it never covers a card.
  */
-export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }) {
-  const first = runSet.first_clock;
-  const last = runSet.last_clock;
-  const canBack = first !== null && hoursBetween(first, clock) > 0;
-  const canNext = last !== null && hoursBetween(clock, last) > 0;
-  const go = (hours: number) => setView({ hour: addHours(clock, hours), run: null, step: null });
+export function HourStepper({
+  runSet,
+  steps,
+  clock,
+}: {
+  runSet: RunSet;
+  steps: Steps;
+  clock: string;
+}) {
+  // The arrows run on across midnight into the next day with runs, so they stop only at
+  // the week's first and last hours with runs. A new day opens its own set.
+  const go = (to: Step) =>
+    setView({ ...(to.newDay ? { label: null } : {}), hour: to.hour, run: null, step: null });
 
   // Keyed by instant, not by text, so "…Z" and "…+00:00" name the same hour.
   const states = new Map(runSet.hours.map((mark) => [Date.parse(mark.clock), mark.state]));
@@ -33,8 +41,7 @@ export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }
   for (let at = start; dateInParis(at) === day; at = addHours(at, 1)) {
     stops.push({ clock: at, state: states.get(Date.parse(at)) ?? "none" });
   }
-  const inRange = (at: string) =>
-    first !== null && last !== null && hoursBetween(first, at) >= 0 && hoursBetween(at, last) >= 0;
+  const inRange = steps.inWeek;
 
   return (
     <nav className="stepper" aria-label="Hours">
@@ -42,8 +49,8 @@ export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }
         type="button"
         className="arrow"
         aria-label="Previous hour"
-        disabled={!canBack}
-        onClick={() => go(-1)}
+        disabled={!steps.back}
+        onClick={() => steps.back && go(steps.back)}
       >
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
           <path d="M9 2 4 7l5 5" fill="none" stroke="currentColor" strokeWidth="1.8" />
@@ -77,8 +84,8 @@ export function HourStepper({ runSet, clock }: { runSet: RunSet; clock: string }
         type="button"
         className="arrow"
         aria-label="Next hour"
-        disabled={!canNext}
-        onClick={() => go(1)}
+        disabled={!steps.next}
+        onClick={() => steps.next && go(steps.next)}
       >
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
           <path d="m5 2 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" />

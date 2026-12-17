@@ -1,60 +1,116 @@
 import { useEffect, useId, useState } from "react";
-import type { RunSet, Source, SourceName } from "../api.ts";
+import type { RunSet, Source } from "../api.ts";
+import { dateInParis } from "../time.ts";
 import { setView, viewHref } from "../url.ts";
-import { SetPicker } from "./SetPicker.tsx";
+import { isBuiltExample } from "./runSets.ts";
+import { openingHour, type WeekDay } from "./week.ts";
 
-/** The days each week covers, said after its name in a quieter weight. */
-const DAYS: Record<SourceName, string> = {
-  development: "(5–11 Dec)",
-  live: "(12–18 Dec)",
-};
+const stripDay = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC",
+  weekday: "short",
+  day: "numeric",
+});
+const fullDay = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC",
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+
+/** A Paris calendar day as its parts: "Sat" and "5", and "Saturday 5 December". */
+function dayWords(day: string): { weekday: string; date: string; full: string } {
+  const at = new Date(`${day}T12:00:00Z`);
+  const [weekday = "", date = ""] = stripDay.format(at).replace(",", "").split(" ");
+  return { weekday, date, full: fullDay.format(at).replace(",", "") };
+}
 
 /**
- * The controls, top right: on the development week the run set picker, then the switch
- * between the two weeks and a note on what each is. A build that offers one week shows
- * none of them.
+ * The week's seven days, one click each: the chosen day marked, a day with no runs
+ * dimmed. A day opens on the same time of day if it ran then, else on its last run.
+ */
+function DayStrip({
+  week,
+  day,
+  clock,
+}: {
+  week: WeekDay[];
+  day: string | null;
+  clock: string | null;
+}) {
+  return (
+    <nav className="day-strip" aria-label="Days">
+      {week.map((one) => {
+        const words = dayWords(one.day);
+        const hour = openingHour(one, clock);
+        return (
+          <button
+            key={one.day}
+            type="button"
+            aria-label={hour ? words.full : `${words.full}, no runs`}
+            aria-current={one.day === day ? "date" : undefined}
+            disabled={!hour}
+            onClick={() =>
+              hour && setView({ label: null, hour, run: null, step: null, cite: null })
+            }
+          >
+            <span className="weekday">{words.weekday}</span>
+            <span className="date">{words.date}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+/**
+ * The controls, top right: the week's days, then the switch between the two weeks and a
+ * note on what each is. A built example opened from a link says so before the days. A
+ * build that offers one week shows only the days.
  */
 export function DevControls({
   sources,
   current,
-  sets,
   runSet,
+  week,
+  clock,
 }: {
   sources: Source[];
   current: Source | undefined;
-  sets: RunSet[];
   runSet: RunSet | undefined;
+  week: WeekDay[];
+  clock: string | null;
 }) {
-  if (sources.length < 2) return null;
+  const day = clock === null ? null : dateInParis(clock);
   return (
     <div className="dev-controls">
-      {runSet?.run_kind === "replay" && sets.length > 0 && (
-        <SetPicker sets={sets} runSet={runSet} />
+      {runSet && isBuiltExample(runSet) && <span className="built-tag">Built example</span>}
+      {week.length > 0 && <DayStrip week={week} day={day} clock={clock} />}
+      {sources.length > 1 && (
+        <fieldset className="switch" aria-label="Runs">
+          {sources.map((source) => (
+            <button
+              key={source.name}
+              type="button"
+              aria-pressed={source.name === current?.name}
+              data-state={source.state === "ready" ? "up" : "down"}
+              title={source.message ?? undefined}
+              onClick={() =>
+                setView({
+                  source: source.name,
+                  label: null,
+                  hour: null,
+                  run: null,
+                  step: null,
+                  cite: null,
+                })
+              }
+            >
+              {source.title}
+            </button>
+          ))}
+        </fieldset>
       )}
-      <fieldset className="switch" aria-label="Runs">
-        {sources.map((source) => (
-          <button
-            key={source.name}
-            type="button"
-            aria-pressed={source.name === current?.name}
-            data-state={source.state === "ready" ? "up" : "down"}
-            title={source.message ?? undefined}
-            onClick={() =>
-              setView({
-                source: source.name,
-                label: null,
-                hour: null,
-                run: null,
-                step: null,
-                cite: null,
-              })
-            }
-          >
-            {source.title} <span className="days">{DAYS[source.name]}</span>
-          </button>
-        ))}
-      </fieldset>
-      <AboutWeeks />
+      {sources.length > 1 && <AboutWeeks />}
     </div>
   );
 }
