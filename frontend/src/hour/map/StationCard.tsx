@@ -7,7 +7,7 @@ import { setView } from "../../lib/url.ts";
 
 /**
  * The mark a station wears on its card and on the map, so the eye links the two:
- * its rank on code's list as a number, or "!" when an anomaly alone brought it
+ * its place on the hour's list as a number, or "!" when an anomaly alone brought it
  * here. Its colour is the move's.
  */
 export function Marker({ station }: { station: StationHour }) {
@@ -103,7 +103,7 @@ export function StationCard({
           <h3>{place.name}</h3>
         </header>
         {move && (
-          <p className="move" data-tone={moveTone(move)} data-pending={!decision}>
+          <p className="move" data-tone={moveTone(move)}>
             <span className="move-text">
               {decision?.move_verdict ? (
                 <WithMark
@@ -114,15 +114,15 @@ export function StationCard({
                 moveText(move, clock)
               )}
             </span>
-            {!decision && (
-              <span className="pending">
-                {hourState === "running" ? "pending" : "no answer saved"}
-              </span>
-            )}
           </p>
         )}
-        {decision?.source === "fallback" && (
-          <p className="not-final">The agent's run stopped, so the proposed move stands.</p>
+        {!decision && (
+          <p className="not-final">
+            {hourState === "running" ? "The agent is working on it." : "No answer was saved."}
+          </p>
+        )}
+        {decision?.source === "failed" && (
+          <p className="not-final">The agent's run failed, so there's no move.</p>
         )}
         {decision && decision.reason.length > 0 && (
           <p className="reason">

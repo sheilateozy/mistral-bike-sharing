@@ -269,8 +269,11 @@ def test_each_station_with_a_run_has_a_card_in_the_operators_words(
     for station in with_card:
         if station["decision"] is None:
             continue
-        bikes = station["decision"]["move"]["bikes_needed"]
         card = page.get_by_role("article", name=names[station["station_id"]], exact=True)
+        if station["decision"]["source"] == "failed":
+            expect(card).to_contain_text("The agent's run failed, so there's no move.")
+            continue
+        bikes = station["decision"]["move"]["bikes_needed"]
         expect(card).to_contain_text(f"{bikes} bike" if bikes else "No move needed")
         # The card speaks to the operator: no agent-versus-code wording, no jargon.
         expect(card).not_to_contain_text("code's move")
@@ -421,23 +424,28 @@ def test_the_trace_header_holds_the_run_and_nothing_more(
     expect(panel.get_by_text("Raw JSON")).to_have_count(0)
 
 
-def test_nothing_says_the_agent_changed_codes_proposal(
+def test_nothing_mentions_a_proposed_move_the_agent_chooses_its_own(
     page: playwright.sync_api.Page, base_url: str, hour: dict[str, Any], names: dict[int, str]
 ) -> None:
-    runs = [s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"]]
-    changed = next(s for s in runs if s["decision"]["decision"] == "change")
+    run = next(s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"])
     _open_hour(page, base_url)
-    card = page.get_by_role("article", name=names[changed["station_id"]], exact=True)
-    expect(card).not_to_contain_text("Changed")
+    card = page.get_by_role("article", name=names[run["station_id"]], exact=True)
+    # The page's own words, leaving out the agent's reasoning (an old run's may say "Kept").
+    own = card.evaluate(
+        """card => {
+            const copy = card.cloneNode(true);
+            copy.querySelectorAll(".reason, .report-reason").forEach(p => p.remove());
+            return copy.textContent;
+        }"""
+    )
+    assert not re.search("propos|Changed|Kept", own, re.IGNORECASE), own
     card.get_by_role("button", name=re.compile("^View trace of ")).click()
     panel = page.get_by_role("dialog")
-    expect(panel.get_by_text("mistral-large-4-0")).to_be_visible()
     steps = panel.get_by_role("navigation", name="Steps of the run")
     steps.get_by_role("button", name=re.compile("^Decision")).click()
     detail = panel.get_by_role("region", name="Step detail")
     expect(detail.get_by_role("heading", level=3).first).to_have_text("Decision")
-    # Only the Scores view says which decisions changed code's proposal.
-    for gone in ("Changed", "Code proposed", "Code's proposal, kept"):
+    for gone in ("Changed", "Code proposed", "Code's proposal", "proposed move"):
         expect(panel.get_by_text(gone)).to_have_count(0)
 
 
@@ -454,33 +462,6 @@ def _runs(page: playwright.sync_api.Page, base_url: str, label: str = SET) -> An
                 run = station["decision"]["agent_run_id"]
                 trace = page.request.get(f"{base_url}/api/sources/development/runs/{run}").json()
                 yield mark["clock"], station, trace
-
-
-def test_a_keep_shows_codes_proposal_as_the_move_never_its_empty_answer(
-    page: playwright.sync_api.Page, base_url: str
-) -> None:
-    """A keep is sent with an empty move by design: the move shown is code's, as saved."""
-    clock, _, trace = next(
-        (clock, station, trace)
-        for clock, station, trace in _runs(page, base_url)
-        if station["decision"]["decision"] == "keep"
-        and trace["proposal"]
-        and trace["proposal"]["move"]["direction"]
-        and trace["proposal"]["move"]["bikes_needed"] > 0
-    )
-    page.goto(f"{base_url}/{PAGE}&hour={clock}&run={trace['agent_run_id']}&step=answer")
-    detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
-    expect(detail.get_by_role("heading", level=3).first).to_have_text("Decision")
-    # Straight into the decision: the move, with no line naming whose it is.
-    expect(detail.get_by_text(re.compile(r"^(Add|Remove) \d+ bikes? "))).to_be_visible()
-    expect(detail).not_to_contain_text("Code's proposal")
-    expect(detail).not_to_contain_text("Code proposed")
-    expect(detail).not_to_contain_text("No move needed")
-    expect(detail).not_to_contain_text("Saved instead")
-    # The hour's card shows the same saved move.
-    page.keyboard.press("Escape")
-    card = page.get_by_role("article").filter(has_text=trace["station_name"])
-    expect(card.get_by_text("No move needed")).to_have_count(0)
 
 
 def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
@@ -516,7 +497,7 @@ def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
 def test_a_station_only_an_anomaly_brought_wears_a_mark_on_card_and_map(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    """Not on code's list, so no rank: "!" on its card and its dot, never an empty ring."""
+    """Not on the hour's list, so no rank: "!" on its card and its dot, never an empty ring."""
     overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
     label, clock, station = next(
         (run_set["label"], mark["clock"], station)
@@ -525,7 +506,7 @@ def test_a_station_only_an_anomaly_brought_wears_a_mark_on_card_and_map(
         for station in page.request.get(
             f"{base_url}/api/sources/development/hours/{mark['clock']}?label={run_set['label']}"
         ).json()["stations"]
-        if station["display"] == "card" and station["proposal"] is None and station["anomaly"]
+        if station["display"] == "card" and station["rank"] is None and station["anomaly"]
     )
     name = overview_name(overview, station["station_id"])
     page.goto(f"{base_url}/?source=development&label={label}&hour={clock}")
@@ -546,7 +527,7 @@ def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
     _open_hour(page, base_url)
     key = page.get_by_role("list", name="Map key")
     expect(key.get_by_role("listitem")).to_have_text(
-        ["Add bikes", "Remove bikes", "1Urgency rank", "!Unusual trips"]
+        ["Add bikes", "Remove bikes", "1Urgency rank", "!Abnormal trips"]
     )
     # The page names no map data source anywhere.
     expect(page.get_by_text(re.compile("Map data|ODbL"))).to_have_count(0)
@@ -1075,18 +1056,10 @@ def test_a_failed_call_reads_input_then_its_error_as_output(
     expect(step).to_have_css("box-shadow", "none")
 
 
-def _decided(decision: str, bikes: int, proposed: int | None, reported: list[str]) -> dict:
+def _decided(bikes: int, reported: list[str]) -> dict:
     """What a judged run decided, as the Scores view's answer gives it."""
-
-    def move(n: int) -> dict:
-        return {"direction": "add_bikes", "bikes_needed": n, "by_when": "now"}
-
-    return {
-        "decision": decision,
-        "move": move(bikes),
-        "proposed": None if proposed is None else move(proposed),
-        "reported": reported,
-    }
+    move = {"direction": "add_bikes", "bikes_needed": bikes, "by_when": "now"}
+    return {"move": move, "reported": reported}
 
 
 def _scores_answer(**changed: object) -> dict:
@@ -1094,9 +1067,9 @@ def _scores_answer(**changed: object) -> dict:
     clock = "2026-12-04T07:00:00Z"
     run = "00000000-0000-0000-0001-{:012d}".format
     decided = [
-        _decided("change", 5, 1, ["Faulty bikes"]),
-        _decided("keep", 2, 2, []),
-        _decided("change", 3, None, ["Unusual trips: Event found"]),
+        _decided(5, ["Faulty bikes"]),
+        _decided(2, []),
+        _decided(3, ["Abnormal trips: Event found"]),
     ]
     sound = [
         {
@@ -1122,12 +1095,8 @@ def _scores_answer(**changed: object) -> dict:
     return {
         "run_kind": "replay",
         "label": SET,
-        "saves": {
-            "agent": 55.3,
-            "code": 52.3,
-            "days": [{"paris_day": "2026-12-04", "agent": 55.3, "code": 52.3}],
-            "result": "The agent saves 6% more riders than the forecast alone.",
-        },
+        "saves": {"agent": 55.3, "days": [{"paris_day": "2026-12-04", "agent": 55.3}]},
+        "updated_to": None,
         "sound": sound,
         "examples": {
             "move_sound": [run(0), run(1)],
@@ -1151,26 +1120,28 @@ def _scores_answer(**changed: object) -> dict:
 def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    scores = _scores_answer()
+    scores = _scores_answer(updated_to="2026-12-03")
     page.route("**/api/sources/development/scores?*", lambda route: route.fulfill(json=scores))
     page.goto(f"{base_url}/{PAGE}")
     page.get_by_role("link", name="Evaluation scores").click()
+    # How far the scores have come, in one quiet line by the day strip.
+    expect(page.get_by_text("Scores updated to Thu 3 Dec", exact=True)).to_be_visible()
     expect(page.get_by_role("link", name="Evaluation scores")).to_have_attribute(
         "aria-current", "page"
     )
     # Every figure is the chosen day's: the strip of days chooses it, with no date title.
     expect(page.get_by_role("heading", level=1)).to_have_text(["The agent", "The forecast"])
     expect(page.get_by_role("navigation", name="Days")).to_have_count(1)
-    expect(page.get_by_role("table", name="The live data the agent checks")).to_be_visible()
+    # What the agent does is told on the design tab, not here.
+    expect(page.get_by_role("table", name="The live data the agent checks")).to_have_count(0)
 
     riders = page.get_by_role("region", name="Riders saved")
-    expect(
-        riders.get_by_text(
-            re.compile(r"^The agent saves\s*6%\s*more riders than the forecast alone$")
-        )
-    ).to_be_visible()
-    expect(riders.get_by_role("term")).to_have_text(["Forecast alone", "Forecast + Agent"])
-    expect(riders.get_by_role("definition")).to_have_text(["52 riders", "55 riders"])
+    total = riders.get_by_role("paragraph").filter(has_text="riders saved by")
+    expect(total).to_have_text(
+        "55riders saved by the agent\N{RIGHT SINGLE QUOTATION MARK}s moves on Fri 4 Dec"
+    )
+    # The agent chooses its own moves: no comparison with a calculated one.
+    expect(riders.get_by_text(re.compile("Forecast alone|more riders than"))).to_have_count(0)
     # One day: no daily chart.
     expect(riders.get_by_role("heading", name="Riders saved each day")).to_have_count(0)
     expect(page.get_by_text(re.compile(r"\bcode\b", re.IGNORECASE))).to_have_count(0)
@@ -1185,7 +1156,7 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
         "list", name="Examples of bike move decisions with weak reasoning"
     )
     expect(shown.get_by_role("listitem")).to_have_text(
-        [re.compile(r"^Changed “No move needed” to “Add 3 bikes now”\s*Move reasons 2\.")]
+        [re.compile(r"^Add 3 bikes now\s*Move reasons 2\.")]
     )
     expect(weak).to_have_attribute("aria-expanded", "true")
     expect(weak).to_contain_text("Hide 1 example")
@@ -1198,8 +1169,8 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
         ).get_by_role("listitem")
     ).to_have_text(
         [
-            re.compile(r"^Changed “Add 1 bike now” to “Add 5 bikes now”"),
-            re.compile(r"^Kept “Add 2 bikes now”"),
+            re.compile(r"^Add 5 bikes now"),
+            re.compile(r"^Add 2 bikes now"),
         ]
     )
     reports = judgement.get_by_role("button", name=re.compile("^3 sound reasoning"))
@@ -1211,7 +1182,7 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     ).to_have_text(
         [
             re.compile(r"^Reported “Faulty bikes”\s*Report reasons 0\."),
-            re.compile(r"^Reported “Unusual trips: event found”"),
+            re.compile(r"^Reported “Abnormal trips: event found”"),
             re.compile(r"^Reported nothing"),
         ]
     )
@@ -1253,16 +1224,19 @@ def test_riders_saved_shows_the_day_s_bar_among_the_week_s_seven_days(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """A fake day below zero: no real day has one, so the scores answer is made up here."""
-    days = [{"paris_day": "2026-12-08", "agent": -4.4, "code": 6.0}]
-    saves = {"agent": -4.4, "code": 6.0, "days": days, "result": None}
+    days = [{"paris_day": "2026-12-08", "agent": -4.4}]
+    saves = {"agent": -4.4, "days": days}
     scores = _scores_answer(saves=saves, sound=None, examples=None, grounded=None, forecast=None)
     page.route("**/api/sources/development/scores?*", lambda route: route.fulfill(json=scores))
     page.goto(f"{base_url}/?source=development&hour=2026-12-08T09:00:00Z&page=scores")
     riders = page.get_by_role("region", name="Riders saved")
-    # One total for Forecast + Agent, rounded once, saying what it covers.
-    expect(riders.get_by_text("riders saved by Forecast + Agent on Tue 8 Dec")).to_be_visible()
+    # One total, rounded once, saying what it covers.
     total = riders.get_by_role("paragraph").filter(has_text="riders saved by")
-    expect(total).to_have_text("\N{MINUS SIGN}4riders saved by Forecast + Agent on Tue 8 Dec")
+    expect(total).to_have_text(
+        "\N{MINUS SIGN}4riders saved by the agent\N{RIGHT SINGLE QUOTATION MARK}s moves on Tue 8 Dec"
+    )
+    # No day's scores are all in yet: no "updated to" line.
+    expect(page.get_by_text(re.compile("^Scores updated to"))).to_have_count(0)
     # Seven slots, the chosen day alone with a bar; it hangs below the zero line.
     week = riders.get_by_role("list").first
     expect(week.get_by_role("listitem")).to_have_count(1)
@@ -1281,8 +1255,6 @@ def test_riders_saved_shows_the_day_s_bar_among_the_week_s_seven_days(
     [(top, bottom)] = drawn["bars"]
     assert top >= drawn["zero"] - 1
     assert bottom > drawn["zero"] + 1
-    # The smaller comparison stays below it, for the same day.
-    expect(riders.get_by_role("definition")).to_have_text(["6 riders", "\N{MINUS SIGN}4 riders"])
 
 
 def _judged_hour(page: playwright.sync_api.Page, base_url: str) -> tuple[str, str, dict, dict]:
@@ -1610,3 +1582,81 @@ def test_the_day_strip_opens_a_day_and_the_arrows_run_on_across_midnight(
 
 
 DAY_NAMES = ("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri")
+
+
+def test_the_agent_chooses_each_move_a_failed_run_has_none_and_a_late_one_is_being_worked_on(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """Fake answers in the new shape, in the browser only: ranks of their own, a run that
+    failed after its retries, and a listed station whose run hasn't answered yet."""
+    clock = "2026-12-10T09:00:00Z"
+    changed: dict[str, Any] = {}
+
+    def new_shape(route: playwright.sync_api.Route) -> None:
+        hour = route.fetch().json()
+        ranked = []
+        for station in hour["stations"]:
+            station["rank"] = (station.pop("proposal", None) or {}).get("rank")
+            if station["decision"]:
+                station["decision"].pop("decision", None)
+            if station["display"] == "card" and station["rank"] is not None:
+                ranked.append(station)
+        # Neighbouring hours are read too: only the hour on screen gets the planted runs.
+        if hour["clock"] != clock:
+            route.fulfill(json=hour)
+            return
+        hour["state"] = "running"
+        hour["finished_at"] = None
+        failed, waiting, shown = ranked[0], ranked[1], ranked[2]
+        failed["decision"] |= {
+            "source": "failed",
+            "move": {"direction": None, "bikes_needed": 0, "by_when": None},
+            "reason": [],
+            "reports": [],
+            "move_verdict": None,
+            "reports_verdict": None,
+        }
+        waiting["decision"] = None
+        changed.update(failed=failed, waiting=waiting, shown=shown)
+        route.fulfill(json=hour)
+
+    page.route("**/api/sources/development/hours/**", new_shape)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour={clock}")
+    expect(page.get_by_role("article").first).to_be_visible()
+    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
+
+    def card(key: str) -> playwright.sync_api.Locator:
+        name = overview_name(overview, changed[key]["station_id"])
+        return page.get_by_role("article", name=name, exact=True)
+
+    failed = card("failed")
+    expect(failed).to_contain_text("The agent's run failed, so there's no move.")
+    expect(failed.get_by_text(re.compile("No move needed|bikes? (now|by)"))).to_have_count(0)
+    waiting = card("waiting")
+    expect(waiting).to_contain_text("The agent is working on it.")
+    expect(waiting.get_by_text(re.compile("No move needed|bikes? (now|by)"))).to_have_count(0)
+    # A card's mark is the station's own rank.
+    rank = str(changed["shown"]["rank"])
+    expect(card("shown").get_by_text(rank, exact=True)).to_be_visible()
+    # With no move, their dots wear no move's colour.
+    tones = page.evaluate(
+        "ids => ids.map(id => document.getElementById(`dot-${id}`).dataset.tone)",
+        [changed["failed"]["station_id"], changed["waiting"]["station_id"]],
+    )
+    assert tones == ["still", "still"]
+    page.unroute_all(behavior="ignoreErrors")
+
+    # Why this design: the agent with or without a proposed move, from proposal.json.
+    page.get_by_role("link", name="Why this design").click()
+    section = page.get_by_role("region", name="Agent with or without a proposed move")
+    expect(
+        section.get_by_text(
+            re.compile(r"^Choosing the move itself, the agent saves about\s*70%\s*more riders$")
+        )
+    ).to_be_visible()
+    expect(section.get_by_role("definition")).to_have_text(
+        [re.compile(r"^95 of 289 riders saved$"), re.compile(r"^161 of 289 riders saved$")]
+    )
+    expect(section).to_contain_text("Given a proposed move, the agent kept it 110 of 110 times.")
+    expect(section).to_contain_text("Final designThe agent chooses the move")

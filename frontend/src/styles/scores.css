@@ -1,11 +1,29 @@
 /* ---------- The Scores view ----------
    Built from the approved mock-up: one column, each metric with its name, question and
    how it's scored on the left, and its figure and chart on the right. No boxes around
-   figures; the agent in cream, the forecast alone in Timestral's blue, pink for weak
-   reasoning and claims not backed. */
+   figures; the agent in cream, Timestral's forecast in blue, pink for weak reasoning and
+   claims not backed. */
 
 .scores-main {
   padding-bottom: 140px;
+}
+
+/* How far the scores have come, quietly under the day strip; it hangs below the top row
+   so it comes and goes without moving the page. */
+.scores-main .topline {
+  position: relative;
+}
+
+.scores-updated {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  line-height: 14px;
+  white-space: nowrap;
+  color: var(--ink-faint);
 }
 
 .scores-page {
@@ -39,69 +57,6 @@
 
 .scores-page .state-box {
   margin-top: 48px;
-}
-
-/* The agent: three short paragraphs, and the live data it checks beside them. */
-.intro {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 500px;
-  gap: 64px;
-  margin-top: 24px;
-  align-items: start;
-}
-
-.intro .say p {
-  margin-bottom: 16px;
-  max-width: 60ch;
-  font-size: 17px;
-}
-
-.intro em {
-  font-family: var(--serif);
-  font-style: italic;
-}
-
-table.live {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.live caption {
-  text-align: left;
-  font-size: 17px;
-  font-weight: 600;
-  padding-bottom: 12px;
-}
-
-.live tr {
-  border-top: 1px solid var(--line);
-}
-
-.live th {
-  width: 172px;
-  text-align: left;
-  vertical-align: top;
-  font-size: 15px;
-  line-height: 1.5;
-  font-weight: 500;
-  padding: 14px 24px 14px 0;
-}
-
-.live td {
-  padding: 14px 0;
-}
-
-.live ul {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 20px;
-}
-
-.live li {
-  color: var(--ink-soft);
-  font-size: 15px;
-  line-height: 1.5;
-  white-space: nowrap;
 }
 
 /* Each metric: about on the left, the result on the right. */
@@ -197,80 +152,12 @@ table.live {
   font-size: 19px;
 }
 
-/* Riders saved: two long bars on one scale from zero. */
-.bars {
-  display: grid;
-  gap: 12px;
-}
-
-.bars > div {
-  display: grid;
-  grid-template-columns: 132px minmax(0, 1fr);
-  align-items: center;
-  gap: 16px;
-}
-
-.bars dt {
-  color: var(--ink-soft);
-  font-size: 15px;
-}
-
-.bars .track {
-  position: relative;
-  display: block;
-  height: 34px;
-}
-
-.bars .track i {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  border-radius: 0 4px 4px 0;
-  background: var(--s-agent);
-  font-style: normal;
-}
-
-.bars [data-who="code"] .track i {
-  background: var(--s-code);
-}
-
-.bars .track b {
-  padding: 0 12px;
-  color: var(--ground-deep);
-  font-weight: 600;
-  font-size: 15px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.bars .track .after {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-}
-
-.bars .track .after b {
-  color: var(--ink);
-}
-
-.bars .track .zero,
 .week-bars .zero {
   position: absolute;
   background: var(--ink-faint);
 }
 
-.bars .track .zero {
-  top: -4px;
-  bottom: -4px;
-  width: 1px;
-}
-
-/* Riders saved by Forecast + Agent: a bar a day across the week, the figure above it. */
+/* Riders saved by the agent's moves: a bar a day across the week, the figure above it. */
 .week-bars {
   display: grid;
   gap: 10px;
@@ -338,15 +225,6 @@ table.live {
 .week-bars li[data-scored="false"] .day {
   color: var(--ink-faint);
   opacity: 0.6;
-}
-
-/* The smaller comparison under the week: the forecast alone beside Forecast + Agent. */
-.compare {
-  margin-top: 40px;
-}
-
-.compare .top.lead b {
-  font-size: 2rem;
 }
 
 /* A bar split in two: the good share in cream, the rest in pink. */

@@ -29,6 +29,77 @@
   line-height: 1.2;
 }
 
+/* A headline too long for one line on a laptop breaks between its parts, never inside one. */
+.metric-result .top.breaks {
+  flex-wrap: wrap;
+}
+
+/* The proposal test: one bar a way, each the riders turned away with no moves, the
+   saved part filled; the way chosen in the agent's cream, the other quieter. */
+.metric-result .saved-of {
+  display: grid;
+  gap: 14px;
+  margin-top: 36px;
+}
+
+.saved-of > div {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 16px;
+}
+
+.saved-of dt {
+  color: var(--ink-soft);
+  font-size: 16px;
+}
+
+.saved-of dd {
+  display: contents;
+}
+
+.saved-of .of {
+  display: block;
+  height: 30px;
+  border-radius: 4px;
+  background: var(--raise);
+  overflow: hidden;
+}
+
+.saved-of .of i {
+  display: block;
+  height: 100%;
+  background: var(--ink-faint);
+}
+
+.saved-of [data-chosen="true"] .of i {
+  background: var(--s-agent);
+}
+
+.saved-of dd b {
+  font: 500 24px / 1 var(--serif);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-result .saved-of-key {
+  margin-top: 10px;
+  color: var(--ink-faint);
+  font-size: 14px;
+}
+
+.metric-result .design-say {
+  margin-top: 28px;
+  color: var(--ink);
+  font-size: 17px;
+}
+
+.metric-result .design-scope {
+  margin-top: 6px;
+  color: var(--ink-faint);
+  font-size: 14px;
+}
+
 /* The choice a test settled. It closes every section, in the same strip each time: one shade above
    the page, with a dashed edge that marks it as the conclusion. */
 .metric-result .final-design {

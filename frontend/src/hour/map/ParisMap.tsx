@@ -441,7 +441,7 @@ export function ParisMap({
 
 /**
  * A station's dot: plain, in its move's colour when it has a card, or a red "!" when
- * unusual trips alone brought it. A station that ran this hour opens its run from its dot.
+ * abnormal trips alone brought it. A station that ran this hour opens its run from its dot.
  */
 function Dot({
   station,
@@ -553,7 +553,7 @@ function MapKey({ judged }: { judged: boolean }) {
                 !
               </span>
             </span>
-            Unusual trips
+            Abnormal trips
           </li>
         </ul>
         {judged && (

@@ -6,15 +6,10 @@ import type { Move, Passage, Report, Verdict } from "../lib/api.ts";
 /**
  * An answer of the agent laid out to read: the move, the reason and the reports. The
  * decision and every refused attempt use it, so two attempts can be compared by eye.
- *
- * It goes straight into the decision: the move itself, in its colour. A keep is sent
- * with no move of its own: it kept code's proposal, which is shown. Whether the agent
- * changed code's proposal shows only in the Scores view.
+ * It goes straight into the decision: the move the agent chose, in its colour.
  */
 export function AnswerParts({
-  decision,
   move,
-  proposal,
   clock,
   reason,
   reports,
@@ -24,9 +19,7 @@ export function AnswerParts({
   moveVerdict = null,
   reportsVerdict = null,
 }: {
-  decision: "keep" | "change" | null;
   move: Move | null;
-  proposal: Move | null;
   clock: string;
   reason: Passage[];
   reports: Report[];
@@ -37,12 +30,11 @@ export function AnswerParts({
   moveVerdict?: Verdict | null;
   reportsVerdict?: Verdict | null;
 }) {
-  const shown = decision === "keep" ? (proposal ?? move) : move;
   return (
     <>
-      {shown && (
-        <p className="decision-move" data-tone={moveTone(shown)}>
-          <span className="move-text">{moveText(shown, clock)}</span>
+      {move && (
+        <p className="decision-move" data-tone={moveTone(move)}>
+          <span className="move-text">{moveText(move, clock)}</span>
           {moveVerdict && <SoundMark verdict={moveVerdict} what="Move" />}
         </p>
       )}

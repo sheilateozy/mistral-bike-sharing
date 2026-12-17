@@ -113,9 +113,7 @@ def flow(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
 
 def trace_view(page: playwright.sync_api.Page, proof: Proof) -> None:
     """The engineer's view of one run, then the live database's honest empty state."""
-    proof.chapter(
-        "A citation opens the trace", "For the engineer: here the agent changed code's move"
-    )
+    proof.chapter("A citation opens the trace", "For the engineer: how the agent chose its move")
     card = page.get_by_role("article", name="Place des Abbesses")
     card.get_by_role("link", name="w4").first.click()
     panel = page.get_by_role("dialog")
@@ -125,11 +123,6 @@ def trace_view(page: playwright.sync_api.Page, proof: Proof) -> None:
     expect(detail.get_by_role("button", name=re.compile(r"\bw4\b"))).to_have_attribute(
         "aria-expanded", "true"
     )
-    proof.hold(4)
-
-    proof.chapter("The answer against code's proposal")
-    detail.evaluate("node => node.scrollTo({top: 0, behavior: 'smooth'})")
-    expect(detail.get_by_text("Code's proposal", exact=True)).to_be_visible()
     proof.hold(4)
 
     steps = panel.get_by_role("navigation", name="Steps of the run")
@@ -170,9 +163,9 @@ def trace_view(page: playwright.sync_api.Page, proof: Proof) -> None:
 
 
 def answers(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
-    """A keep and a refused answer, from the newest set holding both under today's rules."""
+    """A refused answer, from a set holding one."""
     label = "trace-read-b"
-    keep, refused = None, None
+    refused = None
     overview = page.request.get(f"{url}/api/sources/development/overview").json()
     run_set = next(s for s in overview["run_sets"] if s["label"] == label)
     for mark in run_set["hours"]:
@@ -184,25 +177,13 @@ def answers(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
             if not run:
                 continue
             trace = page.request.get(f"{url}/api/sources/development/runs/{run}").json()
-            move = (trace["proposal"] or {}).get("move") or {}
-            if (
-                keep is None
-                and station["decision"]["decision"] == "keep"
-                and move.get("bikes_needed")
-            ):
-                keep = f"hour={mark['clock']}&run={run}&step=answer"
             calls = [c for step in trace["steps"] for c in step.get("tools", [])]
             bad = next((c for c in calls if c["answer"] and not c["ok"]), None)
             if refused is None and bad:
                 refused = f"hour={mark['clock']}&run={run}&step=call-{bad['seq']}"
-    if keep is None or refused is None:
-        raise SystemExit(f"{label} needs a keep of a real move and a refused answer")
+    if refused is None:
+        raise SystemExit(f"{label} needs a refused answer")
     detail = page.get_by_role("dialog").get_by_role("region", name="Step detail")
-
-    proof.chapter("A keep shows code's move, kept", "Never the empty answer a keep is sent with")
-    page.goto(f"{url}/?source=development&label={label}&{keep}")
-    expect(detail.get_by_text("Code's proposal, kept", exact=True)).to_be_visible()
-    proof.hold(4)
 
     proof.chapter("A refused answer reads like the final one", "The refusal on top")
     page.goto(f"{url}/?source=development&label={label}&{refused}")

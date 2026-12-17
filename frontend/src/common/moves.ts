@@ -36,17 +36,20 @@ export function moveTone(move: Move | undefined): Tone {
   return move.direction === "add_bikes" ? "add" : "remove";
 }
 
-/** The move that stands for a station this hour: the agent's answer, else code's proposal. */
+/**
+ * The agent's move for a station this hour; none while its run hasn't answered, or when
+ * the run failed.
+ */
 export function moveOf(station: StationHour | undefined): Move | undefined {
-  return station?.decision?.move ?? station?.proposal?.move;
+  return station?.decision?.source === "agent" ? station.decision.move : undefined;
 }
 
 /**
- * A station's mark, shared by its card and its map dot: its rank on code's list, or "!"
- * when an anomaly alone brought it (unusual trips, not on code's list).
+ * A station's mark, shared by its card and its map dot: its place on the hour's list of
+ * stations likely to fill or empty, or "!" when abnormal trips alone brought it.
  */
 export function markOf(station: StationHour | undefined): string {
-  const rank = station?.proposal?.rank;
-  if (rank !== undefined) return String(rank);
+  const rank = station?.rank;
+  if (rank !== null && rank !== undefined) return String(rank);
   return station?.anomaly ? "!" : "";
 }
