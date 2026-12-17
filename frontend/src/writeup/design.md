@@ -315,7 +315,7 @@ shouldn't. Each answer is compared with the agent's bike move when there's no ev
 
 ## System design
 
-Everything runs on Google Cloud in Paris (`europe-west9`). Terraform in `infra/` sets up
+Everything runs on Google Cloud in Paris. Terraform in `infra/` sets up
 the network, the cluster, the database, the dashboard, the logins and the alerts. Each program
 on the cluster has its folder in `deploy/`, and its image in `docker/`.
 

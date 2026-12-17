@@ -13,10 +13,9 @@
 
   <!-- private network -->
   <rect x="44" y="72" width="560" height="330" rx="12" fill="#ffffff" fill-opacity="0.04" stroke="#3a4f72"/>
-  <text x="62" y="98" font-size="14" fill="#8fa3bd">Private network: nothing here has a public address</text>
 
   <!-- cluster -->
-  <text x="62" y="130" font-size="15" fill="#e8edf4">GKE Autopilot cluster</text>
+  <text x="62" y="130" font-size="15" fill="#e8edf4">Google Kubernetes Engine (GKE) Autopilot cluster</text>
   <rect x="62" y="144" width="250" height="66" rx="10" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
   <text x="80" y="170" font-size="16" fill="#e8edf4">Collector</text>
   <text x="80" y="194" font-size="13" fill="#b9c6d8">2 copies in 2 zones, always on</text>
