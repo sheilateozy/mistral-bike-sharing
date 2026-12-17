@@ -35,7 +35,9 @@ The agent covers 10 stations, to keep it affordable for this take-home. I
 picked the stations where a move can help most. The history comes from a public archive of
 Vélib's live feed on
 [Hugging Face](https://huggingface.co/datasets/angelosaadeh/velib), which starts on 27
-October 2026, and from my own collector after that. From this history, I counted how many times a day each station ran out: it went from having
+October 2026, and from my own collector after that.
+
+From this history, I counted how many times a day each station ran out: it went from having
 bikes to being empty, or from having free docks to being full. Then I kept the 5 that filled most often and the 5 that emptied most often. The list is in
 `src/velib/agent/job/setup/day_stations.toml`.
 
