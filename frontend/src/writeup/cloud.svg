@@ -66,5 +66,5 @@
 
   <!-- supporting -->
   <line x1="24" y1="584" x2="856" y2="584" stroke="#2f4262"/>
-  <text x="24" y="614" font-size="13" fill="#8fa3bd">Also: Secret Manager keeps the passwords, Artifact Registry the images, Cloud Build builds them, Cloud Monitoring sends 7 alerts.</text>
+  <text x="24" y="614" font-size="13" fill="#8fa3bd">Also: Secret Manager keeps the passwords, Artifact Registry the images, Cloud Build builds them, Cloud Monitoring sends alerts.</text>
 </svg>
