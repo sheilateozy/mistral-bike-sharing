@@ -1,7 +1,7 @@
 """The agent job's pod command: the agent hour, then the live score write.
 
 `python -m velib.evals.saving.job_then_scores [agent job arguments]` runs the agent
-job (`python -m velib.agent.job`) exactly as before, as a child process. When it
+job (`python -m velib.agent.job`) unchanged, as a child process. When it
 has ended, whatever its result, it runs the score writer for the live set
 (`python -m velib.evals --write-scores --live`) as a second child, on the
 same node, which is already up for the hour. The writer writes the score rows first,
@@ -10,7 +10,7 @@ before `WRITER_SECONDS` run out.
 
 The writer can never change the agent hour's result. The command exits with the
 agent job's exit code (128 plus the signal's number if a signal ended it, as a
-shell gives), so Kubernetes retries the hour on the same failures as before. A
+shell gives), so Kubernetes retries the hour exactly when the agent job fails. A
 retry starts once the write after the failed try has ended, up to `WRITER_SECONDS`
 later, so it has that much less time before the agent runs stop at 35 past. A
 writer that fails or runs past `WRITER_SECONDS` is logged (`eval_scores_failed`,
@@ -19,9 +19,8 @@ run scores the whole live set again, so it writes this hour's rows too.
 
 Kubernetes stops a pod (its deadline, or an eviction) by sending SIGTERM to its
 first process, this one, and SIGKILL 30 seconds later. The SIGTERM is passed on to
-the child that is running. An agent job that gets it stops at once; before, as the
-first process with no handler, it ignored it until the SIGKILL. Either way the
-Job's retry runs the hour again. Once a SIGTERM has come, the write isn't started
+the child that is running. An agent job that gets it stops at once, and the Job's
+retry runs the hour again. Once a SIGTERM has come, the write isn't started
 (`eval_scores_skipped`).
 """
 

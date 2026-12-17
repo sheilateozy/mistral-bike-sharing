@@ -3,9 +3,9 @@
 The live week is one set. The development week is one set a day, so the view reads
 several sets together: every figure is over all of them.
 
-The eval build writes the rows (spec, "The score rows"); the page only reads them. A
-part whose rows aren't there yet is None, and the page leaves it out. A row whose
-details don't have the shape the spec gives is left out too, with a warning, so one odd
+The evals write the rows (velib.evals.saving); the page only reads them. A part whose
+rows aren't there yet is None, and the page leaves it out. A row whose details don't
+have the shape the writer gives is left out too, with a warning, so one odd
 row never fails the whole view.
 """
 
@@ -55,7 +55,7 @@ class _Row(pydantic.BaseModel):
 
 
 class _Odd(ValueError):
-    """A row whose details don't have the spec's shape."""
+    """A row whose details don't have the writer's shape."""
 
 
 def _number(value: object) -> float:
@@ -344,7 +344,7 @@ async def _decided(session: Session, run_ids: list[uuid.UUID]) -> dict[uuid.UUID
 
 
 def _picked(runs: list[schemas.Judged], did: Callable[[schemas.Judged], bool]) -> list[uuid.UUID]:
-    """Up to `EXAMPLES` runs, by the fixed rule (spec, "Agent judgement").
+    """Up to `EXAMPLES` runs, by a fixed rule.
 
     Runs that did something come first, newest first (station order within an hour),
     and a station isn't repeated while another is left.

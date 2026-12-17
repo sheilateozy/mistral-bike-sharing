@@ -73,7 +73,7 @@ def _row(metric: str, value: str | None, details: dict[str, Any], **changed: obj
 
 
 def _day(day: datetime.date, agent: str, stations: list[dict], **changed: object) -> dict:
-    """A day_saves row with the spec's fields."""
+    """A day_saves row with the writer's fields."""
     details = {
         "no_move": 900.0,
         "stations": stations,

@@ -35,7 +35,7 @@ async def save_rows(
     session_factory: sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession],
     rows: Sequence[EvalRow],
 ) -> int:
-    """Upsert `rows`; gives how many were written. Refuses a metric the spec doesn't name."""
+    """Upsert `rows`; gives how many were written. Refuses a metric not in `table.METRICS`."""
     unknown = sorted({row.metric for row in rows} - set(table.METRICS))
     if unknown:
         raise ValueError(f"no metric of the spec is named {', '.join(unknown)}")

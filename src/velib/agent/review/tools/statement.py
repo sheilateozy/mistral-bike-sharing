@@ -68,8 +68,8 @@ the input, output, send and receive functions of the catalog types (`regclassin`
 directly or in field form) look up an object's oid from its name or its name from an
 oid, so they can list the names of relations, roles, schemas and functions. They show
 names and oids only: no rows past the cut, no rows the login has no right to, no run
-kind or label, no view body and no setting. The owner accepted this family as a known
-limit on 16 Dec 2026, so the gate refuses only the type names themselves. The
+kind or label, no view body and no setting. This family is a known limit, so the gate
+refuses only the type names themselves. The
 second guard for all of these is the eval judge, which reads every query.
 
 It reads only the table map. A query may name only relations of the schemas its

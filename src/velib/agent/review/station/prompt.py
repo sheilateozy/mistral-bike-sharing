@@ -1,4 +1,4 @@
-"""The station run's instructions and its `query_data` text: the owner's two files, as they are.
+"""The station run's instructions and its `query_data` text: the two prompt files, as they are.
 
 `instructions.md` is the whole system prompt. Its blocks between `<!-- anomaly -->`
 and `<!-- /anomaly -->`, and its table rows marked "(anomaly)", go in only for a run
@@ -27,7 +27,7 @@ _ROW_MARK: Final = " (anomaly) |"
 
 
 def _package_text(name: str) -> str:
-    """One of the owner's texts, as it is in the package."""
+    """One of the prompt files, as it is in the package."""
     return (importlib.resources.files("velib.agent.review.station") / name).read_text(
         encoding="utf-8"
     )
@@ -43,12 +43,12 @@ LOOKUP_TOOLS: Final = (
 
 
 def instructions(anomaly_fired: bool) -> str:
-    """The owner's text for one run: the anomaly parts kept or left out, never their markers."""
+    """The instructions for one run: the anomaly parts kept or left out, never their markers."""
     if anomaly_fired:
         return _ANOMALY_MARKER.sub("", _INSTRUCTIONS).replace(_ROW_MARK, " |")
     return _ANOMALY_ROW.sub("", _ANOMALY_BLOCK.sub("", _INSTRUCTIONS))
 
 
 def system_prompt(facts: StationFacts) -> str:
-    """The whole prompt for one run: the owner's instructions."""
+    """The whole prompt for one run: its instructions."""
     return instructions(facts.anomaly_fired)

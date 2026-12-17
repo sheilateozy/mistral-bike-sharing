@@ -1,6 +1,6 @@
 """One hour of the agent job: wait for the forecast, work out both lists, run the agent, save.
 
-The spec's "At a glance" and "When a run crashes" (agent-plan-v2):
+The steps, and what happens when a run crashes:
 
 1. Wait for the forecast made at the clock t, checking every 15 seconds. If it
    isn't in by 25 past, the hour is saved as missed, and never filled in later.

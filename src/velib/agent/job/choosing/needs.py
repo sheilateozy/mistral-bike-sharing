@@ -25,7 +25,7 @@ type Skipped = Literal["no_reading", "no_forecast"]
 
 STEPS: Final = 3
 MIDDLE: Final = decimal.Decimal("0.50")
-# The share of outcomes each of Timestral's 21 levels stands for, from the spec: 0.03 for
+# The share of outcomes each of Timestral's 21 levels stands for: 0.03 for
 # levels 0.01 and 0.99, 0.045 for 0.05 and 0.95, 0.05 for each of the 17 between. They add
 # up to 1. Each step's pick-ups and returns are averaged with these weights, to see who
 # would be turned away; the agent is shown the same averages.

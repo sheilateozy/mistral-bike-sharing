@@ -25,7 +25,7 @@ TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION
 SUBMIT_DECISION: Final = "submit_decision"
 # The longest reasons of an answer, in words, counted without citation labels: what the
-# agent is told. An instruction only, never refused or cut (owner, 16 Dec 2026).
+# agent is told. An instruction only, never refused or cut.
 MOVE_REASON_MAX_WORDS: Final = 60
 # With a report, the move's reason only says what the problem means for bikes here.
 MOVE_REASON_WITH_REPORT_MAX_WORDS: Final = 25

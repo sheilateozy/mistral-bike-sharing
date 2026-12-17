@@ -1,4 +1,4 @@
-"""Where the two judges run, grounded and sound (spec, "When each metric runs").
+"""Where the two judges run, grounded and sound, and when.
 
 Both need only the saved run, so they run in three places, all through `judge_saved`:
 

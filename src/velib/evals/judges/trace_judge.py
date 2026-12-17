@@ -1,6 +1,6 @@
 """Sound: does the run's move and each report follow from what the agent was given and found?
 
-The trace judge (spec, "The trace judge"): Claude Sonnet 5.5 reads one whole run and
+The trace judge: Claude Sonnet 5.5 reads one whole run and
 answers one question twice: one verdict for the move and one for the reports, each
 "sound" or "not_sound" with its reasons. Filing no report is a decision too, so both
 are answered for every run. Before them it fills in which way an event's crowd moves
@@ -8,7 +8,7 @@ bikes, so that it works that out itself instead of taking the agent's word. The 
 
 One `messages.parse()` call per run, through `claude`: thinking on (the model's
 default) at effort high, 16,000 tokens for the thinking and the answer. The system
-prompt is the judge's instructions, word for word from the spec, then the run's own
+prompt is the judge's instructions (`INSTRUCTIONS`), then the run's own
 instructions as saved with it and its look-up tools' descriptions (what each table and
 column means), which are cached across runs. The user message is the
 run in the order it happened, nothing shortened: the context; each turn's thinking
@@ -39,8 +39,7 @@ PROMPT_VERSION: Final = "judge-2026-12-17.9"
 EFFORT: Final[claude.Effort] = "high"
 MAX_TOKENS: Final = 16_000
 
-# The spec's text, word for word ("The judge's instructions"). A change here needs a
-# new PROMPT_VERSION.
+# The judge's instructions. A change here needs a new PROMPT_VERSION.
 INSTRUCTIONS: Final = """\
 You check the reasoning of an AI agent that advises a bike-share operator. Each hour, for one station, the agent gets a forecast of the next 3 hours. It looks into the station, chooses a move of bikes or no move, and reports a problem if it finds one.
 

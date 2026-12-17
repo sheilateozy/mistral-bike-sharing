@@ -22,7 +22,7 @@ import sqlalchemy.orm
 from velib.agent.tables import SCHEMA, RunKind
 from velib.shared.models import TIMESTAMPTZ, Base
 
-# Every metric the spec names. The writer refuses any other name; the table only refuses an empty one, so a name that changes
+# Every known metric. The writer refuses any other name; the table only refuses an empty one, so a name that changes
 # needs no migration.
 METRICS: Final = (
     "day_saves_so_far",

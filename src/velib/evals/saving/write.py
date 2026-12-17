@@ -7,6 +7,9 @@ rows' details. And `forecast_accuracy`, one row for the forecasts of
 the set's clocks (live: every forecast made live on its days), then one row for each
 of its Paris days alone. No decision gets a score of its own.
 
+The page reads `day_saves_so_far`, `day_saves` and the whole-set `forecast_accuracy`
+row. Nothing reads `period_saves` or the per-day `forecast_accuracy` rows.
+
 Every write scores the set again from the decisions that exist now and replaces its
 rows, so a score always matches the decision shown next to it. An hour is written
 at its first build and written again by each later write: the collector rebuilds
@@ -73,8 +76,8 @@ async def _forecast_accuracy(
 ) -> list[EvalRow]:
     """The set's forecast accuracy: one row for the set, then one for each Paris day of it.
 
-    A day's row is what the page shows while one day of the live week is open. No row
-    while no forecast can be scored.
+    The page reads only the set's row; nothing reads the day rows. No row while no
+    forecast can be scored.
 
     Live: the forecasts made live on the days the live set ran. A replay set: the
     forecasts at the clocks it ran, as its agent read them. Only a clock whose 3

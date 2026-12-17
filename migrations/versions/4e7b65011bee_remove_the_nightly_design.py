@@ -51,8 +51,7 @@ revision. Check out commit c884e2f, the one before it, and from there run
 database at c71e4d9a2b58. That step adds only missing rows, so running it again
 is safe. On live it held 1,525 rows, one per station.
 
-Go-live order on live, each step only after the one before it worked and each
-with the owner's typed go:
+Go-live order on live, each step only after the one before it worked:
 
 1. This revision on live, with the hourly job's tables and the station role
    (c71e4d9a2b58), as one reviewed step: every revision live lacks, in one
@@ -89,7 +88,7 @@ with the owner's typed go:
    any apply would try to grant those roles again and fail): the reviewed
    Terraform change that takes `llm` and `llm_replay` out of `password_logins`
    in infra/logins.tf and adds `llm_station`, whose role step 1 made. Apply a
-   saved plan, read whole first. List for the owner by name everything it
+   saved plan, read whole first. List by name everything it
    destroys or changes: the two `google_sql_user` entries, which are
    forgotten, not deleted, because of `deletion_policy = "ABANDON"` (check it
    is in the state too, not only in the code), and everything else keyed on

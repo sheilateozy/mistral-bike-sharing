@@ -3,7 +3,7 @@
 Each day is played from 00:00 to 24:00 Paris time, carrying the count from hour to
 hour, two ways: with no move, and with the agent's moves applied at their deadline's
 hour. No decision gets a
-score of its own (spec, "How long a move is scored for"). Riders saved count from no
+score of its own. Riders saved count from no
 move. Riders play in 15-minute slices (the main step) and in hours; hidden riders
 (the minutes a station sat empty or full) are estimated in five ways at each step,
 ten in all, so each result shows how much it leans on them.
@@ -96,7 +96,7 @@ _ESTIMATES: Final = (
     ("seen_hours", "seen", 1.0),
     ("none", None, 0.0),
 )
-# The 15-minute replay is the spec's main version; hourly netting is played beside it.
+# The 15-minute replay is the main version; hourly netting is played beside it.
 FILLS: Final = tuple(
     FillRule(name, source, scale, "15min") for name, source, scale in _ESTIMATES
 ) + tuple(FillRule(f"hourly_{name}", source, scale, "hourly") for name, source, scale in _ESTIMATES)
@@ -449,7 +449,7 @@ def _slices(
 
     Each slice of the hour ending at `end` is (pick-ups, returns, minutes empty,
     minutes full). Returns why the hour can't be trusted instead, or None for a dead station's hour, which has no
-    riders (spec: a dead station's riders aren't counted). An hour or quarter-hour
+    riders (a dead station's riders aren't counted). An hour or quarter-hour
     with a missing row, missing flows, or a closed station can't be trusted.
 
     Dead is read per step: hourly play uses the hour row's flag; 15-minute play

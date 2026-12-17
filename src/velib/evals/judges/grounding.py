@@ -1,4 +1,4 @@
-"""Grounded: do the facts in the agent's reasons come from the sources they cite? (spec, "Grounded")
+"""Grounded: do the facts in the agent's reasons come from the sources they cite?
 
 Two steps. Step 1, on Claude Haiku 5.5, reads one reason (the move's, and each
 report's) and lists its claims of fact, each copied word for word; a list with a text

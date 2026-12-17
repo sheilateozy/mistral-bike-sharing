@@ -3,9 +3,10 @@
 Or the forecast accuracy (against averages) of the saved Timestral runs on whole Paris
 days: `--forecast-days FIRST LAST` (dates, 2026-11-20), which writes summary.json.
 
-Or score every run set's saved runs and days and write the score rows the activity
-page reads to `agent.evals`: `--write-scores` (day_saves_so_far, day_saves,
-period_saves and forecast_accuracy, for every run set, replay labels included). With
+Or score every run set's saved runs and days and write the score rows to
+`agent.evals`: `--write-scores` (day_saves_so_far, day_saves, period_saves and
+forecast_accuracy, for every run set, replay labels included; see
+velib.evals.saving.write for which rows the activity page reads). With
 `--live`, the live set alone: what the agent job's pod runs after each agent hour
 (velib.evals.saving.job_then_scores). The live write then judges, grounded and sound,
 every live run of the last 24 hours that has no row yet, in the time left of its

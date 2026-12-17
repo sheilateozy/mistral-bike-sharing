@@ -42,7 +42,7 @@ class StepFacts(_Fact):
 
     step: int  # 1, 2 or 3
     paris_start: str  # the Paris time the hour starts, such as "14:00"
-    chance_full: float  # 0 to 0.99, as the spec's "Chance" defines it, for this step alone
+    chance_full: float  # 0 to 0.99: the chance the station is full at this step alone
     chance_empty: float
     bikes: ThreeLevels  # the bike count at the end of the hour, levels 0.10/0.50/0.90
     pickups: ThreeLevels

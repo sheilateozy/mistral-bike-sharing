@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# The light image: the collector, and the tool that runs database migrations.
+# The light image: the collector, the database migrations, and the hourly agent job
+# with its score writer and judges.
 # Build it from the repo root:
 #   docker buildx build --platform linux/amd64 -f docker/light.Dockerfile .
 # Every base image is pinned by digest, so a rebuild can't silently pick up a different one.

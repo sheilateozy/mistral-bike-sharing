@@ -1,4 +1,4 @@
-"""The judges' one way to call Claude, and what counts as a failed call (spec, "If the call fails").
+"""The judges' one way to call Claude, and what counts as a failed call.
 
 Every eval that asks Claude (grounded, sound) sends a `Request` through an `Asker`: one
 call of `messages.parse()` on the async client, structured output to a Pydantic model,
@@ -14,7 +14,7 @@ one of four ways:
 
 The last three end as `CallFailed`: no row is written, and the run counts as not judged,
 never as failing. No other model steps in: the Anthropic SDK's guidance is to add a
-server-side fallback model for Sonnet 5.5, and the spec leaves it out on purpose,
+server-side fallback model for Sonnet 5.5, and it is left out on purpose,
 because another model's verdicts wouldn't be comparable.
 
 Nothing here logs a prompt, an answer or the key.

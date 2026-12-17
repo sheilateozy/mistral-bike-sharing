@@ -1,9 +1,8 @@
 """The scorer's results as the rows of `agent.evals`, the only place the activity page reads scores.
 
 Pure functions, no database: each takes what the scorer already worked out and returns
-`EvalRow`s with the spec's field names ("What's saved", "The score rows"). Moves are
-scored over whole Paris days only: no decision gets a score of its own (spec, "How
-long a move is scored for").
+`EvalRow`s with the field names the page reads. Moves are scored over whole Paris days
+only: no decision gets a score of its own.
 """
 
 import collections
@@ -79,7 +78,7 @@ def forecast_accuracy(
 
     For each series and step: both average misses, and `more_accurate`, the baseline's
     average miss minus Timestral's divided by the baseline's, as a percentage (None with
-    no case). No range (spec, "Accuracy"). `days` is the number of days with any
+    no case). No range. `days` is the number of days with any
     forecast scored; `first_day` and `last_day` the Paris days asked for. `ranges` is
     every forecast made 1 hour ahead (`forecast_scores.ranges`).
     """

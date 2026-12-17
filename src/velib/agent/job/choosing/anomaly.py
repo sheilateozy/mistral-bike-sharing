@@ -1,6 +1,6 @@
 """The anomaly trigger, by code: did a station's trips over the last three hours leave Timestral's range?
 
-The spec's "The anomaly trigger" (agent-plan-v2). The forecast used is the one
+The forecast used is the one
 made at t minus 3 hours: its steps 1 to 3 are the three hours that just ended. A
 newer one is not used, because it has already read the odd hours as history.
 A trip is one pick-up or one return; truck moves are already kept out of both.
@@ -11,7 +11,7 @@ A trip is one pick-up or one return; truck moves are already kept out of both.
   sum of the high level), and a middle of 3 pick-ups or more. Returns are left
   out, because a full station caps them.
 
-One reading the spec leaves open: if both would fire, it is a surge.
+If both would fire, it is a surge.
 No database here: the job reads the rows and saves the readings.
 """
 

@@ -15,8 +15,8 @@
 # whose machine dies, is replaced by a new pod that runs the hour from the start
 # (a rerun replaces that clock's rows). The code stops its own agent runs at 35
 # past and saves any still going as failed, with no move. The whole Job, retries
-# included, is stopped at 40 past (32 minutes after it starts): 36 past as before,
-# plus the score write's 3 minutes and a minute of room.
+# included, is stopped at 40 past (32 minutes after it starts): 36 past for the
+# agent hour, plus the score write's 3 minutes and a minute of room.
 #
 # It uses two things the collector's release owns: the `collector` service account
 # (its Google identity may reach Cloud SQL) and the `collector-config` settings
@@ -74,7 +74,7 @@ spec:
       # Up to 2 more tries after a failed pod.
       backoffLimit: 2
       # 32 minutes from the start at 08 past: stopped at 40 past, retries included.
-      # 28 minutes for the agent hour, as before, then the score write's 180 s
+      # 28 minutes for the agent hour, then the score write's 180 s
       # (velib.evals.saving.job_then_scores.WRITER_SECONDS) and 60 s of room.
       activeDeadlineSeconds: 1920
       # A pod pushed off its machine (an Autopilot node upgrade or scale-down) didn't

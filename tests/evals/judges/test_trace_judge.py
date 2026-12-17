@@ -44,8 +44,8 @@ class _Judge:
         return claude.Reply(outcome, claude.Usage(30_000, 1_500, 0, 0))  # ty: ignore[invalid-argument-type] # scripted
 
 
-def test_the_instructions_are_the_specs_word_for_word() -> None:
-    """The spec's own text; its version names it in every row."""
+def test_the_instructions_are_the_judges_word_for_word() -> None:
+    """The judge's own text; its version names it in every row."""
     assert trace_judge.INSTRUCTIONS.startswith(
         "You check the reasoning of an AI agent that advises a bike-share operator. Each hour,"
     )

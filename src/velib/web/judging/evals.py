@@ -1,7 +1,7 @@
 """The page's read of agent.evals: the day's running total above the map.
 
 The eval build owns agent.evals: its migration, its model and its writer. The page
-describes the columns it reads here, as the spec lists them. A database without the
+describes the columns it reads here. A database without the
 table, or an hour without a row, has no total yet, and the page shows none.
 """
 

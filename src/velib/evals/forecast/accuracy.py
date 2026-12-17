@@ -1,6 +1,6 @@
 """Forecast accuracy: is Timestral closer than averages?
 
-The spec's forecast metric, on saved Timestral runs and the real hours after them: the
+The forecast metric, on saved Timestral runs and the real hours after them: the
 average miss (mean absolute error) of Timestral's 0.50 level at steps 1, 2 and 3, for
 the bike count, pick-ups and returns, against averages (`usual_ahead`): the usual
 riders of that clock hour and kind of day as of the clock; for the bike count, the
@@ -299,8 +299,8 @@ async def live_accuracy(
     """The accuracy of the forecasts made live on the Paris `days`, as JSON reads it.
 
     Every clock of those days with a live Timestral run whose 3 hours are built by
-    `built`; a run made for a replay is never counted. All clocks, stuck hours kept: the
-    spec's figure. None when no clock had a run.
+    `built`; a run made for a replay is never counted. All clocks, stuck hours kept.
+    None when no clock had a run.
     """
     async with session_factory() as session:
         made = await session.scalars(
