@@ -69,13 +69,15 @@ def test_only_clocks_before_the_held_out_week_are_made_with_the_groups_asked(
     """The held-out week starts at midnight in Paris on 12 Dec: 23:00 UTC on the 11th."""
     # Never connected to: the fake inputs read nothing.
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://nobody@localhost:1/none")
-    asked = lambda last: without_covariates.main(
-        ["--out", str(tmp_path), "--first", last, "--last", last, "--groups", "weather"]
+    asked = lambda last, *groups: without_covariates.main(
+        ["--out", str(tmp_path), "--first", last, "--last", last, *groups]
     )
     assert asked("2026-12-11T23:00Z") == 2
     assert forecasts == []
-    assert asked("2026-12-11T22:00Z") == 0
-    assert forecasts == [{CovariateGroup.WEATHER}]
+    assert asked("2026-12-11T22:00Z", "--groups", "weather") == 0
+    assert asked("2026-12-11T21:00Z") == 0
+    # With no --groups, no covariates at all: that is the "without" side.
+    assert forecasts == [{CovariateGroup.WEATHER}, frozenset()]
     clock = datetime.datetime(2026, 12, 11, 22, tzinfo=datetime.UTC)
     assert without_covariates.path_of(tmp_path, clock).exists()
 

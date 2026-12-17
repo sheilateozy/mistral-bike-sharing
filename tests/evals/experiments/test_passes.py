@@ -95,8 +95,8 @@ async def one_hour_case(session_factory: Sessions, monkeypatch: pytest.MonkeyPat
 async def test_each_label_finishes_and_scores_on_its_own_runs(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
-    """ "kept" ends well; "failed" ends on the fallback, which must neither finish it nor
-    reach "kept"'s score."""
+    """The run "kept" ends well; "failed" ends on the fallback, which must neither finish it
+    nor reach the score of "kept"."""
     await cases.run_case(
         session_factory, CASE, label="kept", tools=tools_of(EitherAgent(), engine), now=now
     )
