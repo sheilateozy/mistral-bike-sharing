@@ -97,8 +97,10 @@ jobs:
           enable-cache: true
       - name: Known vulnerabilities in .'s locked Python packages
         # Timestral is left out: it installs from GitHub, so it has no hash to check and no PyPI record to audit.
+        # PyTorch's CPU build is the same release as PyPI's, which has no "+cpu" in its version.
         run: |
           uv export --project . --frozen --format requirements.txt --no-emit-project --no-emit-package timestral --quiet --output-file "$RUNNER_TEMP/.-requirements.txt"
+          sed -i 's/^\(torch==[0-9.]*\)+cpu /\1 /' "$RUNNER_TEMP/.-requirements.txt"
           uvx pip-audit@2.10.1 --disable-pip --require-hashes --strict -r "$RUNNER_TEMP/.-requirements.txt"
       - name: Known vulnerabilities in e2e_tests's locked Python packages
         run: |

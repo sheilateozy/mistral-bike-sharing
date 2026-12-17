@@ -98,7 +98,7 @@ repos:
         pass_filenames: false
       - id: rules
         name: "Python code follows the repo's own rules"
-        entry: "python3 scripts/check_rules.py"
+        entry: "uv run --no-project python scripts/check_rules.py"
         language: system
         types_or: [python, pyi]
       - id: biome
