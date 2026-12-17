@@ -41,7 +41,7 @@ From this data history, I counted how many times a day each station ran out: it 
 bikes to being empty, or from having free docks to being full. Then I kept the 5 that filled most often and the 5 that emptied most often. The list is in
 `src/velib/agent/job/setup/day_stations.toml`.
 
-## How it works
+## Agent design
 
 **Timestral**, Mistral's time-series model, forecasts 3 things at each station for the
 next 3 hours: its bikes, pick-ups and returns. From that forecast, **code** picks the stations
@@ -227,32 +227,7 @@ the bike move itself?
 
 [[/aside]]
 
-#### Does it act on news that matters, and only that?
-
-I took 5 real stations at real hours, and made up web pages about an event near each. Each
-event comes in 2 versions that differ in 1 fact: one should change the bike move, and one
-shouldn't. Each answer is compared with the agent's bike move when there's no event at all.
-A bike move counts as changed when it's more than 3 bikes away from that.
-
-- **Event that matters:** 15 of 15 runs changed the bike move the right way.
-- **Event that doesn't matter:** 15 of 15 runs left it alone.
-
-These runs used Claude Opus 5.5, not Mistral Large 4, the agent's own model: 3 runs of each
-version. 5 scenes are a spot check, not a rate. The test is in
-`src/velib/evals/experiments/matched_pairs/`.
-
-#### Does it file the right reports?
-
-I took 5 hours, each with a known right answer. 3 are real as they are. 1 has a real surge,
-with a made-up concert page to explain it. In 1, I planted a fault: the station's count
-frozen for 4 hours, with no trips.
-
-- **Right answer:** 15 of 15 runs filed the right reports, or none when nothing was wrong.
-
-These runs also used Claude Opus 5.5, not Mistral Large 4: 3 runs of each hour. 5 hours are a
-spot check, not a rate. The test is in `src/velib/evals/experiments/report_cases/`.
-
-## How it's checked
+## Evaluation design
 
 Each question has its own section on the [_Evaluation scores_](?page=scores) tab, with the numbers
 for every day the agent has run.
@@ -286,6 +261,31 @@ Every run is read by 2 judges on Claude, a different model family from the
 agent. _Groundedness_ checks each claim against the source it cites.
 _Agent judgement_ reads the whole trace, and asks whether each decision follows from what
 the agent found. `<results: to come>`
+
+#### Does it act on news that matters, and only that?
+
+I took 5 real stations at real hours, and made up web pages about an event near each. Each
+event comes in 2 versions that differ in 1 fact: one should change the bike move, and one
+shouldn't. Each answer is compared with the agent's bike move when there's no event at all.
+A bike move counts as changed when it's more than 3 bikes away from that.
+
+- **Event that matters:** 15 of 15 runs changed the bike move the right way.
+- **Event that doesn't matter:** 15 of 15 runs left it alone.
+
+These runs used Claude Opus 5.5, not Mistral Large 4, the agent's own model: 3 runs of each
+version. 5 scenes are a spot check, not a rate. The test is in
+`src/velib/evals/experiments/matched_pairs/`.
+
+#### Does it file the right reports?
+
+I took 5 hours, each with a known right answer. 3 are real as they are. 1 has a real surge,
+with a made-up concert page to explain it. In 1, I planted a fault: the station's count
+frozen for 4 hours, with no trips.
+
+- **Right answer:** 15 of 15 runs filed the right reports, or none when nothing was wrong.
+
+These runs also used Claude Opus 5.5, not Mistral Large 4: 3 runs of each hour. 5 hours are a
+spot check, not a rate. The test is in `src/velib/evals/experiments/report_cases/`.
 
 #### Did each design choice earn its place?
 
@@ -419,30 +419,3 @@ A fresh setup goes in this order:
 The step-by-step guides are in [`deploy/forecast-hourly/README.md`](deploy/forecast-hourly/README.md),
 [`deploy/forecast-backfill/README.md`](deploy/forecast-backfill/README.md) and
 [`src/velib/web/README.md`](src/velib/web/README.md).
-
-## Run it yourself
-
-You need [uv](https://docs.astral.sh/uv/), Node, and Docker (the tests start a throwaway
-Postgres in a container).
-
-```bash
-uv sync                                        # Python 3.14 and every dependency
-npm --prefix frontend ci                       # the dashboard's dependencies
-uv run pytest                                  # every test, on a fresh database
-uvx pre-commit run --all-files                 # the commit checks: lint, types, tests, infra
-```
-
-To run the dashboard on your own machine, see [`src/velib/web/README.md`](src/velib/web/README.md).
-
-To deploy to your own Google Cloud project, first create a bucket for Terraform's state,
-then copy the 2 example files and fill them in:
-
-```bash
-gcloud storage buckets create gs://<project>-tfstate --location=europe-west9 \
-  --uniform-bucket-level-access --public-access-prevention
-cp infra/backend.hcl.example infra/backend.hcl
-cp infra/terraform.tfvars.example infra/terraform.tfvars
-terraform -chdir=infra init -backend-config=backend.hcl
-```
-
-Then follow the release order above.
