@@ -25,7 +25,6 @@ A replay set can be run again on purpose; its rows then follow the new decisions
 """
 
 import dataclasses
-import datetime
 from collections.abc import Sequence
 
 import sqlalchemy
@@ -94,27 +93,26 @@ async def _forecast_accuracy(
         built = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
     if built is None or not clocks:
         return []
-    ready = sorted(clock for clock in clocks if clock + STEPS * score.HOUR <= built)
-    live = run_set.run_kind == tables.RunKind.LIVE
-    ran = sorted({clock.astimezone(score.PARIS).date() for clock in (clocks if live else ready)})
-
-    async def row(days: Sequence[datetime.date]) -> EvalRow | None:
-        if live:
-            scored, accuracy = await forecast_scores.live_accuracy(
-                session_factory, stations, days=days, built=built
-            )
-        else:
-            asked = [clock for clock in ready if clock.astimezone(score.PARIS).date() in days]
-            scored, accuracy = await forecast_scores.accuracy_at(
-                session_factory, asked, stations, live_only=False
-            )
-        return eval_rows.forecast_accuracy(accuracy, run_set, days[0], days[-1]) if scored else None
-
-    whole = await row(ran) if ran else None
-    if whole is None:
+    if run_set.run_kind == tables.RunKind.LIVE:
+        days = {clock.astimezone(score.PARIS).date() for clock in clocks}
+        found = await forecast_scores.live_accuracy(
+            session_factory, stations, days=days, built=built
+        )
+    else:
+        ready = sorted(clock for clock in clocks if clock + STEPS * score.HOUR <= built)
+        days = {clock.astimezone(score.PARIS).date() for clock in ready}
+        found = await forecast_scores.accuracy_at(session_factory, ready, stations, live_only=False)
+    if found is None:
         return []
-    found = [(day, await row([day])) for day in ran]
-    return [whole] + [dataclasses.replace(one, paris_day=day) for day, one in found if one]
+    return [
+        eval_rows.forecast_accuracy(found.whole, run_set, min(days), max(days)),
+        *(
+            dataclasses.replace(
+                eval_rows.forecast_accuracy(accuracy, run_set, day, day), paris_day=day
+            )
+            for day, accuracy in found.days.items()
+        ),
+    ]
 
 
 async def run_sets(session_factory: SessionFactory) -> list[RunSet]:

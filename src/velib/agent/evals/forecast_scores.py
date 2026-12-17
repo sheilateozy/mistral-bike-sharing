@@ -277,18 +277,29 @@ def day_clocks(first_day: datetime.date, last_day: datetime.date) -> list[dateti
     ]
 
 
+@dataclasses.dataclass(frozen=True)
+class Accuracies:
+    """The accuracy over every clock asked for, and over each Paris day with a forecast scored.
+
+    Each is `accuracy`'s tables with the forecasts' `ranges`, as JSON reads them.
+    """
+
+    whole: dict[str, Any]
+    days: dict[datetime.date, dict[str, Any]]
+
+
 async def live_accuracy(
     session_factory: SessionFactory,
     stations: Sequence[int],
     *,
     days: Collection[datetime.date],
     built: datetime.datetime,
-) -> tuple[int, dict[str, Any]]:
+) -> Accuracies | None:
     """The accuracy of the forecasts made live on the Paris `days`, as JSON reads it.
 
     Every clock of those days with a live Timestral run whose 3 hours are built by
-    `built`; a run made for a replay is never counted. Gives the clocks scored and the
-    accuracy (all clocks, stuck hours kept: the spec's figure) with the forecasts' `ranges`.
+    `built`; a run made for a replay is never counted. All clocks, stuck hours kept: the
+    spec's figure. None when no clock had a run.
     """
     async with session_factory() as session:
         made = await session.scalars(
@@ -312,18 +323,29 @@ async def accuracy_at(
     stations: Sequence[int],
     *,
     live_only: bool,
-) -> tuple[int, dict[str, Any]]:
+) -> Accuracies | None:
     """The accuracy of the saved Timestral runs made at `clocks`, as JSON reads it.
 
     All clocks, stuck hours kept. `live_only` reads live runs alone; otherwise a live
     run at a clock is preferred, then the newest replay run, as the agent's views do.
-    Gives the clocks that had a run, and the accuracy with the forecasts' `ranges`.
+    None when no clock had a run. Every forecast is read and scored once, then split by day.
     """
     async with session_factory() as session:
         scored, misses = await _misses(session, clocks, stations, live_only=live_only)
     # Resampling every share 2,000 times is CPU work: off the loop.
-    found = await asyncio.to_thread(accuracy, misses)
-    return scored, json.loads(json.dumps(found)) | {"ranges": ranges(misses)}
+    return await asyncio.to_thread(_accuracies, misses) if scored else None
+
+
+def _accuracies(misses: Sequence[Miss]) -> Accuracies:
+    """`misses` together, then each Paris day's alone."""
+
+    def tables_of(some: Sequence[Miss]) -> dict[str, Any]:
+        return json.loads(json.dumps(accuracy(some))) | {"ranges": ranges(some)}
+
+    days = sorted({miss.day for miss in misses})
+    return Accuracies(
+        tables_of(misses), {day: tables_of([m for m in misses if m.day == day]) for day in days}
+    )
 
 
 async def _misses(

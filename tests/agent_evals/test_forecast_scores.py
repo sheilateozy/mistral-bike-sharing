@@ -425,9 +425,11 @@ async def test_live_accuracy_scores_only_forecasts_made_live_on_the_days_whose_3
         session_factory, clocks=[utc(12, 15, 11)], station_id=OTHER, run_kind=tables.RunKind.LIVE
     )
 
-    clocks, accuracy = await forecast_scores.live_accuracy(
+    found = await forecast_scores.live_accuracy(
         session_factory, [STATION, OTHER], days={datetime.date(2026, 12, 15)}, built=utc(12, 15, 13)
     )
 
-    assert clocks == 1
-    assert [accuracy["bikes"][str(step)]["timestral"] for step in (1, 2, 3)] == [2, 2, 2]
+    assert found is not None
+    assert [found.whole["bikes"][str(step)]["timestral"] for step in (1, 2, 3)] == [2, 2, 2]
+    made = [hour[1] for hour in found.whole["ranges"]["bikes"]]
+    assert made == [made_live.isoformat()]

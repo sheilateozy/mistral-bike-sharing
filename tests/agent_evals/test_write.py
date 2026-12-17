@@ -660,12 +660,18 @@ async def test_each_paris_day_gets_its_own_accuracy_row_beside_the_sets(
     session_factory: SessionFactory, kind: tables.RunKind
 ) -> None:
     """The page shows one day of the live week, so a day's row holds that day's forecasts
-    only. 23:00 UTC is already the next day in Paris."""
-    clocks = [utc(12, 15, 8), utc(12, 15, 23), utc(12, 16, 8)]
+    only. 23:00 UTC is already the next day in Paris: it starts 15 December here, and is
+    all there is of 17 December. The 18th has run but its next 3 hours aren't built, as
+    every night after midnight, so it gets no row."""
+    clocks = [utc(12, 14, 23), utc(12, 15, 8), utc(12, 15, 23), utc(12, 16, 8), utc(12, 16, 23)]
+    not_ready = utc(12, 17, 23)
     await save_calendar(session_factory, datetime.date(2026, 12, 12), 6)
     await forecasts._build(session_factory, clocks=clocks, run_kind=kind)
     run_set = RunSet(kind, None if kind == tables.RunKind.LIVE else "write-test")
-    hours = [_hour({"clock": clock, "run_kind": kind, "label": run_set.label}) for clock in clocks]
+    hours = [
+        _hour({"clock": clock, "run_kind": kind, "label": run_set.label})
+        for clock in [*clocks, not_ready]
+    ]
     await save(session_factory, tables.AgentHour, hours)
 
     await write_scores(session_factory, run_set, [forecasts.STATION])
@@ -684,12 +690,13 @@ async def test_each_paris_day_gets_its_own_accuracy_row_beside_the_sets(
             for row in rows
             if row.details is not None
         }
-    first, second = datetime.date(2026, 12, 15), datetime.date(2026, 12, 16)
     made = [clock.isoformat() for clock in clocks]
+    last = {tables.RunKind.LIVE: "2026-12-18", tables.RunKind.REPLAY: "2026-12-17"}[kind]
     assert found == {
-        None: (2, first.isoformat(), second.isoformat(), made),
-        first: (1, first.isoformat(), first.isoformat(), made[:1]),
-        second: (1, second.isoformat(), second.isoformat(), made[1:]),
+        None: (3, "2026-12-15", last, made),
+        datetime.date(2026, 12, 15): (1, "2026-12-15", "2026-12-15", made[:2]),
+        datetime.date(2026, 12, 16): (1, "2026-12-16", "2026-12-16", made[2:4]),
+        datetime.date(2026, 12, 17): (1, "2026-12-17", "2026-12-17", made[4:]),
     }
 
 
