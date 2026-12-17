@@ -64,4 +64,7 @@ def test_a_question_without_an_answer_is_named_and_fails_the_command(
         command.main(["--out", str(out)])
     result = json.loads(out.read_text())
     assert result["unanswered"] == asked[-1:]
-    assert len(result["runs"]) == len(asked) - 1
+    if command is matched_pairs:  # The missing answer may be one the others are compared with.
+        assert "totals" not in result
+    else:
+        assert len(result["runs"]) == len(asked) - 1

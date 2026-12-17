@@ -1,4 +1,4 @@
-"""One station's one hour for an experiment: asked once, then read back with its proposal."""
+"""One station's one hour for an experiment: asked once, then read back."""
 
 import contextlib
 import pathlib
@@ -21,24 +21,22 @@ from velib.evals.experiments import cases, one_hour
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
 
-async def test_an_answer_is_paid_for_once_and_read_back_beside_its_proposal(
+async def test_an_answer_is_paid_for_once_and_read_back(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory)
-    chat = StationModels(fail=())
+    chat = StationModels(fail=(), move_reason="Own answer [context].")
     tools = tools_of(chat, engine)
     question = one_hour.Question("own", scene.FILLS, scene.CLOCK)
     first = await one_hour.ask(session_factory, question, tools=tools, now=now)
     again = await one_hour.ask(session_factory, question, tools=tools, now=now)
     assert first == again
     assert len(chat.briefs) == 1
-    assert (first.proposed_direction, first.model) == ("remove_bikes", "scripted-model")
-    assert first.proposed_bikes > 0
-    assert first.kept
+    assert (first.model, first.reason) == ("scripted-model", "Own answer [context].")
     assert (first.reports, first.searches) == ((), 0)
 
 
-async def test_an_anomaly_alone_proposes_no_move(
+async def test_a_station_with_only_an_anomaly_gets_an_answer_too(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory)
@@ -46,12 +44,10 @@ async def test_an_anomaly_alone_proposes_no_move(
     answer = await one_hour.ask(
         session_factory, question, tools=tools_of(StationModels(fail=()), engine), now=now
     )
-    assert (answer.proposed_direction, answer.proposed_bikes) == (None, 0)
-    assert answer.reports == ("ordinary",)
-    assert answer.kept
+    assert (answer.net, answer.reports) == (0, ("ordinary",))
 
 
-async def test_a_station_on_neither_list_is_an_error_not_a_kept_move(
+async def test_a_station_that_is_not_listed_is_an_error_not_an_answer(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory)
@@ -65,14 +61,15 @@ async def test_a_station_on_neither_list_is_an_error_not_a_kept_move(
 async def test_a_failed_run_is_never_read_back_as_an_answer(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
-    """A failed run saves the calculation's move, which would pass as "kept"."""
+    """A failed run saves a move too, but not one the agent chose."""
     await scene.build(session_factory)
-    tools = tools_of(FailsFirst(cases.TRIES), engine)
+    failing = tools_of(FailsFirst(cases.TRIES), engine)
+    works = tools_of(StationModels(fail=(), move_reason="Own answer [context]."), engine)
     question = one_hour.Question("own", scene.FILLS, scene.CLOCK)
     with pytest.raises(RuntimeError, match="kept failing"):
-        await one_hour.ask(session_factory, question, tools=tools, now=now)
-    answer = await one_hour.ask(session_factory, question, tools=tools, now=now)
-    assert answer.reason == "As code proposes [context]."
+        await one_hour.ask(session_factory, question, tools=failing, now=now)
+    answer = await one_hour.ask(session_factory, question, tools=works, now=now)
+    assert answer.reason == "Own answer [context]."
 
 
 async def test_each_label_gets_its_own_answer_at_the_same_station_and_hour(
