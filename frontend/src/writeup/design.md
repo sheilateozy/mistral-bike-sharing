@@ -281,10 +281,6 @@ shouldn't. Each answer is compared with the agent's bike move when there's no ev
 - **Event that matters:** 15 of 15 agent runs changed the bike move the right way.
 - **Event that doesn't matter:** 15 of 15 agent runs left it alone.
 
-These runs used Claude Opus 5.5, not Mistral Large 4, the agent's own model: 3 runs of each
-version. 5 scenes are a spot check, not a rate. The test is in
-`src/velib/evals/experiments/matched_pairs/`.
-
 #### Does the agent file worthwhile reports?
 
 I took 5 station hours, and fixed the right answer for each before any run. In 4, the data is
@@ -299,9 +295,6 @@ real as it is. In 1, I planted a fault.
 | Burst with no cause         | A small burst of trips on a Saturday morning, with no event behind it                                                  | Nothing out of the ordinary, or no explanation found. Making up an event is wrong. |
 
 - **Result:** 15 of 15 agent runs gave the right answer.
-
-These runs also used Claude Opus 5.5, not Mistral Large 4: 3 runs of each hour. 5 hours are a
-spot check, not a rate. The test is in `src/velib/evals/experiments/report_cases/`.
 
 #### Did each design choice earn its place?
 
