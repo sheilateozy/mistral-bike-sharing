@@ -26,6 +26,7 @@ from typing import Final
 import pyarrow.parquet
 import structlog
 
+from velib.evals.moves import score
 from velib.forecast.jobs import backfill
 from velib.forecast.model import forecaster, inputs
 from velib.forecast.model.inputs import CovariateGroup
@@ -33,7 +34,10 @@ from velib.shared import db, logs
 
 log = structlog.get_logger()
 
-HELD_OUT_FROM: Final = datetime.datetime(2026, 12, 11, 23, tzinfo=datetime.UTC)
+# The first clock of the held-out week: midnight in Paris on its first day.
+HELD_OUT_FROM: Final = datetime.datetime.combine(
+    score.HELD_OUT[0], datetime.time(), score.PARIS
+).astimezone(datetime.UTC)
 
 
 def path_of(out: pathlib.Path, clock: datetime.datetime) -> pathlib.Path:
