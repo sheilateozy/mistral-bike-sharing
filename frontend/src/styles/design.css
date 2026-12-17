@@ -1,6 +1,5 @@
-/* ---------- Why this design ----------
-   One section a test, in the Scores view's layout: what was tested on the left; on the
-   right, the result and the choice it settled. */
+/* ---------- Design tests ----------
+   A test's result and the choice it settled, set in the Design tab's text. */
 
 .metric-result .gains {
   display: grid;
