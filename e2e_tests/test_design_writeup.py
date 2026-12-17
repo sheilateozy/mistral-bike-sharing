@@ -71,6 +71,18 @@ def test_a_tab_named_in_the_text_opens_in_place_keeping_the_run_set(
     assert page.evaluate("window.notReloaded === true")
 
 
+def test_a_section_link_opened_directly_lands_on_its_heading(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """A section link pasted into a new tab opens at that section, below every diagram."""
+    page.goto(f"{base_url}/{PAGE}#why-the-agent-chooses-the-move-itself")
+    target = page.get_by_role("heading", level=2, name="Why the agent chooses the move itself")
+    expect(target).to_be_in_viewport()
+    # Diagrams above it keep its place once they load.
+    page.wait_for_load_state("networkidle")
+    expect(target).to_be_in_viewport()
+
+
 def test_a_link_to_a_section_scrolls_to_its_heading(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
