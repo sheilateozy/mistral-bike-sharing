@@ -287,11 +287,18 @@ version. 5 scenes are a spot check, not a rate. The test is in
 
 #### Does the agent file worthwhile reports?
 
-I took 5 hours, each with a known right answer. 3 are real as they are. 1 has a real surge,
-with a made-up concert page to explain it. In 1, I planted a fault: the station's count
-frozen for 4 hours, with no trips.
+I took 5 station hours, and fixed the right answer for each before any run. In 4, the data is
+real as it is. In 1, I planted a fault.
 
-- **Right answer:** 15 of 15 runs filed the right reports, or none when nothing was wrong.
+| Case                        | What the agent sees                                                                                                    | Right answer                                                                       |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Frozen station              | The station's count doesn't move for 4 hours, and it has no trips. I planted this fault.                               | A broken-station report, and no bikes sent there                                   |
+| Quiet, but nothing is wrong | No trips for hours, but it's night and the station has no bikes                                                        | No report                                                                          |
+| Surge from an event         | A real surge: 16 pick-ups in 1 hour, and no returns. I made up 2 web pages about a nearby concert that ends just then. | Abnormal demand                                                                    |
+| Quiet because it was full   | Few trips, because the station was full for most of 3 hours                                                            | Nothing out of the ordinary                                                        |
+| Burst with no cause         | A small burst of trips on a Saturday morning, with no event behind it                                                  | Nothing out of the ordinary, or no explanation found. Making up an event is wrong. |
+
+- **Result:** 15 of 15 agent runs gave the right answer.
 
 These runs also used Claude Opus 5.5, not Mistral Large 4: 3 runs of each hour. 5 hours are a
 spot check, not a rate. The test is in `src/velib/evals/experiments/report_cases/`.
