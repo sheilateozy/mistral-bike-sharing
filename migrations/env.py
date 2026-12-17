@@ -1,9 +1,9 @@
 """Alembic's entry point: connect to the collector's database and run the migrations.
 
 The database URL comes from the settings (DATABASE_URL), never from alembic.ini.
-Every table must be on `velib.models.Base.metadata`, because autogenerate only
+Every table must be on `velib.shared.models.Base.metadata`, because autogenerate only
 sees the tables there; a missing one looks like a table to drop. The collector's
-tables are defined in velib/models.py. The agent's are in velib/agent/tables.py, and
+tables are defined in velib/shared/models.py. The agent's are in velib/agent/tables.py, and
 the eval's score rows in velib/evals/saving/table.py; both are imported here so they
 are on the metadata too.
 """
@@ -14,9 +14,9 @@ import alembic.context
 import sqlalchemy
 
 import velib.agent.tables
-import velib.config
 import velib.evals.saving.table
-import velib.models
+import velib.shared.config
+import velib.shared.models
 
 config = alembic.context.config
 # Tests run migrations in-process and pass configure_logger=False, so Alembic's
@@ -31,14 +31,16 @@ def database_url() -> str:
     Reads only the database part of the settings, so the collector's other
     required settings needn't be set to run a migration.
     """
-    return config.attributes.get("database_url") or velib.config.DatabaseSettings().database_url
+    return (
+        config.attributes.get("database_url") or velib.shared.config.DatabaseSettings().database_url
+    )
 
 
 def run_migrations_offline() -> None:
     """Write the migration SQL to stdout instead of running it (`alembic upgrade --sql`)."""
     alembic.context.configure(
         url=database_url(),
-        target_metadata=velib.models.Base.metadata,
+        target_metadata=velib.shared.models.Base.metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -52,7 +54,7 @@ def run_migrations_online() -> None:
     with engine.connect() as connection:
         alembic.context.configure(
             connection=connection,
-            target_metadata=velib.models.Base.metadata,
+            target_metadata=velib.shared.models.Base.metadata,
             # Compare the tables of schema `agent` too, not only the default schema.
             include_schemas=True,
         )

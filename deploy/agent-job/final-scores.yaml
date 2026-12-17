@@ -13,8 +13,8 @@
 # 30 minutes from the start, for the database helper's start and the stop.
 #
 # Same pod as deploy/agent-job/cronjob.yaml (its top says why each part is there),
-# with only the Secrets the write reads: velib-db-agent (scripts/agent_db_secret.sh)
-# and agent-job-keys's ANTHROPIC_API_KEY (scripts/agent_job_secrets.sh). The live
+# with only the Secrets the write reads: velib-db-agent (scripts/logins/agent_db_secret.sh)
+# and agent-job-keys's ANTHROPIC_API_KEY (scripts/logins/agent_job_secrets.sh). The live
 # overlay sets the image digest, the settings' real name and DATABASE_NAME here as
 # it does for the hourly CronJob.
 apiVersion: batch/v1

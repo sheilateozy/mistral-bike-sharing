@@ -2,7 +2,8 @@
 
 import pytest
 
-from velib.web import marks, schemas, trace
+from velib.web import schemas
+from velib.web.activity import marks, trace
 
 REASON = "Riders left [q1]. The match ends at 22:00, so returns rise [w1, w2]. No strike was found."
 

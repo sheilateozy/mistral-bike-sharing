@@ -39,7 +39,7 @@ from velib.evals.moves.score import SessionFactory
 from velib.evals.saving import eval_rows, store
 from velib.evals.saving.eval_rows import EvalRow
 from velib.evals.saving.table import Eval
-from velib.models import Station
+from velib.shared.models import Station
 
 log = structlog.get_logger()
 

@@ -1,7 +1,7 @@
-import type { Move, Passage, Report, Verdict } from "../api.ts";
-import { MissedReport, SoundMark } from "../components/Marks.tsx";
-import { moveText, moveTone } from "../components/moves.ts";
-import { Passages } from "../components/Passages.tsx";
+import { MissedReport, SoundMark } from "../common/Marks.tsx";
+import { moveText, moveTone } from "../common/moves.ts";
+import { Passages } from "../common/Passages.tsx";
+import type { Move, Passage, Report, Verdict } from "../lib/api.ts";
 
 /**
  * An answer of the agent laid out to read: the move, the reason and the reports. The

@@ -6,9 +6,9 @@ import pathlib
 
 import pytest
 
-from tests.agent_rows import SessionFactory, save, save_calendar, station_hour, utc
+from tests.support.agent_rows import SessionFactory, save, save_calendar, station_hour, utc
 from velib.evals.moves.estimator import check_estimator
-from velib.models import StationHour
+from velib.shared.models import StationHour
 
 STATION = 31
 

@@ -25,21 +25,22 @@ from typing import Any, Final
 import anthropic
 import structlog
 
-from velib import db
-from velib.agent.job import login
 from velib.agent.job.__main__ import LLM_SCHEMAS
 from velib.agent.job.run import Sessions, Tools
-from velib.agent.review import model, search, sql
+from velib.agent.job.setup import login
+from velib.agent.review import model
 from velib.agent.review.config import get_review_settings
 from velib.agent.review.station.task import StationTask
-from velib.config import DatabaseSettings
+from velib.agent.review.tools import search, sql
 from velib.evals.experiments import cases
 from velib.evals.experiments.cases import Case, CaseScore
 from velib.evals.experiments.claude_model import CALL_SECONDS, ClaudeChatModel
 from velib.evals.experiments.no_proposal.task import NoProposalTask
 from velib.evals.judges.claude import OPUS
 from velib.evals.judges.config import get_judge_settings
-from velib.logs import configure_logging
+from velib.shared import db
+from velib.shared.config import DatabaseSettings
+from velib.shared.logs import configure_logging
 
 log = structlog.get_logger()
 

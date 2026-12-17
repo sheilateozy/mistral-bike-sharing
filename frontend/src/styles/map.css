@@ -1,0 +1,156 @@
+/* ---------- The map ---------- */
+
+.district {
+  fill: var(--land);
+  stroke: var(--land-edge);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.water {
+  fill: var(--water);
+}
+
+.dot {
+  cursor: default;
+}
+
+.dot-copy {
+  pointer-events: none;
+}
+
+/* A dot whose station ran this hour opens that run. */
+.dot[role="button"] {
+  cursor: pointer;
+}
+
+.dot[role="button"]:focus-visible {
+  outline: none;
+}
+
+.dot[role="button"]:focus-visible .rim {
+  stroke: var(--focus);
+  stroke-width: 2.5;
+}
+
+.dot .rim {
+  fill: var(--ink-faint);
+  stroke: var(--ground-deep);
+  stroke-width: 1.5;
+  transition: r 120ms;
+}
+
+.dot[data-active="false"] .rim {
+  fill: var(--land-edge);
+}
+
+.dot[data-tone="add"] .rim {
+  fill: var(--add);
+}
+
+.dot[data-tone="remove"] .rim {
+  fill: var(--remove);
+}
+
+.dot[data-anomaly="true"] .rim {
+  fill: var(--unusual);
+}
+
+.dot[data-anomaly="true"] .rank {
+  fill: var(--on-unusual);
+}
+
+/* A card with neither a rank nor an anomaly (never expected): a ring, like its marker. */
+.dot[data-active="true"]:not(:has(.rank)) .rim {
+  fill: var(--ground-deep);
+  stroke: var(--ink-faint);
+  stroke-width: 2.5;
+}
+
+.dot[data-active="true"][data-tone="add"]:not(:has(.rank)) .rim {
+  stroke: var(--add);
+}
+
+.dot[data-active="true"][data-tone="remove"]:not(:has(.rank)) .rim {
+  stroke: var(--remove);
+}
+
+.dot .rank {
+  fill: var(--ground-deep);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.dot-name {
+  fill: var(--ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--ground-deep);
+  stroke-width: 4px;
+  pointer-events: none;
+}
+
+/* The key: one short list, bottom left of the map. */
+.legend {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.2;
+}
+
+/* Every sample sits in the same box, wide enough for a citation chip, so the meanings
+   line up in one column. */
+.sample {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 20px;
+}
+
+.key {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--land-edge);
+}
+
+.key[data-tone="add"] {
+  background: var(--add);
+}
+
+.key[data-tone="remove"] {
+  background: var(--remove);
+}
+
+/* A small copy of the dots' marks: a numbered circle, and the red "!". */
+.key-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ground-deep);
+  background: var(--ink-faint);
+}
+
+.key-mark[data-anomaly="true"] {
+  background: var(--unusual);
+  color: var(--on-unusual);
+}

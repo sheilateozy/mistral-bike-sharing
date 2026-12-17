@@ -26,11 +26,11 @@ from typing import Any, Final, Literal
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.agent import readers, tables
-from velib.agent.job import inputs
-from velib.agent.job import needs as job_needs
-from velib.agent.job.needs import STEPS
-from velib.agent.job.settings import job_settings
+from velib.agent import tables
+from velib.agent.job.choosing import needs as job_needs
+from velib.agent.job.choosing.needs import STEPS
+from velib.agent.job.gathering import inputs, readers
+from velib.agent.job.setup.settings import job_settings
 from velib.evals.moves import report
 from velib.evals.moves.replay import (
     NO_MOVE,
@@ -39,7 +39,7 @@ from velib.evals.moves.replay import (
     hour_riders,
     play_slices,
 )
-from velib.models import Flow, StationHour, StationStatus
+from velib.shared.models import Flow, StationHour, StationStatus
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 type Usual = Mapping[tuple[int, int, bool], readers.UsualHour]

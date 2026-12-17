@@ -34,7 +34,7 @@ from typing import Final
 
 import structlog
 
-from velib.logs import configure_logging
+from velib.shared.logs import configure_logging
 
 log = structlog.get_logger()
 

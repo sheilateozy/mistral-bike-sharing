@@ -30,7 +30,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 ROLE = "web_ro"
-# Schema => the tables the page reads there (src/velib/web/reading.py and evals.py).
+# Schema => the tables the page reads there (src/velib/web/activity/reading.py and evals.py).
 TABLES = {
     "agent": (
         "agent_runs",

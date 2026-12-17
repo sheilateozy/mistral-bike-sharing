@@ -1,6 +1,6 @@
 # Live hourly forecast on the cluster
 
-This folder runs the live hourly forecast (`velib.agent.timestral.hourly`) as a
+This folder runs the live hourly forecast (`velib.forecast.jobs.hourly`) as a
 Kubernetes CronJob. At 8 minutes past every hour, one pod forecasts the
 development ten for the hour that has just ended: bikes available, pick-ups and
 returns, 3 hours ahead, at all 21 levels. It saves one live run in
@@ -42,8 +42,8 @@ them there are no new hours to forecast.
 
 The command logs in as `agent` (role `agent_rw`: reads every table, writes only
 schema `agent`), with one connection and a one-minute statement limit. Its
-password lives in Secret Manager; `scripts/agent_db_secret.sh` (run by
-`scripts/forecast_hourly.sh`) puts it into the Kubernetes Secret `velib-db-agent`
+password lives in Secret Manager; `scripts/logins/agent_db_secret.sh` (run by
+`scripts/release/forecast_hourly.sh`) puts it into the Kubernetes Secret `velib-db-agent`
 (key `password`) without printing it, and refuses to make or keep an empty one.
 The pod reads it from there. The `cloud-sql-proxy` sidecar reaches the database with
 the collector's Google identity but without automatic IAM login, so the agent's
@@ -52,7 +52,7 @@ the back-filled ones are `replay`. Their run ids differ, so the two never mix.
 
 ## Putting it live, pausing, removing
 
-`scripts/forecast_hourly.sh` builds the image in Cloud Build from the current
+`scripts/release/forecast_hourly.sh` builds the image in Cloud Build from the current
 commit, writes the overlay (`deploy/overlays/live-forecast-hourly/`, ignored by
 Git), checks it, and applies the compute class, then the CronJob. Migration
 `d4628aaecff8` must be applied first: without it the database refuses the 21 levels.
@@ -66,7 +66,7 @@ Runs already saved stay in the database either way.
 
 ## Forecasting a past day again
 
-`scripts/dev_day.sh agent DAY` runs one past development day. It first asks the database
+`scripts/runs/dev_day.sh agent DAY` runs one past development day. It first asks the database
 which of the day's forecasts are missing. Only those are made, in a copy of this CronJob's
 pod, and saved. Then the agent runs in a copy of its own pod. Both are saved as replays
 under the label `dev-day-DAY`. The login the agent's own SQL runs under can't read

@@ -22,8 +22,8 @@
 # (its Google identity may reach Cloud SQL) and the `collector-config` settings
 # (INSTANCE_CONNECTION_NAME). After the week, final-scores.yaml writes the scores
 # and judges every live run left, once. It reads three Secrets, none committed:
-# velib-db-agent (scripts/agent_db_secret.sh), and velib-db-llm-station and
-# agent-job-keys (scripts/agent_job_secrets.sh).
+# velib-db-agent (scripts/logins/agent_db_secret.sh), and velib-db-llm-station and
+# agent-job-keys (scripts/logins/agent_job_secrets.sh).
 #
 # Go-live order, each step only after the one before it worked:
 #   1. every migration live lacks, in one run (4e7b65011bee says when). Among them:
@@ -32,13 +32,13 @@
 #      which the job's start-up check requires; affb63bd59f5 makes the activity
 #      page's role, which the web login of step 2 must join;
 #   2. the Terraform apply that makes the llm_station and web logins and their Secret
-#      Manager secrets (infra/logins.tf), then scripts/check_logins.sh, then
-#      scripts/limit_login_connections.py (caps llm_station at 5 connections, web at 8);
-#   3. scripts/agent_job_secrets.sh, which makes the Kubernetes Secrets;
+#      Manager secrets (infra/logins.tf), then scripts/logins/check_logins.sh, then
+#      scripts/logins/limit_login_connections.py (caps llm_station at 5 connections, web at 8);
+#   3. scripts/logins/agent_job_secrets.sh, which makes the Kubernetes Secrets;
 #   4. this CronJob.
 # If this CronJob runs with any other query login by mistake (an older copy of this
 # file used llm_replay, which reads nothing since revision 4e7b65011bee), the job
-# stops at start with QueryLoginTooWide and runs no agent (velib/agent/job/login.py):
+# stops at start with QueryLoginTooWide and runs no agent (velib/agent/job/setup/login.py):
 # it never falls back to another login.
 #
 # It runs on the hourly forecast's machine (compute class forecast-hourly), which
@@ -154,7 +154,7 @@ spec:
               env:
                 # The `agent` login (role agent_rw): reads every table, writes only
                 # schema agent. The same Secret the hourly forecast job reads, which
-                # scripts/agent_db_secret.sh fills from Secret Manager.
+                # scripts/logins/agent_db_secret.sh fills from Secret Manager.
                 - name: AGENT_DB_PASSWORD
                   valueFrom:
                     secretKeyRef:

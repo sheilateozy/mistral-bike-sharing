@@ -161,7 +161,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.alembic]
-# The database URL comes from DATABASE_URL via velib.config.DatabaseSettings() in
+# The database URL comes from DATABASE_URL via velib.shared.config.DatabaseSettings() in
 # migrations/env.py, never from here.
 script_location = "%(here)s/migrations"
 

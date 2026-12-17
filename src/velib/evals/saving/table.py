@@ -20,7 +20,7 @@ import sqlalchemy.dialects.postgresql
 import sqlalchemy.orm
 
 from velib.agent.tables import SCHEMA, RunKind
-from velib.models import TIMESTAMPTZ, Base
+from velib.shared.models import TIMESTAMPTZ, Base
 
 # Every metric the spec names. The writer refuses any other name; the table only refuses an empty one, so a name that changes
 # needs no migration.

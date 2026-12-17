@@ -29,18 +29,20 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 import structlog
 
-from velib.agent import readers, tables
-from velib.agent.job import anomaly, context, inputs, needs, settings
+from velib.agent import tables
+from velib.agent.job.choosing import anomaly, needs
+from velib.agent.job.gathering import context, inputs, readers
+from velib.agent.job.setup import settings
 from velib.agent.review import store
 from velib.agent.review.loop import RunRecord, run_settings, run_task
 from velib.agent.review.model import ChatModel
-from velib.agent.review.queries import ClockedQueries
-from velib.agent.review.search import LimitedSearch, SearchBackend
-from velib.agent.review.sql import QueryRunner
 from velib.agent.review.station import answer as station_answer
 from velib.agent.review.station import facts
 from velib.agent.review.station.task import PROMPT_VERSION, TASK_NAME, StationTask
-from velib.models import StationHour
+from velib.agent.review.tools.queries import ClockedQueries
+from velib.agent.review.tools.search import LimitedSearch, SearchBackend
+from velib.agent.review.tools.sql import QueryRunner
+from velib.shared.models import StationHour
 
 logger = structlog.get_logger()
 

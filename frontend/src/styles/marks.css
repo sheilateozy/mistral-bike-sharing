@@ -1,0 +1,288 @@
+/* ---------- The judges' marks on a card and in the trace ---------- */
+
+/* The judge's verdict: a badge at the right of the move's line and of each report's.
+   Sound is quiet (an outline, soft ink, a filled cream dot); weak is pink (a tint, pink
+   words, a ring). Both are the same size and shape. */
+.sound-mark-wrap {
+  display: inline-flex;
+}
+
+.sound-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px 2px 7px;
+  border: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-soft);
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sound-mark[data-sound="false"] {
+  border-color: color-mix(in oklab, var(--alert) 30%, transparent);
+  background: color-mix(in oklab, var(--alert) 14%, transparent);
+  color: var(--alert);
+}
+
+.sound-mark:hover,
+.sound-mark:focus-visible {
+  border-color: color-mix(in oklab, var(--ink) 40%, transparent);
+}
+
+.sound-mark[data-sound="false"]:hover,
+.sound-mark[data-sound="false"]:focus-visible {
+  background: color-mix(in oklab, var(--alert) 22%, transparent);
+  border-color: color-mix(in oklab, var(--alert) 50%, transparent);
+}
+
+/* The tick or cross, drawn in the badge's own colour with round-ended strokes. */
+.verdict-glyph {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* On a card: a 20px round badge holding the tick or cross alone. A tick is a quiet cream
+   outline; a cross is the judge's pink, never the red of a station problem. */
+.sound-mark.sound-badge {
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-color: color-mix(in oklab, var(--s-agent) 38%, transparent);
+  color: var(--s-agent);
+}
+
+.sound-mark.sound-badge[data-sound="false"] {
+  border-color: color-mix(in oklab, var(--alert) 45%, transparent);
+  background: none;
+  color: var(--alert);
+}
+
+.sound-mark.sound-badge:hover,
+.sound-mark.sound-badge:focus-visible {
+  border-color: color-mix(in oklab, var(--s-agent) 70%, transparent);
+}
+
+.sound-mark.sound-badge[data-sound="false"]:hover,
+.sound-mark.sound-badge[data-sound="false"]:focus-visible {
+  border-color: var(--alert);
+  background: none;
+}
+
+.sound-mark.sound-badge .verdict-glyph {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.5;
+}
+
+/* A move's line: its text takes the room, so the badge sits at the right edge, and a
+   badge with no room drops under the move, at its left. */
+.move:has(.sound-mark),
+.decision-move:has(.sound-mark) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.move-text {
+  flex: 1 1 auto;
+}
+
+.report-head:has(.sound-mark) {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 6px;
+}
+
+.report-head:has(.sound-mark) .report-act {
+  flex: 1 1 auto;
+}
+
+.report-head .sound-mark-wrap {
+  margin-left: auto;
+}
+
+.missed-report {
+  margin: 10px 0 0;
+}
+
+/* The pop-ups sit in the browser's top layer; script places them by their button. */
+.mark-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raise);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 0.88rem;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  /* A badge keeps to its word with nowrap; the box inside it must wrap again. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 12px 32px rgb(5 10 25 / 45%);
+}
+
+.mark-pop {
+  width: min(360px, calc(100vw - 16px));
+  padding: 14px 40px 16px 16px;
+}
+
+.mark-pop:popover-open {
+  display: block;
+}
+
+.mark-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.mark-pop-body {
+  display: block;
+  color: var(--ink-soft);
+}
+
+.mark-pop-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mark-pop-close:hover {
+  background: var(--raise-2);
+  color: var(--ink);
+}
+
+/* Grounded: a badge in the colour of the facts resting on it. */
+.cite[data-facts="backed"] {
+  color: var(--ground-deep);
+  background: color-mix(in oklab, var(--s-agent) 85%, transparent);
+}
+
+.cite[data-facts="unbacked"] {
+  color: var(--ground-deep);
+  background: var(--alert);
+}
+
+/* A judged badge is one button that opens the judge's evaluation; it keeps the chip's
+   look, and the label under the pointer lightens as a link's did. */
+.cite-button {
+  padding: 0;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.cite-button .cite-part:hover {
+  background: rgb(255 255 255 / 22%);
+}
+
+.cite-button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.cite-missing[data-facts] .missing {
+  color: var(--ground-deep);
+}
+
+.fact-pop {
+  width: min(380px, calc(100vw - 16px));
+}
+
+/* The box starts with the first claim; its close button sits in the corner. */
+.fact-pop .fact-tip-row:first-child {
+  padding-top: 0;
+}
+
+/* The way into the trace, one link per source, at the box's foot. */
+.fact-pop-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in oklab, var(--line) 60%, transparent);
+}
+
+.fact-pop-links a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--ink) 40%, transparent);
+  text-underline-offset: 3px;
+}
+
+.fact-pop-links a:hover {
+  text-decoration-color: var(--ink);
+}
+
+.fact-tip-row {
+  display: block;
+  padding: 8px 0;
+}
+
+.fact-tip-row + .fact-tip-row {
+  border-top: 1px solid color-mix(in oklab, var(--line) 60%, transparent);
+}
+
+.fact-tip-text {
+  display: block;
+  font-family: var(--serif);
+}
+
+.fact-tip-end {
+  white-space: nowrap;
+}
+
+/* A small filled badge, dark text on cream or pink, just after the closing quotation
+   mark and centred on its line. */
+.fact-tip-verdict {
+  display: inline-block;
+  margin-left: 8px;
+  font-family: var(--sans);
+  vertical-align: 0.1em;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--s-agent);
+  color: var(--ground-deep);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.fact-tip-row[data-supported="false"] .fact-tip-verdict {
+  background: var(--alert);
+}
+
+.fact-tip-why {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-soft);
+}

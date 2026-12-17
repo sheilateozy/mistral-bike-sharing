@@ -15,9 +15,9 @@ import pytest
 import sqlalchemy
 import structlog
 
-from tests.agent_rows import SessionFactory, save, utc
+from tests.database.test_agent_tables import agent_run
 from tests.evals.judges.test_grounding import ANSWER, MESSAGES, _Fake
-from tests.test_agent_tables import agent_run
+from tests.support.agent_rows import SessionFactory, save, utc
 from velib.agent import tables
 from velib.agent.job.run import RunSet
 from velib.agent.review.loop import RunRecord
@@ -27,7 +27,7 @@ from velib.evals.judges import run as judges
 from velib.evals.judges.trace_judge import Crowd, SoundVerdict, Verdict
 from velib.evals.saving import table
 from velib.evals.saving.table import Eval
-from velib.models import Station
+from velib.shared.models import Station
 
 STATION = 77
 T = utc(12, 4, 8)

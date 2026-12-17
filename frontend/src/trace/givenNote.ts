@@ -1,6 +1,6 @@
 /** The note a run was given by its station's previous run, placed at the end of its Context. */
-import type { GivenNote } from "../api.ts";
-import { dayMonthInParis, weekdayInParis } from "../time.ts";
+import type { GivenNote } from "../lib/api.ts";
+import { dayMonthInParis, weekdayInParis } from "../lib/time.ts";
 
 /** The heading new briefs end with, before the note itself. */
 export const NOTE_HEADING = "Your note to yourself from your previous run";

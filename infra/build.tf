@@ -1,4 +1,4 @@
-# Building container images in Cloud Build. scripts/forecast_backfill.sh uploads
+# Building container images in Cloud Build. scripts/release/forecast_backfill.sh uploads
 # the source to a bucket and starts docker/forecast.cloudbuild.yaml, which builds
 # the forecast image and pushes it to the image store (registry.tf).
 #

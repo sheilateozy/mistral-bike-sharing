@@ -20,10 +20,10 @@ import structlog.contextvars
 import testcontainers.community.postgres
 import testcontainers.core.config
 
-from tests.fakes import MemoryObjectStore
-from velib import db
-from velib.config import Settings
-from velib.models import Base
+from tests.support.fakes import MemoryObjectStore
+from velib.shared import db
+from velib.shared.config import Settings
+from velib.shared.models import Base
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 

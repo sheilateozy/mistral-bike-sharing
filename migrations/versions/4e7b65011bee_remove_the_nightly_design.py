@@ -35,7 +35,7 @@ Known gaps, left on purpose:
   the whole server, such as `GRANT CONNECT ON DATABASE other TO llm_ro`. With
   such a grant, DROP ROLE fails and the whole revision rolls back. Nothing in
   this repo makes one, and live has none.
-- The job's start-up check (velib/agent/job/login.py) doesn't look at
+- The job's start-up check (velib/agent/job/setup/login.py) doesn't look at
   sequences. Live has one, `public.backfill_log_id_seq`, and nothing grants it
   to the query role.
 
@@ -95,9 +95,9 @@ with the owner's typed go:
    is in the state too, not only in the code), and everything else keyed on
    `password_logins` (Secret Manager secrets and versions, and any IAM binding
    on them). If the plan touches anything outside those three logins, stop.
-3. scripts/check_logins.sh, whose catalog check proves that `llm` and
+3. scripts/logins/check_logins.sh, whose catalog check proves that `llm` and
    `llm_replay` hold no role and no right in schemas agent, asof and public,
-   then scripts/limit_login_connections.py for the agent, llm_station and web logins.
+   then scripts/logins/limit_login_connections.py for the agent, llm_station and web logins.
 4. In the same session, right after step 3: delete the two abandoned logins
    from the instance (`gcloud sql users delete`) and remove any secret of theirs
    that is left. A login with a working password that nothing manages is not

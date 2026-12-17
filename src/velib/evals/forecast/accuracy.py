@@ -33,13 +33,14 @@ from typing import Any, Final
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.agent import readers, tables
-from velib.agent.job import inputs, needs
-from velib.agent.job.needs import STEPS
+from velib.agent import tables
+from velib.agent.job.choosing import needs
+from velib.agent.job.choosing.needs import STEPS
+from velib.agent.job.gathering import inputs, readers
 from velib.evals import stats
 from velib.evals.moves.replay import HourRiders
 from velib.evals.moves.score import HELD_OUT, PARIS, SessionFactory, day_hour_ends
-from velib.models import StationHour
+from velib.shared.models import StationHour
 
 SERIES: Final = ("bikes", "bikes_unclipped", "pickups", "returns")
 # The ends of the 90%, 50% and 10% ranges, from the lowest level to the highest.

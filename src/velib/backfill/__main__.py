@@ -28,9 +28,10 @@ import tempfile
 
 import structlog
 
-from velib import config, db, logs
-from velib.backfill import cloud_sql, flows, load, reference, stations, weather
+from velib.backfill.loading import cloud_sql, load
+from velib.backfill.tables import flows, reference, stations, weather
 from velib.collector import fetching
+from velib.shared import config, db, logs
 
 log = structlog.get_logger()
 

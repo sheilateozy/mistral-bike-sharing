@@ -1,0 +1,735 @@
+/* ---------- The Scores view ----------
+   Built from the approved mock-up: one column, each metric with its name, question and
+   how it's scored on the left, and its figure and chart on the right. No boxes around
+   figures; the agent in cream, the forecast alone in Timestral's blue, pink for weak
+   reasoning and claims not backed. */
+
+.scores-main {
+  padding-bottom: 140px;
+}
+
+.scores-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 48px 40px 0;
+  line-height: 1.6;
+}
+
+/* Resets that any rule below wins over: :where() keeps them at an element's weight. */
+:where(.scores-page) :where(h1, h2, h3, p, ul, dl, dd) {
+  margin: 0;
+}
+
+:where(.scores-page) ul {
+  padding: 0;
+  list-style: none;
+}
+
+.scores-page h1 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 44px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.scores-page .nowrap {
+  white-space: nowrap;
+}
+
+.scores-page .state-box {
+  margin-top: 48px;
+}
+
+/* The agent: three short paragraphs, and the live data it checks beside them. */
+.intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 500px;
+  gap: 64px;
+  margin-top: 24px;
+  align-items: start;
+}
+
+.intro .say p {
+  margin-bottom: 16px;
+  max-width: 60ch;
+  font-size: 17px;
+}
+
+.intro em {
+  font-family: var(--serif);
+  font-style: italic;
+}
+
+table.live {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.live caption {
+  text-align: left;
+  font-size: 17px;
+  font-weight: 600;
+  padding-bottom: 12px;
+}
+
+.live tr {
+  border-top: 1px solid var(--line);
+}
+
+.live th {
+  width: 172px;
+  text-align: left;
+  vertical-align: top;
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 500;
+  padding: 14px 24px 14px 0;
+}
+
+.live td {
+  padding: 14px 0;
+}
+
+.live ul {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 20px;
+}
+
+.live li {
+  color: var(--ink-soft);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Each metric: about on the left, the result on the right. */
+.metrics {
+  margin-top: 68px;
+}
+
+.metric {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 84px;
+  padding: 60px 0;
+  border-top: 1px solid var(--line);
+}
+
+.metric:last-child {
+  padding-bottom: 0;
+}
+
+.metric-about h2 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 25px;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  margin-bottom: 12px;
+}
+
+.metric-about .question {
+  font-size: 17px;
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+
+.metric-about p:not(.question) {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.metric-about .types {
+  margin: 8px 0 16px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.metric-about .types dt {
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.metric-about .types dd {
+  color: var(--ink-soft);
+}
+
+/* The figure set large, its words beside it. */
+.metric-result .top {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  margin-bottom: 26px;
+}
+
+.metric-result .top b {
+  font: 500 60px / 1 var(--serif);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  font-variant-numeric: lining-nums;
+}
+
+.metric-result .top span {
+  font-family: var(--serif);
+  font-size: 21px;
+  line-height: 1.3;
+}
+
+.metric-result .top.lead {
+  gap: 12px;
+}
+
+.metric-result .top.lead span {
+  white-space: nowrap;
+}
+
+.metric-result .top.wide {
+  gap: 10px;
+}
+
+.metric-result .top.wide b {
+  font-size: 46px;
+}
+
+.metric-result .top.wide span {
+  font-size: 19px;
+}
+
+/* Riders saved: two long bars on one scale from zero. */
+.bars {
+  display: grid;
+  gap: 12px;
+}
+
+.bars > div {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+
+.bars dt {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.bars .track {
+  position: relative;
+  display: block;
+  height: 34px;
+}
+
+.bars .track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  border-radius: 0 4px 4px 0;
+  background: var(--s-agent);
+  font-style: normal;
+}
+
+.bars [data-who="code"] .track i {
+  background: var(--s-code);
+}
+
+.bars .track b {
+  padding: 0 12px;
+  color: var(--ground-deep);
+  font-weight: 600;
+  font-size: 15px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bars .track .after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+}
+
+.bars .track .after b {
+  color: var(--ink);
+}
+
+.bars .track .zero,
+.week-bars .zero {
+  position: absolute;
+  background: var(--ink-faint);
+}
+
+.bars .track .zero {
+  top: -4px;
+  bottom: -4px;
+  width: 1px;
+}
+
+/* Riders saved by Forecast + Agent: a bar a day across the week, the figure above it. */
+.week-bars {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.week-bars li {
+  display: grid;
+  gap: 10px;
+}
+
+.week-bars .plot {
+  position: relative;
+  height: 150px;
+  /* Room for the figure above the tallest bar. */
+  padding-top: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.week-bars .plot[data-below="true"] {
+  padding-bottom: 24px;
+  border-bottom: 0;
+}
+
+.week-bars .zero {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.week-bars i {
+  position: absolute;
+  left: 50%;
+  width: 34px;
+  translate: -50% 0;
+  background: var(--s-agent);
+  border-radius: 3px 3px 0 0;
+}
+
+.week-bars b {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  padding-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.week-bars b[data-below="true"] {
+  padding: 4px 0 0;
+}
+
+.week-bars .day {
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.week-bars li[data-scored="false"] .day {
+  color: var(--ink-faint);
+  opacity: 0.6;
+}
+
+/* The smaller comparison under the week: the forecast alone beside Forecast + Agent. */
+.compare {
+  margin-top: 40px;
+}
+
+.compare .top.lead b {
+  font-size: 2rem;
+}
+
+/* A bar split in two: the good share in cream, the rest in pink. */
+.split {
+  display: flex;
+  gap: 2px;
+  height: 34px;
+  margin-bottom: 14px;
+}
+
+.split i {
+  background: var(--s-agent);
+  border-radius: 4px 0 0 4px;
+}
+
+.split i:only-child {
+  border-radius: 4px;
+}
+
+.split i[data-bad] {
+  flex: 1;
+  background: var(--alert);
+  border-radius: 0 4px 4px 0;
+}
+
+.metric-result .split-key,
+.opens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.metric-result .split-key span,
+.opens .open {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.metric-result .sq {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--s-agent);
+}
+
+.metric-result .sq[data-bad] {
+  background: var(--alert);
+}
+
+/* Agent judgement: each type of decision, its examples one click away. */
+.metric-result .row + .row {
+  margin-top: 64px;
+}
+
+.metric-result .row .top {
+  margin-bottom: 16px;
+}
+
+.metric-result .row .top b {
+  font-size: 44px;
+}
+
+.opens .open {
+  padding: 6px 0;
+}
+
+.opens button.open {
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.opens u {
+  color: var(--ink);
+  margin-left: 4px;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--ink-faint);
+}
+
+.opens button:hover u,
+.opens [aria-expanded="true"] u {
+  text-decoration-color: var(--ink);
+}
+
+/* The examples and the claims not backed: a darker panel with an outline. */
+.examples,
+.failed {
+  background: var(--ground-deep);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.examples {
+  margin-top: 14px;
+}
+
+.examples[hidden] {
+  display: none;
+}
+
+.examples li,
+.failed li {
+  padding: 18px 22px;
+}
+
+.examples li + li,
+.failed li + li {
+  border-top: 1px solid var(--line);
+}
+
+.metric-result .fact {
+  font-family: var(--serif);
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.metric-result .why {
+  color: var(--ink-soft);
+  font-size: 15px;
+  margin: 5px 0 7px;
+}
+
+.examples a,
+.failed a {
+  color: var(--ink-soft);
+  font-size: 14.5px;
+}
+
+.examples a:hover,
+.failed a:hover {
+  color: var(--ink);
+}
+
+.listhead {
+  font: 500 20px / 1.3 var(--serif);
+  margin: 40px 0 14px;
+}
+
+/* A fixed height that scrolls inside, with a scrollbar that always shows, macOS too. */
+.failed {
+  max-height: 380px;
+  overflow-y: scroll;
+}
+
+/* Chrome and Safari draw this scrollbar, and keep it showing; setting scrollbar-color
+   would switch them back to the overlay one that hides, so only Firefox gets that. */
+@supports not selector(::-webkit-scrollbar) {
+  .failed {
+    scrollbar-color: #7283b5 #1d2b50;
+  }
+}
+
+.failed::-webkit-scrollbar {
+  width: 12px;
+}
+
+.failed::-webkit-scrollbar-track {
+  background: #1d2b50;
+  border-radius: 0 8px 8px 0;
+}
+
+.failed::-webkit-scrollbar-thumb {
+  background: #7283b5;
+  border-radius: 6px;
+  border: 3px solid #1d2b50;
+}
+
+/* The forecast: a second title, then accuracy. */
+.scores-page h1.second {
+  margin-top: 104px;
+}
+
+/* One sentence, on one line at laptop widths. */
+.second-say {
+  max-width: none;
+  font-size: 17px;
+  margin-top: 16px;
+}
+
+.second-say + .metrics {
+  margin-top: 44px;
+}
+
+table.accuracy {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.accuracy thead td {
+  width: 34%;
+}
+
+.accuracy th,
+.accuracy td {
+  text-align: left;
+  padding: 14px 16px 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  vertical-align: top;
+}
+
+.accuracy thead th {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.accuracy tbody th {
+  font-weight: 500;
+}
+
+.accuracy small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.accuracy td b {
+  font: 500 23px / 1.2 var(--serif);
+}
+
+.accuracy td b.none {
+  color: var(--ink-faint);
+}
+
+.accuracy td i {
+  display: block;
+  height: 5px;
+  border-radius: 0 3px 3px 0;
+  background: var(--s-code);
+  margin-top: 8px;
+}
+
+/* How sure Timestral is: each forecast's range as a thin line, the real number as a dot. */
+.ranges {
+  --s-range: #3d5f9e;
+  margin-top: 72px;
+}
+
+.metric-result .ranges .top {
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+
+.ranges-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 22px 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.ranges-pick span {
+  margin-right: 10px;
+}
+
+.ranges-pick button {
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ranges-pick button:hover {
+  color: var(--ink);
+}
+
+.ranges-pick button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+  border-color: var(--s-code);
+}
+
+.range-key {
+  width: 8px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--s-range);
+}
+
+.range-key[data-dot] {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.range-key[data-dot="outside"] {
+  background: var(--alert);
+}
+
+.ranges figure {
+  margin: 34px 0 0;
+}
+
+.ranges figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.ranges figcaption span {
+  color: var(--ink-soft);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.range-plot {
+  position: relative;
+  height: 210px;
+  margin-left: 26px;
+}
+
+.range-plot svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.range-mark {
+  position: absolute;
+  left: -26px;
+  right: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 0;
+}
+
+.range-mark::after {
+  content: "";
+  position: absolute;
+  left: 26px;
+  right: 0;
+  border-top: 1px solid var(--line);
+}
+
+.range-lines {
+  fill: var(--s-range);
+}
+
+.range-dots {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 4;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.range-dots[data-outside] {
+  stroke: var(--alert);
+  stroke-width: 5;
+}
+
+.range-tip {
+  position: absolute;
+  bottom: calc(100% - 60px);
+  z-index: 2;
+  margin-left: 14px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--ground-deep);
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.range-tip[data-left="true"] {
+  margin-left: -14px;
+  transform: translateX(-100%);
+}

@@ -1,4 +1,4 @@
-# Values the deploy step needs: scripts/deploy.sh reads them with `terraform output`.
+# Values the deploy step needs: scripts/release/deploy.sh reads them with `terraform output`.
 
 output "region" {
   description = "Region everything runs in."

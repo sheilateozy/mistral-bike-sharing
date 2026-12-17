@@ -35,18 +35,18 @@ from collections.abc import Sequence
 
 import structlog
 
-from velib import db
 from velib.agent import tables
 from velib.agent.job.run import RunSet
-from velib.agent.job.settings import development_stations
-from velib.config import DatabaseSettings
+from velib.agent.job.setup.settings import development_stations
 from velib.evals.forecast import accuracy as forecast_scores
 from velib.evals.judges import run as judges
 from velib.evals.judges.claude import make_asker
 from velib.evals.moves.score import score_code_days, score_label
 from velib.evals.saving import write
 from velib.evals.saving.job_then_scores import WRITER_SECONDS
-from velib.logs import configure_logging
+from velib.shared import db
+from velib.shared.config import DatabaseSettings
+from velib.shared.logs import configure_logging
 
 log = structlog.get_logger()
 

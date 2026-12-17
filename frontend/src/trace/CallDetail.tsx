@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ToolStep, Trace } from "../api.ts";
+import type { ToolStep, Trace } from "../lib/api.ts";
 import { AnswerParts, NextNote } from "./AnswerParts.tsx";
 import { FoldText } from "./bits.tsx";
 import { callMeta, callName, labelsOf } from "./steps.ts";

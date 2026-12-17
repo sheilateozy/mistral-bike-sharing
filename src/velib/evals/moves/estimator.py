@@ -30,12 +30,12 @@ from typing import Any, Final
 
 import sqlalchemy.ext.asyncio
 
-from velib import db
-from velib.agent import readers
-from velib.agent.job.settings import development_stations
-from velib.config import DatabaseSettings
+from velib.agent.job.gathering import readers
+from velib.agent.job.setup.settings import development_stations
 from velib.evals.moves import report, score
-from velib.logs import configure_logging
+from velib.shared import db
+from velib.shared.config import DatabaseSettings
+from velib.shared.logs import configure_logging
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 type Row = dict[str, Any]

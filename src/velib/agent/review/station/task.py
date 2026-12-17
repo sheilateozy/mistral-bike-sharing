@@ -20,7 +20,7 @@ from velib.agent.review.station.answer import (
     strip_citations,
 )
 from velib.agent.review.station.facts import StationFacts
-from velib.agent.review.tools import tool
+from velib.agent.review.tools.specs import tool
 
 TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION

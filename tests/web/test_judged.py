@@ -2,7 +2,7 @@
 
 import pytest
 
-from velib.web import judged
+from velib.web.judging import judged
 
 
 @pytest.mark.parametrize(

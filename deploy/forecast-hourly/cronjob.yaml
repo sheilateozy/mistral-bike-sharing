@@ -1,7 +1,7 @@
 # The live hourly forecast: at 8 minutes past every hour, until 23:08 Paris time on
 # Friday 18 December 2026 (the end of the take-home week), one pod forecasts
 # the development ten for the hour that has just ended and saves the run in
-# agent.forecasts (velib.agent.timestral.hourly says how).
+# agent.forecasts (velib.forecast.jobs.hourly says how).
 #
 # If the container fails, or its machine dies, the Job starts a new pod that runs
 # the hour from the start, up to 2 more times. The command does nothing for an
@@ -9,7 +9,7 @@
 # 36 past. A start more than 5 minutes late is skipped, so an hour is never run
 # late; the hour then has no run row, which counts as missed.
 #
-# scripts/forecast_hourly.sh fills in the values marked "set by the overlay".
+# scripts/release/forecast_hourly.sh fills in the values marked "set by the overlay".
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -107,7 +107,7 @@ spec:
           containers:
             - name: forecast
               image: velib-forecast
-              command: ["python", "-m", "velib.agent.timestral.hourly"]
+              command: ["python", "-m", "velib.forecast.jobs.hourly"]
               args:
                 - --database-url-env
                 - DATABASE_URL
@@ -116,7 +116,7 @@ spec:
               env:
                 # The `agent` login (role agent_rw): reads every table, writes only
                 # schema agent. Its password comes from the Secret, which
-                # scripts/forecast_hourly.sh fills from Secret Manager.
+                # scripts/release/forecast_hourly.sh fills from Secret Manager.
                 - name: AGENT_DB_PASSWORD
                   valueFrom:
                     secretKeyRef:

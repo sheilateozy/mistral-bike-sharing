@@ -1,0 +1,290 @@
+/* ---------- Stations and their cards ---------- */
+
+.card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--raise);
+  border-radius: var(--radius);
+  outline: 1px solid transparent;
+  transition:
+    background 150ms,
+    outline-color 150ms;
+  overflow: hidden;
+}
+
+.card[data-hot="true"] {
+  background: var(--raise-2);
+  outline-color: var(--land-edge);
+}
+
+.card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.card-main > * {
+  flex-shrink: 0;
+}
+
+/* A click on a card with more to show opens or closes it, like "Show more". */
+.card[data-more="true"] {
+  cursor: pointer;
+}
+
+.card p {
+  margin: 0;
+}
+
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.card-head .marker {
+  margin-top: 1px;
+}
+
+.card h3 {
+  font-size: 1.2rem;
+  line-height: 1.2;
+}
+
+/* A station's mark, the same on its card and its map dot. */
+.marker {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ground-deep);
+  background: var(--ink-faint);
+}
+
+.marker:empty {
+  background: transparent;
+  border: 2px solid var(--ink-faint);
+}
+
+.marker[data-tone="add"] {
+  background: var(--add);
+  border-color: var(--add);
+}
+
+.marker[data-tone="remove"] {
+  background: var(--remove);
+  border-color: var(--remove);
+}
+
+.marker[data-anomaly="true"] {
+  background: var(--unusual);
+  border-color: var(--unusual);
+  color: var(--on-unusual);
+}
+
+.marker[data-tone="add"]:empty,
+.marker[data-tone="remove"]:empty {
+  background: transparent;
+}
+
+.move {
+  font-family: var(--serif);
+  font-size: 1.55rem;
+  line-height: 1.15;
+}
+
+/* A card whose run hasn't answered yet: code's proposal, quietly marked. */
+.move[data-pending="true"] {
+  opacity: 0.6;
+}
+
+.move .pending {
+  margin-left: 10px;
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+  vertical-align: 0.2em;
+}
+
+.move[data-tone="add"] {
+  color: var(--add);
+}
+
+.move[data-tone="remove"] {
+  color: var(--remove);
+}
+
+.not-final {
+  color: var(--ink-faint);
+  font-size: 0.86rem;
+}
+
+.reason {
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+/* A label chip stays on the line of the word before it, with its full stop or comma. */
+.nb {
+  white-space: nowrap;
+}
+
+.more {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-faint);
+  font-size: 0.82rem;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A report is a problem at the station, so it sits apart from the move: its own tinted
+   block below the reason, with the kind as a badge and what to do beside it. */
+.reports {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 2px;
+  padding: 0;
+  list-style: none;
+}
+
+.report {
+  padding: 10px 12px 11px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--unusual) 16%, transparent);
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.report[data-action="false"] {
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+
+.report-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.report-mark {
+  flex: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: var(--on-unusual);
+  background: var(--unusual);
+  white-space: nowrap;
+}
+
+.report[data-action="false"] .report-mark {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 16%, transparent);
+  font-weight: 600;
+}
+
+.report-act {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.report .report-reason {
+  color: var(--ink-soft);
+  margin-top: 5px;
+}
+
+/* "View trace" reads like "Show more": faint, small, always underlined. */
+.open-trace {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-faint);
+  font-size: 0.82rem;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.card:hover .open-trace {
+  color: var(--ink-soft);
+}
+
+/* Citations stay quiet on the operator's screen: the sentence reads first. */
+/* One bracket is one badge: its labels joined, a thin divider between them. As a whole
+   it drops to the next line when it fits there, and only a badge wider than the line
+   breaks between its labels. */
+.cite {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin: 0 1px;
+  border-radius: 4px;
+  color: var(--ink-soft);
+  background: color-mix(in oklab, var(--ink) 11%, transparent);
+  font-size: 0.74em;
+  line-height: 1.45;
+  text-decoration: none;
+  vertical-align: 0.1em;
+}
+
+/* A one-label chip elsewhere (a step's labels, a page's id) is its own padded text. */
+.cite:not(:has(> .cite-part)) {
+  padding: 0 4px;
+}
+
+.cite-part {
+  padding: 0 4px;
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.cite-part + .cite-part {
+  border-left: 1px solid color-mix(in oklab, currentColor 35%, transparent);
+  border-radius: 0 4px 4px 0;
+}
+
+.cite-part:has(+ .cite-part) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+a.cite-part:hover {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+}
+
+.cite-part:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.cite-missing {
+  text-decoration: line-through;
+}
+
+.cite:not([data-facts]):has(> .cite-missing:only-child) {
+  background: none;
+}
+
+.cite-missing .missing {
+  text-decoration: none;
+  display: inline-block;
+  font-style: italic;
+}

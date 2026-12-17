@@ -28,10 +28,12 @@ import httpx2
 import sqlalchemy.ext.asyncio
 import structlog
 
-from velib import config, db, logs
-from velib.collector import fetching, hourly, live_flows, stations, tidy, weather
+from velib.collector import fetching
+from velib.collector.feeds import stations, weather
 from velib.collector.schedule import Clock, SystemClock, run_every, run_job
-from velib.storage import GcsObjectStore, ObjectStore
+from velib.collector.tables import hourly, live_flows, tidy
+from velib.shared import config, db, logs
+from velib.shared.storage import GcsObjectStore, ObjectStore
 
 log = structlog.get_logger()
 

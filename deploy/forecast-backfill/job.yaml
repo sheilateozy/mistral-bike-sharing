@@ -6,7 +6,7 @@
 # raw bucket. A pod that restarts lists the files already there and skips them, so
 # it carries on where it stopped instead of starting again.
 #
-# scripts/forecast_backfill.sh fills in the values marked "set by the overlay".
+# scripts/release/forecast_backfill.sh fills in the values marked "set by the overlay".
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -99,7 +99,7 @@ spec:
       containers:
         - name: backfill
           image: velib-forecast
-          command: ["python", "-m", "velib.agent.timestral.backfill"]
+          command: ["python", "-m", "velib.forecast.jobs.backfill"]
           args:
             - --database-url-env
             - DATABASE_URL

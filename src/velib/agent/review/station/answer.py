@@ -14,7 +14,7 @@ import pydantic
 
 from velib.agent.review import checks
 from velib.agent.review.station.facts import Direction, StationFacts
-from velib.agent.review.tools import Arguments
+from velib.agent.review.tools.specs import Arguments
 
 type Decision = Literal["keep", "change"]
 

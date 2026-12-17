@@ -12,8 +12,8 @@ import importlib.resources
 import re
 from typing import Final
 
-from velib.agent.review import tools
 from velib.agent.review.station.facts import StationFacts
+from velib.agent.review.tools import specs as tools
 
 # Saved with every run. Change it whenever `instructions.md`, `query_data_tool.md` or
 # this code changes, so runs made under different instructions can be told apart.

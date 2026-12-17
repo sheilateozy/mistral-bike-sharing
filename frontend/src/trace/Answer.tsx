@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import type { Passage, ToolStep, Trace } from "../api.ts";
-import { moveText } from "../components/moves.ts";
-import { setView } from "../url.ts";
+import { moveText } from "../common/moves.ts";
+import type { Passage, ToolStep, Trace } from "../lib/api.ts";
+import { setView } from "../lib/url.ts";
 import { AnswerParts, NextNote } from "./AnswerParts.tsx";
 import { CallDetail } from "./CallDetail.tsx";
 import { callsOf } from "./steps.ts";

@@ -12,7 +12,7 @@ metadata:
 spec:
   # No `replicas` here, on purpose: applying this file then keeps the count the
   # cluster has, so it can't start the collectors again after collector-stop.yaml
-  # set it to 0. scripts/deploy.sh sets 2 on the first release.
+  # set it to 0. scripts/release/deploy.sh sets 2 on the first release.
   selector:
     matchLabels:
       app.kubernetes.io/name: collector

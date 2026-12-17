@@ -1,6 +1,6 @@
 /** A run's trace as one flat list of steps, in order, for the step list and the keyboard. */
-import type { CodeNote, ModelTurn, ToolStep, Trace } from "../api.ts";
-import { duration } from "../time.ts";
+import type { CodeNote, ModelTurn, ToolStep, Trace } from "../lib/api.ts";
+import { duration } from "../lib/time.ts";
 
 export type StepItem =
   | { id: "instructions"; kind: "instructions"; title: string; preview: string }
