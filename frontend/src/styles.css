@@ -1064,6 +1064,66 @@ a.cite-part:hover {
   color: var(--ink-soft);
 }
 
+/* The key's button shows only on a short window, where the key folds away. */
+.key-toggle {
+  display: none;
+}
+
+@media (height < 700px) {
+  .key-toggle {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    padding: 0 14px;
+    border: 1px solid color-mix(in oklab, var(--line) 80%, transparent);
+    border-radius: 999px;
+    background: var(--raise);
+    color: var(--ink-soft);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .key-toggle:hover,
+  .key-toggle[aria-expanded="true"] {
+    background: var(--raise-2);
+    color: var(--ink);
+  }
+
+  .legend-wrap .legend-body {
+    display: none;
+  }
+
+  /* Hovered, or opened by a click, the key sits above its button, over the map and the
+     cards; a click keeps it open, as with the judge's badges. */
+  .mapstage .legend-wrap[data-open="true"],
+  .mapstage .legend-wrap:hover {
+    z-index: 100000;
+  }
+
+  .legend-wrap[data-open="true"] .legend-body,
+  .legend-wrap:hover .legend-body {
+    display: block;
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 8px);
+    width: max-content;
+    padding: 14px 16px;
+    border-radius: var(--radius);
+    background: var(--ground-deep);
+    box-shadow: 0 16px 40px rgb(6 11 28 / 55%);
+  }
+
+  /* A bridge over the gap to the button, so the pointer can move up into the key. */
+  .legend-wrap .legend-body::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 8px;
+  }
+}
+
 /* Under the key, set apart: a picture of each badge, then what a click on one shows. */
 /* The judge's marks: the real badges at their real size, then how to read them. */
 .legend-judge {

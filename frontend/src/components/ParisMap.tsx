@@ -510,68 +510,85 @@ function Dot({
  * the hour has a judged card, a picture of each badge and what a click on one shows.
  */
 function MapKey({ judged }: { judged: boolean }) {
+  // On a short window (styles.css) the key folds into its button, closed at first; the
+  // button's box is all the cards keep clear of, and the key opens over the map.
+  const [open, setOpen] = useState(false);
   return (
-    <div className="legend-wrap keep-clear">
-      <ul className="legend" aria-label="Map key">
-        <li>
-          <span className="sample" aria-hidden="true">
-            <span className="key" data-tone="add" />
-          </span>
-          Add bikes
-        </li>
-        <li>
-          <span className="sample" aria-hidden="true">
-            <span className="key" data-tone="remove" />
-          </span>
-          Remove bikes
-        </li>
-        <li>
-          <span className="sample">
-            <span className="key-mark">1</span>
-          </span>
-          Urgency rank
-        </li>
-        <li>
-          <span className="sample">
-            <span className="key-mark" data-anomaly="true">
-              !
+    <div className="legend-wrap keep-clear" data-open={open}>
+      <button
+        type="button"
+        className="key-toggle"
+        aria-expanded={open}
+        aria-controls="map-key"
+        onClick={() => setOpen(!open)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setOpen(false);
+        }}
+      >
+        Key
+      </button>
+      <div className="legend-body" id="map-key">
+        <ul className="legend" aria-label="Map key">
+          <li>
+            <span className="sample" aria-hidden="true">
+              <span className="key" data-tone="add" />
             </span>
-          </span>
-          Unusual trips
-        </li>
-      </ul>
-      {judged && (
-        <>
-          {/* The judge's marks, drawn as the real badges, in the same column as above. */}
-          <ul className="legend legend-judge" aria-label="The judge's marks">
-            <li>
-              <span className="sample" aria-hidden="true">
-                <span className="sound-mark sound-badge" data-sound="true">
-                  <VerdictGlyph sound />
-                </span>
+            Add bikes
+          </li>
+          <li>
+            <span className="sample" aria-hidden="true">
+              <span className="key" data-tone="remove" />
+            </span>
+            Remove bikes
+          </li>
+          <li>
+            <span className="sample">
+              <span className="key-mark">1</span>
+            </span>
+            Urgency rank
+          </li>
+          <li>
+            <span className="sample">
+              <span className="key-mark" data-anomaly="true">
+                !
               </span>
-              Sound agent reasoning
-            </li>
-            <li>
-              <span className="sample" aria-hidden="true">
-                <span className="sound-mark sound-badge" data-sound="false">
-                  <VerdictGlyph sound={false} />
+            </span>
+            Unusual trips
+          </li>
+        </ul>
+        {judged && (
+          <>
+            {/* The judge's marks, drawn as the real badges, in the same column as above. */}
+            <ul className="legend legend-judge" aria-label="The judge's marks">
+              <li>
+                <span className="sample" aria-hidden="true">
+                  <span className="sound-mark sound-badge" data-sound="true">
+                    <VerdictGlyph sound />
+                  </span>
                 </span>
-              </span>
-              Weak agent reasoning
-            </li>
-            <li>
-              <span className="sample" aria-hidden="true">
-                <span className="cite" data-facts="backed">
-                  <span className="cite-part">w1</span>
+                Sound agent reasoning
+              </li>
+              <li>
+                <span className="sample" aria-hidden="true">
+                  <span className="sound-mark sound-badge" data-sound="false">
+                    <VerdictGlyph sound={false} />
+                  </span>
                 </span>
-              </span>
-              Agent citation
-            </li>
-          </ul>
-          <p className="legend-click">Hover to see the LLM judge's evaluation</p>
-        </>
-      )}
+                Weak agent reasoning
+              </li>
+              <li>
+                <span className="sample" aria-hidden="true">
+                  <span className="cite" data-facts="backed">
+                    <span className="cite-part">w1</span>
+                  </span>
+                </span>
+                Agent citation
+              </li>
+            </ul>
+            <p className="legend-click">Hover to see the LLM judge's evaluation</p>
+          </>
+        )}
+      </div>
     </div>
   );
 }

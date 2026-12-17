@@ -1515,3 +1515,68 @@ def test_each_card_shows_the_judges_verdict_and_its_reasons_without_labels(
         page.keyboard.press("Escape")
         expect(box).to_be_hidden()
         expect(badge).to_be_focused()
+
+
+@pytest.mark.parametrize(
+    ("width", "height"), [(1024, 600), (1152, 650), (1280, 650), (1440, 760), (1920, 950)]
+)
+def test_no_card_covers_another_or_the_pages_labels_at_any_laptop_or_monitor_size(
+    page: playwright.sync_api.Page, base_url: str, width: int, height: int
+) -> None:
+    """The day's busiest hours on short windows, browser bars taken off: no card covers
+    another card, the day total, the map key, the hour's notice or the headline, and none
+    runs off the window; from 1152 wide none covers a station's dot either. Under 700px
+    tall the key folds into a button that opens it over the map without moving a card. A
+    window made smaller without a reload lays the cards out again."""
+    page.set_viewport_size({"width": width, "height": height})
+    clear = """() => {
+        const box = (e) => e.getBoundingClientRect();
+        const hit = (a, b) => !(a.right <= b.left || b.right <= a.left
+            || a.bottom <= b.top || b.bottom <= a.top);
+        const labels = [...document.querySelectorAll(".headline, .mapstage .hour-notice")]
+            .filter((e) => box(e).height > 0);
+        return [...document.querySelectorAll(".float")].flatMap((f) => {
+            const r = box(f), name = f.querySelector("h3").textContent;
+            return [
+                ...labels.filter((l) => hit(r, box(l))).map((l) => `${name} covers ${l.className}`),
+                ...(r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight
+                    ? [`${name} runs off the window`] : []),
+            ];
+        });
+    }"""
+
+    def problems(dots: bool) -> list[str]:
+        found = _layout(page)["problems"] + page.evaluate(clear)
+        return [p for p in found if dots or not p.endswith("covers a dot")]
+
+    for clock, shown in (
+        ("2026-12-10T07:00:00Z", "08:00"),
+        ("2026-12-10T09:00:00Z", "10:00"),
+        ("2026-12-10T10:00:00Z", "11:00"),
+    ):
+        page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour={clock}")
+        expect(page.get_by_role("heading", level=1)).to_contain_text(
+            f"Thursday 10 December, {shown}"
+        )
+        assert problems(dots=width >= 1152) == [], (width, shown)
+    key = page.get_by_role("button", name="Key")
+    if height < 700:
+        # The key starts folded; a click opens it over the map and no card moves.
+        expect(page.get_by_role("list", name="Map key")).to_be_hidden()
+        places = _layout(page)["places"]
+        key.click()
+        expect(page.get_by_role("list", name="Map key")).to_be_visible()
+        assert _layout(page)["places"] == places
+        key.press("Escape")
+        expect(key).to_have_attribute("aria-expanded", "false")
+    else:
+        expect(key).to_be_hidden()
+        expect(page.get_by_role("list", name="Map key")).to_be_visible()
+    if width == 1920:
+        # The last hour, 11:00, with the window dragged down to the smallest laptop size.
+        page.set_viewport_size({"width": 1024, "height": 600})
+        page.wait_for_function(
+            """() => [...document.querySelectorAll(".float")].every(
+                (f) => f.getBoundingClientRect().right <= innerWidth)"""
+        )
+        assert problems(dots=False) == [], "after a resize"
