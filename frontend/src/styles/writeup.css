@@ -170,16 +170,7 @@
 
 /* A design test's result, set in the text: named in the heading face, between hairlines. */
 .writeup .test-figure {
-  margin: 36px 0 40px;
-  padding: 28px 0 32px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-
-.writeup .test-figure figcaption {
-  margin-bottom: 18px;
-  font: 500 21px / 1.3 var(--serif);
-  color: var(--ink-soft);
+  margin: 28px 0 36px;
 }
 
 .writeup .test-figure p {

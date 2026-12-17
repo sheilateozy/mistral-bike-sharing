@@ -112,7 +112,7 @@ say how many riders are coming, so the agent knows how many bikes to add or take
 
 2\) Trips spot an abnormal station. When a station breaks, its bike count often just stands
 still, and a count that stands still stays inside the forecast's range. Its trips drop below
-their range instead. I checked this on 6 real stations that were shut or stopped working
+their range instead. I checked this on 6 stations that were shut or stopped working
 normally in November: checking the bike count missed every one, and checking trips caught
 them. More on this under [Stations with abnormal trips](#stations-with-abnormal-trips).
 
@@ -129,15 +129,11 @@ them. More on this under [Stations with abnormal trips](#stations-with-abnormal-
 
 #### What the covariates add
 
-I made the same forecasts again with no covariates at all,
-for 525 past hours (20 November to 11 December), at all 10 stations, 1 to 3 hours ahead:
-15,675 forecasts for each series. The covariates make pick-ups and returns more accurate,
-and add nothing clear to the bike count.
+I tested Timestral's accuracy with and without covariates, on 15,675 forecasts for each
+series. Covariates make pick-up and return forecasts about 2% more accurate, and make no
+clear difference to the bike count.
 
 [[test:covariates]]
-
-The code is in `src/velib/forecast/model/`: `inputs.py` builds what Timestral reads, and
-`forecaster.py` calls it.
 
 ## Which stations the agent looks at
 
