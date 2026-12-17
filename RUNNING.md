@@ -45,7 +45,7 @@ that day. It takes about 30 minutes, nearly all of it loading, and costs under $
    $load flows --archives data/archives --first 2026-11-23 --last 2026-12-07 --before 2026-12-08T00:00Z
    $load reference-load --folder data/backfill/reference --first 2026-11-01 --last 2026-12-31
    $load weather-load --folder data/backfill/weather/single_runs --first-run 2026-11-22T00:00Z --last-run 2026-12-07T21:00Z --before 2026-12-08T00:00Z
-   $load actuals --folder data/backfill/weather/actuals --first 2026-11-16 --last 2026-12-09
+   $load actuals --folder data/backfill/weather --first 2026-11-16 --last 2026-12-09
    uv run python - <<'PY'
    import asyncio, datetime
    from velib.collector.tables import hourly
@@ -81,18 +81,27 @@ Each script says at its top what it needs, and shows what it would change before
 1. **The cloud setup.** Make a private bucket for Terraform's state. Copy
    `infra/backend.hcl.example` to `infra/backend.hcl` and `infra/terraform.tfvars.example` to
    `infra/terraform.tfvars`, and fill them in. A new project takes two applies, because a login
-   needs its database role first: apply everything except `infra/logins.tf` and `infra/web.tf`,
-   then do step 2, then apply the rest.
+   needs its database role first. This is the first one: everything except `infra/logins.tf` and
+   `infra/web.tf`.
 
    ```bash
    gcloud storage buckets create gs://YOUR-PROJECT-ID-tfstate --location=europe-west9 --uniform-bucket-level-access
    gcloud storage buckets update gs://YOUR-PROJECT-ID-tfstate --versioning
    terraform -chdir=infra init -backend-config=backend.hcl
-   terraform -chdir=infra plan -out=setup.tfplan
+   ls infra/*.tf | grep -v -e logins.tf -e web.tf | xargs grep -h '^resource' |
+     awk -F'"' '{print "-target=" $2 "." $4}' |
+     xargs terraform -chdir=infra plan -input=false -out=setup.tfplan
    terraform -chdir=infra apply setup.tfplan
    ```
 
-2. **The collector,** which also makes the database's tables: `scripts/release/deploy.sh`
+2. **The collector,** which also makes the database's tables and roles: `scripts/release/deploy.sh`.
+   Then the second apply, for the logins:
+
+   ```bash
+   terraform -chdir=infra plan -out=logins.tfplan
+   terraform -chdir=infra apply logins.tfplan
+   ```
+
 3. **The hourly forecast:** `scripts/release/forecast_hourly.sh`
 4. **The hourly agent:** `scripts/logins/agent_job_secrets.sh PROJECT KUBE_CONTEXT .env`, then
    `scripts/release/deploy.sh --skip-collector` and `scripts/release/agent_job.sh`. It starts
