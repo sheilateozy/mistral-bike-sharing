@@ -29,14 +29,15 @@
   line-height: 1.2;
 }
 
-/* The choice a test settled. It closes every section, so it stays quiet: one shade above
-   the page, and the same width each time. */
+/* The choice a test settled. It closes every section, in the same strip each time: one shade above
+   the page, with a dashed edge that marks it as the conclusion. */
 .metric-result .final-design {
   display: flex;
   align-items: baseline;
   gap: 16px;
   margin-top: 40px;
   padding: 14px 20px;
+  border: 1.5px dashed var(--ink);
   border-radius: var(--radius);
   background: var(--raise);
   color: var(--ink-soft);
