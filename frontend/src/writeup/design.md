@@ -239,7 +239,9 @@ fails, the station gets no move, and the dashboard says so. The other stations c
 
 Each question has its own section on the [_Evaluation scores_](?page=scores) tab, with the numbers
 for every day the agent has run. Before the take-home week, the agent was run on
-development days, 5 to 11 December 2026. Every setting and instruction was worked out on
+development days, 5 to 11 December 2026. Each day ran on its own, from a fresh start:
+its hours in order, with no notes carried over from the day before. Only the live week runs
+as one unbroken stretch. Every setting and instruction was worked out on
 days that include them, so they are not a test set.
 
 **Is the forecast accurate?** Timestral is compared with the station's usual pattern: the
