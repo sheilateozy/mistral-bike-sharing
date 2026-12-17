@@ -113,18 +113,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.metric-result .saved-of-key {
-  margin-top: 10px;
-  color: var(--ink-faint);
-  font-size: 14px;
-}
-
-.metric-result .design-say {
-  margin-top: 28px;
-  color: var(--ink);
-  font-size: 17px;
-}
-
 .metric-result .design-scope {
   margin-top: 6px;
   color: var(--ink-faint);

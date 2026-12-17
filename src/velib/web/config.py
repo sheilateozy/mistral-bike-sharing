@@ -13,8 +13,9 @@ from velib.web.schemas import SourceName
 class WebSettings(pydantic_settings.BaseSettings):
     """Which sources the page offers, and how to reach each.
 
-    `sources` is the switch: a hosted reviewer build sets `WEB_SOURCES=["live"]`
-    and the development week is neither offered nor served. A source reads the
+    `sources` is the switch: the default is the live week only, and a week left out
+    is neither offered nor served. The cloud service (infra/web.tf) offers both
+    weeks. A source reads the
     database its own URL names (`postgresql+psycopg://` URLs) or, with none, the
     database the `database_*` parts name. A source with neither shows as not
     configured. The two may name the same database (in the cloud both read the

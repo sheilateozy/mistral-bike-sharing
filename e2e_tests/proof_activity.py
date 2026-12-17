@@ -33,13 +33,6 @@ class Proof:
         self.page.screencast.show_chapter(title, description=description, duration=seconds * 1000)
         self.page.wait_for_timeout(seconds * 1000 + 200)
 
-    def type_into(self, label: str, text: str) -> None:
-        """Type visibly into the field with this accessible label."""
-        field = self.page.get_by_label(label)
-        field.click()
-        field.press_sequentially(text, delay=60)
-        self.page.wait_for_timeout(800)
-
     def hold(self, seconds: float = 3) -> None:
         """Pause so the viewer can read the result."""
         self.page.wait_for_timeout(seconds * 1000)

@@ -367,7 +367,7 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
     assert (trace["model"], trace["turns"], trace["cost_usd"]) == ("mistral-large-4-0", 5, 0.0924)
     assert trace["system_prompt"] == scene.SYSTEM_PROMPT
     assert trace["context"] == scene.CONTEXT_A
-    assert trace["evals"] is None
+    assert "evals" not in trace
     # Run A saved its own settings: the trace reads them, not the code's.
     settings = trace["settings"]
     assert settings["saved_with_run"] is True

@@ -160,7 +160,7 @@ function AboutWeeks() {
           <strong>Development runs</strong>: Used to improve the agent.
         </span>
         <span>
-          <strong>Live runs</strong>: The take-home week, where agent ran live on unseen days.
+          <strong>Live runs</strong>: The take-home week, where the agent ran live on unseen days.
         </span>
       </span>
     </span>

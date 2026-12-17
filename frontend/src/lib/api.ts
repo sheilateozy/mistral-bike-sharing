@@ -191,9 +191,9 @@ export interface ToolStep {
   answer: SubmittedAnswer | null;
 }
 
-/** One answer the agent sent, accepted or refused; `move` is null on some older runs. */
+/** One answer the agent sent, accepted or refused. */
 export interface SubmittedAnswer {
-  move: Move | null;
+  move: Move;
   reason: Passage[];
   reports: Report[];
 }
@@ -245,7 +245,6 @@ export interface Trace {
   /** The clock hours of those runs, so the arrows can name where they go. */
   previous_run_clock: string | null;
   next_run_clock: string | null;
-  evals: null;
 }
 
 /** An answer from the API that wasn't a success; `message` is safe to show. */

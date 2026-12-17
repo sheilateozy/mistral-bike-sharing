@@ -58,7 +58,7 @@
   },
   "overrides": [
     {
-      "includes": ["**/src/lib/api.ts", "**/src/client/**"],
+      "includes": ["**/src/lib/api.ts"],
       "linter": {
         "rules": {
           "style": {

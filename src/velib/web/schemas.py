@@ -364,14 +364,12 @@ class Trace(pydantic.BaseModel):
     context: str
     steps: list[Step]
     decision: Decision | None
-    # Eval results (grounding, the trace judge) will go here; not built yet.
     # The station's nearest runs before and after this one in the same run set.
     previous_run: uuid.UUID | None
     next_run: uuid.UUID | None
     # The clock hours of those runs, so the arrows can name where they go.
     previous_run_clock: datetime.datetime | None
     next_run_clock: datetime.datetime | None
-    evals: None = None
 
 
 # --- The Scores view: a week's score rows (agent.evals) and what the agent decided ---

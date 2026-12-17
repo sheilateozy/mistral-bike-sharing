@@ -4,7 +4,6 @@
  * `page=scores` shows the run set's scores instead of its hours; `page=about`, the write-up of the
  * whole system with the tests behind its design (an old `page=design` link opens it too).
  * Live has one run set; development names its set by `label`. `cite` opens one cited tool call.
- * An old link's `source=scratch` reads as development.
  */
 import { useSyncExternalStore } from "react";
 
@@ -36,9 +35,7 @@ function subscribe(onChange: () => void): () => void {
 
 function parse(search: string): View {
   const params = new URLSearchParams(search);
-  const view = Object.fromEntries(KEYS.map((key) => [key, params.get(key)])) as unknown as View;
-  // The development week's old name, from links shared before the rename.
-  return view.source === "scratch" ? { ...view, source: "development" } : view;
+  return Object.fromEntries(KEYS.map((key) => [key, params.get(key)])) as unknown as View;
 }
 
 /** The view in the address bar; re-renders when it changes. */

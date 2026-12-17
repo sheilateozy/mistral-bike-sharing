@@ -191,7 +191,7 @@ function quoted(title: string): string {
 }
 
 /** What the run decided, in the operator's words: "Add 3 bikes by 11:00", "No move needed",
- * or "Reported “Faulty bikes” and “Access blocked”". */
+ * or "Reported “Station fault” and “Access blocked”". */
 function decidedText(run: Judged, part: "move" | "reports"): string | null {
   const decided = run.decided;
   if (decided === null) return null;

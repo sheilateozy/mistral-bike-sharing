@@ -1,6 +1,6 @@
 """The activity page in a real browser, against the real server and the development week's database.
 
-Start the server first (see the repo README's "Activity page" section), then:
+Start the server first (see src/velib/web/README.md), then:
 `uv run --project e2e_tests pytest e2e_tests --base-url http://127.0.0.1:8000`.
 The tests read the replay set `dev-job-check` (4 Dec 2026), and take what they
 expect from the API, so a rerun of that replay doesn't break them.
@@ -69,8 +69,7 @@ def test_the_hour_shows_in_paris_time_with_the_week_s_days_by_the_switch(
 def test_the_switch_names_the_two_weeks_and_the_i_says_what_each_is(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    # An old link that names the scratch source opens the development week.
-    page.goto(f"{base_url}/?source=scratch&label={SET}&hour={HOUR}")
+    page.goto(f"{base_url}/{PAGE}&hour={HOUR}")
     weeks = page.get_by_role("group", name="Runs")
     expect(weeks.get_by_role("button", name="Development runs", exact=True)).to_have_attribute(
         "aria-pressed", "true"
@@ -82,7 +81,7 @@ def test_the_switch_names_the_two_weeks_and_the_i_says_what_each_is(
     about.hover()
     expect(note).to_have_text(
         "Development runs: Used to improve the agent."
-        "Live runs: The take-home week, where agent ran live on unseen days."
+        "Live runs: The take-home week, where the agent ran live on unseen days."
     )
     page.keyboard.press("Escape")
     expect(note).to_be_hidden()
