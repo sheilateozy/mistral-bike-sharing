@@ -321,24 +321,6 @@ on the cluster has its folder in `deploy/`, and its image in `docker/`.
 
 ![The cloud setup. Inside a private network: a GKE Autopilot cluster runs the collector, the hourly forecast and the hourly agent; a Cloud SQL Postgres database has only a private address. Outside: the activity dashboard on Cloud Run, which reaches the database through the private network; and the outside services the cluster calls through Cloud NAT: the Vélib' and weather feeds, Mistral, Exa and Claude.](cloud.svg)
 
-### What runs where
-
-| Program                | Runs as                                    | When              | Machine                                                                                                                     | Its files                 |
-| ---------------------- | ------------------------------------------ | ----------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| Collector              | Kubernetes Deployment, 2 copies in 2 zones | All the time      | Autopilot's default nodes, 0.25 CPU each                                                                                    | `deploy/base/`            |
-| Forecast               | Kubernetes CronJob                         | 8 past every hour | Its own e2-standard-4 node, 3 CPUs and 8 GiB for the pod. Timestral's weights are in the image, so it never downloads them. | `deploy/forecast-hourly/` |
-| Agent, then its scores | Kubernetes CronJob                         | 8 past every hour | The forecast's node, 0.15 CPU. Up to 10 agent runs at once, as async tasks in 1 container.                                  | `deploy/agent-job/`       |
-| Activity dashboard     | Cloud Run, 1 to 2 copies                   | All the time      | 1 CPU                                                                                                                       | `infra/web.tf`            |
-| Database               | Cloud SQL, Postgres 17                     | All the time      | 1 CPU, 3.75 GB, a standby in a second zone                                                                                  | `infra/database.tf`       |
-
-The forecast and the agent are 2 jobs, not 1, because they need different machines:
-Timestral needs a 1.2 GB image and several CPUs, and the agent needs little. Neither calls
-the other. Each takes the hour as its only input and waits in the database for what it
-needs.
-
-The schedules cover the take-home week, 12 to 18 December 2026, Paris time. It ends with 2 one-off jobs: one stops the collectors at 01:15 on 19 December, and one writes the
-last scores at 01:25.
-
 ### An hour, minute by minute
 
 ![An hour on a timeline. At 7.5 minutes past, the collector finishes the hour's rows. At 8 past, the forecast and agent jobs start. The forecast waits for the rows until 20 past, and stops itself at 35 past. The agent waits for the forecast until 25 past; its runs are stopped at 35 past, and the job is stopped at 40 past.](one-hour.svg)
