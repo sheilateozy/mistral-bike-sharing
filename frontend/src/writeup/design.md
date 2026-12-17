@@ -417,8 +417,8 @@ hand, and each one refuses a Git tree with uncommitted changes.
 
 A fresh setup goes in this order:
 
-1. **Cloud setup:** `terraform -chdir=infra apply`, after creating the state bucket (see
-   "Run it yourself" below). The database logins wait for step 2.
+1. **Cloud setup:** `terraform -chdir=infra apply`, after creating, by hand, the bucket that holds Terraform's state
+   (`infra/backend.hcl.example`). The database logins wait for step 2.
 2. **Collector and migrations:** `scripts/release/deploy.sh` builds the image, runs every
    database migration as a Job, then starts the collectors.
 3. **Logins:** a second Terraform apply makes the `agent`, `llm_station` and `web` logins.

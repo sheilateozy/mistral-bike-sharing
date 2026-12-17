@@ -57,7 +57,6 @@
   <text x="660" y="324" font-size="15" fill="#e8edf4">Mistral: the agent</text>
   <text x="660" y="352" font-size="15" fill="#e8edf4">Exa: web search</text>
   <text x="660" y="380" font-size="15" fill="#e8edf4">Claude: the judges</text>
-  <text x="660" y="404" font-size="12" fill="#8fa3bd">reached only through Cloud NAT</text>
 
   <!-- page -->
   <rect x="62" y="430" width="250" height="100" rx="10" fill="#ffffff" fill-opacity="0.07"/>
@@ -67,8 +66,6 @@
   <path d="M312 470C366 470 362 330 402 316" fill="none" stroke="#7f93b0" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
   <text x="372" y="440" font-size="12" fill="#8fa3bd">read-only login,</text>
   <text x="372" y="456" font-size="12" fill="#8fa3bd">into the private network</text>
-  <path d="M660 480H320" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="660" y="476" font-size="15" fill="#e8edf4">A reviewer's browser</text>
 
   <!-- supporting -->
   <line x1="24" y1="584" x2="856" y2="584" stroke="#2f4262"/>
