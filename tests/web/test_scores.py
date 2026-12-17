@@ -791,3 +791,20 @@ async def test_a_day_with_no_row_of_its_own_reads_a_set_row_of_that_day_alone(
     )
     assert _scores(client, f"{PATH}&day=2026-12-04")["forecast"] is not None
     assert _scores(client, f"{PATH}&day=2026-12-05")["forecast"] is None
+
+
+async def test_a_day_s_own_row_wins_over_a_set_row_of_that_day_alone(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    whole = _accuracy(5.2, 1, "2026-12-04", "2026-12-04")
+    own = whole | {"bikes": _accuracy(1.5, 1, "", "")["bikes"]}
+    await _save(
+        evals,
+        [
+            _row("forecast_accuracy", None, whole),
+            _row("forecast_accuracy", None, own, paris_day=DAY_ONE),
+        ],
+    )
+    day = _scores(client, f"{PATH}&day=2026-12-04")["forecast"]
+    assert day["rows"][0]["more_accurate"][0] == 1.5
+    assert _scores(client)["forecast"]["rows"][0]["more_accurate"][0] == 5.2

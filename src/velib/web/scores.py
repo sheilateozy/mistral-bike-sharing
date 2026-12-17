@@ -412,9 +412,10 @@ def _paris_day(clock: datetime.datetime) -> datetime.date:
 
 
 def _in_scope(row: _Row, day: datetime.date) -> bool:
-    """Whether `row` belongs to Paris day `day` alone: a day's row by its day, a run's row
-    by its hour. The set's whole-period total is never a day's. Forecast rows are chosen
-    apart, by `_accuracy`.
+    """Whether `row` belongs to Paris day `day` alone.
+
+    A day's row counts by its day, a run's row by its hour. The set's whole-period total
+    is never a day's. Forecast rows are chosen apart, by `_accuracy`.
     """
     if row.metric in ("period_saves", "forecast_accuracy"):
         return False
