@@ -5,7 +5,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 32px;
-  margin-top: 32px;
+  margin-top: 27px;
 }
 
 .gains dt {
@@ -100,11 +100,13 @@
 
 /* The choice a test settled. It closes every section, in the same strip each time: one shade above
    the page, with a dashed edge that marks it as the conclusion. */
-.metric-result .final-design {
+/* The gap above the results and the gap above the decision are the same, 28px;
+   it also overrides the 12px top margin every paragraph in a figure gets. */
+.writeup .test-figure .metric-result .final-design {
   display: flex;
   align-items: baseline;
   gap: 14px;
-  margin-top: 32px;
+  margin: 28px 0 12px;
   padding: 14px 20px;
   border: 1.5px dashed var(--ink);
   border-radius: var(--radius);
