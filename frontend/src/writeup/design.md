@@ -147,22 +147,18 @@ For each station, code takes the bike count there now and plays the next 3 hours
 turned away. A rider is turned away when they come for a bike and the station is empty, or
 come to return one and it's full.
 
-The agent runs on every station where at least 1 rider is expected to be turned away. Stations where more riders would be
-turned away come first in the list, because they're the most urgent.
+The agent runs on every station where at least 1 rider is expected to be turned away. Stations are also ranked by how many
+riders would be turned away, to give the operator a list in order of urgency.
 
 Quiet hours, especially at night, can have no agent runs at all.
 
 #### B. Stations that are abnormal
 
 These are stations whose trips have just done something
-Timestral didn't expect. Code takes Timestral's trip forecasts from 3 hours ago, and compares
-their range with the real trips in those 3 hours. That gives 2 possibilities:
-
-- **Gone quiet:** real pick-ups and returns are at or below the low end of
-  Timestral's range, its 5% level, which real trips should rarely reach. A station that
-  should be busy has almost nobody using it.
-- **Surge:** real pick-ups are above the high end of Timestral's range, its 95% level,
-  which they should rarely pass. Many more riders than usual took bikes.
+Timestral didn't expect. Code compares the real trips with
+Timestral's trip forecasts. A station is abnormal when its trips fall to the low end of
+Timestral's range (its 5% level) or below, or its pick-ups rise above the high end (its 95%
+level).
 
 ### Step 3: The agent runs
 
