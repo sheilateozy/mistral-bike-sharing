@@ -252,11 +252,6 @@ frozen for 4 hours, with no trips.
 These runs also used Claude Opus 5.5, not Mistral Large 4: 3 runs of each hour. 5 hours are a
 spot check, not a rate. The test is in `src/velib/evals/experiments/report_cases/`.
 
-#### A note for the next run
-
-Each run starts knowing nothing. So it leaves a note of at most
-150 words for the next run at that station.
-
 ## How it's checked
 
 Each question has its own section on the [_Evaluation scores_](?page=scores) tab, with the numbers
@@ -264,7 +259,7 @@ for every day the agent has run.
 
 Before the take-home week, the agent was run on
 development days, 5 to 11 December 2026. Each day ran on its own, from a fresh start:
-its hours in order, with no notes carried over from the day before. Only the live week runs
+its hours in order, with no answers carried over from the day before. Only the live week runs
 as one unbroken stretch. Every setting and instruction was worked out on
 days that include them, so they are not a test set.
 
