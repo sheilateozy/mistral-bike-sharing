@@ -20,7 +20,7 @@ When a station is empty or full, riders are turned away, and that costs Vélib' 
 leave: yearly subscribers fell from 530,000 to 391,000 in a year
 ([press, July 2026](https://lebonbon.fr/paris/news/trouver-velib-marche-reve-bientot-realite/)).
 And the operator pays fines: under
-[its contract](https://agemob.fr/wp-content/uploads/2023/02/Marche-public-Velib-2026.zip),
+its contract,
 it is fined every week for stations that are often empty or often full, and the rule gets
 stricter on 1 January 2027. Fines came to €685,000 in 2025
 ([Agemob, April 2026](https://agemob.fr/wp-content/uploads/2026/05/16-04-2026-Comites-des-usagers.zip)).
