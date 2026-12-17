@@ -32,7 +32,7 @@ from velib.agent.review import model
 from velib.agent.review.config import ReviewSettings
 from velib.agent.review.station import prompt
 from velib.agent.review.tools import sql
-from velib.evals.experiments import cases
+from velib.evals.experiments import cases, one_hour
 from velib.evals.experiments.no_proposal import __main__ as command
 from velib.evals.experiments.no_proposal import task as no_proposal
 
@@ -145,10 +145,10 @@ def experiment(
         llm_database_url=pydantic.SecretStr(database_url),
     )
     monkeypatch.setenv("DATABASE_URL", database_url)
-    monkeypatch.setattr(command, "get_review_settings", lambda: settings)
-    monkeypatch.setattr(command.login, "check_query_login", login_is_narrow)
-    monkeypatch.setattr(command.model, "make_mistral_client", mistral_client)
-    monkeypatch.setattr(command.model, "MistralChatModel", lambda _client: chat)
+    monkeypatch.setattr(one_hour, "get_review_settings", lambda: settings)
+    monkeypatch.setattr(one_hour.login, "check_query_login", login_is_narrow)
+    monkeypatch.setattr(one_hour.model, "make_mistral_client", mistral_client)
+    monkeypatch.setattr(one_hour.model, "MistralChatModel", lambda _client: chat)
     monkeypatch.setattr(anthropic, "AsyncAnthropic", no_claude)
     monkeypatch.setattr(command, "CASES", (CASE,))
     return built
