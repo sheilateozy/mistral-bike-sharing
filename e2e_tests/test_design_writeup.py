@@ -122,10 +122,12 @@ def test_a_link_to_a_section_scrolls_to_its_heading(
 ) -> None:
     """Headings carry GitHub-style anchors, and a link to one lands on it."""
     page.goto(f"{base_url}/{PAGE}")
-    target = page.get_by_role("heading", level=4, name="A design I tested and dropped")
-    expect(target).to_have_attribute("id", "a-design-i-tested-and-dropped")
+    target = page.get_by_role("heading", level=4, name="Where pick-ups and returns come from")
+    expect(target).to_have_attribute("id", "where-pick-ups-and-returns-come-from")
     expect(target).not_to_be_in_viewport()
-    page.get_by_role("article").get_by_role("link", name="tested and dropped").first.click()
+    page.get_by_role("article").get_by_role(
+        "link", name="Where pick-ups and returns come from"
+    ).click()
     expect(target).to_be_in_viewport()
 
 
