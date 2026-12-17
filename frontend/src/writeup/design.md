@@ -78,14 +78,19 @@ Timestral forecasts 3 things for each station, for each of the next 3 hours:
 **Where pick-ups and returns come from.** Vélib' publishes no trips. Its feed only says
 how many bikes are at each station, about once a minute. So trips are worked out from how that
 count changes, reading by reading. A fall of 2 is 2 pick-ups, and a rise of 2 is 2 returns.
-A change of 10 or more within 5 minutes is a truck, so it's left out.
 
-An empty station shows 0 pick-ups, but that doesn't mean nobody wanted a bike. If Timestral
-saw that 0, it would learn that the hour is quiet, when it may be the busiest of the day. So
-an hour where the station was empty for a short while has its pick-ups scaled up to a full
-hour. An hour where it was empty for more than 15 minutes has them marked unknown, never 0,
-and Timestral forecasts around the gap. Returns work the same way, with a full station. At
-the 10 stations, about 13% of hours have their pick-ups or returns unknown.
+A pick-up can only happen when there's a bike to take. So when a station is empty, its
+pick-ups drop to 0, even if riders keep coming for a bike. Those riders leave no trace in
+the feed. If Timestral learned from that 0, it would think the hour was quiet, when it may
+have been the busiest of the day, and it would forecast too few pick-ups the next time.
+
+So each hour's count is fixed before Timestral sees it. If the station was empty for only a
+short while, the pick-ups it did see are scaled up to a full hour. For example, 5 pick-ups
+in the 50 minutes it had bikes count as 6. If it was empty for more than 15 minutes, there's
+too little left to scale from. So that hour's pick-ups are marked unknown, and Timestral
+forecasts around the gap. Returns work the same way: a full station has no free dock, so
+riders can't return a bike there. At the 10 stations, about 13% of hours have their
+pick-ups or returns unknown.
 
 **Why forecast trips, and not just bikes.** The bike count says which way a station is
 heading and when it gets there. But it can't size a move. The count stops at 0 and at the
