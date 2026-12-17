@@ -77,7 +77,7 @@ _ACTUALS_DAYS = 14
 _DAY = datetime.timedelta(days=1)
 
 _SERIES_PARAMS = {
-    **weather._GRID_PARAMS,
+    **weather.GRID_PARAMS,
     "models": "meteofrance_seamless",
     "minutely_15": ",".join(weather.MINUTELY_COLUMNS.values()),
     "hourly": "precipitation_probability,cloud_cover",
@@ -170,8 +170,10 @@ def _series_rows(known_at: datetime.datetime, body: bytes) -> list[dict[str, Any
 
     Raises pydantic.ValidationError if the answer isn't the shape the collector accepts.
     """
-    return weather._forecast_rows(
-        known_at, weather._MAIN.validate_json(body), weather._PROBABILITY.validate_json(body)
+    return weather.forecast_rows(
+        known_at,
+        weather.MAIN_FORECAST.validate_json(body),
+        weather.PROBABILITY_FORECAST.validate_json(body),
     )
 
 

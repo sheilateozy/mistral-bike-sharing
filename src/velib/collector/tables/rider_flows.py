@@ -71,7 +71,7 @@ def _truck_steps(stamps: list[datetime.datetime], bikes: list[int]) -> set[int]:
 
 
 def flow_rows(
-    readings: Iterable[fifteen_minutes._Reading],
+    readings: Iterable[fifteen_minutes.Reading],
     first_mark: datetime.datetime,
     last_mark: datetime.datetime,
 ) -> list[dict[str, object]]:
@@ -94,7 +94,7 @@ def flow_rows(
         counts = bikes[station_id]
         trucks = _truck_steps(station_stamps, counts)
         for step in range(1, len(counts)):
-            mark = fifteen_minutes._mark_of(station_stamps[step])
+            mark = fifteen_minutes.mark_of(station_stamps[step])
             if (
                 not first_mark <= mark <= last_mark
                 or station_stamps[step] - station_stamps[step - 1] > MAX_GAP

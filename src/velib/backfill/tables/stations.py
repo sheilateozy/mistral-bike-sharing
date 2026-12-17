@@ -1,6 +1,6 @@
 """Backfill `station_status_15min` from the public minute archive, one UTC day at a time.
 
-The rows are built by the collector's own tidy rule (`fifteen_minutes._rows`): the same
+The rows are built by the collector's own tidy rule (`fifteen_minutes.mark_rows`): the same
 15-minute UTC marks, the same snapshot of the newest reading, the same blank
 counts when that reading is more than 5 minutes old, the same `is_dead` and
 `readings_*`. Only where the readings come from differs. Nothing is filled in: a
@@ -69,11 +69,13 @@ def build_day(root: pathlib.Path, day: datetime.date, before: datetime.datetime)
             root, slice_first - fifteen_minutes.STEP, slice_last
         )
         refused += slice_refused
-        by_mark: dict[datetime.datetime, list[fifteen_minutes._Reading]] = {}
+        by_mark: dict[datetime.datetime, list[fifteen_minutes.Reading]] = {}
         for reading in readings:
-            by_mark.setdefault(fifteen_minutes._mark_of(reading.stamp), []).append(reading)
+            by_mark.setdefault(fifteen_minutes.mark_of(reading.stamp), []).append(reading)
         rows += [
-            row for mark in sorted(by_mark) for row in fifteen_minutes._rows(mark, by_mark[mark])
+            row
+            for mark in sorted(by_mark)
+            for row in fifteen_minutes.mark_rows(mark, by_mark[mark])
         ]
         slice_first = slice_last + fifteen_minutes.STEP
     return [Batch(minute_archive.SOURCE, rows, refused)] if rows else []
@@ -108,7 +110,7 @@ async def backfill_stations(
     faster), at most `build_ahead` of them waiting in memory, and loaded one after
     another, `pause_seconds` apart, so the collector is never starved of the database.
     """
-    if fifteen_minutes._floor(before) != before:
+    if fifteen_minutes.quarter_floor(before) != before:
         raise ValueError(f"{before.isoformat()} is not on a quarter hour")
     lock = bulk_save.only_run(session_factory, StationStatus) if bulk else contextlib.nullcontext()
     async with lock:

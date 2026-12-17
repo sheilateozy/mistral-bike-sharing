@@ -65,8 +65,8 @@ def _storable(rows: list[dict[str, object]]) -> list[dict[str, object]]:
 
 
 async def _readings(
-    mark: datetime.datetime, *, store: ObjectStore, seen: dict[str, fifteen_minutes._Reading | None]
-) -> list[fifteen_minutes._Reading]:
+    mark: datetime.datetime, *, store: ObjectStore, seen: dict[str, fifteen_minutes.Reading | None]
+) -> list[fifteen_minutes.Reading]:
     """Every readable raw file `flow_rows` needs for `mark`, oldest first.
 
     `seen` holds the files earlier marks of this run already read, by name;
@@ -81,7 +81,7 @@ async def _readings(
         del seen[name]
     for name in names:
         if name not in seen:
-            seen[name] = await fifteen_minutes._read_reading(store, name)
+            seen[name] = await fifteen_minutes.read_reading(store, name)
     return [reading for name in names if (reading := seen[name]) is not None]
 
 
@@ -106,15 +106,15 @@ async def keep_up(
         newest = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(Flow.ts)))
     if newest is None:
         names = await store.list_names(STATUS_PREFIX)
-        stamps = (stamp for name in names if (stamp := fifteen_minutes._stamp_of(name)) is not None)
+        stamps = (stamp for name in names if (stamp := fifteen_minutes.stamp_of(name)) is not None)
         oldest = next(stamps, None)
         if oldest is None:
             return
-        mark = fifteen_minutes._mark_of(oldest)
+        mark = fifteen_minutes.mark_of(oldest)
     else:
         mark = newest + rider_flows.WINDOW
-    latest = fifteen_minutes._floor(beat - SETTLED_AFTER)
-    seen: dict[str, fifteen_minutes._Reading | None] = {}
+    latest = fifteen_minutes.quarter_floor(beat - SETTLED_AFTER)
+    seen: dict[str, fifteen_minutes.Reading | None] = {}
     while mark <= latest:
         readings = await _readings(mark, store=store, seen=seen)
         rows = _storable(rider_flows.flow_rows(readings, mark, mark))
