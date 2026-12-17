@@ -112,6 +112,23 @@ a {
   line-height: 1.1;
 }
 
+/* A quiet line under the hour while its scores are on the way. It hangs in the gap below
+   the title, so it comes and goes without moving the map or the cards. */
+.headline-title {
+  position: relative;
+}
+
+.scores-pending {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 14px;
+  white-space: nowrap;
+  color: var(--ink-faint);
+}
+
 .dev-controls {
   display: flex;
   align-items: center;

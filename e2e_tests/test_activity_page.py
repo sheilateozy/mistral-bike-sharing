@@ -1580,3 +1580,44 @@ def test_no_card_covers_another_or_the_pages_labels_at_any_laptop_or_monitor_siz
                 (f) => f.getBoundingClientRect().right <= innerWidth)"""
         )
         assert problems(dots=False) == [], "after a resize"
+
+
+def test_an_ended_hour_says_its_scores_are_pending_until_they_come_or_a_day_passes(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """Made-up answers, in the browser only: an hour that ended an hour ago with its agent
+    decisions not yet judged says so under its title, without moving the map; the line goes
+    once a re-read brings the scores, and on its own once the hour ended a day ago."""
+    clock = "2026-12-10T09:00:00Z"
+    ended = datetime.datetime(2026, 12, 17, 3, 0, tzinfo=datetime.UTC)
+    scored = {"yet": False}
+
+    def unjudged(route: playwright.sync_api.Route) -> None:
+        response = route.fetch()
+        hour = response.json()
+        hour["finished_at"] = ended.isoformat()
+        if not scored["yet"]:
+            for station in hour["stations"]:
+                if station["decision"] and station["decision"]["source"] == "agent":
+                    station["decision"]["move_verdict"] = None
+        route.fulfill(response=response, json=hour)
+
+    page.clock.install(time=ended + datetime.timedelta(hours=1))
+    page.set_viewport_size({"width": 1440, "height": 760})
+    page.route("**/api/sources/development/hours/**", unjudged)
+    page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour={clock}")
+    pending = _headline(page).get_by_text("Evaluation scores pending")
+    expect(pending).to_be_visible()
+    where = "() => JSON.stringify(document.querySelector('.mapstage').getBoundingClientRect())"
+    stage = page.evaluate(where)
+    # The scores come: the next re-read brings them and the line goes; the map stays put.
+    scored["yet"] = True
+    page.clock.fast_forward("00:31")
+    expect(pending).to_have_count(0)
+    assert page.evaluate(where) == stage
+    # Unjudged again, but the hour ended more than a day ago: nothing is pending any more.
+    scored["yet"] = False
+    page.reload()
+    expect(pending).to_be_visible()
+    page.clock.fast_forward("24:00:00")
+    expect(pending).to_have_count(0)
