@@ -10,10 +10,14 @@ import pytest
 
 from tests.agent_evals.test_grounding import ANSWER, CLOCK, MESSAGES, RUN, _call, _run, _tool
 from velib.agent.evals import claude, eval_rows, trace_judge
-from velib.agent.evals.trace_judge import SoundVerdict, Verdict
+from velib.agent.evals.trace_judge import Crowd, SoundVerdict, Verdict
 from velib.agent.review.station.prompt import LOOKUP_TOOLS
 
+NO_CROWD = Crowd(
+    event="none", times="none", people="neither", bikes="no clear effect", supports="neither"
+)
 SOUND = SoundVerdict(
+    crowd=NO_CROWD,
     move=Verdict(verdict="sound", reasons="The concert [w1] is new and near."),
     reports=Verdict(verdict="sound", reasons="Nothing points to a problem [q1]."),
 )
@@ -70,7 +74,7 @@ def test_the_instructions_are_the_specs_word_for_word() -> None:
     assert "in at most 3 short sentences" in told
     # The example of the count stuck at 3 is gone.
     assert "stuck at 3" not in told
-    assert trace_judge.PROMPT_VERSION == "judge-2026-12-17.7"
+    assert trace_judge.PROMPT_VERSION == "judge-2026-12-17.8"
 
 
 async def test_one_call_sends_the_instructions_then_the_runs_own_saved_instructions() -> None:
@@ -192,12 +196,18 @@ async def test_a_cut_off_answer_is_asked_once_more_and_a_refusal_means_no_verdic
         await trace_judge.judge(_run(), _Judge(claude.Refused("cyber")))
 
 
-def test_move_then_reports_each_with_the_verdict_before_the_reasons_all_required() -> None:
+def test_crowd_then_move_then_reports_each_with_the_verdict_before_the_reasons_all_required() -> (
+    None
+):
     schema = SoundVerdict.model_json_schema()
     one = Verdict.model_json_schema()
 
-    assert list(schema["properties"]) == ["move", "reports"]
-    assert schema["required"] == ["move", "reports"]
+    assert list(schema["properties"]) == ["crowd", "move", "reports"]
+    assert schema["required"] == ["crowd", "move", "reports"]
+    # Where the crowd goes comes before which way that moves bikes, and that before what it supports.
+    assert list(Crowd.model_json_schema()["properties"]) == [
+        *("event", "times", "people", "bikes", "supports")
+    ]
     assert list(one["properties"]) == ["verdict", "reasons"]
     assert one["required"] == ["verdict", "reasons"]
     assert one["properties"]["verdict"]["enum"] == ["sound", "not_sound"]
@@ -235,6 +245,7 @@ WORDING = {
     "judge-2026-12-16.5": "f0169db6c398c34d2162a43bda9d1b1bd34899152565dd363172a978f9e1b9f0",
     "judge-2026-12-16.6": "5d237468f86f181ead2ac13b31b737781c729008ca7f24e22adca346385cc7e4",
     "judge-2026-12-17.7": "1cebc97ea662de47807d0fe1b36b79a3e0ee7adf6bb8ae44ab0f5c7017a0371f",
+    "judge-2026-12-17.8": "f3455661d3d93996beb9833a9b47ff7a897dc37e87663c4a03505f76a75de247",
 }
 
 
@@ -296,6 +307,7 @@ def test_the_reasons_name_evidence_in_words_never_by_its_label() -> None:
 def test_a_saved_verdict_loses_any_bracket_of_labels_only(written: str, saved: str) -> None:
     """A safety net: the label goes with the space before it; the verdict is never refused."""
     verdict = SoundVerdict(
+        crowd=NO_CROWD,
         move=Verdict(verdict="sound", reasons=written),
         reports=Verdict(verdict="not_sound", reasons=written),
     )

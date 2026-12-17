@@ -3,7 +3,8 @@
 The trace judge (spec, "The trace judge"): Claude Sonnet 5.5 reads one whole run and
 answers one question twice: one verdict for the move and one for the reports, each
 "sound" or "not_sound" with its reasons. Filing no report is a decision too, so both
-are answered for every run. The agent runs on a Mistral model, so the judge is from another family.
+are answered for every run. Before them it fills in which way an event's crowd moves
+bikes, so that it works that out itself instead of taking the agent's word. The agent runs on a Mistral model, so the judge is from another family.
 
 One `messages.parse()` call per run, through `claude`: thinking on (the model's
 default) at effort high, 16,000 tokens for the thinking and the answer. The system
@@ -34,7 +35,7 @@ from velib.agent.review.station.answer import strip_citations
 from velib.agent.review.station.prompt import LOOKUP_TOOLS
 from velib.agent.review.station.task import SUBMIT_DECISION
 
-PROMPT_VERSION: Final = "judge-2026-12-17.7"
+PROMPT_VERSION: Final = "judge-2026-12-17.8"
 EFFORT: Final[claude.Effort] = "high"
 MAX_TOKENS: Final = 16_000
 
@@ -90,6 +91,7 @@ Sound. The station is full in a busy hour. The agent makes two queries and one s
 
 # Your answer
 
+- crowd: fill this in first, for a changed move. If what it supports is the opposite of the agent's change, the move is not_sound (check 3). For a kept move, event and times are 'none', people and supports are 'neither', and bikes is 'no clear effect'.
 - move: checks 1 to 5. reports: checks 6 and 7. Checks 8 and 9 count for the one they touched. For each, give a verdict and reasons.
 - verdict: "sound" or "not_sound".
 - reasons: the evidence in the run that decides the verdict, in at most 3 short sentences of plain English. Never write a source label such as [q2] or [w1]: name the evidence in words, such as 'the station's trips since 14:00' or 'a news page about the march'. The reader has never seen these checks: say what went wrong in plain words, and never write a check number, a turn number or the word "code". Call the number the agent was given "the proposed move". If the verdict is "not_sound", start with the mistake that decides it. If the verdict is "sound", say what makes the decision right, in the same plain words."""
@@ -123,9 +125,47 @@ class Verdict(pydantic.BaseModel):
     )
 
 
-class SoundVerdict(pydantic.BaseModel):
-    """The judge's answer: the move's verdict, then the reports'. Both required."""
+class Crowd(pydantic.BaseModel):
+    """Which way the event behind a changed move pushes bikes, worked out before the verdict.
 
+    Without it the judge believed an agent that read a show's audience going home as bikes
+    coming in. Used to think with, never saved.
+    """
+
+    event: str = pydantic.Field(
+        description="The event or incident the change rests on most, or 'none'."
+    )
+    times: str = pydantic.Field(
+        description="When it starts and ends, and the hour of this run, in Paris time."
+    )
+    people: Literal["arriving at the place", "leaving the place", "neither"] = pydantic.Field(
+        description=(
+            "What its crowd does in the part of the next 3 hours the change is for. Before the "
+            "start they arrive. After the end they leave."
+        )
+    )
+    bikes: Literal["returned to the station", "taken from the station", "no clear effect"] = (
+        pydantic.Field(
+            description=(
+                "Arriving people return bikes near the place. Leaving people take bikes from "
+                "near the place."
+            )
+        )
+    )
+    supports: Literal[
+        "adding more or removing fewer", "removing more or adding fewer", "neither"
+    ] = pydantic.Field(
+        description=(
+            "Follows from bikes alone: bikes taken support adding more or removing fewer; "
+            "bikes returned support removing more or adding fewer."
+        )
+    )
+
+
+class SoundVerdict(pydantic.BaseModel):
+    """The judge's answer: the crowd, the move's verdict, then the reports'. All required."""
+
+    crowd: Crowd
     move: Verdict
     reports: Verdict
 

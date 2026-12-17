@@ -22,7 +22,7 @@ from velib.agent import tables
 from velib.agent.evals import __main__ as evals_command
 from velib.agent.evals import claude, judges, table
 from velib.agent.evals.table import Eval
-from velib.agent.evals.trace_judge import SoundVerdict, Verdict
+from velib.agent.evals.trace_judge import Crowd, SoundVerdict, Verdict
 from velib.agent.job.run import RunSet
 from velib.agent.review.loop import RunRecord
 from velib.models import Station
@@ -32,6 +32,9 @@ T = utc(12, 4, 8)
 NOW = T + datetime.timedelta(minutes=30)
 LABEL = "judge-test"
 SOUND = SoundVerdict(
+    crowd=Crowd(
+        event="none", times="none", people="neither", bikes="no clear effect", supports="neither"
+    ),
     move=Verdict(verdict="sound", reasons="The concert [w1] is new and near."),
     reports=Verdict(verdict="sound", reasons="Nothing points to a problem."),
 )
