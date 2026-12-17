@@ -205,11 +205,11 @@ label right after the fact it backs.
 
 #### A design I tested and dropped
 
-At first, code proposed each bike move, and the agent only decided whether to keep or change
+At first, a code calculation proposed each bike move, and the agent only decided whether to keep or change
 it. The code took Timestral's forecasts, tried every possible combination of bikes to add or remove, and kept
 the one that should turn away the fewest riders.
 
-I tested this first, and research backs the idea. In
+I tested this first because research backed the idea. In
 [AI Agents for Inventory Control](https://arxiv.org/abs/2602.12631) (2026), an LLM that saw a
 calculation's stock order and could change it did better than the calculation alone, and
 better than the LLM working out the order by itself.
