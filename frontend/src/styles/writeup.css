@@ -159,6 +159,22 @@
   }
 }
 
+/* A list inside a list item is detail to glance through: smaller, quieter, in 2 columns. */
+.writeup li ul {
+  columns: 2;
+  column-gap: 32px;
+  margin: 4px 0 14px;
+  padding-left: 18px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.writeup li li {
+  margin: 0 0 4px;
+  break-inside: avoid;
+}
+
 /* Diagrams run a little wider than the text, on their own ground. */
 .writeup .diagram {
   display: block;

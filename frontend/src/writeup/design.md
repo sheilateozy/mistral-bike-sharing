@@ -179,13 +179,19 @@ The agent has 3 tools:
   any tables.
 
   The alternative was a few tools that each return a predetermined calculation. I decided
-  against limiting the agent to those, because the database holds many kinds of data
-  (bikes and free docks; pick-ups and returns, per hour and per 15 minutes; truck moves;
-  whether the station is open and lets riders take or return bikes; what riders wanted
-  while it was empty or full; nearby stations and how empty or full they were; trips over
-  the whole network; each station's name, place and number of docks; the calendar and
-  holidays; past weather). No predetermined tools could cover every analysis that might
-  help the agent.
+  against limiting the agent to those, because the database holds many kinds of data:
+  - Bikes and free docks
+  - Pick-ups and returns, per hour and per 15 minutes
+  - Truck moves
+  - Whether the station is open and lets riders take or return bikes
+  - What riders wanted while it was empty or full
+  - Nearby stations and how empty or full they were
+  - Trips over the whole network
+  - Each station's name, place and number of docks
+  - The calendar and holidays
+  - Past weather
+
+  No predetermined tools could cover every analysis that might help the agent.
 
   The runs show the agent using this freedom. Across the development runs, it wrote 1,078 queries.
   2 in 3 queries joined tables, and between them they read

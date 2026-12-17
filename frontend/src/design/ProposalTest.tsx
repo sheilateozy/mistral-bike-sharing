@@ -42,9 +42,7 @@ export function ProposalTest() {
           );
         })}
       </dl>
-      <p className="design-scope">
-        {`Over ${given.runs} agent runs each way, on ${found.days.length} development days, on Mistral Large 4.`}
-      </p>
+      <p className="design-scope">{`Over ${given.runs} agent runs`}</p>
       <FinalDesign>The agent chooses the bike move itself</FinalDesign>
     </TestFigure>
   );

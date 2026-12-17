@@ -177,7 +177,7 @@ def test_each_design_test_sits_in_the_write_up_beside_its_choice(
         ]
     )
     expect(proposal).not_to_contain_text("Each bar is")
-    expect(proposal).to_contain_text("Over 110 agent runs each way")
+    expect(proposal).to_contain_text("Over 110 agent runs")
     # Each sits in the section of the text that makes its choice.
     heading_before = """figure => {
         let node = figure.previousElementSibling;
