@@ -297,27 +297,15 @@ event.
 I took 5 station hours, and fixed the right answer for each before any run. In 4, the data is
 real as it is. In 1, I planted a fault.
 
-| Case                        | What the agent sees                                                                                                    | Right answer                                                                       |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Frozen station              | The station's count doesn't move for 4 hours, and it has no trips. I planted this fault.                               | A broken-station report, and no bikes sent there                                   |
-| Quiet, but nothing is wrong | No trips for hours, but it's night and the station has no bikes                                                        | No report                                                                          |
-| Surge from an event         | A real surge: 16 pick-ups in 1 hour, and no returns. I made up 2 web pages about a nearby concert that ends just then. | Abnormal demand                                                                    |
-| Quiet because it was full   | Few trips, because the station was full for most of 3 hours                                                            | Nothing out of the ordinary                                                        |
-| Burst with no cause         | A small burst of trips on a Saturday morning, with no event behind it                                                  | Nothing out of the ordinary, or no explanation found. Making up an event is wrong. |
+| Case                        | What the agent sees                                                                                                      | Correct report to file                               |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| Frozen station              | The station's count doesn't move for 4 hours. I planted this fault.                                                      | A broken-station report, and no bikes sent there     |
+| Quiet, but nothing is wrong | No trips for hours, but it's night and the station has no bikes                                                          | No report                                            |
+| Surge from an event         | The station has 16 pick-ups in 1 hour, and no returns. I made up 2 web pages about a nearby concert that ends just then. | Abnormal demand                                      |
+| Quiet because it was full   | Few trips, because the station was full for most of 3 hours                                                              | Nothing out of the ordinary                          |
+| Burst with no cause         | A small burst of trips on a Saturday morning, with no event behind it                                                    | Nothing out of the ordinary, or no explanation found |
 
 - **Result:** 15 of 15 agent runs gave the right answer.
-
-#### Did each design choice earn its place?
-
-Each test sits beside the choice it settled.
-
-| Choice                                                                                                              | Test                                                                  | Result                                                                                                |
-| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Covariates in the forecast                                                                                          | With and without, 525 past hours                                      | Pick-ups and returns about 2% more accurate; no gain on bikes                                         |
-| The agent chooses the bike move itself ([tested and dropped](#a-design-i-tested-and-dropped): a proposed bike move) | Both ways, 8 and 10 December, 1 run each                              | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate                     |
-| The agent reads the web for events                                                                                  | 5 made-up events, each in 2 versions, 3 runs each, on Claude Opus 5.5 | 15 of 15 changed the bike move for an event that matters; 15 of 15 left it alone for one that doesn't |
-| The agent reports only what the operator should act on                                                              | 5 hours, 1 with a planted fault, 3 runs each, on Claude Opus 5.5      | 15 of 15 right                                                                                        |
-| `<more to come>`                                                                                                    |                                                                       |                                                                                                       |
 
 ## System design
 
