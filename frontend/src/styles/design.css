@@ -27,11 +27,6 @@
   font-size: 18px;
 }
 
-/* A headline too long for one line on a laptop breaks between its parts, never inside one. */
-.metric-result .top.breaks {
-  flex-wrap: wrap;
-}
-
 /* A headline too long for one line runs on as a sentence, the number inside it. */
 .metric-result .top.flow {
   display: block;

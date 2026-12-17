@@ -35,8 +35,6 @@ LIST_MODEL: Final = ask_claude.HAIKU
 # Gives the verdicts, so it is the row's `judged_by`.
 CHECK_MODEL: Final = ask_claude.SONNET
 EFFORT: Final[ask_claude.Effort] = "medium"
-# Room for the thinking and the answer of one call.
-MAX_TOKENS: Final = 8_000
 
 # The agent's own time rules, word for word from query_data's description ("Rules for
 # every table"), so the checker reads the data's times as the agent was told to; a test
@@ -213,7 +211,6 @@ async def _claims(reason: str, asker: ask_claude.Asker) -> ask_claude.Reply[Clai
         user=f"<reason>\n{reason}\n</reason>",
         answer_type=Claims,
         effort=EFFORT,
-        max_tokens=MAX_TOKENS,
     )
     return await ask_claude.ask_twice(
         asker, request, check=lambda listed: _list_problem(reason, listed)
@@ -259,7 +256,6 @@ async def _check(
         ),
         answer_type=Support,
         effort=EFFORT,
-        max_tokens=MAX_TOKENS,
     )
     reply = await ask_claude.ask_twice(asker, request)
     return reply.answer, reply.usage

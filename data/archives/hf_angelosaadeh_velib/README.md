@@ -17,7 +17,7 @@ configs:
 ---
 
 > This folder is a copy of the public Hugging Face dataset `angelosaadeh/velib`, with its own card below. It holds
-> the days from 27 October to 12 December 2026. The back-fill (`src/velib/backfill/archives.py`) reads only
+> the days from 27 October to 12 December 2026. The back-fill (`src/velib/backfill/minute_archive.py`) reads only
 > `snapshots/`.
 
 # Vélib' Métropole station status, every minute (unofficial)

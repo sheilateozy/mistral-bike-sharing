@@ -25,11 +25,9 @@ from typing import Any, Final
 import anthropic
 
 from velib.agent.station_agent.llm import ModelCallFailed, ModelReply
-from velib.evals.judges.ask_claude import OPUS, Effort, Usage, cost_usd, patiently
+from velib.evals.judges.ask_claude import MOST_TOKENS, OPUS, Effort, Usage, cost_usd, patiently
 
 EFFORT: Final[Effort] = "high"
-# Room for the thinking and the answer of one reply.
-MAX_TOKENS: Final = 32_000
 # The hard limit on one reply, rate-limit waits and the SDK's own retries included.
 CALL_SECONDS: Final = 900.0
 # Where a saved reply keeps Claude's own blocks.
@@ -56,7 +54,7 @@ class ClaudeChatModel:
 
     name = OPUS
     settings: Mapping[str, Any] = MappingProxyType(
-        {"model": OPUS, "effort": EFFORT, "tool_choice": "auto", "max_tokens": MAX_TOKENS}
+        {"model": OPUS, "effort": EFFORT, "tool_choice": "auto", "max_tokens": MOST_TOKENS}
     )
 
     def __init__(
@@ -81,7 +79,7 @@ class ClaudeChatModel:
         async def ask() -> anthropic.types.Message:
             async with self._client.messages.stream(
                 model=OPUS,
-                max_tokens=MAX_TOKENS,
+                max_tokens=MOST_TOKENS,
                 system=system["content"],
                 messages=to_claude(rest),
                 tools=[to_claude_tool(tool) for tool in tools],

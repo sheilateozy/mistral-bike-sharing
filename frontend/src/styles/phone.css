@@ -1,0 +1,416 @@
+/* ---------- A phone: one column that scrolls, the same for every view ---------- */
+/* The last stylesheet, so its rules win over the wide ones of the same weight. The same
+   720px as lib/usePhone.ts. */
+
+@media (width < 720px) {
+  .page {
+    padding: 16px 16px 40px;
+  }
+
+  /* The three views are tabs across the whole screen, on one line from edge to edge. Under
+     them, the runs' switch and the week's days: two bars of one width, height and shape. */
+  .topline {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 18px;
+  }
+
+  .view-links {
+    display: grid;
+    grid-template-columns: 1fr 1.1fr 1.5fr;
+    gap: 0;
+    margin: -16px -16px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 0.95rem;
+    font-weight: 500;
+    text-align: center;
+  }
+
+  .view-links a {
+    margin-bottom: -1px;
+    padding: 16px 0 13px;
+    white-space: nowrap;
+  }
+
+  .dev-controls {
+    position: relative;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 0.92rem;
+  }
+
+  .switch {
+    display: grid;
+    flex: 1;
+    grid-template-columns: 1fr 1fr;
+    /* The "i" sits inside the bar's right end, so the bar runs the full width. */
+    padding-right: 44px;
+  }
+
+  .switch,
+  .day-strip {
+    border-radius: 14px;
+  }
+
+  .switch button,
+  .day-strip button {
+    height: 42px;
+    padding: 0;
+    border-radius: 11px;
+  }
+
+  /* Off the row, so the switch alone fills it. */
+  .about-weeks {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 0;
+  }
+
+  .info {
+    position: absolute;
+    top: 4px;
+    right: 3px;
+    width: 40px;
+    height: 40px;
+  }
+
+  .info-disc {
+    fill: var(--raise-2);
+  }
+
+  .about-note {
+    top: 56px;
+    right: 0;
+    left: 0;
+    width: auto;
+    max-width: none;
+  }
+
+  .day-strip {
+    display: flex;
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .day-strip button {
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    line-height: 1.2;
+  }
+
+  .day-strip .weekday {
+    font-size: 0.76rem;
+  }
+
+  /* ---------- The hour ---------- */
+
+  .page:has(.hour-main) {
+    height: auto;
+    padding: 16px 16px 40px;
+    overflow: visible;
+  }
+
+  .headline {
+    row-gap: 18px;
+  }
+
+  .headline .stepper {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .headline .stepper .arrow {
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+
+  .route {
+    flex: 1;
+    gap: 0;
+  }
+
+  .route-end {
+    display: none;
+  }
+
+  .headline .stop {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    height: 40px;
+  }
+
+  .stop[data-state="ok"]::before {
+    width: 7px;
+    height: 7px;
+  }
+
+  .stop[aria-current="true"]::before {
+    width: 13px;
+    height: 13px;
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--focus) 30%, transparent);
+  }
+
+  .mapstage {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 18px;
+    margin: 24px 0 0;
+    overflow: visible;
+  }
+
+  .mapstage > .map,
+  .mapstage .stage-total,
+  .mapstage .hour-notice,
+  .mapstage .legend-wrap {
+    position: static;
+    translate: none;
+  }
+
+  .mapstage .stage-total {
+    order: 0;
+    align-self: flex-start;
+  }
+
+  .mapstage .hour-notice {
+    order: 1;
+    max-width: none;
+    border-radius: var(--radius);
+  }
+
+  .mapstage > .map {
+    order: 2;
+  }
+
+  .mapstage .floats {
+    order: 3;
+    display: grid;
+    gap: 14px;
+  }
+
+  .mapstage .legend-wrap {
+    order: 4;
+  }
+
+  .float {
+    position: static;
+    width: auto;
+  }
+
+  .float[data-open="true"] {
+    overflow: visible;
+    box-shadow: 0 10px 28px rgb(6 11 28 / 42%);
+  }
+
+  .float h3 {
+    white-space: normal;
+  }
+
+  .float[data-open="false"] .card .reason {
+    -webkit-line-clamp: 3;
+  }
+
+  /* ---------- The trace: the steps on top, the chosen one under them ---------- */
+
+  .panel {
+    left: 0;
+    width: auto;
+  }
+
+  .panel-head {
+    padding: 14px 16px 12px;
+  }
+
+  .panel-title {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding-right: 48px;
+  }
+
+  .panel-title h2 {
+    font-size: 1.35rem;
+  }
+
+  .run-arrows {
+    margin-left: 0;
+  }
+
+  .run-arrows .arrow {
+    height: 38px;
+  }
+
+  .panel-title .close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 40px;
+    height: 40px;
+  }
+
+  .facts {
+    gap: 6px 20px;
+    font-size: 0.86rem;
+  }
+
+  .panel-body {
+    grid-template-rows: minmax(0, 32dvh) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .steps {
+    padding: 8px 8px 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .detail {
+    padding: 16px 16px 60px;
+  }
+
+  .detail .call-title,
+  .cited-head {
+    flex-wrap: wrap;
+  }
+
+  /* ---------- The scores ---------- */
+
+  .scores-main {
+    padding-bottom: 60px;
+  }
+
+  .scores-updated {
+    position: static;
+  }
+
+  .scores-page {
+    padding: 36px 0 0;
+  }
+
+  .scores-page h1 {
+    font-size: 36px;
+  }
+
+  .scores-page h1.second {
+    margin-top: 72px;
+  }
+
+  .metrics,
+  .second-say + .metrics {
+    margin-top: 32px;
+  }
+
+  .metric {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+    padding: 40px 0;
+  }
+
+  /* A figure's words wrap beside it, never off the screen. */
+  .metric-result .top.lead span {
+    white-space: normal;
+  }
+
+  .metric-result .top.wide {
+    flex-wrap: wrap;
+  }
+
+  .week-bars {
+    gap: 4px;
+  }
+
+  .examples li,
+  .failed li {
+    padding: 16px;
+  }
+
+  .accuracy th,
+  .accuracy td {
+    padding-right: 10px;
+  }
+
+  .accuracy small {
+    white-space: normal;
+  }
+
+  .ranges-pick {
+    flex-wrap: wrap;
+  }
+
+  /* ---------- The write-up ---------- */
+
+  .writeup {
+    padding: 32px 0 84px;
+    font-size: 16px;
+  }
+
+  .writeup h1 {
+    font-size: 36px;
+  }
+
+  .writeup h2 {
+    margin-top: 52px;
+    font-size: 28px;
+  }
+
+  .writeup h3 {
+    font-size: 23px;
+  }
+
+  .writeup .callout {
+    padding: 18px 20px;
+    font-size: 17px;
+  }
+
+  .writeup li ul {
+    columns: 1;
+  }
+
+  /* Columns of text keep a readable width; the table scrolls sideways inside itself. */
+  .writeup .table-scroll table {
+    min-width: 560px;
+  }
+
+  .metric-result .gains {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  /* A diagram shrunk to a phone can't be read: it keeps a readable size and scrolls
+     sideways, as the tables do. */
+  .writeup p:has(> .diagram) {
+    margin: 24px -16px;
+    overflow-x: auto;
+  }
+
+  .writeup .diagram {
+    width: 760px;
+    margin: 0;
+    transform: none;
+    border-radius: 0;
+  }
+
+  .saved-of > div {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+
+  /* The contents' tab would cover the text's edge: a small button at the bottom instead. */
+  .contents-button,
+  .contents-button[aria-expanded="true"] {
+    top: auto;
+    bottom: 16px;
+    left: 16px;
+    padding: 10px 18px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    box-shadow: 0 8px 24px rgb(6 11 28 / 50%);
+    writing-mode: horizontal-tb;
+    transform: none;
+  }
+}

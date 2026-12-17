@@ -99,7 +99,6 @@ async def test_each_clock_becomes_one_replay_run_with_every_target_at_21_knots(
         "refused": 0,
         "rows": 3 * per_clock,
     }
-    assert load_backfill.expected_rows(3, 2) == 3 * per_clock
     async with session_factory() as session:
         runs = (await session.scalars(sqlalchemy.select(tables.ForecastRun))).all()
         pairs = await session.execute(

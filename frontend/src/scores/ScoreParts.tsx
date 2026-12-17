@@ -70,7 +70,7 @@ function RunLink({ runId, children }: { runId: string; children: ReactNode }) {
   );
 }
 
-/** The figure set large with its words beside it: "57 of 60  bike move decisions have …". */
+/** The figure set large with its words beside it: "95%  of bike move decisions have …". */
 function Top({ figure, words }: { figure: string; words: string }) {
   return (
     <p className="top">
@@ -78,6 +78,12 @@ function Top({ figure, words }: { figure: string; words: string }) {
       <span>{words}</span>
     </p>
   );
+}
+
+/** A share as a whole percent. Only a full house reads 100%: 399 of 400 is 99%. */
+function share(good: number, total: number): string {
+  const whole = Math.round((good / total) * 100);
+  return `${good < total ? Math.min(whole, 99) : whole}%`;
 }
 
 /** A bar split in two: the good share in cream, the rest in pink. */
@@ -220,17 +226,14 @@ function JudgedRow({
   const byId = new Map(runs.map((r) => [r.agent_run_id, r]));
   const manyDays = manyDaysIn(runs.map((r) => r.clock));
   const noun = part === "move" ? "bike move" : "report";
-  const words =
-    runs.length === 1
-      ? `${noun} decision has sound reasoning`
-      : `${noun} decisions have sound reasoning`;
+  const words = `of ${thousands(runs.length)} ${noun} decisions have sound reasoning`;
   const verdicts = [
     { key: "sound", n: sound, said: "sound reasoning", shown: examples.sound },
     { key: "weak", n: runs.length - sound, said: "weak reasoning", shown: examples.weak },
   ] as const;
   return (
     <div className="row">
-      <Top figure={`${thousands(sound)} of ${thousands(runs.length)}`} words={words} />
+      <Top figure={share(sound, runs.length)} words={words} />
       <Split good={sound} total={runs.length} />
       <div className="opens">
         {verdicts.map((v) => {
@@ -360,7 +363,7 @@ export function GroundedPart({ grounded, names }: { grounded: Grounded; names: N
       }
     >
       <Top
-        figure={`${Math.round((grounded.supported / grounded.claims) * 100)}%`}
+        figure={share(grounded.supported, grounded.claims)}
         words="of claims are backed by their source"
       />
       <Split good={grounded.supported} total={grounded.claims} />

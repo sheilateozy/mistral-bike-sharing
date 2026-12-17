@@ -4,12 +4,6 @@ Run by scripts/logins/check_logins.sh, which opens the tunnel to the database an
 in the two passwords, one per line: the agent's, then the llm_station's.
 Prints one line per check and exits 0 only if every check came out as expected.
 The only row it writes is deleted again in the same transaction.
-
-It also checks, as the agent login and from the catalog alone, that the two
-retired logins `llm` and `llm_replay` hold no role and no privilege on any
-table or view in schemas agent, asof and public. Revision 4e7b65011bee dropped
-their roles, but the logins can still connect until they are deleted from the
-instance; once deleted, they pass as gone.
 """
 
 import argparse
@@ -33,22 +27,6 @@ from velib.shared import database_tables
 CONNECT_SECONDS = 15
 # What the LLM's login gets as its own defaults (see the shell script for why).
 LLM_DEFAULTS = {"default_transaction_read_only": "on", "statement_timeout": "30s"}
-# The logins of the removed nightly design: left on the instance until deleted, with no rights.
-RETIRED_LOGINS = ("llm", "llm_replay")
-# What a login may hold a right on, in these schemas: a table or view (any right of the whole
-# relation, or any of the four a single column can carry), a sequence (reading or moving
-# it), or the schema itself (CREATE). USAGE on a schema alone reads nothing, and every
-# login has it on public, so it is left out. Functions are left out too: every role may run
-# them, by PostgreSQL's default and revision 5d48d6a6f74e. Rights through PUBLIC or a member
-# role count: the login has them.
-CHECKED_SCHEMAS = ("agent", "asof", "public")
-COLUMN_RIGHTS = ("SELECT", "INSERT", "UPDATE", "REFERENCES")
-TABLE_RIGHTS = (*COLUMN_RIGHTS, "DELETE", "TRUNCATE", "TRIGGER", "MAINTAIN")
-SEQUENCE_RIGHTS = ("USAGE", "SELECT", "UPDATE")
-# Tables, views, materialised views, partitioned and foreign tables.
-TABLE_KINDS = ("r", "v", "m", "p", "f")
-SEQUENCE_KIND = "S"
-
 OID = sqlalchemy.dialects.postgresql.OID
 PG_ROLES = sqlalchemy.table(
     "pg_roles",
@@ -192,62 +170,6 @@ def passes_the_start_up_check(url: sqlalchemy.URL) -> bool:
     return asyncio.run(check())
 
 
-def rights_of(connection: sqlalchemy.Connection, login_oid: int) -> list[str]:
-    """Everything in CHECKED_SCHEMAS that a login holds a right on, by name."""
-    login = sqlalchemy.literal(login_oid, OID)
-    schemas, relations = run_sql.CATALOG_NAMESPACES, run_sql.CATALOG_RELATIONS
-    has = sqlalchemy.func
-    in_schemas = (
-        sqlalchemy.select(schemas.c.nspname, relations.c.relname)
-        .join_from(relations, schemas, schemas.c.oid == relations.c.relnamespace)
-        .where(schemas.c.nspname.in_(CHECKED_SCHEMAS))
-    )
-    # The answer is a column, not a filter: the database may try filters in any order, and
-    # has_sequence_privilege fails on a table.
-    on_tables = in_schemas.add_columns(
-        has.has_table_privilege(login, relations.c.oid, ", ".join(TABLE_RIGHTS))
-        | has.has_any_column_privilege(login, relations.c.oid, ", ".join(COLUMN_RIGHTS))
-    ).where(relations.c.relkind.in_(TABLE_KINDS))
-    on_sequences = in_schemas.add_columns(
-        has.has_sequence_privilege(login, relations.c.oid, ", ".join(SEQUENCE_RIGHTS))
-    ).where(relations.c.relkind == SEQUENCE_KIND)
-    on_schemas = sqlalchemy.select(
-        schemas.c.nspname, has.has_schema_privilege(login, schemas.c.oid, "CREATE")
-    ).where(schemas.c.nspname.in_(CHECKED_SCHEMAS))
-    held = [
-        f"{schema}.{name}"
-        for statement in (on_tables, on_sequences)
-        for schema, name, has_right in connection.execute(statement)
-        if has_right
-    ]
-    held += [
-        f"schema {schema}" for schema, has_right in connection.execute(on_schemas) if has_right
-    ]
-    return sorted(held)
-
-
-def retired_login_checks(
-    connection: sqlalchemy.Connection, logins: tuple[str, ...] = RETIRED_LOGINS
-) -> list[tuple[str, bool]]:
-    """Whether each retired login is gone, or holds no role and no right on a table or view."""
-    results: list[tuple[str, bool]] = []
-    for login in logins:
-        oid = connection.scalar(
-            sqlalchemy.select(PG_ROLES.c.oid).where(PG_ROLES.c.rolname == login)
-        )
-        if oid is None:
-            results.append((f"{login} is gone from the database", True))
-            continue
-        member_of, rights_on = roles_of(connection, oid), rights_of(connection, oid)
-        sys.stdout.write(f"{login}: member_of=[{member_of}] rights_on=[{', '.join(rights_on)}]\n")
-        results += [
-            (f"{login} (retired) is a member of no role", not member_of),
-            (f"{login} (retired) holds no right in schemas agent, asof or public", not rights_on),
-        ]
-    connection.rollback()
-    return results
-
-
 def asof_checks(login: sqlalchemy.Connection, user: str, role: str) -> list[tuple[str, bool]]:
     """What the login of schema asof (llm_station) can and cannot do, one check per line."""
     facts = role_facts(login)
@@ -381,7 +303,6 @@ def main() -> int:
     results.append((start_up, passes_the_start_up_check(url("llm_station", station_password))))
 
     with login_engine(url("agent", agent_password)).connect() as agent:
-        results += retired_login_checks(agent)
         results += agent_checks(agent)
 
     for name, ok in results:

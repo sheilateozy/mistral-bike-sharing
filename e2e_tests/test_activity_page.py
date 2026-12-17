@@ -1067,8 +1067,8 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     expect(page.get_by_text(re.compile(r"\bcode\b", re.IGNORECASE))).to_have_count(0)
 
     judgement = page.get_by_role("region", name="Agent judgement")
-    expect(judgement).to_contain_text("2 of 3bike move decisions have sound reasoning")
-    expect(judgement).to_contain_text("3 of 3report decisions have sound reasoning")
+    expect(judgement).to_contain_text("67%of 3 bike move decisions have sound reasoning")
+    expect(judgement).to_contain_text("100%of 3 report decisions have sound reasoning")
     expect(judgement.get_by_role("list")).to_have_count(0)
     weak = judgement.get_by_role("button", name=re.compile("^1 weak reasoning"))
     weak.click()
@@ -1262,7 +1262,7 @@ def test_a_click_on_a_judged_source_badge_pins_the_judges_evaluation_with_a_way_
     """A click means one thing on every badge: it opens and pins the judge's box. A judged
     source badge's box holds the way into the trace, one link per source."""
     page.goto(f"{base_url}/?source=development&label=dev-day-2026-12-10&hour=2026-12-10T09:00:00Z")
-    expect(page.get_by_text("Hover to see the LLM judge's evaluation")).to_be_visible()
+    expect(page.get_by_text("Hover or tap to see the LLM judge's evaluation")).to_be_visible()
     card = page.get_by_role("article", name="Beaubourg - Michel-le-Comte", exact=True)
     badge = card.get_by_role("button", name=re.compile(r"^Source .*Show the judge's evaluation$"))
     badge.first.click()
@@ -1620,3 +1620,26 @@ def test_the_agent_chooses_each_move_a_failed_run_has_none_and_a_late_one_is_bei
         [re.compile(r"^161 of 289 riders saved$"), re.compile(r"^95 of 289 riders saved$")]
     )
     expect(section).to_contain_text("Design decision:The agent chooses the bike move itself")
+
+
+def test_on_a_phone_the_cards_are_a_list_under_the_map_and_no_view_scrolls_sideways(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    _open_hour(page, base_url)
+    expect(page.get_by_role("button", name=re.compile("^View trace of ")).first).to_be_visible()
+    tops, ends = page.evaluate(
+        """() => {
+            const map = document.querySelector(".mapstage svg.map").getBoundingClientRect();
+            const cards = [...document.querySelectorAll(".float")]
+                .map((f) => f.getBoundingClientRect());
+            return [cards.map((c) => c.top), [map.bottom, ...cards.map((c) => c.bottom)]];
+        }"""
+    )
+    assert len(tops) > 1
+    # Each card starts under the map or the card before it.
+    assert all(top >= end for top, end in zip(tops, ends, strict=False)), (tops, ends)
+    for view in ("Design", "Evaluation scores", "Agent runs"):
+        page.get_by_role("navigation", name="Views").get_by_role("link", name=view).click()
+        expect(page.get_by_role("heading", level=1).first).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth") == 390, view
