@@ -152,7 +152,7 @@ def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
     assert command[-3:] == ["2026-12-08T21:00Z", "2026-12-08T22:00Z", "score"]
 
 
-def test_the_week_runs_its_seven_days_in_order_and_scores_each_as_it_ends(
+def test_the_week_is_one_pod_for_the_seven_days_off_the_live_forecasts_machine(
     tmp_path: pathlib.Path,
 ) -> None:
     result, jobs = start(tmp_path, "week")
@@ -161,21 +161,17 @@ def test_the_week_runs_its_seven_days_in_order_and_scores_each_as_it_ends(
     check, job = jobs
     checked = check["spec"]["template"]["spec"]["containers"][0]["command"]
     assert checked[-3::2] == ["2026-12-04T19:00Z", "2026-12-11T22:00Z"]
-    command = job["spec"]["template"]["spec"]["containers"][0]["command"]
-    label, *steps = command[4:]
-    assert label == "dev-week-2026-12-05"
-    assert [at for at, step in enumerate(steps) if step == "score"] == list(range(24, 175, 25))
-    hours = [step for step in steps if step != "score"]
-    assert hours == sorted(hours)
-    assert (hours[0], hours[-1], len(set(hours))) == ("2026-12-04T23:00Z", "2026-12-11T22:00Z", 168)
-
-
-def test_a_week_that_stopped_goes_on_from_the_day_and_hour_given(tmp_path: pathlib.Path) -> None:
-    _, jobs = start(tmp_path, "week", "2026-12-10", "22")
-
-    steps = jobs[-1]["spec"]["template"]["spec"]["containers"][0]["command"][5:]
-    assert steps[:4] == ["2026-12-10T21:00Z", "2026-12-10T22:00Z", "score", "2026-12-10T23:00Z"]
-    assert (steps[-1], len(steps)) == ("score", 2 + 1 + 24 + 1)
+    pod = job["spec"]["template"]["spec"]
+    live_pod = live("agent-job")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    agent = live_pod["containers"][0]
+    days = [f"2026-12-{day:02d}" for day in range(5, 12)]
+    agent["command"] = ["python", "-m", "velib.evals.days", "--label", "dev-v2", *days]
+    for kind in ("requests", "limits"):
+        agent["resources"][kind] |= {"cpu": "1", "memory": "2Gi"}
+    # The live forecast's machine has no room for a whole CPU.
+    del live_pod["nodeSelector"]
+    assert pod == live_pod
+    assert job["spec"]["backoffLimit"] == 0
 
 
 def test_the_week_never_starts_without_every_forecast(tmp_path: pathlib.Path) -> None:
@@ -197,7 +193,7 @@ def test_the_week_never_starts_without_every_forecast(tmp_path: pathlib.Path) ->
         pytest.param(("agent", "2026-12-08"), 20, False, id="while the live agent is on"),
         pytest.param(("judge", "2026-12-08"), 20, True, id="no such step"),
         pytest.param(("agent",), 20, True, id="no day"),
-        pytest.param(("week", "2026-12-12"), 20, True, id="a week from the take-home week"),
+        pytest.param(("week", "2026-12-07"), 20, True, id="part of the week"),
         pytest.param(("week",), 20, False, id="the week while the live agent is on"),
     ],
 )

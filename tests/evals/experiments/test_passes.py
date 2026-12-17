@@ -7,6 +7,7 @@ keeps the calculation's move; the agent with none moves no bikes.
 """
 
 import asyncio
+import dataclasses
 import datetime
 import json
 import pathlib
@@ -167,7 +168,10 @@ def experiment(
 
 
 async def test_both_agents_run_the_day_on_the_agents_own_model_and_are_scored(
-    experiment: list[str], session_factory: Sessions, tmp_path: pathlib.Path
+    experiment: list[str],
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    tmp_path: pathlib.Path,
 ) -> None:
     out = tmp_path / "results.json"
     await asyncio.to_thread(command.main, ["--out", str(out)])
@@ -190,7 +194,18 @@ async def test_both_agents_run_the_day_on_the_agents_own_model_and_are_scored(
     assert (with_proposal["saved"], with_proposal["kept"], with_proposal["runs"]) == (5, 1, 1)
     assert (alone["saved"], alone["runs"]) == (0, 1)
 
-    # Scoring again runs nothing and reads the same.
+    # An hour run again leaves its first run behind, which counts nowhere. Scoring again
+    # runs nothing and reads the same.
+    await cases.run_one_hour(
+        session_factory,
+        scene.CLOCK,
+        [scene.BOTH],
+        label=f"with_proposal-{DAY}",
+        tools=dataclasses.replace(
+            tools_of(EitherAgent(), engine), task=command.AGENTS["with_proposal"]
+        ),
+        now=now,
+    )
     await asyncio.to_thread(command.main, ["--out", str(out), "--score-only"])
     assert json.loads(out.read_text()) == results
     assert experiment == ["mistral-test-key"]

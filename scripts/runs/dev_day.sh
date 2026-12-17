@@ -3,13 +3,13 @@
 #
 #   scripts/runs/dev_day.sh agent 2026-12-08 [FIRST_HOUR]
 #   scripts/runs/dev_day.sh forecasts 2026-12-08
-#   scripts/runs/dev_day.sh week [2026-12-07 [FIRST_HOUR]]
+#   scripts/runs/dev_day.sh week
 #
 # It copies the pod of the live CronJob (forecast-hourly, then agent-job) as the
 # cluster has it now, and changes only the command. So a development run has the live
 # run's image, database, logins, keys, settings and machine. Nothing schedules it:
 # each start is this command. The runs are saved as replays under dev-day-DAY, or
-# dev-week-2026-12-05 for the week, never as live ones, and the live agent's login can't read them.
+# dev-v2-DAY for the week, never as live ones, and the live agent's login can't read them.
 #
 # `agent` first asks the live database which of the day's forecasts are missing. If any
 # are, it runs `forecasts` for the day, which saves them there, and waits. Then it runs
@@ -17,10 +17,12 @@
 # credit. It needs agent-job on the cluster but paused: the two don't fit next to the
 # forecast. FIRST_HOUR (0 to 23, Paris) picks up a day that stopped part way.
 #
-# `week` runs 5 to 11 December as one stretch, in order, so each run reads the notes of
-# the hours before it, across midnight too. Each day is judged and scored as soon as its
-# last hour is done. It makes no forecast: every day's must be saved first. A day and a
-# FIRST_HOUR pick up a week that stopped part way.
+# `week` runs 5 to 11 December at the same time, in one pod (velib.evals.days). A day's
+# hours go in order, so each run reads the notes of that day's earlier hours. Each day is
+# judged and scored as soon as its last hour is done. It makes no forecast: every day's
+# must be saved first. Start it again to carry on a week that stopped part way. Its pod
+# gets a whole CPU for the seven days, so it can't fit beside the live forecast: it runs
+# on the cluster's own machines instead, and the live forecast keeps its machine.
 #
 # `forecasts` asks Timestral for those of the day's 24 hours, and the 4 before it, which
 # the first hours' unusual-trips check reads, that have no saved forecast of any kind.
@@ -38,7 +40,11 @@ usage() {
 
 if (($# < 1 || $# > 3)); then usage; fi
 step="$1"
-if (($# < 2)) && [[ "$step" != week ]]; then usage; fi
+if [[ "$step" == week ]]; then
+  if (($# > 1)); then usage; fi
+elif (($# < 2)); then
+  usage
+fi
 day="${2:-2026-12-05}"
 first_hour="${3:-0}"
 case "$step" in
@@ -54,7 +60,7 @@ if [[ ! "$first_hour" =~ ^([0-9]|1[0-9]|2[0-3])$ ]]; then usage; fi
 label="dev-day-${day}"
 last_day="$day"
 if [[ "$step" == week ]]; then
-  label=dev-week-2026-12-05
+  label=dev-v2
   last_day=2026-12-11
 fi
 
@@ -187,16 +193,19 @@ for clock in "$@"; do
     python -m velib.agent.job --replay "$label" --clock "$clock" || exit 1
   fi
 done'
-  hours=()
-  days=1
-  if [[ "$step" == week ]]; then days=$((12 - 10#${day: -2})); fi
-  for ((hour = first_hour; hour < days * 24; hour++)); do
-    hours+=("$(clock "$hour")")
-    if ((hour % 24 == 23)); then hours+=(score); fi
-  done
-  # shellcheck disable=SC2016 # $words is jq's variable
-  start_job agent-job "$step" "$((days * 14400))" '.template.spec.containers[0].command = $words' \
-    sh -c "$run" dev-day "$label" "${hours[@]}"
+  if [[ "$step" == week ]]; then
+    # shellcheck disable=SC2016 # $words is jq's variable
+    start_job agent-job week 14400 '.template.spec.containers[0].command = $words
+      | del(.template.spec.nodeSelector)
+      | .template.spec.containers[0].resources |= map_values(. + {cpu: "1", memory: "2Gi"})' \
+      python -m velib.evals.days --label "$label" 2026-12-{05,06,07,08,09,10,11}
+  else
+    hours=()
+    for ((hour = first_hour; hour < 24; hour++)); do hours+=("$(clock "$hour")"); done
+    # shellcheck disable=SC2016 # $words is jq's variable
+    start_job agent-job agent 14400 '.template.spec.containers[0].command = $words' \
+      sh -c "$run" dev-day "$label" "${hours[@]}" score
+  fi
 fi
 
 cat <<EOF

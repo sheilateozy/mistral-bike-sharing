@@ -10,7 +10,8 @@ Everything that tests this system. Each folder answers one question.
 | `saving/` | No question: the table the scores are saved in, and the code that writes them after each hour. |
 | `experiments/` | One-off tests of a design choice. Nothing here runs with the hourly job. |
 
-The first four run on every run of the agent. `stats.py` is shared by them.
+The first four run on every run of the agent. `stats.py` is shared by them. `days.py` runs past
+days through the hourly job's own code, at the same time, and scores each as it ends.
 
 ## Experiments
 
