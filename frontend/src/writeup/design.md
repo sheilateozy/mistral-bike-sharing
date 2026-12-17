@@ -279,7 +279,7 @@ I curated test sets to determine whether every agent design choice earns its pla
 | Covariates in Timestral's forecast                                           | Explained above, in [What the covariates add](#what-the-covariates-add)                                                                                                              |
 | The agent chooses the bike move itself, versus is given a proposed bike move | Explained above, in [A design I tested and dropped](#a-design-i-tested-and-dropped)                                                                                                  |
 | The agent searches the web live                                              | Explained below, in [Does the web search tool impact the agent's decisions?](#does-the-web-search-tool-impact-the-agents-decisions-and-does-the-agent-act-on-web-findings-correctly) |
-| The agent files the right reports                                            | Explained below, in [Does the agent file worthwhile reports?](#does-the-agent-file-worthwhile-reports)                                                                               |
+| The agent files the right reports                                            | Explained below, in [Does the agent file the right reports?](#does-the-agent-file-the-right-reports)                                                                                 |
 
 I use k = 3 trials to control for noise, because the agent can answer differently each time.
 This means that for each eval case, I run the agent 3 times.
@@ -301,7 +301,7 @@ shouldn't. Each answer is compared with the agent's bike move when there's no ev
 - **Event that matters:** 15 of 15 agent runs (5 cases × 3 trials) changed the bike move the right way.
 - **Event that doesn't matter:** 15 of 15 agent runs (5 cases × 3 trials) left it alone.
 
-#### Does the agent file worthwhile reports?
+#### Does the agent file the right reports?
 
 | Case                        | What the agent sees                                                                                                      | Correct report to file                               |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
