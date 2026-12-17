@@ -33,7 +33,8 @@ stricter on 1 January 2027. Fines came to €685,000 in 2025
 
 The agent covers 10 stations, to keep it affordable for this take-home. I
 picked the stations where a move can help most. For each of Vélib's 1,525 stations, I
-counted how often it _became_ full or empty each day, from 27 October to 11 December 2026.
+counted how many times a day it ran out: went from having room to being full, or from
+having bikes to being empty, from 27 October to 11 December 2026.
 Then I kept the 5 that filled most often and the 5 that emptied most often. The list is in
 `src/velib/agent/job/setup/day_stations.toml`.
 
