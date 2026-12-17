@@ -555,7 +555,7 @@ def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
     for report in call["answer"]["reports"]:
         expect(detail.get_by_text(report["heading"], exact=True)).to_be_visible()
     if call["answer"]["note_for_next_run"]:
-        expect(detail.get_by_text("Note to itself for the next run")).to_be_visible()
+        expect(detail.get_by_text("Agent note for itself in the next run")).to_be_visible()
     expect(detail.get_by_text("Raw JSON")).to_have_count(0)
 
 
@@ -701,10 +701,12 @@ def test_the_note_for_the_next_run_comes_after_the_cited_calls(
     )
     detail = page.get_by_role("region", name="Step detail")
     cited = detail.get_by_role("region", name="Cited tool calls")
-    note = detail.get_by_role("region", name="Note to itself for the next run")
+    note = detail.get_by_role("region", name="Agent note for itself in the next run")
     expect(note).to_be_visible()
     # A section of its own, headed like the decision.
-    expect(note.get_by_role("heading", level=3)).to_have_text("Note to itself for the next run")
+    expect(note.get_by_role("heading", level=3)).to_have_text(
+        "Agent note for itself in the next run"
+    )
     below = note.bounding_box()
     above = cited.bounding_box()
     assert below
@@ -1032,7 +1034,7 @@ def test_the_note_for_the_next_run_is_a_section_level_with_the_decision(
     url, _, _ = _trace_where(page, base_url, lambda t: t["note_for_next_run"] or None)
     page.goto(f"{url}&step=answer")
     detail = page.get_by_role("region", name="Step detail")
-    note = detail.get_by_role("region", name="Note to itself for the next run")
+    note = detail.get_by_role("region", name="Agent note for itself in the next run")
     heading = note.get_by_role("heading", level=3)
     decision = detail.get_by_role("heading", level=3).first
     expect(heading).to_be_visible()
@@ -1040,7 +1042,7 @@ def test_the_note_for_the_next_run_is_a_section_level_with_the_decision(
     # Measured in one frame, since the panel slides in.
     left = detail.evaluate(
         """detail => [...detail.querySelectorAll("h3")]
-            .filter(h => /^(Decision|Note to itself for the next run)/.test(h.textContent))
+            .filter(h => /^(Decision|Agent note for itself in the next run)/.test(h.textContent))
             .map(h => h.getBoundingClientRect().left)"""
     )
     assert len(left) == 2

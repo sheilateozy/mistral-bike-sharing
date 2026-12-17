@@ -214,7 +214,7 @@ def answers(page: playwright.sync_api.Page, proof: Proof, url: str) -> None:
     page.goto(f"{url}/?source=development&label={label}&{refused}")
     expect(detail.get_by_text(re.compile("^Refused: "))).to_be_visible()
     proof.hold(4)
-    detail.get_by_text("Note to itself for the next run").scroll_into_view_if_needed()
+    detail.get_by_text("Agent note for itself in the next run").scroll_into_view_if_needed()
     proof.hold(3)
     page.keyboard.press("Escape")
 
