@@ -196,7 +196,7 @@ Why trips, and not the bike count? If a station breaks, its count just stands st
 8 bikes. That looks normal, because 8 is still inside the forecast's range. But its trips
 drop to zero, which is below the range.
 
-On 6 stations known to have had abnormal trips, the bike
+On 6 stations known to have been broken, the bike
 count's range caught none, and the trips' range caught all 6. The levels were chosen to
 fire about once a day across the 10 stations: 26 first firings in 22 development days.
 
