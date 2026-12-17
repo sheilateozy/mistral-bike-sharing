@@ -16,7 +16,7 @@
 
 .scores-updated {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 14px);
   right: 0;
   margin: 0;
   font-family: var(--sans);
@@ -161,7 +161,7 @@
 .week-bars {
   display: grid;
   gap: 10px;
-  margin: 18px 0 0;
+  margin: 34px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -220,6 +220,13 @@
   color: var(--ink-soft);
   font-size: 15px;
   white-space: nowrap;
+}
+
+/* Seven day names side by side stay apart in a narrower window. */
+@media (width < 1000px) {
+  .week-bars .day {
+    font-size: 12px;
+  }
 }
 
 .week-bars li[data-scored="false"] .day {

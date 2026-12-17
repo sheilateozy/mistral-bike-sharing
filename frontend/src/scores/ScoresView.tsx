@@ -37,6 +37,8 @@ export function ScoresView({
   });
   const names = new Map(stations.map((s) => [s.station_id, s.name]));
   const data = scores.data;
+  // Nothing but the bicycle until the scores are in: no title over an empty page.
+  if (scores.isPending) return <Loading what="Reading the scores" />;
 
   return (
     <main className="scores-main">
@@ -49,7 +51,6 @@ export function ScoresView({
       </div>
       <div className="scores-page">
         <h1>The agent</h1>
-        {scores.isPending && <Loading what="Reading the scores" />}
         {scores.isError && <Failure error={scores.error} />}
         {data && !hasAny(data) && (
           <div className="state-box" role="status">
