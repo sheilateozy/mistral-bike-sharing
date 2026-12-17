@@ -1317,9 +1317,32 @@ a.cite-part:hover {
   font-size: 1.6rem;
 }
 
-.spinner {
-  animation: turn 1.4s linear infinite;
+/* A wait: the bicycle in the middle of the window, its wheels turning. Above everything,
+   so a wait never shows half a page around it; the pointer passes through. */
+.loading-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+/* In the trace panel, the middle of the panel. */
+.panel .loading-screen {
+  position: absolute;
+}
+
+.loading-bike {
+  color: var(--ink-soft);
+  line-height: 0;
+}
+
+.bike-wheel {
+  transform-box: fill-box;
   transform-origin: center;
+  animation: turn 1.4s linear infinite;
+  animation-delay: var(--turn-delay, 0ms);
 }
 
 @keyframes turn {
@@ -1329,11 +1352,8 @@ a.cite-part:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spinner {
+  .bike-wheel {
     animation: none;
-  }
-  .wheel {
-    transition: none;
   }
 }
 
