@@ -35,10 +35,17 @@ _DATES: Final = (
     rf"(?P<day>\d{{1,2}}){_ORDINAL}\s+(?P<month>{_WORD})\.?\s+(?P<year>20\d\d)",
     rf"(?P<month>{_WORD})\.?\s+(?P<day>\d{{1,2}}){_ORDINAL},?\s+(?P<year>20\d\d)",
 )
-# The words that make a date the day of writing.
+# The words that make a date the day of writing. "Updated" and its like count only where
+# they speak of the page: at the start of a line, after a sign, with a capital, or after a
+# word such as "page" or "last". After any other word they speak of that: "trafic modifié
+# le 20 décembre".
+_PAGE_WORD: Final = r"page|article|fiche|contenu|content|informations?|données|derni[eè]re|last"
+_OF_THE_PAGE: Final = (
+    rf"(?:^[^\S\n]{{0,9}}|[^\w\s'\u2019]\s{{0,9}}|\b(?:{_PAGE_WORD})\s+|\b(?-i:(?=[A-Z])))"
+)
+_UPDATED: Final = r"(?:mise?s?\s+à\s+jour|m[àa]j|modification|modifiée?|actualisée?|publiée?|updated?|modified|posted)"
 _STAMP: Final = (
-    r"\b(?:mise?s?\s+à\s+jour|màj|modifiée?|actualisée?|publiée?|updated?|modified|posted"
-    r"|données\s+du|incidents\s+du|aujourd.hui|today)\b"
+    rf"(?:{_OF_THE_PAGE}{_UPDATED}|\b(?:données\s+du|incidents\s+du|aujourd.hui|today))\b"
 )
 # All that may stand between them and the date: signs, "le" or "on", a time and a weekday.
 # Any other word means the date is of something else: "publié le programme du 20 décembre".
@@ -50,9 +57,11 @@ _TIME: Final = (
 )
 _SIGNS: Final = r"[\s:,|*\-\u2013\u2014]{0,5}"
 _BETWEEN: Final = (
-    rf"{_SIGNS}(?:{_TIME})?{_SIGNS}(?:(?:le|on|the)\b)?{_SIGNS}(?:{_WEEKDAY}(?=[\s,]))?{_SIGNS}"
+    rf"{_SIGNS}(?:{_TIME})?{_SIGNS}(?:(?:le|du|on|the)\b)?{_SIGNS}(?:{_WEEKDAY}(?=[\s,]))?{_SIGNS}"
 )
-_STAMPED: Final = tuple(re.compile(_STAMP + _BETWEEN + date, re.IGNORECASE) for date in _DATES)
+_STAMPED: Final = tuple(
+    re.compile(_STAMP + _BETWEEN + date, re.IGNORECASE | re.MULTILINE) for date in _DATES
+)
 
 
 def written_days(text: str) -> Iterator[datetime.date]:

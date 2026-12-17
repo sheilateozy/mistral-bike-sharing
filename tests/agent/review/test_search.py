@@ -4,6 +4,7 @@ import asyncio
 import datetime
 import json
 import pathlib
+import time
 from typing import Any
 
 import httpx2
@@ -408,6 +409,16 @@ WRITTEN_LATER = (
     "Updated on Friday, December 18th, 2026",
     "Mis\u00a0à\u00a0jour le\u00a018/12/2026",
     "Mis à jour le 18.12.2026",
+    "MAJ le 18/12/2026",
+    "Dernière modification : 18/12/2026",
+    "Trafic normal.\nMis à jour le 18 décembre 2026",
+    "Par la rédaction (mis à jour le 18 décembre 2026)",
+    "Page mise à jour le 18 décembre 2026",
+    "Informations mises à jour le vendredi 18 décembre 2026",
+    "Mise à jour du 18 décembre 2026.",
+    "Par Arthur Martin Publié le 18 déc. 2026 à 8h55",  # a new part of the page, run on
+    "This page was last updated on 18 December 2026",
+    "Ligne 4 fermée aujourd'hui, jeudi 18 décembre 2026",
 )
 WRITTEN_BEFORE = (
     "Mise à jour le 07/12/2026",
@@ -422,6 +433,13 @@ WRITTEN_BEFORE = (
     "Updated schedule for December 20, 2026",
     "Fares as of January 1, 2027 will rise",
     "Posted dates: match on 20 December 2026",
+    # The stamp word belongs to the thing before it, not to the page.
+    "Trafic modifié le samedi 20 décembre 2026 en raison de travaux",
+    "Desserte modifiée le 20 décembre 2026",
+    "Ligne 4 : service modifié le 20/12/2026",
+    "Travaux de mise à jour le 20 décembre 2026",
+    "Programme publié : le 20 décembre 2026, concert",
+    "Timetable updated on 20 December 2026 for the works",
     "Mise à jour le 31/02/2027",  # not a day
 )
 
@@ -503,3 +521,10 @@ async def test_a_live_search_keeps_a_page_whatever_its_text_says() -> None:
     found = await exa_search(Exa(saying(*WRITTEN_LATER))).search("ligne 4", "Is line 4 running?")
 
     assert len(found.results) == len(WRITTEN_LATER)
+
+
+def test_long_text_of_signs_and_blank_lines_is_searched_quickly() -> None:
+    for text in (" \n" * 50_000, " " * 100_000, "updated : , " * 10_000):
+        started = time.perf_counter()
+        assert list(page_stamps.written_days(text)) == []
+        assert time.perf_counter() - started < 2
