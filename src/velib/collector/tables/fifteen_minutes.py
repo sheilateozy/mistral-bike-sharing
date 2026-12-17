@@ -47,7 +47,7 @@ _ONE_SECOND = datetime.timedelta(seconds=1)  # raw file names have whole seconds
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
 
-class _StationReading(pydantic.BaseModel):
+class StationReading(pydantic.BaseModel):
     """One station in a raw `station_status.json` file; unknown fields are ignored."""
 
     station_id: StationId
@@ -75,25 +75,25 @@ class _StationReading(pydantic.BaseModel):
 
 
 @dataclasses.dataclass(frozen=True)
-class _Reading:
+class Reading:
     """One valid raw status file: when it was stamped, and each station in it by id."""
 
     stamp: datetime.datetime
-    stations: dict[int, _StationReading]
+    stations: dict[int, StationReading]
 
 
-def _floor(moment: datetime.datetime) -> datetime.datetime:
+def quarter_floor(moment: datetime.datetime) -> datetime.datetime:
     """The quarter hour at or before `moment`."""
     return EPOCH + (moment - EPOCH) // STEP * STEP
 
 
-def _mark_of(stamp: datetime.datetime) -> datetime.datetime:
+def mark_of(stamp: datetime.datetime) -> datetime.datetime:
     """The mark a reading stamped `stamp` belongs to: the first quarter hour at or after it."""
-    floor = _floor(stamp)
+    floor = quarter_floor(stamp)
     return floor if floor == stamp else floor + STEP
 
 
-def _stamp_of(name: str) -> datetime.datetime | None:
+def stamp_of(name: str) -> datetime.datetime | None:
     """The timestamp in a raw status file's name (the inverse of `status_name`).
 
     None, with a `status_name_unreadable` warning, for an object under the status
@@ -107,14 +107,14 @@ def _stamp_of(name: str) -> datetime.datetime | None:
         return None
 
 
-async def _read_reading(store: ObjectStore, name: str) -> _Reading | None:
+async def read_reading(store: ObjectStore, name: str) -> Reading | None:
     """The raw status file `name`, or None (logged) if its name or content isn't readable.
 
     A file that isn't valid gzip, JSON or feed shape is skipped as
     `status_file_invalid`. Station entries that don't fit are skipped one by one,
     with one `status_entry_invalid` warning per file. Store errors propagate.
     """
-    stamp = _stamp_of(name)
+    stamp = stamp_of(name)
     if stamp is None:
         return None
     raw = await store.read(name)
@@ -123,17 +123,17 @@ async def _read_reading(store: ObjectStore, name: str) -> _Reading | None:
     except RAW_FILE_ERRORS:
         log.exception("status_file_invalid", name=name)
         return None
-    entries, skipped = validate_each(_StationReading, parsed.data.stations)
+    entries, skipped = validate_each(StationReading, parsed.data.stations)
     if skipped:
         log.warning("status_entry_invalid", name=name, skipped=skipped)
     # A station listed twice in one file is one reading: the later entry wins.
-    return _Reading(stamp=stamp, stations={entry.station_id: entry for entry in entries})
+    return Reading(stamp=stamp, stations={entry.station_id: entry for entry in entries})
 
 
 def _row(
     mark: datetime.datetime,
     station_id: int,
-    readings: list[tuple[datetime.datetime, _StationReading]],
+    readings: list[tuple[datetime.datetime, StationReading]],
 ) -> dict[str, object]:
     """The `station_status_15min` row for one station, from its readings in the window, oldest first."""
     reading_at, newest = readings[-1]
@@ -158,12 +158,12 @@ def _row(
     }
 
 
-def _rows(mark: datetime.datetime, readings: Iterable[_Reading]) -> list[dict[str, object]]:
+def mark_rows(mark: datetime.datetime, readings: Iterable[Reading]) -> list[dict[str, object]]:
     """One row per station that appears in at least one of `readings`, by station id.
 
     The fixed order makes both collector copies lock rows in the same order.
     """
-    by_station: dict[int, list[tuple[datetime.datetime, _StationReading]]] = {}
+    by_station: dict[int, list[tuple[datetime.datetime, StationReading]]] = {}
     for reading in sorted(readings, key=lambda reading: reading.stamp):
         for station_id, station in reading.stations.items():
             by_station.setdefault(station_id, []).append((reading.stamp, station))
@@ -179,15 +179,15 @@ async def build_mark(
     logged and skipped. All rows are upserted in one transaction. Store and
     database errors propagate.
     """
-    if _floor(mark) != mark:
+    if quarter_floor(mark) != mark:
         raise ValueError(f"{mark.isoformat()} is not on a quarter hour")
     names = await store.list_names(
         STATUS_PREFIX,
         start=status_name(mark - STEP + _ONE_SECOND),
         end=status_name(mark + _ONE_SECOND),
     )
-    readings = [reading for name in names if (reading := await _read_reading(store, name))]
-    rows = _rows(mark, readings)
+    readings = [reading for name in names if (reading := await read_reading(store, name))]
+    rows = mark_rows(mark, readings)
     if rows:
         async with session_factory() as session, session.begin():
             await database.upsert(session, StationStatus, rows)
@@ -215,12 +215,12 @@ async def tidy(
         mark = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationStatus.ts)))
     if mark is None:
         names = await store.list_names(STATUS_PREFIX)
-        stamps = (stamp for name in names if (stamp := _stamp_of(name)) is not None)
+        stamps = (stamp for name in names if (stamp := stamp_of(name)) is not None)
         oldest = next(stamps, None)
         if oldest is None:
             return
-        mark = _mark_of(oldest)
-    latest = _floor(beat)
+        mark = mark_of(oldest)
+    latest = quarter_floor(beat)
     while mark <= latest:
         await build_mark(mark, store=store, session_factory=session_factory)
         mark += STEP

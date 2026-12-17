@@ -81,7 +81,7 @@ async def backfill_flows(
     one bulk load of the table may run at a time: a second raises
     bulk_save.AlreadyRunningError.
     """
-    if fifteen_minutes._floor(before) != before:
+    if fifteen_minutes.quarter_floor(before) != before:
         raise ValueError(f"{before.isoformat()} is not on a quarter hour")
     lock = bulk_save.only_run(session_factory, Flow) if bulk else contextlib.nullcontext()
     async with lock:

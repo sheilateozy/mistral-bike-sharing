@@ -489,14 +489,16 @@ def find_problems(file: Path) -> list[Problem]:
         problems += check_proof(tree)
     elif file.name.startswith(("test_", "conftest")) or {"tests", "e2e_tests"} & set(file.parts):
         problems += check_tests(tree)
-    elif file.parts[0] != "scripts":
+    else:
+        # Migrations run SQL by design (op.execute); tests may TRUNCATE in fixtures.
+        if not {"migrations", "alembic"} & set(file.parts) and uses_orm(tree, file):
+            problems += check_raw_sql(tree, source)
+        if file.parts[0] == "scripts":
+            return sorted(problems)
         problems += check_globals(tree)
         problems += check_settings(tree, file)
         problems += check_http(tree)
         problems += check_libraries(tree)
-        # Migrations run SQL by design (op.execute); tests may TRUNCATE in fixtures.
-        if not {"migrations", "alembic"} & set(file.parts) and uses_orm(tree, file):
-            problems += check_raw_sql(tree, source)
     return sorted(problems)
 
 

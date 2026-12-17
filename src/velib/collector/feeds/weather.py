@@ -79,7 +79,7 @@ MINUTELY_COLUMNS = {
     "relative_humidity_pct": "relative_humidity_2m",
     "is_day": "is_day",
 }
-_GRID_PARAMS = {
+GRID_PARAMS = {
     "latitude": ",".join(f"{lat:.2f}" for lat, _ in GRID),
     "longitude": ",".join(f"{lon:.2f}" for _, lon in GRID),
     "timezone": "UTC",
@@ -197,9 +197,9 @@ class _ModelRun(_Answer):
 
 # An answer covering the whole grid has exactly one location per point, in request order.
 type _Grid[T] = Annotated[list[T], pydantic.Field(min_length=len(GRID), max_length=len(GRID))]
-_MAIN = pydantic.TypeAdapter(_Grid[_MainLocation])
+MAIN_FORECAST = pydantic.TypeAdapter(_Grid[_MainLocation])
 _HAPPENED = pydantic.TypeAdapter(_Grid[_HappenedLocation])
-_PROBABILITY = pydantic.TypeAdapter(_Grid[_ProbabilityLocation])
+PROBABILITY_FORECAST = pydantic.TypeAdapter(_Grid[_ProbabilityLocation])
 _RUN = pydantic.TypeAdapter(_ModelRun)
 
 
@@ -215,7 +215,7 @@ def _requests() -> list[tuple[str, str, dict[str, str] | None]]:
     past hours as its past 15-minute steps cover.
     """
     main = {
-        **_GRID_PARAMS,
+        **GRID_PARAMS,
         "models": "meteofrance_seamless",
         "minutely_15": ",".join(MINUTELY_COLUMNS.values()),
         "past_minutely_15": str(ACTUALS_PAST_STEPS),
@@ -225,7 +225,7 @@ def _requests() -> list[tuple[str, str, dict[str, str] | None]]:
         "forecast_hours": "1",
     }
     probability = {
-        **_GRID_PARAMS,
+        **GRID_PARAMS,
         "models": "best_match",
         "hourly": "precipitation_probability,cloud_cover",
         "past_hours": "2",
@@ -349,7 +349,7 @@ async def _load[T](
         return None
 
 
-def _forecast_rows(
+def forecast_rows(
     beat: datetime.datetime,
     main: list[_MainLocation],
     probability: list[_ProbabilityLocation] | None,
@@ -445,9 +445,11 @@ async def build_weather_rows(
     again gives the same rows. Returns the number of forecast rows.
     """
     names = set(await store.list_names(_folder(beat)))
-    main = await _load(store, names, weather_name(beat, MAIN_PART), _MAIN)
-    probability = await _load(store, names, weather_name(beat, PROBABILITY_PART), _PROBABILITY)
-    forecasts = [] if main is None else _forecast_rows(beat, main, probability)
+    main = await _load(store, names, weather_name(beat, MAIN_PART), MAIN_FORECAST)
+    probability = await _load(
+        store, names, weather_name(beat, PROBABILITY_PART), PROBABILITY_FORECAST
+    )
+    forecasts = [] if main is None else forecast_rows(beat, main, probability)
     happened = (
         None
         if main is None

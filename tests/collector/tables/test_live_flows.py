@@ -248,7 +248,7 @@ async def test_the_rows_are_the_same_as_one_call_over_all_the_readings(
     readings = [
         reading
         for name in names
-        if (reading := await fifteen_minutes._read_reading(store, name)) is not None
+        if (reading := await fifteen_minutes.read_reading(store, name)) is not None
     ]
     expected = rider_flows.flow_rows(readings, at(13, 45), at(14, 15))
 
@@ -399,7 +399,7 @@ async def test_random_readings_give_the_same_rows_as_one_call_over_all_of_them(
     readings = [
         reading
         for name in names
-        if (reading := await fifteen_minutes._read_reading(store, name)) is not None
+        if (reading := await fifteen_minutes.read_reading(store, name)) is not None
     ]
     expected = rider_flows.flow_rows(readings, at(12, 15), MARK)
 

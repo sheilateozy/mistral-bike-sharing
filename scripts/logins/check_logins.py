@@ -10,83 +10,145 @@ import argparse
 import asyncio
 import datetime
 import sys
-from typing import LiteralString
+import uuid
 
-import psycopg
 import psycopg.errors
-import psycopg.sql
 import sqlalchemy
+import sqlalchemy.dialects.postgresql
+import sqlalchemy.exc
+import sqlalchemy.pool
+import sqlalchemy.schema
 
+from velib.agent import tables
 from velib.agent.job.setup import check_login as query_login
 from velib.agent.station_agent.tools import run_sql
+from velib.shared import database_tables
 
 CONNECT_SECONDS = 15
 # What the LLM's login gets as its own defaults (see the shell script for why).
 LLM_DEFAULTS = {"default_transaction_read_only": "on", "statement_timeout": "30s"}
-INSERT_A_RUN = """
-    INSERT INTO agent.forecast_runs
-      (forecast_run_id, source, model, settings, as_of, run_kind, started_at, status)
-    VALUES (gen_random_uuid(), 'timestral', 'login check', '{}', now(), 'replay', now(), 'ok')
-"""
+OID = sqlalchemy.dialects.postgresql.OID
+PG_ROLES = sqlalchemy.table(
+    "pg_roles",
+    sqlalchemy.column("oid", OID),
+    sqlalchemy.column("rolname", sqlalchemy.String),
+    sqlalchemy.column("rolsuper"),
+    sqlalchemy.column("rolcreaterole"),
+    sqlalchemy.column("rolcreatedb"),
+    sqlalchemy.column("rolreplication"),
+    sqlalchemy.column("rolbypassrls"),
+    sqlalchemy.column("rolconfig"),
+    schema="pg_catalog",
+)
+PG_AUTH_MEMBERS = sqlalchemy.table(
+    "pg_auth_members",
+    sqlalchemy.column("roleid", OID),
+    sqlalchemy.column("member", OID),
+    schema="pg_catalog",
+)
+ASOF_READINGS = sqlalchemy.table(
+    "station_status_15min",
+    sqlalchemy.column("ts", sqlalchemy.DateTime(timezone=True)),
+    schema="asof",
+)
+ASOF_HOURS = sqlalchemy.table("station_hourly", schema="asof")
+REAL_HOURS = sqlalchemy.table("station_hourly", schema="public")
+DECISIONS = sqlalchemy.table("decisions", schema="agent")
 
 
-def refused(connection: psycopg.Connection, statement: str) -> bool:
+def login_engine(url: sqlalchemy.URL) -> sqlalchemy.Engine:
+    """An engine whose every connection is a new session, so a login's new defaults count."""
+    return sqlalchemy.create_engine(
+        url,
+        poolclass=sqlalchemy.pool.NullPool,
+        connect_args={"connect_timeout": CONNECT_SECONDS},
+    )
+
+
+def one_row_of(table: sqlalchemy.TableClause) -> sqlalchemy.Executable:
+    """A read of one row of `table` that names no column."""
+    return sqlalchemy.select(sqlalchemy.literal(1)).select_from(table).limit(1)
+
+
+def new_table(name: str, schema: str | None = None, *, temporary: bool) -> sqlalchemy.Executable:
+    """The CREATE TABLE of a table with one column."""
+    return sqlalchemy.schema.CreateTable(
+        sqlalchemy.Table(
+            name,
+            sqlalchemy.MetaData(),
+            sqlalchemy.Column("n", sqlalchemy.Integer),
+            schema=schema,
+            prefixes=["TEMPORARY"] if temporary else [],
+        )
+    )
+
+
+def refused(connection: sqlalchemy.Connection, statement: sqlalchemy.Executable) -> bool:
     """Whether the database refuses `statement` for lack of a privilege; nothing is kept."""
     try:
-        connection.execute(statement)  # ty: ignore[no-matching-overload] # fixed text from this file
-    except psycopg.errors.InsufficientPrivilege:
-        return True
+        connection.execute(statement)
+    except sqlalchemy.exc.DBAPIError as error:
+        if isinstance(error.orig, psycopg.errors.InsufficientPrivilege):
+            return True
+        raise
     finally:
         connection.rollback()
     return False
 
 
-def role_facts(connection: psycopg.Connection) -> str:
+def roles_of(connection: sqlalchemy.Connection, login_oid: int) -> str:
+    """The roles a login is a member of, by name, with commas between them."""
+    names = connection.scalars(
+        sqlalchemy.select(PG_ROLES.c.rolname)
+        .join(PG_AUTH_MEMBERS, PG_AUTH_MEMBERS.c.roleid == PG_ROLES.c.oid)
+        .where(PG_AUTH_MEMBERS.c.member == login_oid)
+    )
+    return ",".join(sorted(names))
+
+
+def role_facts(connection: sqlalchemy.Connection) -> str:
     """The login's own role flags and the roles it is a member of, as one line."""
     row = connection.execute(
-        """
-        SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls,
-               coalesce((SELECT string_agg(g.rolname, ',' ORDER BY g.rolname)
-                         FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
-                         WHERE m.member = r.oid), ''),
-               coalesce(array_to_string(rolconfig, ', '), '')
-        FROM pg_roles r WHERE rolname = current_user
-        """
-    ).fetchone()
+        sqlalchemy.select(PG_ROLES).where(PG_ROLES.c.rolname == sqlalchemy.func.current_user())
+    ).one()
+    member_of = roles_of(connection, row.oid)
     connection.rollback()
-    if row is None:
-        raise RuntimeError("the login has no row in pg_roles")
     return (
-        f"superuser={row[0]} createrole={row[1]} createdb={row[2]} replication={row[3]}"
-        f" bypassrls={row[4]} member_of=[{row[5]}] defaults=[{row[6]}]"
+        f"superuser={row.rolsuper} createrole={row.rolcreaterole} createdb={row.rolcreatedb}"
+        f" replication={row.rolreplication} bypassrls={row.rolbypassrls}"
+        f" member_of=[{member_of}] defaults=[{', '.join(row.rolconfig or ())}]"
     )
 
 
-def set_defaults(login: psycopg.Connection) -> None:
+def allow_writes(login: sqlalchemy.Connection) -> None:
+    """Switch off the session's read-only default, from its next transaction on."""
+    login.execute(
+        sqlalchemy.select(sqlalchemy.func.set_config("default_transaction_read_only", "off", False))
+    )
+    login.commit()
+
+
+def set_defaults(login: sqlalchemy.Connection) -> None:
     """Give the login its own defaults: read-only transactions and a statement limit."""
     # On a second run the read-only default is already there and would refuse the change.
-    login.execute("SET default_transaction_read_only = off")
-    # The setting counts from the next transaction on.
-    login.commit()
+    allow_writes(login)
     for name, value in LLM_DEFAULTS.items():
         login.execute(
-            psycopg.sql.SQL("ALTER ROLE CURRENT_USER SET {} = {}").format(
-                psycopg.sql.Identifier(name), psycopg.sql.Literal(value)
-            )
+            sqlalchemy.text(f"ALTER ROLE CURRENT_USER SET {name} = '{value}'")  # noqa: SQL001 - SQLAlchemy has no ALTER ROLE, and it takes no bound values; both come from LLM_DEFAULTS
         )
     login.commit()
 
 
 def fails_with(
-    connection: psycopg.Connection, statement: LiteralString, errors: tuple[type[Exception], ...]
+    connection: sqlalchemy.Connection,
+    statement: sqlalchemy.Executable,
+    errors: tuple[type[Exception], ...],
 ) -> bool:
     """Whether `statement` fails with one of `errors`; nothing is kept."""
     try:
         connection.execute(statement)
-    except errors:
-        return True
-    except psycopg.Error:
-        return False
+    except sqlalchemy.exc.DBAPIError as error:
+        return isinstance(error.orig, errors)
     finally:
         connection.rollback()
     return False
@@ -108,22 +170,25 @@ def passes_the_start_up_check(url: sqlalchemy.URL) -> bool:
     return asyncio.run(check())
 
 
-def asof_checks(login: psycopg.Connection, user: str, role: str) -> list[tuple[str, bool]]:
+def asof_checks(login: sqlalchemy.Connection, user: str, role: str) -> list[tuple[str, bool]]:
     """What the login of schema asof (llm_station) can and cannot do, one check per line."""
     facts = role_facts(login)
     sys.stdout.write(f"{user}: {facts}\n")
     # A clock a day back, so rows after it exist: the views must hide them.
     clock = datetime.datetime.now(datetime.UTC).replace(microsecond=0) - datetime.timedelta(days=1)
-    login.execute("SELECT set_config('velib.as_of', %s, true)", (clock.isoformat(),))
-    newest = login.execute(
-        "SELECT max(ts) FROM asof.station_status_15min WHERE ts > %s",
-        (clock - datetime.timedelta(hours=1),),
-    ).fetchone()
+    login.execute(
+        sqlalchemy.select(
+            sqlalchemy.func.set_config(run_sql.CLOCK_SETTING, clock.isoformat(), True)
+        )
+    )
+    newest_ts = login.scalar(
+        sqlalchemy.select(sqlalchemy.func.max(ASOF_READINGS.c.ts)).where(
+            ASOF_READINGS.c.ts > clock - datetime.timedelta(hours=1)
+        )
+    )
     login.rollback()
-    newest_ts = None if newest is None else newest[0]
     # The defaults are switched off first, so it is the privileges that refuse.
-    login.execute("SET default_transaction_read_only = off")
-    login.commit()
+    allow_writes(login)
     return [
         (
             f"{user} is a member of {role} only, with no admin flag",
@@ -142,22 +207,67 @@ def asof_checks(login: psycopg.Connection, user: str, role: str) -> list[tuple[s
             # Never set in this session, or set earlier and now '' (not a time).
             fails_with(
                 login,
-                "SELECT 1 FROM asof.station_hourly LIMIT 1",
+                one_row_of(ASOF_HOURS),
                 (psycopg.errors.UndefinedObject, psycopg.errors.InvalidDatetimeFormat),
             ),
         ),
         (
             f"{user} is refused the real table public.station_hourly",
-            refused(login, "SELECT 1 FROM public.station_hourly LIMIT 1"),
+            refused(login, one_row_of(REAL_HOURS)),
         ),
         (
             f"{user} is refused schema agent",
-            refused(login, "SELECT 1 FROM agent.decisions LIMIT 1"),
+            refused(login, one_row_of(DECISIONS)),
         ),
         (
             f"{user} is refused CREATE TEMP TABLE",
-            refused(login, f"CREATE TEMP TABLE made_by_{user} (n int)"),
+            refused(login, new_table(f"made_by_{user}", temporary=True)),
         ),
+    ]
+
+
+def agent_checks(agent: sqlalchemy.Connection) -> list[tuple[str, bool]]:
+    """What the agent login can and cannot do; the one row it writes is deleted again."""
+    facts = role_facts(agent)
+    sys.stdout.write(f"agent: {facts}\n")
+    # No error is the proof: an empty table still counts as readable.
+    agent.execute(one_row_of(sqlalchemy.table("stations", schema="public")))
+    agent.rollback()
+    results = [
+        (
+            "agent is a member of agent_rw only, with no admin flag",
+            "member_of=[agent_rw]" in facts and "True" not in facts,
+        ),
+        ("agent can SELECT from a collected table", True),
+        (
+            "agent is refused an INSERT into a collected table",
+            refused(agent, sqlalchemy.insert(database_tables.Station).values(station_id=-1)),
+        ),
+        (
+            "agent is refused CREATE TABLE in schema agent",
+            refused(agent, new_table("made_by_agent", tables.SCHEMA, temporary=False)),
+        ),
+    ]
+    run_id = uuid.uuid4()
+    agent.execute(
+        sqlalchemy.insert(tables.ForecastRun).values(
+            forecast_run_id=run_id,
+            source="timestral",
+            model="login check",
+            settings={},
+            as_of=sqlalchemy.func.now(),
+            run_kind="replay",
+            started_at=sqlalchemy.func.now(),
+            status="ok",
+        )
+    )
+    deleted = agent.execute(
+        sqlalchemy.delete(tables.ForecastRun).where(tables.ForecastRun.forecast_run_id == run_id)
+    ).rowcount
+    agent.commit()
+    return [
+        *results,
+        ("agent inserted one row in schema agent and deleted it again", deleted == 1),
     ]
 
 
@@ -178,23 +288,13 @@ def main() -> int:
             host="127.0.0.1",
             port=args.port,
             database=args.database,
-            query={"connect_timeout": str(CONNECT_SECONDS)},
         )
 
-    def connect(user: str, password: str) -> psycopg.Connection:
-        return psycopg.connect(
-            host="127.0.0.1",
-            port=args.port,
-            dbname=args.database,
-            user=user,
-            password=password,
-            connect_timeout=CONNECT_SECONDS,
-        )
-
-    with connect("llm_station", station_password) as station:
+    station_engine = login_engine(url("llm_station", station_password))
+    with station_engine.connect() as station:
         set_defaults(station)
     # A new session, so the defaults just set are the ones in force.
-    with connect("llm_station", station_password) as station:
+    with station_engine.connect() as station:
         results += asof_checks(station, "llm_station", "llm_asof_station_ro")
     start_up = (
         "llm_station passes the hourly job's start-up check: it reads exactly"
@@ -202,43 +302,8 @@ def main() -> int:
     )
     results.append((start_up, passes_the_start_up_check(url("llm_station", station_password))))
 
-    with connect("agent", agent_password) as agent:
-        facts = role_facts(agent)
-        sys.stdout.write(f"agent: {facts}\n")
-        results += [
-            (
-                "agent is a member of agent_rw only, with no admin flag",
-                "member_of=[agent_rw]" in facts and "True" not in facts,
-            ),
-            (
-                "agent can SELECT from a collected table",
-                agent.execute(
-                    "SELECT count(*) FROM (SELECT 1 FROM stations LIMIT 1) one"
-                ).fetchone()
-                is not None,
-            ),
-        ]
-        agent.rollback()
-        results += [
-            (
-                "agent is refused an INSERT into a collected table",
-                refused(agent, "INSERT INTO stations (station_id) VALUES (-1)"),
-            ),
-            (
-                "agent is refused CREATE TABLE in schema agent",
-                refused(agent, "CREATE TABLE agent.made_by_agent (n int)"),
-            ),
-        ]
-        inserted = agent.execute(INSERT_A_RUN + " RETURNING forecast_run_id").fetchone()
-        if inserted is None:
-            raise RuntimeError("the INSERT returned no row")
-        deleted = agent.execute(
-            "DELETE FROM agent.forecast_runs WHERE forecast_run_id = %s", inserted
-        ).rowcount
-        agent.commit()
-        results.append(
-            ("agent inserted one row in schema agent and deleted it again", deleted == 1)
-        )
+    with login_engine(url("agent", agent_password)).connect() as agent:
+        results += agent_checks(agent)
 
     for name, ok in results:
         sys.stdout.write(f"{'ok    ' if ok else 'WRONG '} {name}\n")

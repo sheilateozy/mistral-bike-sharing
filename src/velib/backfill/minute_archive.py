@@ -52,16 +52,16 @@ def _day_files(
 
 def _readings(
     snapshots: dict[int, list[dict[str, Any]]],
-) -> tuple[list[fifteen_minutes._Reading], int]:
+) -> tuple[list[fifteen_minutes.Reading], int]:
     """Feed-shaped entries by stamp (epoch seconds) as readings, oldest first, and the entries refused."""
     readings = []
     refused = 0
     for epoch, raw_entries in sorted(snapshots.items()):
-        entries, skipped = validate_each(fifteen_minutes._StationReading, list(raw_entries))
+        entries, skipped = validate_each(fifteen_minutes.StationReading, list(raw_entries))
         refused += skipped
         if entries:
             readings.append(
-                fifteen_minutes._Reading(
+                fifteen_minutes.Reading(
                     stamp=datetime.datetime.fromtimestamp(epoch, datetime.UTC),
                     stations={entry.station_id: entry for entry in entries},
                 )
@@ -71,7 +71,7 @@ def _readings(
 
 def readings(
     root: pathlib.Path, after: datetime.datetime, until: datetime.datetime
-) -> tuple[list[fifteen_minutes._Reading], int]:
+) -> tuple[list[fifteen_minutes.Reading], int]:
     """The archive's snapshots stamped after `after` and up to `until`, oldest first.
 
     `root` is the folder holding the archive. Also returns how many station

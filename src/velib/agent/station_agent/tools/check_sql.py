@@ -321,6 +321,7 @@ _PLAIN_STRING: Final = re.compile(r"[eE]?'((?:[^'\\]|'')*)'")
 _DOLLAR_STRING: Final = re.compile(r"\$(\w*)\$(.*)\$\1\$", re.DOTALL)
 _OPEN: Final = "ASCII_40"
 _CLOSE: Final = "ASCII_41"
+_SEMICOLON: Final = "ASCII_59"
 _STRING_TOKEN: Final = "SCONST"  # noqa: S105 - the parser's name for a quoted string token, not a secret
 _COMMENTS: Final = frozenset({"SQL_COMMENT", "C_COMMENT"})
 _ESCAPED_NAME: Final = "UIDENT"
@@ -744,6 +745,18 @@ def _last_token(tokens: list[pglast.parser.Token], first: int, clock: _Clock) ->
             if depth == 0:
                 return index
     raise clock.refusal("A clock word in this place")
+
+
+def at_most(sql: str, rows: int) -> str:
+    """The checked SELECT `sql`, cut by the database after `rows` rows.
+
+    `prepare` has proved that `sql` is one whole SELECT, so it can't close the
+    bracket around it early. The line break ends a comment on its last line.
+    """
+    tokens = [token for token in pglast.parser.scan(sql) if token.name not in _COMMENTS]
+    while tokens and tokens[-1].name == _SEMICOLON:
+        sql = sql[: tokens.pop().start]
+    return f"SELECT * FROM (\n{sql}\n) AS answer LIMIT {rows:d}"  # noqa: S608, SQL001 - the LLM's own query, after the gate above
 
 
 def stamp(clock: datetime.datetime) -> str:
