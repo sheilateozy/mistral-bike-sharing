@@ -1620,3 +1620,24 @@ def test_the_agent_chooses_each_move_a_failed_run_has_none_and_a_late_one_is_bei
         [re.compile(r"^161 of 289 riders saved$"), re.compile(r"^95 of 289 riders saved$")]
     )
     expect(section).to_contain_text("Design decision:The agent chooses the bike move itself")
+
+
+def test_on_a_phone_the_cards_are_a_list_under_the_map_and_no_view_scrolls_sideways(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    _open_hour(page, base_url)
+    cards = page.get_by_role("list", name="Stations with something to read").get_by_role("listitem")
+    below = page.get_by_role("img", name="Map of the ten stations in Paris").bounding_box()
+    assert below is not None
+    bottom = below["y"] + below["height"]
+    assert cards.count() > 1
+    for card in cards.all():
+        box = card.bounding_box()
+        assert box is not None
+        assert box["y"] >= bottom, "a card sits under the map and the card before it"
+        bottom = box["y"] + box["height"]
+    for view in ("Design", "Evaluation scores", "Agent runs"):
+        page.get_by_role("navigation", name="Views").get_by_role("link", name=view).click()
+        expect(page.get_by_role("heading", level=1).first).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth") == 390, view

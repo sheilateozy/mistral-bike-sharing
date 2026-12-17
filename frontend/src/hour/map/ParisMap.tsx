@@ -3,6 +3,7 @@ import { VerdictGlyph } from "../../common/Marks.tsx";
 import { markOf, moveOf, moveTone } from "../../common/moves.ts";
 import type { Hour, Station, StationHour } from "../../lib/api.ts";
 import { setView } from "../../lib/url.ts";
+import { usePhone } from "../../lib/usePhone.ts";
 import paris from "./paris.json";
 import { clutter, type Item, isClear, leader, type Point, place, type Rect } from "./placement.ts";
 import { StationCard } from "./StationCard.tsx";
@@ -133,6 +134,9 @@ function keepClear(stage: HTMLElement): Rect[] {
  *
  * A card opens where it sits: it grows downward, shifting up only to stay on screen, and
  * may cover its neighbours. No other card moves. The card pressed last is in front.
+ *
+ * On a phone there's no room for cards on the map: they are a list under it, the most
+ * urgent first, and the page scrolls (styles/hour.css).
  */
 export function ParisMap({
   stations,
@@ -162,7 +166,11 @@ export function ParisMap({
   onHot: (id: number | null) => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
-  const { width, height, target } = useSize();
+  const phone = usePhone();
+  const { width, height: stageHeight, target } = useSize();
+  // On a phone the stage is as tall as its list of cards, so the map takes its height from
+  // its width.
+  const height = phone ? Math.round((width * paris.height) / paris.width) + 28 : stageHeight;
   const fit = fitParis(width, height);
   const byId = new Map(hour.stations.map((s) => [s.station_id, s]));
   const judged = hour.stations.some(
@@ -176,10 +184,13 @@ export function ParisMap({
     }
     return at;
   }, [stations, fit.ox, fit.oy, fit.k]);
-  // North first, so the cards read top to bottom in the page's order.
+  // North first, so the cards read top to bottom in the page's order. A phone's list goes by
+  // rank instead, with the cards that have none, such as "!", after the ranked ones.
+  const rankOf = (station: Station) =>
+    Number(markOf(byId.get(station.station_id))) || Number.MAX_SAFE_INTEGER;
   const cards = stations
     .filter((s) => byId.get(s.station_id)?.display === "card")
-    .sort((a, b) => b.latitude - a.latitude);
+    .sort((a, b) => (phone ? rankOf(a) - rankOf(b) : 0) || b.latitude - a.latitude);
 
   // The open cards, each with the place it had closed, and the order cards were pressed
   // in (a higher number is in front). An hour change or a new screen size closes them.
@@ -195,7 +206,7 @@ export function ParisMap({
   });
   useLayoutEffect(() => {
     const element = stage.current;
-    if (!element || width === 0 || dayCards === null) return;
+    if (!element || width === 0 || dayCards === null || phone) return;
     const keep = keepClear(element);
     const ground = { width, height, dots, keep };
     const floats = [...element.querySelectorAll<HTMLElement>(".float")];
@@ -304,6 +315,13 @@ export function ParisMap({
    * it goes back among the others.
    */
   const press = (id: number, canOpen: boolean) => {
+    if (phone) {
+      // In the list nothing overlaps: a press only opens or closes the card.
+      const open = new Map(current.open);
+      if (!open.delete(id) && canOpen) open.set(id, { x: 0, y: 0, w: 0, h: 0 });
+      setPressed({ ...current, open });
+      return;
+    }
     const floats = [...(stage.current?.querySelectorAll<HTMLElement>(".float") ?? [])];
     const mine = floats.find((float) => Number(float.dataset.station) === id);
     if (!mine) return;
@@ -335,6 +353,7 @@ export function ParisMap({
   };
 
   const lines = cards.flatMap((station) => {
+    if (phone) return [];
     const at = places.get(station.station_id);
     const dot = dots.get(station.station_id);
     const line = at && dot ? leader(at, dot) : null;
@@ -356,6 +375,7 @@ export function ParisMap({
       {width > 0 && (
         <svg
           className="map"
+          style={phone ? { height } : undefined}
           viewBox={`0 0 ${width} ${height}`}
           role="img"
           aria-label="Map of the ten stations in Paris"
@@ -414,15 +434,19 @@ export function ParisMap({
               className="float"
               data-station={placeOf.station_id}
               data-open={isOpen}
-              data-placed={at !== undefined}
+              data-placed={phone || at !== undefined}
               data-glide={glides.has(placeOf.station_id)}
               // An open card taller than the map scrolls inside itself.
-              style={{
-                left: at?.x ?? 0,
-                top: at?.y ?? 0,
-                zIndex: current.z.get(placeOf.station_id),
-                maxHeight: isOpen ? height - 2 * EDGE : undefined,
-              }}
+              style={
+                phone
+                  ? undefined
+                  : {
+                      left: at?.x ?? 0,
+                      top: at?.y ?? 0,
+                      zIndex: current.z.get(placeOf.station_id),
+                      maxHeight: isOpen ? height - 2 * EDGE : undefined,
+                    }
+              }
             >
               <StationCard
                 station={station}
@@ -588,7 +612,7 @@ function MapKey({ judged }: { judged: boolean }) {
                 Agent citation
               </li>
             </ul>
-            <p className="legend-click">Hover to see the LLM judge's evaluation</p>
+            <p className="legend-click">Hover or tap to see the LLM judge's evaluation</p>
           </>
         )}
       </div>

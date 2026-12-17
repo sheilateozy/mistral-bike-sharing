@@ -12,6 +12,7 @@ import "./styles/marks.css";
 import "./styles/scores.css";
 import "./styles/design.css";
 import "./styles/writeup.css";
+import "./styles/phone.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
