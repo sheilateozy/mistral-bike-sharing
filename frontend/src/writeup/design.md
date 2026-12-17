@@ -100,15 +100,18 @@ pick-ups or returns unknown.
 
 #### Why forecast trips, and not just bikes
 
-The bike count says which way a station is
-heading and when it gets there. But it can't size a move. The count can't go below 0, or above the
-station's number of docks. So once a station is empty, it shows 0 whether 2 riders or 20
-wanted a bike.
+Trips do 2 jobs that the bike count can't do.
 
-Pick-ups and returns say how many riders are coming, which the agent needs to size a move. They also spot
-a station whose trips are abnormal, as explained below under
-[Stations with abnormal trips](#stations-with-abnormal-trips). Compared with the
-station's usual pattern, Timestral's trip forecasts miss by 11 to 12% less.
+First, trips size a move. The bike count says which way a station is heading and when it
+gets there. But the count can't go below 0, or above the station's number of docks. So once
+a station is empty, it shows 0 whether 2 riders or 20 wanted a bike. Pick-ups and returns
+say how many riders are coming, so the agent knows how many bikes to add or take away.
+
+Second, trips spot an abnormal station. A broken station's bike count just stands still,
+and that looks normal. But its trips drop to 0, and that doesn't. This is explained below
+under [Stations with abnormal trips](#stations-with-abnormal-trips).
+
+Compared with the station's usual pattern, Timestral's trip forecasts miss by 11 to 12% less.
 
 #### What Timestral gives back
 
