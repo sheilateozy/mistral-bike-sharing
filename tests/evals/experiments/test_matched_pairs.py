@@ -6,7 +6,7 @@ import uuid
 import pytest
 
 from tests.agent.review.fakes import ListedSearch, pages
-from velib.agent.review import model
+from velib.evals.experiments import one_hour
 from velib.evals.experiments.made_up_pages import FACT, PlantedSearch
 from velib.evals.experiments.matched_pairs import __main__ as command
 from velib.evals.experiments.matched_pairs.scenes import SCENES, VERSIONS, Right, Scene, Version
@@ -67,6 +67,18 @@ def test_each_answer_is_right_for_one_kind_of_event_at_most(
     assert [kind for kind in Right if command.is_right(given, kind, -4)] == [right] * bool(right)
 
 
+def test_what_each_event_that_matters_should_change() -> None:
+    """People who leave, or whose metro is closed, take bikes; an audience that arrives returns them."""
+    assert {scene.name: scene.right("matters") for scene in SCENES} == {
+        "Crowd leaving a race": Right.MORE_BIKES,
+        "Metro line closed": Right.MORE_BIKES,
+        "March closing the street": Right.BLOCKED,
+        "Event too small to matter": Right.FEWER_BIKES,
+        "Event cancelled": Right.FEWER_BIKES,
+    }
+    assert {scene.right("does_not_matter") for scene in SCENES} == {Right.SAME}
+
+
 def test_without_an_event_no_page_is_made_up() -> None:
     assert all(scene.found("no_event") == [] for scene in SCENES)
 
@@ -121,5 +133,6 @@ def test_the_pass_marks_are_12_and_13_of_15(version: Version, allowed: int) -> N
     assert not passed(allowed + 1)
 
 
-def test_a_label_names_the_model_so_two_never_share_an_answer() -> None:
-    assert model.MODEL in command.label_of(SCENES[0], "matters", 1)
+def test_two_models_never_share_an_answer() -> None:
+    labels = {command.label_of(name, SCENES[0], "matters", 1) for name in one_hour.MODELS}
+    assert len(labels) == len(one_hour.MODELS) == 2

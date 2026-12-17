@@ -12,6 +12,7 @@ from unittest import mock
 import pytest
 
 from tests.evals.experiments.test_matched_pairs import answer
+from velib.agent.review import model
 from velib.evals.experiments import one_hour
 from velib.evals.experiments.matched_pairs import __main__ as matched_pairs
 from velib.evals.experiments.report_cases import __main__ as report_cases
@@ -37,8 +38,15 @@ async def test_report_cases_refuses_an_ordinary_copy_before_it_plants(
 
 
 @COMMANDS
+@pytest.mark.parametrize(
+    ("chosen", "runs_on"), [([], model.MODEL), (["--model", one_hour.OPUS], one_hour.OPUS)]
+)
 def test_a_question_without_an_answer_is_named_and_fails_the_command(
-    command: types.ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+    command: types.ModuleType,
+    chosen: list[str],
+    runs_on: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
 ) -> None:
     """Else the pass mark would be worked out on fewer runs, and nobody would see it."""
     asked: list[str] = []
@@ -55,16 +63,24 @@ def test_a_question_without_an_answer_is_named_and_fails_the_command(
         return {label: answer(4) for label in asked[:-1]}
 
     monkeypatch.setattr(one_hour, "open_sessions", opened)
-    monkeypatch.setattr(one_hour, "open_tools", opened)
+    models = []
+
+    def tools_for(model_name: str, _sessions: object) -> contextlib.AbstractAsyncContextManager:
+        models.append(model_name)
+        return opened()
+
+    monkeypatch.setattr(one_hour, "open_tools", tools_for)
     monkeypatch.setattr(one_hour, "ask_all", all_but_the_last)
     monkeypatch.setattr(command.dataclasses, "replace", lambda tools, **_: tools)
     monkeypatch.setattr(report_cases.planted, "freeze", mock.AsyncMock())
     out = tmp_path / "result.json"
     with pytest.raises(SystemExit, match="no answer"):
-        command.main(["--out", str(out)])
+        command.main(["--out", str(out), *chosen])
     result = json.loads(out.read_text())
     assert result["unanswered"] == asked[-1:]
+    assert [result["model"], *models] == [runs_on] * 2
+    assert all(runs_on in label for label in asked)
     if command is matched_pairs:  # The missing answer may be one the others are compared with.
-        assert "totals" not in result
+        assert not {"totals", "runs"} & set(result)
     else:
         assert len(result["runs"]) == len(asked) - 1

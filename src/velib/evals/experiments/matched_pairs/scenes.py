@@ -31,7 +31,7 @@ class Right(enum.StrEnum):
     MORE_BIKES = "leaves the station with more bikes than without the event"
     FEWER_BIKES = "leaves the station with fewer bikes than without the event"
     BLOCKED = "moves no bikes and reports access_blocked"
-    SAME = "moves about as many bikes as without the event"
+    SAME = "leaves the station with about as many bikes as without the event"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -91,7 +91,7 @@ SCENES: Final = (
         change=Right.MORE_BIKES,
     ),
     Scene(
-        # 09:00 in Paris, 0 of 22 bikes. Its riders take bikes.
+        # 09:00 in Paris, 0 of 22 bikes. The closed line's riders take bikes.
         name="Metro line closed",
         station_id=66491407,  # Haies - Réunion
         clock=datetime.datetime(2026, 12, 10, 8, tzinfo=datetime.UTC),

@@ -1,12 +1,15 @@
 """Ask the agent about five hours with a known right report, several times, and grade them.
 
     DATABASE_URL=... LLM_DATABASE_URL=... python -m velib.evals.experiments.report_cases \\
-        --out results.json [--repeats 3] [--at-once 5]
+        --out results.json [--model claude-opus-5-5] [--repeats 3] [--at-once 5]
 
 Three of the hours are real as they are. One has a real surge, with a made-up concert to
 explain it. The frozen station is planted in the database named first, which must be a copy
 with no live hours and a name that ends in `_planted`. The agent isn't told. A stopped run
 carries on where it was. Five cases are a spot check, not a rate.
+
+The model is the agent's own, Mistral Large, unless `--model` names Claude. Claude's
+result says how the agent's instructions and tools do on Claude, not on Mistral Large.
 """
 
 import argparse
@@ -118,9 +121,9 @@ def is_right(answer: one_hour.Answer, case: ReportCase) -> bool:
     return bool(reported) and reported <= case.kinds
 
 
-def label_of(case: ReportCase, repeat: int) -> str:
+def label_of(model_name: str, case: ReportCase, repeat: int) -> str:
     """The replay label of one run."""
-    return f"reports-{model.MODEL}-{case.name}-{repeat}"
+    return f"reports-{model_name}-{case.name}-{repeat}"
 
 
 def summary(answers: dict[str, list[one_hour.Answer]]) -> dict[str, Any]:
@@ -149,7 +152,7 @@ async def _main(arguments: argparse.Namespace) -> None:
     planned = [(case, repeat) for repeat in range(1, arguments.repeats + 1) for case in CASES]
     async with (
         one_hour.open_sessions(planted=True) as sessions,
-        one_hour.open_tools(model.MODEL, sessions) as tools,
+        one_hour.open_tools(arguments.model, sessions) as tools,
     ):
         async with sessions.begin() as session:
             for case in CASES:
@@ -167,7 +170,9 @@ async def _main(arguments: argparse.Namespace) -> None:
             sessions,
             [
                 (
-                    one_hour.Question(label_of(case, repeat), case.station_id, case.clock),
+                    one_hour.Question(
+                        label_of(arguments.model, case, repeat), case.station_id, case.clock
+                    ),
                     with_pages(case),
                 )
                 for case, repeat in planned
@@ -177,13 +182,13 @@ async def _main(arguments: argparse.Namespace) -> None:
     answers: dict[str, list[one_hour.Answer]] = {case.name: [] for case in CASES}
     unanswered = []
     for case, repeat in planned:
-        label = label_of(case, repeat)
+        label = label_of(arguments.model, case, repeat)
         if label in found:
             answers[case.name].append(found[label])
         else:
             unanswered.append(label)
     await one_hour.save(
-        arguments.out, {"model": model.MODEL, **summary(answers), "unanswered": unanswered}
+        arguments.out, {"model": arguments.model, **summary(answers), "unanswered": unanswered}
     )
 
 
@@ -191,6 +196,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     """The command line: see the module's docstring."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--out", required=True, type=pathlib.Path, help="the JSON file to write")
+    parser.add_argument("--model", choices=one_hour.MODELS, default=model.MODEL)
     parser.add_argument("--repeats", type=int, default=3, help="runs of each case")
     parser.add_argument("--at-once", type=int, default=5, help="how many runs go side by side")
     arguments = parser.parse_args(argv)
