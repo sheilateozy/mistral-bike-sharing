@@ -223,7 +223,7 @@ async def ask_twice[AnswerT: pydantic.BaseModel](
 ) -> Reply[AnswerT]:
     """Ask, and ask once more if the answer is cut off or `check` finds a problem in it.
 
-    `check` gives one sentence naming a problem, or None. Raises `CallFailed` when the
+    `check` gives one sentence naming a problem, or None; the second try is told it. Raises `CallFailed` when the
     second try fails too, at once on a refusal, and on an API error.
     """
     spent = NO_USAGE
@@ -242,6 +242,10 @@ async def ask_twice[AnswerT: pydantic.BaseModel](
         if problem is None:
             return Reply(reply.answer, spent)
         why = f"failed the check: {problem}"
+        request = dataclasses.replace(
+            request,
+            user=f"{request.user}\n\nAn earlier answer was refused: {problem}. Answer again, in full.",
+        )
     raise CallFailed(why)
 
 

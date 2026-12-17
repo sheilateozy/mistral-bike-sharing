@@ -399,9 +399,25 @@ async def test_the_command_judges_a_replay_label_and_redoes_only_when_told(
     assert fake.judged() == 2
 
     assert set(await _stored(session_factory)) == {("grounding", run_id), ("trace_judge", run_id)}
-    for alone in (["--judge"], ["--redo", "--label", LABEL], ["--judge", "--live"]):
+    for alone in (["--judge"], ["--redo", "--live"], ["--judge", "--live", "--label", LABEL]):
         with pytest.raises(SystemExit):
             evals_command.main(alone)
+
+
+async def test_the_command_judges_the_live_runs_alone(
+    session_factory: SessionFactory, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _saved_run(session_factory, 1)
+    live = await _saved_run(session_factory, 2, run_kind="live", label=None)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    fake = _Judges(NOT_SOUND)
+    monkeypatch.setattr(evals_command, "make_asker", lambda: fake)
+
+    await asyncio.to_thread(evals_command.main, ["--judge", "--live"])
+    await asyncio.to_thread(evals_command.main, ["--judge", "--live", "--redo"])
+
+    assert fake.judged() == 2
+    assert set(await _stored(session_factory)) == {("grounding", live), ("trace_judge", live)}
 
 
 @pytest.mark.parametrize(

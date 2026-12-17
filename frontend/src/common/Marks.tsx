@@ -14,24 +14,38 @@ const GAP = 6;
 const EDGE = 8;
 
 /**
- * Put `pop` just under `anchor`, or above it when there is no room below, and inside the
- * window. Pop-ups sit in the browser's top layer, so no map or panel edge clips them;
- * this keeps them on screen too.
+ * Put `pop` just under `anchor`, or above it when there is no room below. With room in
+ * neither place it goes beside the anchor, moved up until all of it is on screen; one
+ * taller than the window scrolls inside (marks.css). Pop-ups sit in the browser's top
+ * layer, so no map or panel edge clips them.
  */
 function placeBeside(anchor: HTMLElement, pop: HTMLElement) {
   const a = anchor.getBoundingClientRect();
   const p = pop.getBoundingClientRect();
   const below = a.bottom + GAP;
   const above = a.top - GAP - p.height;
-  const top = below + p.height > window.innerHeight - EDGE && above >= EDGE ? above : below;
-  const left = Math.min(Math.max(EDGE, a.left), window.innerWidth - EDGE - p.width);
+  const lowest = window.innerHeight - EDGE - p.height;
+  const rightmost = window.innerWidth - EDGE - p.width;
+  let top = below;
+  let left = a.left;
+  if (below > lowest) {
+    top = above;
+    if (above < EDGE) {
+      top = lowest;
+      left = a.right + GAP <= rightmost ? a.right + GAP : a.left - GAP - p.width;
+    }
+  }
+  // A badge that has slid off the screen doesn't take its box with it.
+  top = Math.min(top, lowest);
+  left = Math.min(left, rightmost);
   pop.style.top = `${Math.max(EDGE, top)}px`;
   pop.style.left = `${Math.max(EDGE, left)}px`;
 }
 
 /**
- * While `pop` is open, keep it beside `anchor` as the page or a panel scrolls. `onToggle`
- * hears each opening and closing.
+ * While `pop` is open, keep it beside `anchor`, frame by frame: the page scrolls, the
+ * cards glide to new places and the window changes size. `onToggle` hears each opening
+ * and closing.
  */
 function useFollow(
   anchor: RefObject<HTMLElement | null>,
@@ -43,26 +57,21 @@ function useFollow(
   useEffect(() => {
     const element = pop.current;
     if (!element) return;
+    let frame = 0;
     const follow = () => {
-      if (anchor.current && pop.current) placeBeside(anchor.current, pop.current);
+      if (anchor.current) placeBeside(anchor.current, element);
+      frame = requestAnimationFrame(follow);
     };
     const onToggle = (event: Event) => {
-      if ((event as ToggleEvent).newState === "open") {
-        follow();
-        window.addEventListener("scroll", follow, true);
-        window.addEventListener("resize", follow);
-        toggled(true);
-      } else {
-        window.removeEventListener("scroll", follow, true);
-        window.removeEventListener("resize", follow);
-        toggled(false);
-      }
+      const open = (event as ToggleEvent).newState === "open";
+      cancelAnimationFrame(frame);
+      if (open) follow();
+      toggled(open);
     };
     element.addEventListener("toggle", onToggle);
     return () => {
       element.removeEventListener("toggle", onToggle);
-      window.removeEventListener("scroll", follow, true);
-      window.removeEventListener("resize", follow);
+      cancelAnimationFrame(frame);
     };
   }, [anchor, pop]);
 }
@@ -229,8 +238,10 @@ export function SoundMark({
         className="mark-pop"
         onClick={(event) => event.stopPropagation()}
       >
-        <span className="mark-pop-head">{title}</span>
-        <span className="mark-pop-body">{verdict.reasons}</span>
+        <span className="mark-pop-scroll">
+          <span className="mark-pop-head">{title}</span>
+          <span className="mark-pop-body">{verdict.reasons}</span>
+        </span>
         <Close onClose={hide} />
       </span>
     </span>
@@ -320,13 +331,15 @@ export function FactBox({
         className="mark-pop fact-pop"
         onClick={(event) => event.stopPropagation()}
       >
-        {listed(facts).map((fact) => (
-          <span key={fact.text} className="fact-tip-row" data-supported={fact.supported}>
-            <Quote text={quoted(fact.text)} supported={fact.supported} />
-            {fact.why && <span className="fact-tip-why">{fact.why}</span>}
-          </span>
-        ))}
-        {links && <span className="fact-pop-links">{links(hide)}</span>}
+        <span className="mark-pop-scroll">
+          {listed(facts).map((fact) => (
+            <span key={fact.text} className="fact-tip-row" data-supported={fact.supported}>
+              <Quote text={quoted(fact.text)} supported={fact.supported} />
+              {fact.why && <span className="fact-tip-why">{fact.why}</span>}
+            </span>
+          ))}
+          {links && <span className="fact-pop-links">{links(hide)}</span>}
+        </span>
         <Close onClose={hide} />
       </span>
     </span>
