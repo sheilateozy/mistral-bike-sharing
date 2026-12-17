@@ -8,12 +8,15 @@ import asyncio
 import contextlib
 import dataclasses
 import datetime
+import json
+import pathlib
 import uuid
 from collections.abc import AsyncGenerator, Callable, Sequence
-from typing import Final
+from typing import Any, Final
 
 import anthropic
 import sqlalchemy
+import structlog
 
 from velib import db
 from velib.agent import tables
@@ -28,6 +31,10 @@ from velib.evals.experiments.claude_model import CALL_SECONDS, ClaudeChatModel
 from velib.evals.judges.claude import OPUS
 from velib.evals.judges.config import get_judge_settings
 
+log = structlog.get_logger()
+
+# How the name of a database with a planted fault ends.
+PLANTED: Final = "_planted"
 # The models an experiment may run on: the agent's own, and Claude.
 MODELS: Final = (model.MODEL, OPUS)
 
@@ -72,7 +79,7 @@ async def ask(
     """The agent's answer to `question`: the saved one if it was asked before, else a new run.
 
     Raises:
-        ValueError: The station got no run at this hour: it's on neither list.
+        ValueError: The station got no run at this hour, such as one on neither list.
     """
     saved = await _saved(sessions, question)
     if saved is None:
@@ -86,25 +93,41 @@ async def ask(
         )
         saved = await _saved(sessions, question)
     if saved is None:
-        raise ValueError(f"{question.label}: the station is on neither list at this hour")
+        raise ValueError(f"{question.label}: the station got no run at this hour")
     return saved
 
 
 async def ask_all(
     sessions: Sessions, questions: Sequence[tuple[Question, Tools]], *, at_once: int
-) -> list[Answer]:
-    """Every question's answer, in order, `at_once` at a time."""
-    room = asyncio.Semaphore(at_once)
+) -> dict[str, Answer]:
+    """Every question's answer by its label, `at_once` at a time.
 
-    async def one(question: Question, tools: Tools) -> Answer:
+    A question that can't be answered is logged and left out; the others still run.
+    """
+    room = asyncio.Semaphore(at_once)
+    answers: dict[str, Answer] = {}
+
+    async def one(question: Question, tools: Tools) -> None:
         async with room:
-            return await ask(
-                sessions, question, tools=tools, now=lambda: datetime.datetime.now(datetime.UTC)
-            )
+            try:
+                answers[question.label] = await ask(
+                    sessions, question, tools=tools, now=lambda: datetime.datetime.now(datetime.UTC)
+                )
+            except (RuntimeError, ValueError) as error:
+                log.warning("experiment_question_failed", label=question.label, why=str(error))
 
     async with asyncio.TaskGroup() as group:
-        tasks = [group.create_task(one(question, tools)) for question, tools in questions]
-    return [task.result() for task in tasks]
+        for question, tools in questions:
+            group.create_task(one(question, tools))
+    return answers
+
+
+async def save(out: pathlib.Path, result: dict[str, Any]) -> None:
+    """Write the result to `out`; ends the command as failed if a question has no answer."""
+    await asyncio.to_thread(out.write_text, json.dumps(result, indent=2, default=str))
+    log.info("experiment_scored", out=str(out), unanswered=result["unanswered"])
+    if result["unanswered"]:
+        raise SystemExit("some questions have no answer: run the same command again")
 
 
 async def _saved(sessions: Sessions, question: Question) -> Answer | None:
@@ -122,7 +145,6 @@ async def _saved(sessions: Sessions, question: Question) -> Answer | None:
                     sqlalchemy.and_(
                         needs.hour_id == decisions.hour_id,
                         needs.station_id == decisions.station_id,
-                        needs.status == tables.NeedStatus.LISTED,
                     ),
                 )
                 .where(
@@ -157,29 +179,50 @@ async def _saved(sessions: Sessions, question: Question) -> Answer | None:
     )
 
 
+async def check_database(sessions: Sessions, *, planted: bool) -> None:
+    """Refuse a database with live hours, or one whose name says the wrong thing about a fault.
+
+    A planted fault stays in its database, and later hours' averages count it. So it goes
+    only into a copy named `..._planted`, and nothing else runs on such a copy.
+    """
+    await cases.check_throwaway(sessions)
+    async with sessions() as session:
+        name = await session.scalar(sqlalchemy.select(sqlalchemy.func.current_database()))
+    if str(name).endswith(PLANTED) != planted:
+        raise ValueError(
+            f"{name}: {'plant a fault only in' if planted else 'nothing else runs on'} "
+            f"a copy whose name ends in {PLANTED}"
+        )
+
+
 @contextlib.asynccontextmanager
-async def open_sessions() -> AsyncGenerator[Sessions]:
-    """Sessions on the database DATABASE_URL names; refuses one that holds live hours."""
+async def open_sessions(*, planted: bool = False) -> AsyncGenerator[Sessions]:
+    """Sessions on the database DATABASE_URL names, once `check_database` lets it through."""
     engine = db.make_engine(DatabaseSettings().database_url)
     try:
         sessions = db.make_session_factory(engine)
-        await cases.check_throwaway(sessions)
+        await check_database(sessions, planted=planted)
         yield sessions
     finally:
         await engine.dispose()
 
 
 @contextlib.asynccontextmanager
-async def open_tools(model_name: str) -> AsyncGenerator[Tools]:
+async def open_tools(model_name: str, sessions: Sessions) -> AsyncGenerator[Tools]:
     """What the agent runs with: `model_name`, its own database login, and the live web search.
 
-    Each search leaves out the pages published after the hour it is asked at.
+    Raises ValueError when that login is on another database than `sessions`: the agent
+    would look at other data than its brief. Each search leaves out the pages published after the hour it is asked at.
     """
     async with contextlib.AsyncExitStack() as cleanup:
         settings = get_review_settings()
         query_engine = sql.make_query_engine(settings.llm_database_url.get_secret_value())
         cleanup.push_async_callback(query_engine.dispose)
         await login.check_query_login(query_engine)
+        async with query_engine.connect() as connection, sessions() as session:
+            name = sqlalchemy.select(sqlalchemy.func.current_database())
+            if await connection.scalar(name) != await session.scalar(name):
+                raise ValueError("DATABASE_URL and LLM_DATABASE_URL name two databases")
         exa = search.make_exa_client(settings.exa_api_key)
         cleanup.push_async_callback(exa.aclose)
         chat: model.ChatModel

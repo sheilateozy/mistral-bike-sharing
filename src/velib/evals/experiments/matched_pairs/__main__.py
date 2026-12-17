@@ -15,7 +15,6 @@ import argparse
 import asyncio
 import dataclasses
 import itertools
-import json
 import pathlib
 from collections.abc import Sequence
 from typing import Any, Final
@@ -37,7 +36,10 @@ PASS_MARKS: Final[dict[Version, float]] = {"matters": 12 / 15, "does_not_matter"
 
 
 def is_right(answer: one_hour.Answer, right: Right) -> bool:
-    """Whether the saved move and reports are the right answer."""
+    """Whether the saved move and reports are the right answer.
+
+    Reports that change no move, such as `other`, aren't graded here.
+    """
     if right == Right.BLOCKED:
         return answer.bikes == 0 and "access_blocked" in answer.reports
     if {"access_blocked", "station_fault"} & set(answer.reports):
@@ -74,11 +76,10 @@ def summary(answers: dict[tuple[str, Version], list[one_hour.Answer]]) -> dict[s
     totals = {}
     for version in VERSIONS:
         graded = [run["right"] for run in runs if run["version"] == version]
-        share = sum(graded) / len(graded)
         totals[version] = {
             "right": sum(graded),
             "of": len(graded),
-            "passed": share >= PASS_MARKS[version],
+            "passed": bool(graded) and sum(graded) / len(graded) >= PASS_MARKS[version],
         }
     return {"totals": totals, "runs": runs}
 
@@ -93,7 +94,7 @@ async def _main(arguments: argparse.Namespace) -> None:
     ]
     async with (
         one_hour.open_sessions() as sessions,
-        one_hour.open_tools(arguments.model) as tools,
+        one_hour.open_tools(arguments.model, sessions) as tools,
     ):
 
         def planted(scene: Scene, version: Version) -> Tools:
@@ -117,12 +118,19 @@ async def _main(arguments: argparse.Namespace) -> None:
             ],
             at_once=arguments.at_once,
         )
-    answers: dict[tuple[str, Version], list[one_hour.Answer]] = {}
-    for (scene, version, _), answer in zip(planned, found, strict=True):
-        answers.setdefault((scene.name, version), []).append(answer)
-    text = json.dumps({"model": arguments.model, **summary(answers)}, indent=2, default=str)
-    await asyncio.to_thread(arguments.out.write_text, text)
-    log.info("experiment_scored", out=str(arguments.out))
+    answers: dict[tuple[str, Version], list[one_hour.Answer]] = {
+        (scene.name, version): [] for scene in SCENES for version in VERSIONS
+    }
+    unanswered = []
+    for scene, version, repeat in planned:
+        label = label_of(arguments.model, scene, version, repeat)
+        if label in found:
+            answers[scene.name, version].append(found[label])
+        else:
+            unanswered.append(label)
+    await one_hour.save(
+        arguments.out, {"model": arguments.model, **summary(answers), "unanswered": unanswered}
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> None:

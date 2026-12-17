@@ -1,12 +1,19 @@
 """One station's one hour for an experiment: asked once, then read back with its proposal."""
 
+import contextlib
+import pathlib
+import uuid
+
 import pytest
+import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.agent_job import scene
 from tests.agent_job.models import StationModels
-from tests.evals.experiments.test_cases import now, tools_of
-from velib.evals.experiments import one_hour
+from tests.agent_rows import save
+from tests.evals.experiments.test_cases import FailsFirst, now, tools_of
+from velib.agent import tables
+from velib.evals.experiments import cases, one_hour
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -46,7 +53,93 @@ async def test_a_station_on_neither_list_is_an_error_not_a_kept_move(
 ) -> None:
     await scene.build(session_factory)
     question = one_hour.Question("own", scene.CALM, scene.CLOCK)
-    with pytest.raises(ValueError, match="neither list"):
+    with pytest.raises(ValueError, match="got no run"):
         await one_hour.ask(
             session_factory, question, tools=tools_of(StationModels(), engine), now=now
         )
+
+
+async def test_a_failed_run_is_never_read_back_as_an_answer(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    """A failed run saves the calculation's move, which would pass as "kept"."""
+    await scene.build(session_factory)
+    tools = tools_of(FailsFirst(cases.TRIES), engine)
+    question = one_hour.Question("own", scene.FILLS, scene.CLOCK)
+    with pytest.raises(RuntimeError, match="kept failing"):
+        await one_hour.ask(session_factory, question, tools=tools, now=now)
+    answer = await one_hour.ask(session_factory, question, tools=tools, now=now)
+    assert answer.reason == "As code proposes [context]."
+
+
+async def test_each_label_gets_its_own_answer_at_the_same_station_and_hour(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await scene.build(session_factory)
+    for label in ("first", "second"):
+        answer = await one_hour.ask(
+            session_factory,
+            one_hour.Question(label, scene.FILLS, scene.CLOCK),
+            tools=tools_of(StationModels(fail=(), move_reason=f"{label} [context]."), engine),
+            now=now,
+        )
+        assert answer.reason == f"{label} [context]."
+
+
+async def test_one_question_without_an_answer_does_not_stop_the_others(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await scene.build(session_factory)
+    tools = tools_of(StationModels(fail=()), engine)
+    questions = [
+        (one_hour.Question(name, station, scene.CLOCK), tools)
+        for name, station in (("calm", scene.CALM), ("fills", scene.FILLS))
+    ]
+    assert list(await one_hour.ask_all(session_factory, questions, at_once=1)) == ["fills"]
+
+
+async def test_a_result_with_unanswered_questions_is_saved_and_ends_as_failed(
+    tmp_path: pathlib.Path,
+) -> None:
+    out = tmp_path / "result.json"
+    with pytest.raises(SystemExit, match="no answer"):
+        await one_hour.save(out, {"unanswered": ["calm"]})
+    assert "calm" in out.read_text()
+
+
+@pytest.mark.parametrize(
+    ("name", "planted", "refused"),
+    [
+        ("backfill", False, None),
+        ("backfill", True, "plant a fault only"),
+        ("a_planted_copy", True, "plant a fault only"),
+        ("cases_planted", True, None),
+        ("cases_planted", False, "nothing else runs"),
+    ],
+)
+async def test_a_planted_fault_stays_in_a_copy_of_its_own(
+    session_factory: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    planted: bool,
+    refused: str | None,
+) -> None:
+    """The averages of later hours count the fault, so no other test may read it."""
+    monkeypatch.setattr(
+        one_hour.sqlalchemy.func, "current_database", lambda: sqlalchemy.literal(name)
+    )
+    with pytest.raises(ValueError, match=refused) if refused else contextlib.nullcontext():
+        await one_hour.check_database(session_factory, planted=planted)
+
+
+async def test_no_experiment_opens_a_database_with_live_hours(
+    session_factory: Sessions, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    hour = {"hour_id": uuid.uuid4(), "clock": scene.CLOCK, "run_kind": "live"}
+    await save(
+        session_factory, tables.AgentHour, [hour | {"status": "missed", "started_at": now()}]
+    )
+    with pytest.raises(ValueError, match="live hours"):
+        async with one_hour.open_sessions():
+            pass

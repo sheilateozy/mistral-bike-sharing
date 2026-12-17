@@ -1,8 +1,6 @@
 """The report cases: a station frozen in every table the agent reads, and how reports are graded."""
 
-import contextlib
 import datetime
-from unittest import mock
 
 import pytest
 import sqlalchemy
@@ -82,15 +80,6 @@ async def test_an_empty_station_is_not_frozen_since_it_would_have_no_trips_anywa
             await planted.freeze(session, 1, START, START + HOUR)
 
 
-@pytest.mark.parametrize(("name", "refused"), [("backfill", True), ("scenario_test", False)])
-async def test_a_fault_is_planted_only_in_a_copy_named_as_a_test(name: str, refused: bool) -> None:
-    """The fault never leaves the database, so one the activity page reads must refuse it."""
-    session = mock.AsyncMock()
-    session.scalar.return_value = name
-    with pytest.raises(ValueError, match="_test") if refused else contextlib.nullcontext():
-        await planted.check_may_plant(session)
-
-
 def test_reports_are_graded_by_kind_and_a_broken_station_gets_no_bikes() -> None:
     frozen, quiet = CASES["Frozen station"], CASES["Quiet, but nothing is wrong"]
     burst = CASES["Burst with no cause"]
@@ -106,3 +95,24 @@ def test_reports_are_graded_by_kind_and_a_broken_station_gets_no_bikes() -> None
 
 def test_no_case_is_in_the_held_out_week() -> None:
     assert all(case.clock < HELD_OUT_FROM for case in command.CASES)
+
+
+def test_the_pass_mark_is_13_of_15() -> None:
+    def passed(wrong: int) -> bool:
+        good = {case.name: answer(0, None, *sorted(case.kinds)[:1]) for case in command.CASES}
+        runs = {name: [one] * 3 for name, one in good.items()}
+        for name in list(runs)[:wrong]:
+            runs[name] = [answer(0, None, "other"), *runs[name][1:]]
+        return command.summary(runs)["total"]["passed"]
+
+    assert passed(2)
+    assert not passed(3)
+
+
+def test_two_models_never_share_an_answer() -> None:
+    case = command.CASES[0]
+    assert command.label_of("one", case, 1) != command.label_of("two", case, 1)
+
+
+def test_made_up_pages_are_on_sites_that_cannot_exist() -> None:
+    assert all(".example/" in page.url for case in command.CASES for page in case.pages)

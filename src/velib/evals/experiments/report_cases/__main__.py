@@ -5,7 +5,7 @@
 
 Three of the hours are real as they are. One has a real surge, with a made-up concert to
 explain it. The frozen station is planted in the database named first, which must be a copy
-with no live hours and a name that ends in `_test`. The agent isn't told. A stopped run carries on
+with no live hours and a name that ends in `_planted`. The agent isn't told. A stopped run carries on
 where it was. Five cases are a spot check, not a rate.
 
 The model is the agent's own, Mistral Large, unless `--model` names Claude. Claude's
@@ -16,7 +16,6 @@ import argparse
 import asyncio
 import dataclasses
 import datetime
-import json
 import pathlib
 from collections.abc import Sequence
 from typing import Any, Final
@@ -140,7 +139,11 @@ def summary(answers: dict[str, list[one_hour.Answer]]) -> dict[str, Any]:
         for answer in answers[case.name]
     ]
     right = sum(run["right"] for run in runs)
-    total = {"right": right, "of": len(runs), "passed": right / len(runs) >= PASS_MARK}
+    total = {
+        "right": right,
+        "of": len(runs),
+        "passed": bool(runs) and right / len(runs) >= PASS_MARK,
+    }
     return {"total": total, "runs": runs}
 
 
@@ -148,11 +151,10 @@ async def _main(arguments: argparse.Namespace) -> None:
     """Plant the fault, ask what isn't asked yet, grade every answer, and save them."""
     planned = [(case, repeat) for repeat in range(1, arguments.repeats + 1) for case in CASES]
     async with (
-        one_hour.open_sessions() as sessions,
-        one_hour.open_tools(arguments.model) as tools,
+        one_hour.open_sessions(planted=True) as sessions,
+        one_hour.open_tools(arguments.model, sessions) as tools,
     ):
         async with sessions.begin() as session:
-            await planted.check_may_plant(session)
             for case in CASES:
                 if case.frozen_hours:
                     start = case.clock - case.frozen_hours * planted.HOUR
@@ -177,12 +179,17 @@ async def _main(arguments: argparse.Namespace) -> None:
             ],
             at_once=arguments.at_once,
         )
-    answers: dict[str, list[one_hour.Answer]] = {}
-    for (case, _), answer in zip(planned, found, strict=True):
-        answers.setdefault(case.name, []).append(answer)
-    text = json.dumps({"model": arguments.model, **summary(answers)}, indent=2, default=str)
-    await asyncio.to_thread(arguments.out.write_text, text)
-    log.info("experiment_scored", out=str(arguments.out))
+    answers: dict[str, list[one_hour.Answer]] = {case.name: [] for case in CASES}
+    unanswered = []
+    for case, repeat in planned:
+        label = label_of(arguments.model, case, repeat)
+        if label in found:
+            answers[case.name].append(found[label])
+        else:
+            unanswered.append(label)
+    await one_hour.save(
+        arguments.out, {"model": arguments.model, **summary(answers), "unanswered": unanswered}
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> None:

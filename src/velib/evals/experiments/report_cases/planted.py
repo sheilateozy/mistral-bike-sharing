@@ -14,13 +14,6 @@ from velib.models import Flow, StationHour, StationStatus
 HOUR = datetime.timedelta(hours=1)
 
 
-async def check_may_plant(session: sqlalchemy.ext.asyncio.AsyncSession) -> None:
-    """Refuse a database whose name doesn't end in `_test`: the fault stays in it for good."""
-    name = await session.scalar(sqlalchemy.select(sqlalchemy.func.current_database()))
-    if not str(name).endswith("_test"):
-        raise ValueError(f"{name}: plant a fault only in a copy whose name ends in _test")
-
-
 async def freeze(
     session: sqlalchemy.ext.asyncio.AsyncSession,
     station_id: int,

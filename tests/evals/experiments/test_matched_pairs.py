@@ -54,6 +54,7 @@ def test_the_two_pages_of_a_scene_differ_in_one_fact_only(scene: Scene) -> None:
         (answer(2), {Right.LESS}),
         (answer(0, None), {Right.LESS}),
         (answer(4, "add_bikes"), {Right.LESS}),
+        (answer(6, "add_bikes"), {Right.LESS}),
         (answer(0, None, "access_blocked"), {Right.BLOCKED}),
         (answer(4, "remove_bikes", "access_blocked"), set()),
         (answer(0, None, "station_fault"), set()),
@@ -103,3 +104,10 @@ def test_the_pass_marks_are_12_and_13_of_15() -> None:
     assert not right("matters", 4)
     assert right("does_not_matter", 2)
     assert not right("does_not_matter", 3)
+
+
+def test_two_models_never_share_an_answer() -> None:
+    scene = SCENES[0]
+    assert command.label_of("one", scene, "matters", 1) != command.label_of(
+        "two", scene, "matters", 1
+    )

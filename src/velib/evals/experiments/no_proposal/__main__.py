@@ -114,7 +114,7 @@ async def _main(arguments: argparse.Namespace) -> None:
     """Run what isn't run yet, score every pass, and save the comparison."""
     async with one_hour.open_sessions() as sessions:
         if not arguments.score_only:
-            async with one_hour.open_tools(arguments.model) as tools:
+            async with one_hour.open_tools(arguments.model, sessions) as tools:
                 each = {
                     agent: dataclasses.replace(tools, task=task) for agent, task in AGENTS.items()
                 }

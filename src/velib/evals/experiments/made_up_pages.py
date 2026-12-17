@@ -1,6 +1,6 @@
 """Made-up web pages put before the real results of a search.
 
-A page's address ends in `.example`, which no real site can use. Everything else the
+A page's site ends in `.example`, which no real site can use. Everything else the
 search gives is real, so the agent still has to tell what matters from what doesn't.
 Events are told by two pages, since the agent rightly doubts a story only one site has.
 """
