@@ -126,7 +126,10 @@ async def save(out: pathlib.Path, result: dict[str, Any]) -> None:
     await asyncio.to_thread(out.write_text, json.dumps(result, indent=2, default=str))
     log.info("experiment_scored", out=str(out), unanswered=result["unanswered"])
     if result["unanswered"]:
-        raise SystemExit("some questions have no answer: run the same command again")
+        raise SystemExit(
+            "some questions have no answer; the log says why. If the model failed, run the same "
+            "command again. A station the job doesn't list at that hour never gets a run."
+        )
 
 
 async def _saved(sessions: Sessions, question: Question) -> Answer | None:
