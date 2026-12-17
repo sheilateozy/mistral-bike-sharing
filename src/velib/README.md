@@ -14,18 +14,20 @@ Data flows down this list: the collector saves it, Timestral forecasts from it, 
 
 ## Inside the agent
 
-| Folder | What it holds |
+| Folder or file | What it holds |
 |---|---|
+| `agent/job/run.py` | One hour from start to finish |
 | `agent/job/setup/` | The job's settings, its stations, its database login |
 | `agent/job/gathering/` | Reads the hour's data and writes each station's context |
 | `agent/job/choosing/` | Works out which stations need the agent, and the proposed move |
 | `agent/review/station/` | The agent's instructions, its context, and the answer it must give |
 | `agent/review/tools/` | Its two tools: SQL queries, and web search |
 | `agent/review/` | The loop that runs the LLM, and the checks on its answer |
+| `agent/tables.py` | The tables for the saved forecasts, and for the agent's runs and decisions |
 
 ## Outside this folder
 
-- `frontend/src/`: the activity page. `hour/` is the map view, `trace/` the agent trace, `scores/` the Scores view, `common/` what they share, `lib/` the calls to the server, `styles/` the stylesheets.
+- `frontend/src/`: the activity page. `hour/` is the map view, `trace/` the agent trace, `scores/` the Scores view, `design/` the tests behind the design, `common/` what they share, `lib/` the server calls, times and links, `styles/` the stylesheets.
 - `tests/`: the same folders as here, plus `database/` (migrations and what each login may read), `release/` (scripts and cluster files) and `support/` (shared fakes).
 - `scripts/`: `release/` puts programs on the cluster, `logins/` sets up and checks database logins, `runs/` starts a development day, `page/` draws the page's map. The three `check_*.py` files are the commit checks.
 - `deploy/`: one folder for each program on the cluster. `docker/`: one image for each.
