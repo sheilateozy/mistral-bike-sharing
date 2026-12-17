@@ -34,7 +34,7 @@ from velib.agent.tables import (
     StationDecision,
     ToolCall,
 )
-from velib.shared.models import Station
+from velib.shared.database_tables import Station
 
 STATIONS: Final = development_stations()
 A, B, C, D, E, F, G, H = STATIONS[:8]

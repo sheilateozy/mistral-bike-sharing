@@ -21,9 +21,9 @@ import testcontainers.community.postgres
 import testcontainers.core.config
 
 from tests.support.fakes import MemoryObjectStore
-from velib.shared import db
+from velib.shared import database
 from velib.shared.config import Settings
-from velib.shared.models import Base
+from velib.shared.database_tables import Base
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -73,7 +73,7 @@ async def engine(database_url: str) -> AsyncIterator[sqlalchemy.ext.asyncio.Asyn
     process (see `database_url`), and `migrations/env.py` imports every module
     that defines tables, so the agent's tables are on the metadata by now.
     """
-    test_engine = db.make_engine(database_url)
+    test_engine = database.make_engine(database_url)
     tables = ", ".join(table.fullname for table in Base.metadata.sorted_tables)
     async with test_engine.begin() as connection:
         await connection.execute(sqlalchemy.text(f"TRUNCATE {tables}"))
@@ -86,7 +86,7 @@ def session_factory(
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
 ) -> sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]:
     """Sessions on the test database, made the same way the collector makes them."""
-    return db.make_session_factory(engine)
+    return database.make_session_factory(engine)
 
 
 @pytest.fixture

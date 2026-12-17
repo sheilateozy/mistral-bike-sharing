@@ -23,8 +23,8 @@ import psycopg.errors
 import psycopg.sql
 import sqlalchemy
 
-from velib.agent.job.setup import login as query_login
-from velib.agent.review.tools import sql
+from velib.agent.job.setup import check_login as query_login
+from velib.agent.station_agent.tools import run_sql
 
 CONNECT_SECONDS = 15
 # What the LLM's login gets as its own defaults (see the shell script for why).
@@ -132,7 +132,7 @@ def passes_the_start_up_check(url: sqlalchemy.URL) -> bool:
     """Whether the login at `url` passes the hourly job's own start-up check on its query login."""
 
     async def check() -> bool:
-        engine = sql.make_query_engine(url.render_as_string(hide_password=False))
+        engine = run_sql.make_query_engine(url.render_as_string(hide_password=False))
         try:
             await query_login.check_query_login(engine)
         except query_login.QueryLoginTooWide:

@@ -11,12 +11,12 @@ import anthropic
 import httpx2
 import pytest
 
-from tests.agent.review.fakes import ListedSearch, pages
-from tests.agent.review.station.factories import station_facts
-from velib.agent.review.loop import run_task
-from velib.agent.review.model import ModelCallFailed
-from velib.agent.review.station.task import StationTask
-from velib.agent.review.tools import specs as tools
+from tests.agent.station_agent.factories import station_facts
+from tests.agent.station_agent.fakes import ListedSearch, pages
+from velib.agent.station_agent.llm import ModelCallFailed
+from velib.agent.station_agent.loop import run_task
+from velib.agent.station_agent.station_task import StationTask
+from velib.agent.station_agent.tools import tool_definitions as tools
 from velib.evals.experiments.claude_model import ClaudeChatModel
 
 THINKING = {"type": "thinking", "thinking": "", "signature": "c2ln"}

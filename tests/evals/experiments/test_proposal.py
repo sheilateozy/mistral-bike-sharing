@@ -6,11 +6,11 @@ from typing import Any
 import pydantic
 import pytest
 
-from tests.agent.review.station.factories import anomaly_facts, station_facts
-from velib.agent.review import model
-from velib.agent.review.station.answer import final_move
-from velib.agent.review.station.facts import StationFacts
-from velib.agent.review.station.task import StationTask
+from tests.agent.station_agent.factories import anomaly_facts, station_facts
+from velib.agent.station_agent import llm
+from velib.agent.station_agent.answer import final_move
+from velib.agent.station_agent.facts import StationFacts
+from velib.agent.station_agent.station_task import StationTask
 from velib.evals.experiments.cases import DayScore
 from velib.evals.experiments.proposal import __main__ as command
 from velib.evals.experiments.proposal import calculation, task
@@ -131,7 +131,7 @@ def test_a_keep_with_other_numbers_is_refused() -> None:
 def test_a_passage_changed_in_the_real_instructions_is_noticed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(task.prompt, "instructions", lambda _fired: "Rewritten.")
+    monkeypatch.setattr(task.system_message, "instructions", lambda _fired: "Rewritten.")
     with pytest.raises(ValueError, match="the agent's text changed"):
         task.instructions(anomaly_fired=False)
 
@@ -172,4 +172,4 @@ def test_the_result_says_whether_it_met_the_rule_set_before_the_runs(
 
 
 def test_the_experiment_runs_on_the_agents_own_model() -> None:
-    assert model.MODEL == "mistral-large-4-0"
+    assert llm.MODEL == "mistral-large-4-0"

@@ -64,7 +64,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
 
 USER 10001:10001
 
-# One server process, so one pool: the page's connection cap (src/velib/web/sources.py)
+# One server process, so one pool: the page's connection cap (src/velib/web/databases.py)
 # is per process. Cloud Run's front end is the only thing that reaches the container,
 # so its forwarded headers (https) are trusted. No `server:` header names the software.
 # A shell runs it only to read $PORT; `exec` hands it the process, so it gets SIGTERM.

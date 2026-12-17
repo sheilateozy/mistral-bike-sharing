@@ -30,10 +30,10 @@ import sqlalchemy
 import structlog
 
 from velib.agent import tables
-from velib.agent.job.run import Sessions, Tools
+from velib.agent.job.run_hour import Sessions, Tools
 from velib.agent.job.setup.settings import development_stations
-from velib.agent.review import model
-from velib.agent.review.station.task import SUBMIT_DECISION, StationTask
+from velib.agent.station_agent import llm
+from velib.agent.station_agent.station_task import SUBMIT_DECISION, StationTask
 from velib.evals.experiments import cases, one_hour
 from velib.evals.experiments.cases import DayScore
 from velib.evals.experiments.proposal.task import ProposalTask
@@ -120,7 +120,7 @@ async def _main(arguments: argparse.Namespace) -> None:
     """Run what isn't run yet, score every day, and save the comparison."""
     async with one_hour.open_sessions() as sessions:
         if not arguments.score_only:
-            async with one_hour.open_tools(model.MODEL, sessions) as tools:
+            async with one_hour.open_tools(llm.MODEL, sessions) as tools:
                 await _run_all(sessions, tools)
         stations = development_stations()
         scores = {

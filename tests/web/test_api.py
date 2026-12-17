@@ -17,10 +17,10 @@ import sqlalchemy.ext.asyncio
 from tests.support.agent_rows import SessionFactory, utc
 from tests.web import scene
 from velib.agent.tables import AgentHour, RunKind, StationDecision
-from velib.evals.saving.table import Eval
+from velib.evals.saving.evals_table import Eval
 from velib.web.config import WebSettings, get_settings
+from velib.web.databases import Sources
 from velib.web.main import create_app, get_now
-from velib.web.sources import Sources
 
 UNREACHABLE = "postgresql+psycopg://nobody:nothing@127.0.0.1:9/none"
 

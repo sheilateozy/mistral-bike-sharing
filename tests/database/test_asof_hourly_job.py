@@ -10,11 +10,11 @@ from typing import Any
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from tests.agent.review.station.factories import anomaly_facts
+from tests.agent.station_agent.factories import anomaly_facts
 from velib.agent.job.__main__ import LLM_SCHEMAS
-from velib.agent.review.station import prompt as station_prompt
-from velib.agent.review.station.prompt import system_prompt
-from velib.agent.review.tools import sql, statement
+from velib.agent.station_agent.prompts import system_message as station_prompt
+from velib.agent.station_agent.prompts.system_message import system_prompt
+from velib.agent.station_agent.tools import check_sql, run_sql
 from velib.agent.tables import (
     AgentHour,
     Anomaly,
@@ -23,7 +23,7 @@ from velib.agent.tables import (
     Need,
     StationDecision,
 )
-from velib.shared.models import Base
+from velib.shared.database_tables import Base
 
 # ruff: noqa: S608 - every statement here is built from view names and times in this file
 
@@ -403,8 +403,8 @@ async def test_every_sql_example_the_station_agent_reads_runs_on_the_asof_views(
     # Every fence counts, so an example that slips out of the pattern is noticed.
     assert len(examples) == text.count("```sql") == 1
     assert "```sql" not in system_prompt(anomaly_facts())
-    runner = sql.QueryRunner(engine, LLM_SCHEMAS)
+    runner = run_sql.QueryRunner(engine, LLM_SCHEMAS)
     for example in examples:
-        prepared = statement.prepare(example, CLOCK)
+        prepared = check_sql.prepare(example, CLOCK)
         result = await runner.run(prepared.sql, as_of=CLOCK)
         assert result.columns, example

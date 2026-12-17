@@ -28,10 +28,10 @@ import tempfile
 
 import structlog
 
-from velib.backfill.loading import cloud_sql, load
-from velib.backfill.tables import flows, reference, stations, weather
+from velib.backfill.loading import bulk_save, cloud_sql
+from velib.backfill.tables import calendar_and_neighbours, flows, stations, weather
 from velib.collector import fetching
-from velib.shared import config, db, logs
+from velib.shared import config, database, logs
 
 log = structlog.get_logger()
 
@@ -56,8 +56,8 @@ def _bulk_arguments(step: argparse.ArgumentParser) -> None:
 
 
 def _bulk(
-    args: argparse.Namespace, session_factory: load.SessionFactory, folder: str
-) -> load.Bulk | None:
+    args: argparse.Namespace, session_factory: bulk_save.SessionFactory, folder: str
+) -> bulk_save.Bulk | None:
     """The bulk path the command line asks for, writing its files in `folder`; None for INSERTs."""
     given = [args.project, args.instance, args.database, args.bucket]
     if not any(given):
@@ -65,7 +65,7 @@ def _bulk(
     if not all(given):
         raise SystemExit("the bulk path needs --project, --instance, --database and --bucket")
     target = cloud_sql.Target(args.project, args.instance, args.database, args.bucket)
-    return load.Bulk(cloud_sql.CloudSqlImporter(target), pathlib.Path(folder), session_factory)
+    return bulk_save.Bulk(cloud_sql.CloudSqlImporter(target), pathlib.Path(folder), session_factory)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -133,9 +133,9 @@ async def _run(args: argparse.Namespace) -> int:
             )
     if args.step == "reference-fetch":
         async with fetching.make_http_client() as client:
-            return await reference.fetch(client, args.folder, pause_seconds=1.0)
-    engine = db.make_engine(config.DatabaseSettings().database_url)
-    session_factory = db.make_session_factory(engine)
+            return await calendar_and_neighbours.fetch(client, args.folder, pause_seconds=1.0)
+    engine = database.make_engine(config.DatabaseSettings().database_url)
+    session_factory = database.make_session_factory(engine)
     try:
         if args.step == "stations":
             with (
@@ -155,7 +155,7 @@ async def _run(args: argparse.Namespace) -> int:
                     pause_seconds=args.pause_seconds,
                 )
         if args.step == "reference-load":
-            added = await reference.load(
+            added = await calendar_and_neighbours.load(
                 args.folder, args.first, args.last, session_factory=session_factory
             )
             log.info("reference_loaded", **added)

@@ -35,7 +35,7 @@ Known gaps, left on purpose:
   the whole server, such as `GRANT CONNECT ON DATABASE other TO llm_ro`. With
   such a grant, DROP ROLE fails and the whole revision rolls back. Nothing in
   this repo makes one, and live has none.
-- The job's start-up check (velib/agent/job/setup/login.py) doesn't look at
+- The job's start-up check (velib/agent/job/setup/check_login.py) doesn't look at
   sequences. Live has one, `public.backfill_log_id_seq`, and nothing grants it
   to the query role.
 

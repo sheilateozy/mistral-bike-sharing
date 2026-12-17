@@ -11,11 +11,11 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.agent.job import scene
-from tests.agent.job.models import StationModels
+from tests.agent.job.scripted_models import StationModels
 from tests.evals.experiments.test_cases import FailsFirst, now, tools_of
 from tests.support.agent_rows import save
 from velib.agent import tables
-from velib.agent.review import model
+from velib.agent.station_agent import llm
 from velib.evals.experiments import cases, one_hour
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
@@ -161,10 +161,10 @@ async def test_the_agent_must_read_the_database_its_brief_comes_from(
         mistral_api_key=pydantic.SecretStr("none"),
     )
     monkeypatch.setattr(one_hour, "get_review_settings", lambda: settings)
-    monkeypatch.setattr(one_hour.login, "check_query_login", mock.AsyncMock())
+    monkeypatch.setattr(one_hour.check_login, "check_query_login", mock.AsyncMock())
     expected = (
         contextlib.nullcontext() if same else pytest.raises(ValueError, match="two databases")
     )
     with expected:
-        async with one_hour.open_tools(model.MODEL, session_factory):
+        async with one_hour.open_tools(llm.MODEL, session_factory):
             pass

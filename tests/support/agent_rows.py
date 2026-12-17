@@ -17,8 +17,8 @@ from velib.agent.tables import (
     Source,
     Target,
 )
-from velib.shared import db
-from velib.shared.models import Base, CalendarDay, DayType
+from velib.shared import database
+from velib.shared.database_tables import Base, CalendarDay, DayType
 
 UTC = datetime.UTC
 HOUR = datetime.timedelta(hours=1)
@@ -35,7 +35,7 @@ def utc(month: int, day: int, hour: int = 0, minute: int = 0) -> datetime.dateti
 async def save(session_factory: SessionFactory, model: type[Base], rows: Sequence[Row]) -> None:
     """Upsert `rows` into `model`'s table."""
     async with session_factory() as session, session.begin():
-        await db.upsert(session, model, rows)
+        await database.upsert(session, model, rows)
 
 
 def calendar_day(date: datetime.date, day_type: DayType | None = None) -> Row:

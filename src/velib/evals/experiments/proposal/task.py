@@ -16,13 +16,13 @@ from typing import Any, Final, Literal
 
 import pydantic
 
-from velib.agent.review.station import brief, prompt
-from velib.agent.review.station.answer import DecisionAnswer, MoveAnswer
-from velib.agent.review.station.facts import Direction, StationFacts
-from velib.agent.review.station.task import StationTask
+from velib.agent.station_agent.answer import DecisionAnswer, MoveAnswer
+from velib.agent.station_agent.facts import Direction, StationFacts
+from velib.agent.station_agent.prompts import context_message, system_message
+from velib.agent.station_agent.station_task import StationTask
 from velib.evals.experiments.proposal.calculation import Proposal, propose
 
-VERSION: Final = f"{prompt.PROMPT_VERSION}-with-proposal"
+VERSION: Final = f"{system_message.PROMPT_VERSION}-with-proposal"
 
 # Each passage of the instructions on choosing a move, and what it becomes with a proposal.
 _INSTRUCTIONS: Final = (
@@ -145,7 +145,7 @@ def _replace_once(text: str, old: str, new: str) -> str:
 
 def instructions(anomaly_fired: bool) -> str:
     """The real agent's instructions for one run, with a proposed move to keep or change."""
-    text = prompt.instructions(anomaly_fired)
+    text = system_message.instructions(anomaly_fired)
     for old, new in _INSTRUCTIONS:
         text = _replace_once(text, old, new)
     return text
@@ -167,7 +167,7 @@ def render_brief(facts: StationFacts, proposal: Proposal) -> str:
     """The real agent's "Context" for one run, with the proposed move before the forecast."""
     words = move_words(proposal.direction, proposal.bikes_needed, proposal.by_when)
     section = f"## The proposed move\n\n{words[0].upper()}{words[1:]}.\n\n"
-    text = _replace_once(brief.render_brief(facts), _NEXT_HOURS, section + _NEXT_HOURS)
+    text = _replace_once(context_message.render_brief(facts), _NEXT_HOURS, section + _NEXT_HOURS)
     if facts.on_need_list:
         text = _replace_once(text, _AVERAGES, f"{_AVERAGES}, which the proposed move was sized on")
     return text

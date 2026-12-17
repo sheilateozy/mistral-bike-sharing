@@ -8,7 +8,7 @@ What the hourly design reads: for each station and clock hour, the next 3 hours
 of bikes available, pick-ups and returns, at Timestral's 21 quantile knots. The
 model is asked 24 hours, as when its accuracy was measured, and the first 3 kept. Each
 call is the repo's own path with the clock moved: `build_inputs` as of the clock
-(the whole history, every covariate group), then `forecaster.forecast`. Nothing
+(the whole history, every covariate group), then `timestral.forecast`. Nothing
 here reads the database itself.
 
 The database session is forced read-only, with one connection and a statement
@@ -38,8 +38,8 @@ import pyarrow.parquet
 import sqlalchemy.ext.asyncio
 import structlog
 
-from velib.forecast.model import forecaster, inputs
-from velib.shared import db, logs, storage
+from velib.forecast.model import timestral, timestral_inputs
+from velib.shared import database, logs, raw_files
 
 log = structlog.get_logger()
 
@@ -77,7 +77,7 @@ KNOTS: Final = (
     0.95,
     0.99,
 )
-TARGETS: Final = tuple(forecaster.Target)
+TARGETS: Final = tuple(timestral.Target)
 MANIFEST: Final = "manifest.json"
 RUNS: Final = "runs/"
 TIMINGS: Final = "timings/"
@@ -172,14 +172,14 @@ def worker_jobs(jobs: Sequence[Job], worker: int, workers: int) -> list[Job]:
     return list(jobs[worker::workers])
 
 
-def first_steps(result: forecaster.Forecast) -> forecaster.Forecast:
+def first_steps(result: timestral.Forecast) -> timestral.Forecast:
     """`result` cut to the first `STEPS` hours, the ones the hourly design reads."""
     return dataclasses.replace(
         result, values=result.values[:, :, :STEPS], target_hours=result.target_hours[:STEPS]
     )
 
 
-def forecast_table(result: forecaster.Forecast, levels: Sequence[float]) -> pyarrow.Table:
+def forecast_table(result: timestral.Forecast, levels: Sequence[float]) -> pyarrow.Table:
     """One row per station, target, step and level of `result`, in long form.
 
     `step` is the `hours_ahead` of `agent.forecasts`: 1 for the first hour forecast.
@@ -217,19 +217,21 @@ def forecast_table(result: forecaster.Forecast, levels: Sequence[float]) -> pyar
 def settings(station_ids: Sequence[int]) -> dict[str, Any]:
     """What every call of one back-fill must share."""
     return {
-        "model_repo": forecaster.MODEL_REPO,
-        "model_revision": forecaster.MODEL_REVISION,
+        "model_repo": timestral.MODEL_REPO,
+        "model_revision": timestral.MODEL_REVISION,
         "levels": list(KNOTS),
         "targets": [target.value for target in TARGETS],
         "steps": STEPS,
         "asked_steps": ASKED_STEPS,
-        "covariate_groups": sorted(forecaster.DEFAULT_GROUPS),
-        "symmetric_averaging": forecaster.SYMMETRIC_AVERAGING,
+        "covariate_groups": sorted(timestral.DEFAULT_GROUPS),
+        "symmetric_averaging": timestral.SYMMETRIC_AVERAGING,
         "stations": list(station_ids),
     }
 
 
-async def save_manifest(store: storage.ObjectStore, prefix: str, manifest: dict[str, Any]) -> None:
+async def save_manifest(
+    store: raw_files.ObjectStore, prefix: str, manifest: dict[str, Any]
+) -> None:
     """Save the manifest once, or check it against the one already saved.
 
     Raises:
@@ -246,9 +248,9 @@ async def save_manifest(store: storage.ObjectStore, prefix: str, manifest: dict[
 
 async def run_jobs(
     session_factory: SessionFactory,
-    model: forecaster.QuantileModel,
+    model: timestral.QuantileModel,
     jobs: Sequence[Job],
-    store: storage.ObjectStore,
+    store: raw_files.ObjectStore,
     prefix: str = "",
     timer: Callable[[], float] = time.perf_counter,
 ) -> int:
@@ -264,12 +266,12 @@ async def run_jobs(
             continue
         started = timer()
         async with session_factory() as session:
-            built = await inputs.build_inputs(
+            built = await timestral_inputs.build_inputs(
                 session, job.station_ids, job.as_of, horizon_hours=ASKED_STEPS
             )
         read = timer()
         result = await asyncio.to_thread(
-            forecaster.forecast, model, built, levels=KNOTS, targets=TARGETS
+            timestral.forecast, model, built, levels=KNOTS, targets=TARGETS
         )
         computed = timer()
         result = first_steps(result)
@@ -353,11 +355,11 @@ class FolderStore:
         return await asyncio.to_thread((self.root / name).read_bytes)
 
 
-def open_store(out: str) -> tuple[storage.ObjectStore, str]:
+def open_store(out: str) -> tuple[raw_files.ObjectStore, str]:
     """The store and the name prefix for `--out`: `gs://bucket/prefix` or a local folder."""
     if out.startswith("gs://"):
         bucket, _, prefix = out.removeprefix("gs://").partition("/")
-        return storage.GcsObjectStore(bucket), prefix.rstrip("/") + "/" if prefix else ""
+        return raw_files.GcsObjectStore(bucket), prefix.rstrip("/") + "/" if prefix else ""
     return FolderStore(pathlib.Path(out)), ""
 
 
@@ -427,8 +429,8 @@ async def _main(arguments: argparse.Namespace) -> int:
     )
     engine = read_only_engine(url)
     try:
-        model = await asyncio.to_thread(forecaster.load_model)
-        ran = await run_jobs(db.make_session_factory(engine), model, jobs, store, prefix)
+        model = await asyncio.to_thread(timestral.load_model)
+        ran = await run_jobs(database.make_session_factory(engine), model, jobs, store, prefix)
     finally:
         await engine.dispose()
     log.info("backfill_worker_finished", worker=arguments.worker, ran=ran, jobs=len(jobs))

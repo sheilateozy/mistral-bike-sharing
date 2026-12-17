@@ -23,16 +23,16 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.agent.job import scene
-from tests.agent.job.models import StationModels
-from tests.agent.review.fakes import ListedSearch, call, pages, says
-from tests.evals.moves.test_score import _save_hours
+from tests.agent.job.scripted_models import StationModels
+from tests.agent.station_agent.fakes import ListedSearch, call, pages, says
+from tests.evals.riders_saved.test_score_days import _save_hours
 from tests.support.agent_rows import save, station_hour
 from velib.agent import tables
-from velib.agent.job import run
-from velib.agent.review import model
-from velib.agent.review.config import ReviewSettings
-from velib.agent.review.station import prompt
-from velib.agent.review.tools import sql
+from velib.agent.job import run_hour
+from velib.agent.station_agent import llm
+from velib.agent.station_agent.config import ReviewSettings
+from velib.agent.station_agent.prompts import system_message
+from velib.agent.station_agent.tools import run_sql
 from velib.evals.experiments import cases, one_hour
 from velib.evals.experiments.proposal import __main__ as command
 from velib.evals.experiments.proposal import task as proposal
@@ -55,7 +55,7 @@ class EitherAgent:
 
     async def complete(
         self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]], cache_key: str
-    ) -> model.ModelReply:
+    ) -> llm.ModelReply:
         """Submit at once, reporting the anomaly when the brief has one."""
         del cache_key
         self.calls += 1
@@ -71,10 +71,10 @@ class EitherAgent:
         return says(call("submit_decision", "c1", **answer))
 
 
-def tools_of(chat: model.ChatModel, engine: sqlalchemy.ext.asyncio.AsyncEngine) -> run.Tools:
-    return run.Tools(
+def tools_of(chat: llm.ChatModel, engine: sqlalchemy.ext.asyncio.AsyncEngine) -> run_hour.Tools:
+    return run_hour.Tools(
         model=chat,
-        queries=sql.QueryRunner(engine, ("asof",)),
+        queries=run_sql.QueryRunner(engine, ("asof",)),
         search_for=lambda _clock: ListedSearch(pages("Nothing on")),
     )
 
@@ -86,9 +86,11 @@ def now() -> datetime.datetime:
 @pytest.fixture
 async def one_hour_case(session_factory: Sessions, monkeypatch: pytest.MonkeyPatch) -> None:
     """The scene, with the case's day cut to the hour after the clock and that hour's riders."""
-    monkeypatch.setattr(cases.score, "day_hour_ends", lambda _day: [scene.CLOCK + cases.score.HOUR])
+    monkeypatch.setattr(
+        cases.score_days, "day_hour_ends", lambda _day: [scene.CLOCK + cases.score_days.HOUR]
+    )
     await scene.build(session_factory)
-    end = scene.CLOCK + cases.score.HOUR
+    end = scene.CLOCK + cases.score_days.HOUR
     await _save_hours(session_factory, [station_hour(scene.BOTH, end, pickups=8, bikes=0)])
 
 
@@ -157,9 +159,9 @@ def experiment(
     )
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setattr(one_hour, "get_review_settings", lambda: settings)
-    monkeypatch.setattr(one_hour.login, "check_query_login", login_is_narrow)
-    monkeypatch.setattr(one_hour.model, "make_mistral_client", mistral_client)
-    monkeypatch.setattr(one_hour.model, "MistralChatModel", lambda _client: chat)
+    monkeypatch.setattr(one_hour.check_login, "check_query_login", login_is_narrow)
+    monkeypatch.setattr(one_hour.llm, "make_mistral_client", mistral_client)
+    monkeypatch.setattr(one_hour.llm, "MistralChatModel", lambda _client: chat)
     monkeypatch.setattr(anthropic, "AsyncAnthropic", no_claude)
     monkeypatch.setattr(command, "DAYS", (DAY,))
     monkeypatch.setattr(command, "development_stations", lambda: [scene.BOTH])
@@ -183,7 +185,7 @@ async def test_both_agents_run_the_day_on_the_agents_own_model_and_are_scored(
         versions = dict(found.all())
     assert versions == {
         f"with_proposal-{DAY}": proposal.VERSION,
-        f"choosing_alone-{DAY}": prompt.PROMPT_VERSION,
+        f"choosing_alone-{DAY}": system_message.PROMPT_VERSION,
     }
 
     results = json.loads(out.read_text())

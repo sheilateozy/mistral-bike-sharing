@@ -29,7 +29,7 @@ from tests.support.open_meteo_fake import (
 )
 from velib.collector import fetching
 from velib.collector.feeds import weather
-from velib.shared.models import FetchLog, WeatherForecast, WeatherModelRun
+from velib.shared.database_tables import FetchLog, WeatherForecast, WeatherModelRun
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 

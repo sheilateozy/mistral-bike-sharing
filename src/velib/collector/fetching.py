@@ -18,8 +18,8 @@ import stamina
 import structlog
 
 from velib.collector.schedule import Clock
-from velib.shared import db
-from velib.shared.models import Feed, FetchLog
+from velib.shared import database
+from velib.shared.database_tables import Feed, FetchLog
 
 log = structlog.get_logger()
 
@@ -165,6 +165,6 @@ class RunLog:
                 self._session_factory() as session,
                 session.begin(),
             ):
-                await db.upsert(session, FetchLog, [row])
+                await database.upsert(session, FetchLog, [row])
         except sqlalchemy.exc.SQLAlchemyError, OSError, TimeoutError:
             log.exception("fetch_log_write_failed", feed=row["feed"])

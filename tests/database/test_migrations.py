@@ -15,7 +15,7 @@ import sqlalchemy.exc
 import sqlalchemy.ext.asyncio
 
 from tests.conftest import REPO_ROOT, alembic_config
-from velib.shared.models import StationHour
+from velib.shared.database_tables import StationHour
 
 TABLES = {
     "stations",

@@ -10,7 +10,7 @@ import json
 from collections.abc import Sequence
 
 from velib.collector.feeds.stations import status_name
-from velib.shared.storage import ObjectStore
+from velib.shared.raw_files import ObjectStore
 
 
 def epoch(moment: datetime.datetime) -> int:

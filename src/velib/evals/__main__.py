@@ -6,7 +6,7 @@ days: `--forecast-days FIRST LAST` (dates, 2026-11-20), which writes summary.jso
 Or score every run set's saved runs and days and write the score rows to
 `agent.evals`: `--write-scores` (day_saves_so_far, day_saves, period_saves and
 forecast_accuracy, for every run set, replay labels included; see
-velib.evals.saving.write for which rows the activity page reads). With
+velib.evals.saving.score_writer for which rows the activity page reads). With
 `--live`, the live set alone: what the agent job's pod runs after each agent hour
 (velib.evals.saving.job_then_scores). The live write then judges, grounded and sound,
 every live run of the last 24 hours that has no row yet, in the time left of its
@@ -20,7 +20,7 @@ A past set (labels `past-2026-12-12` and on: the live week's hours before the li
 started) is always scored with the live hours of its days joined in, by every write
 here: each of its Paris days is replayed once, both sets' moves in one world (a live
 decision wins a station and clock), and the rows are written under the past label
-alone (velib.evals.saving.write).
+alone (velib.evals.saving.score_writer).
 
 Or judge a replay label's runs, grounded and sound, and write their rows: `--judge
 --label L`, or the live runs with `--judge --live`. Runs already judged are skipped;
@@ -40,15 +40,15 @@ from collections.abc import Sequence
 import structlog
 
 from velib.agent import tables
-from velib.agent.job.run import RunSet
+from velib.agent.job.run_hour import RunSet
 from velib.agent.job.setup.settings import development_stations
 from velib.evals.forecast import accuracy as forecast_scores
-from velib.evals.judges import run as judges
-from velib.evals.judges.claude import make_asker
-from velib.evals.moves.score import score_label
-from velib.evals.saving import write
+from velib.evals.judges import run_judges as judges
+from velib.evals.judges.ask_claude import make_asker
+from velib.evals.riders_saved.score_days import score_label
+from velib.evals.saving import score_writer
 from velib.evals.saving.job_then_scores import WRITER_SECONDS
-from velib.shared import db
+from velib.shared import database
 from velib.shared.config import DatabaseSettings
 from velib.shared.logs import configure_logging
 
@@ -66,10 +66,10 @@ def _now() -> datetime.datetime:
 
 async def _main(label: str, out_dir: pathlib.Path) -> None:
     """Score the label, on the database the settings name."""
-    engine = db.make_engine(DatabaseSettings().database_url)
+    engine = database.make_engine(DatabaseSettings().database_url)
     try:
         summary = await score_label(
-            db.make_session_factory(engine),
+            database.make_session_factory(engine),
             label=label,
             out_dir=out_dir,
             stations=development_stations(),
@@ -102,17 +102,17 @@ async def _write_main(
     live run with `all_runs`) in what is left of `seconds`.
     """
     started = asyncio.get_running_loop().time()
-    engine = db.make_engine(DatabaseSettings().database_url)
+    engine = database.make_engine(DatabaseSettings().database_url)
     try:
-        sessions = db.make_session_factory(engine)
+        sessions = database.make_session_factory(engine)
         if live_only:
             run_sets = [RunSet(tables.RunKind.LIVE, None)]
         elif label is not None:
             run_sets = [RunSet(tables.RunKind.REPLAY, label)]
         else:
-            run_sets = await write.run_sets(sessions)
+            run_sets = await score_writer.run_sets(sessions)
         for run_set in run_sets:
-            rows = await write.write_scores(sessions, run_set, development_stations())
+            rows = await score_writer.write_scores(sessions, run_set, development_stations())
             log.info(
                 "eval_scores_written",
                 run_kind=run_set.run_kind,
@@ -135,10 +135,10 @@ async def _write_main(
 
 async def _judge_main(label: str | None, *, redo: bool) -> None:
     """Judge the replay label's runs that lack a row (all with `redo`); None is the live set's."""
-    engine = db.make_engine(DatabaseSettings().database_url)
+    engine = database.make_engine(DatabaseSettings().database_url)
     try:
         await judges.judge_set(
-            db.make_session_factory(engine),
+            database.make_session_factory(engine),
             make_asker,
             run_kind=tables.RunKind.LIVE if label is None else tables.RunKind.REPLAY,
             label=label,
@@ -150,10 +150,10 @@ async def _judge_main(label: str | None, *, redo: bool) -> None:
 
 async def _forecast_main(days: Sequence[datetime.date], out_dir: pathlib.Path) -> None:
     """Score the saved Timestral runs of the days, on the database the settings name."""
-    engine = db.make_engine(DatabaseSettings().database_url)
+    engine = database.make_engine(DatabaseSettings().database_url)
     try:
         summary = await forecast_scores.score_forecast_days(
-            db.make_session_factory(engine),
+            database.make_session_factory(engine),
             first_day=days[0],
             last_day=days[1],
             stations=development_stations(),

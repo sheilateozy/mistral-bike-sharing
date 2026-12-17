@@ -22,7 +22,7 @@ from tests.support.agent_rows import (
     utc,
 )
 from velib.agent import tables
-from velib.shared.models import Station, StationHour
+from velib.shared.database_tables import Station, StationHour
 
 CLOCK = utc(12, 1, 13)
 FILLS, SURGE, BOTH, CALM = 101, 102, 103, 104

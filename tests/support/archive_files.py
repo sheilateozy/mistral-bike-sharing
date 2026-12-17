@@ -14,7 +14,7 @@ from collections.abc import Sequence
 import pyarrow
 import pyarrow.parquet
 
-from velib.backfill import archives
+from velib.backfill import minute_archive
 
 PARIS = zoneinfo.ZoneInfo("Europe/Paris")
 # The real archive has later days by the time a day is loaded. The copies get one
@@ -100,4 +100,4 @@ def write_hugging_face(
                     "is_returning": int(station.returning),
                 }
             )
-    _write(root / archives.HUGGING_FACE_FOLDER, _HUGGING_FACE_SCHEMA, rows_by_day)
+    _write(root / minute_archive.HUGGING_FACE_FOLDER, _HUGGING_FACE_SCHEMA, rows_by_day)

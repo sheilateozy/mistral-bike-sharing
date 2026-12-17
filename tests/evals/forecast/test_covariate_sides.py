@@ -20,8 +20,8 @@ from tests.support.agent_rows import HOUR, SessionFactory, forecast_run, save
 from velib.agent import tables
 from velib.evals.forecast import covariates, without_covariates
 from velib.evals.forecast.accuracy import Miss
-from velib.forecast.model import forecaster
-from velib.forecast.model.inputs import CovariateGroup
+from velib.forecast.model import timestral
+from velib.forecast.model.timestral_inputs import CovariateGroup
 
 
 @pytest.fixture
@@ -40,13 +40,13 @@ def forecasts(monkeypatch: pytest.MonkeyPatch) -> list[frozenset[CovariateGroup]
         groups: Collection[CovariateGroup],
         *,
         levels: Sequence[float],
-        targets: Sequence[forecaster.Target],
-    ) -> forecaster.Forecast:
+        targets: Sequence[timestral.Target],
+    ) -> timestral.Forecast:
         asked.append(frozenset(groups))
         stations, as_of, hours = built
         values = numpy.zeros((len(stations), len(targets), hours, len(levels)))
-        values[:, targets.index(forecaster.Target.BIKES_AVAILABLE)] = 3.0
-        return forecaster.Forecast(
+        values[:, targets.index(timestral.Target.BIKES_AVAILABLE)] = 3.0
+        return timestral.Forecast(
             as_of=as_of,
             station_ids=stations,
             target_hours=tuple(as_of + (n + 1) * HOUR for n in range(hours)),
@@ -55,9 +55,9 @@ def forecasts(monkeypatch: pytest.MonkeyPatch) -> list[frozenset[CovariateGroup]
             targets=tuple(targets),
         )
 
-    monkeypatch.setattr(without_covariates.inputs, "build_inputs", build_inputs)
-    monkeypatch.setattr(without_covariates.forecaster, "forecast", forecast)
-    monkeypatch.setattr(without_covariates.forecaster, "load_model", object)
+    monkeypatch.setattr(without_covariates.timestral_inputs, "build_inputs", build_inputs)
+    monkeypatch.setattr(without_covariates.timestral, "forecast", forecast)
+    monkeypatch.setattr(without_covariates.timestral, "load_model", object)
     return asked
 
 
@@ -113,7 +113,7 @@ async def test_only_the_forecasts_saved_under_the_label_asked_are_paired(
     await _labelled_run(session_factory, "another", 9.0)
     made = await without_covariates.make(
         session_factory,
-        cast("forecaster.QuantileModel", object()),  # the fake forecast never uses it
+        cast("timestral.QuantileModel", object()),  # the fake forecast never uses it
         [T],
         [STATION],
         frozenset(),

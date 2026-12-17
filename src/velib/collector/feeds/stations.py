@@ -19,9 +19,9 @@ import sqlalchemy.ext.asyncio
 import structlog
 
 from velib.collector import fetching
-from velib.shared import db
-from velib.shared.models import Feed, Station
-from velib.shared.storage import STORE_ERRORS, ObjectStore
+from velib.shared import database
+from velib.shared.database_tables import Feed, Station
+from velib.shared.raw_files import STORE_ERRORS, ObjectStore
 
 log = structlog.get_logger()
 
@@ -273,4 +273,4 @@ async def sync_stations(*, store: ObjectStore, session_factory: SessionFactory) 
         for station in entries
     }
     async with session_factory() as session, session.begin():
-        await db.upsert(session, Station, list(rows.values()))
+        await database.upsert(session, Station, list(rows.values()))

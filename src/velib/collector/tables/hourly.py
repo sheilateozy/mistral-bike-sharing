@@ -40,8 +40,8 @@ import sqlalchemy.orm
 import structlog
 
 from velib.collector.schedule import EPOCH
-from velib.collector.tables import tidy
-from velib.shared.models import (
+from velib.collector.tables import fifteen_minutes
+from velib.shared.database_tables import (
     TIMESTAMPTZ,
     Base,
     Flow,
@@ -84,7 +84,10 @@ def _marks_by_hour(
     zone is.
     """
     table = cast(sqlalchemy.Table, model.__table__)
-    hour = sqlalchemy.func.date_bin(HOUR, table.c.ts - tidy.STEP, EPOCH, type_=TIMESTAMPTZ) + HOUR
+    hour = (
+        sqlalchemy.func.date_bin(HOUR, table.c.ts - fifteen_minutes.STEP, EPOCH, type_=TIMESTAMPTZ)
+        + HOUR
+    )
     return (
         sqlalchemy.select(table, hour.label("hour"))
         .where(table.c.ts > first - HOUR, table.c.ts <= last)
@@ -249,7 +252,9 @@ _BUILDS = {
 }
 
 
-async def keep_up(_beat: datetime.datetime, *, session_factory: tidy.SessionFactory) -> None:
+async def keep_up(
+    _beat: datetime.datetime, *, session_factory: fifteen_minutes.SessionFactory
+) -> None:
     """The timer job: rebuild the newest hour, then build every later finished hour.
 
     An hour is finished when both `station_status_15min` and `flows_15min` have a
@@ -280,7 +285,9 @@ async def keep_up(_beat: datetime.datetime, *, session_factory: tidy.SessionFact
         return
     last = _hour_at_or_before(min(status_reached, flows_reached))
     # The oldest mark's own hour: the first whole hour at or after it.
-    first = newest if newest is not None else _hour_at_or_before(oldest + HOUR - tidy.STEP)
+    first = (
+        newest if newest is not None else _hour_at_or_before(oldest + HOUR - fifteen_minutes.STEP)
+    )
     while first <= last:
         end = min(first + BATCH - HOUR, last)
         async with session_factory() as session, session.begin():

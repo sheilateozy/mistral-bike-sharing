@@ -24,8 +24,8 @@ from typing import Any, Final
 
 import anthropic
 
-from velib.agent.review.model import ModelCallFailed, ModelReply
-from velib.evals.judges.claude import OPUS, Effort, Usage, cost_usd, patiently
+from velib.agent.station_agent.llm import ModelCallFailed, ModelReply
+from velib.evals.judges.ask_claude import OPUS, Effort, Usage, cost_usd, patiently
 
 EFFORT: Final[Effort] = "high"
 # Room for the thinking and the answer of one reply.

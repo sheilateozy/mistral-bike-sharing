@@ -29,7 +29,7 @@ def _job_code() -> str:
     return "".join(
         path.read_text()
         for path in (REPO / "src/velib").rglob("*.py")
-        if path.name in {"run.py", "job_then_scores.py"}
+        if path.name in {"run_hour.py", "job_then_scores.py"}
     )
 
 

@@ -11,8 +11,8 @@ import structlog.testing
 
 from tests.support.fakes import FakeClock
 from velib.collector import fetching
-from velib.shared import db
-from velib.shared.models import Feed, FetchLog
+from velib.shared import database
+from velib.shared.database_tables import Feed, FetchLog
 
 BEAT = datetime.datetime(2026, 12, 12, 14, 1, tzinfo=datetime.UTC)
 URL = "https://feed.example/station_status.json"
@@ -161,8 +161,8 @@ async def test_recording_the_same_beat_twice_keeps_one_row(session_factory: Sess
 
 async def test_a_database_outage_never_stops_a_fetch_from_being_logged() -> None:
     # Nothing listens on port 1, so every connection is refused at once.
-    engine = db.make_engine("postgresql+psycopg://nobody@127.0.0.1:1/nothing")
-    run_log = fetching.RunLog(db.make_session_factory(engine), "collector-a", FakeClock(BEAT))
+    engine = database.make_engine("postgresql+psycopg://nobody@127.0.0.1:1/nothing")
+    run_log = fetching.RunLog(database.make_session_factory(engine), "collector-a", FakeClock(BEAT))
 
     with structlog.testing.capture_logs() as logs:
         await run_log.succeeded(Feed.STATION_STATUS, BEAT, saved=True, data_timestamp=BEAT)

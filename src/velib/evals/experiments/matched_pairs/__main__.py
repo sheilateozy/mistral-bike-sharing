@@ -23,8 +23,8 @@ from typing import Any, Final
 
 import structlog
 
-from velib.agent.job.run import Tools
-from velib.agent.review import model
+from velib.agent.job.run_hour import Tools
+from velib.agent.station_agent import llm
 from velib.evals.experiments import one_hour
 from velib.evals.experiments.made_up_pages import PlantedSearch
 from velib.evals.experiments.matched_pairs.scenes import SCENES, VERSIONS, Right, Scene, Version
@@ -152,7 +152,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     """The command line: see the module's docstring."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--out", required=True, type=pathlib.Path, help="the JSON file to write")
-    parser.add_argument("--model", choices=one_hour.MODELS, default=model.MODEL)
+    parser.add_argument("--model", choices=one_hour.MODELS, default=llm.MODEL)
     parser.add_argument("--repeats", type=int, default=3, help="runs of each version")
     parser.add_argument("--at-once", type=int, default=5, help="how many runs go side by side")
     arguments = parser.parse_args(argv)

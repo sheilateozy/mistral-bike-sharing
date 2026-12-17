@@ -19,10 +19,17 @@ from tests.support.open_meteo_fake import FakeOpenMeteo, all_bodies
 from velib.collector import fetching, main
 from velib.collector.feeds import stations
 from velib.collector.schedule import next_beat
-from velib.collector.tables import flows
-from velib.shared import db
+from velib.collector.tables import rider_flows
+from velib.shared import database
 from velib.shared.config import Settings
-from velib.shared.models import FetchLog, Flow, Station, StationHour, StationStatus, WeatherForecast
+from velib.shared.database_tables import (
+    FetchLog,
+    Flow,
+    Station,
+    StationHour,
+    StationStatus,
+    WeatherForecast,
+)
 
 UTC = datetime.UTC
 # Ten seconds before 13:50, a beat of the heartbeat, the minute fetch and the weather fetch.
@@ -193,7 +200,7 @@ async def test_the_collector_builds_a_finished_hour_on_the_hourly_beat(
     hour = datetime.datetime(2026, 12, 12, 13, 0, tzinfo=UTC)
     marks = [hour - 15 * MINUTE * back for back in range(4)]
     async with session_factory() as session, session.begin():
-        await db.upsert(
+        await database.upsert(
             session,
             StationStatus,
             [
@@ -217,7 +224,7 @@ async def test_the_collector_builds_a_finished_hour_on_the_hourly_beat(
                 for mark in marks
             ],
         )
-        await db.upsert(
+        await database.upsert(
             session,
             Flow,
             [
@@ -273,7 +280,7 @@ async def test_a_failing_flows_job_stops_neither_the_fetches_nor_the_station_row
     def broken(*_args: object) -> list[dict[str, object]]:
         raise RuntimeError("flows are broken")
 
-    monkeypatch.setattr(flows, "flow_rows", broken)
+    monkeypatch.setattr(rider_flows, "flow_rows", broken)
     clock = VirtualClock(START)
     stop = asyncio.Event()
 

@@ -9,8 +9,8 @@ import sqlalchemy.ext.asyncio
 import structlog.testing
 
 from velib.collector.tables import hourly
-from velib.shared import db
-from velib.shared.models import (
+from velib.shared import database
+from velib.shared.database_tables import (
     Base,
     Flow,
     NetworkHour,
@@ -85,7 +85,7 @@ def quiet_flows(station_id: int, end: datetime.datetime, pickups: int = 0) -> li
 async def save(session_factory: SessionFactory, model: type[Base], rows: Sequence[Row]) -> None:
     """Upsert `rows` into `model`'s table, as the collector's own jobs do."""
     async with session_factory() as session, session.begin():
-        await db.upsert(session, model, rows)
+        await database.upsert(session, model, rows)
 
 
 async def run(session_factory: SessionFactory) -> None:

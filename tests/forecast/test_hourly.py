@@ -14,8 +14,8 @@ import sqlalchemy.pool
 import yaml
 
 from tests.database.test_hourly_views import SessionFactory
-from tests.forecast.test_forecaster import FakeModel
-from tests.forecast.test_inputs import (
+from tests.forecast.test_timestral import FakeModel
+from tests.forecast.test_timestral_inputs import (
     BASTILLE,
     HISTORY,
     LAST_HOUR,
@@ -26,10 +26,10 @@ from tests.forecast.test_inputs import (
 )
 from velib.agent import tables
 from velib.forecast.jobs import backfill, hourly, load_backfill
-from velib.forecast.model import forecaster, inputs
+from velib.forecast.model import timestral, timestral_inputs
 from velib.forecast.saving import saved
-from velib.shared import db
-from velib.shared.models import StationHour
+from velib.shared import database
+from velib.shared.database_tables import StationHour
 
 UTC = datetime.UTC
 HOUR = datetime.timedelta(hours=1)
@@ -65,7 +65,7 @@ class Clock:
 
 async def run(
     session_factory: SessionFactory,
-    model: forecaster.QuantileModel,
+    model: timestral.QuantileModel,
     clock: datetime.datetime,
     wall: Clock,
 ) -> str:
@@ -134,8 +134,8 @@ async def test_an_hour_whose_rows_are_in_is_forecast_and_saved_as_one_live_run(
     assert sorted({row.level for row in rows}) == list(tables.KNOTS)
     # Each value is the model's number for its own station, target, hour and level.
     async with session_factory() as session:
-        built = await inputs.build_inputs(session, BOTH, LAST_HOUR, horizon_hours=3)
-    expected = forecaster.forecast(FakeModel(levels=backfill.KNOTS), built, levels=backfill.KNOTS)
+        built = await timestral_inputs.build_inputs(session, BOTH, LAST_HOUR, horizon_hours=3)
+    expected = timestral.forecast(FakeModel(levels=backfill.KNOTS), built, levels=backfill.KNOTS)
     targets = [target.value for target in expected.targets]
     for row in rows:
         cell = expected.values[
@@ -421,9 +421,9 @@ async def test_a_run_sees_only_what_was_known_at_its_clock(
             {"clock": early},
         )
     async with session_factory() as session:
-        only_the_past = await inputs.build_inputs(session, BOTH, early, horizon_hours=3)
+        only_the_past = await timestral_inputs.build_inputs(session, BOTH, early, horizon_hours=3)
     direct = FakeModel(levels=backfill.KNOTS)
-    forecaster.forecast(direct, only_the_past, levels=backfill.KNOTS)
+    timestral.forecast(direct, only_the_past, levels=backfill.KNOTS)
 
     assert len(model.calls) == len(direct.calls) == 2
     for seen, expected in zip(model.calls, direct.calls, strict=True):
@@ -465,7 +465,7 @@ async def test_the_agent_login_may_do_all_the_job_does(
     agent_engine = hourly.engine(url.render_as_string(hide_password=False))
     try:
         outcome = await hourly.run_hour(
-            db.make_session_factory(agent_engine),
+            database.make_session_factory(agent_engine),
             FakeModel(levels=backfill.KNOTS),
             LAST_HOUR,
             BOTH,
@@ -624,7 +624,7 @@ def test_only_a_missed_replay_fails_the_command(
 
     monkeypatch.setattr(hourly, "run_hour", missed)
     monkeypatch.setattr(saved, "missing_hours", every_hour)
-    monkeypatch.setattr(forecaster, "load_model", lambda: None)
+    monkeypatch.setattr(timestral, "load_model", lambda: None)
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://nobody@localhost/none")
     replay_options = ["--replay", label, "--clock", "2026-12-08T10:00Z"] if label else []
     assert hourly.main(["--commit", "abc", *replay_options]) == code
@@ -688,7 +688,7 @@ def test_a_replay_forecasts_only_the_missing_hours_and_the_live_job_always_its_o
 
     monkeypatch.setattr(saved, "missing_hours", missing)
     monkeypatch.setattr(hourly, "run_hour", run_hour)
-    monkeypatch.setattr(forecaster, "load_model", lambda: None)
+    monkeypatch.setattr(timestral, "load_model", lambda: None)
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://nobody@localhost/none")
 
     assert hourly.main(["--commit", "abc", *options]) == 0
@@ -705,7 +705,7 @@ def test_a_replay_with_every_forecast_saved_never_loads_the_model(
         raise AssertionError("the model was loaded for nothing")
 
     monkeypatch.setattr(saved, "missing_hours", nothing)
-    monkeypatch.setattr(forecaster, "load_model", load_model)
+    monkeypatch.setattr(timestral, "load_model", load_model)
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://nobody@localhost/none")
 
     options = ["--replay", "dev-day", "--clock", "2026-12-08T10:00Z"]

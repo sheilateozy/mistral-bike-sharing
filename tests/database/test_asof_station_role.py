@@ -31,9 +31,9 @@ from tests.database.test_asof_hourly_job import (
     hour,
     need,
 )
-from velib.agent.job.setup import login
-from velib.agent.review.station import prompt as station_prompt
-from velib.agent.review.tools import queries, sql, statement
+from velib.agent.job.setup import check_login
+from velib.agent.station_agent.prompts import system_message as station_prompt
+from velib.agent.station_agent.tools import check_sql, query_data, run_sql
 from velib.agent.tables import (
     AgentHour,
     AgentRun,
@@ -166,7 +166,7 @@ def test_the_role_reads_exactly_its_views_and_every_table_the_tool_text_names(
     assert told < asof_views(migrator)
     # A table it isn't told of can't be read by guessing its name either.
     assert set(readable_views(station)) == told
-    assert {f"asof.{view}" for view in told} == login.ALLOWED
+    assert {f"asof.{view}" for view in told} == check_login.ALLOWED
     assert described == {
         "station_hourly",
         "station_hourly_model",
@@ -310,13 +310,13 @@ async def test_the_job_starts_only_on_a_query_login_that_reads_exactly_the_allow
 ) -> None:
     if group in ONE_WRONG_RIGHT:
         group = _group_like_the_station_role_but(migrator, group)
-    engine = sql.make_query_engine(make_login(migrator, f"test_start_{group}", group))
+    engine = run_sql.make_query_engine(make_login(migrator, f"test_start_{group}", group))
     try:
         if too_wide:
-            with pytest.raises(login.QueryLoginTooWide):
-                await login.check_query_login(engine)
+            with pytest.raises(check_login.QueryLoginTooWide):
+                await check_login.check_query_login(engine)
         else:
-            await login.check_query_login(engine)
+            await check_login.check_query_login(engine)
     finally:
         await engine.dispose()
 
@@ -427,19 +427,19 @@ def _tool_text_examples() -> list[str]:
 
 
 @pytest.fixture
-async def gated(station: sqlalchemy.Engine) -> AsyncIterator[queries.ClockedQueries]:
+async def gated(station: sqlalchemy.Engine) -> AsyncIterator[query_data.ClockedQueries]:
     """The station agent's queries, as the job makes them: the station login, schema asof."""
-    engine = sql.make_query_engine(station.url.render_as_string(hide_password=False))
-    yield queries.ClockedQueries(sql.QueryRunner(engine, ("asof",)), CLOCK + 3 * 24 * HOUR)
+    engine = run_sql.make_query_engine(station.url.render_as_string(hide_password=False))
+    yield query_data.ClockedQueries(run_sql.QueryRunner(engine, ("asof",)), CLOCK + 3 * 24 * HOUR)
     await engine.dispose()
 
 
-async def _through_the_gate(gated: queries.ClockedQueries, query: str) -> sql.QueryResult:
+async def _through_the_gate(gated: query_data.ClockedQueries, query: str) -> run_sql.QueryResult:
     return await gated.run(gated.prepare(query))
 
 
 async def test_every_tool_text_example_runs_through_the_gate_as_the_station_login(
-    gated: queries.ClockedQueries,
+    gated: query_data.ClockedQueries,
 ) -> None:
     examples = _tool_text_examples()
     assert examples
@@ -463,16 +463,16 @@ async def test_every_tool_text_example_runs_through_the_gate_as_the_station_logi
     ],
 )
 async def test_a_relation_off_the_runner_s_list_is_refused_before_the_database_sees_it(
-    gated: queries.ClockedQueries, query: str
+    gated: query_data.ClockedQueries, query: str
 ) -> None:
-    with pytest.raises(statement.Refused) as refused:
+    with pytest.raises(check_sql.Refused) as refused:
         await _through_the_gate(gated, query)
-    assert str(refused.value).endswith(statement.NOT_IN_MAP.format(what="").strip())
+    assert str(refused.value).endswith(check_sql.NOT_IN_MAP.format(what="").strip())
     assert "permission" not in str(refused.value)
 
 
 async def test_a_cte_reads_under_its_own_name_and_the_runner_still_sets_the_clock_itself(
-    gated: queries.ClockedQueries,
+    gated: query_data.ClockedQueries,
 ) -> None:
     # The runner's own set_config calls (clock, search path, limits) never pass the
     # agent's gate: without the clock, any asof view would fail.
@@ -491,18 +491,18 @@ async def test_a_cte_reads_under_its_own_name_and_the_runner_still_sets_the_cloc
     ],
 )
 async def test_no_xml_function_shows_the_station_login_a_view_body_or_a_name(
-    gated: queries.ClockedQueries, query: str
+    gated: query_data.ClockedQueries, query: str
 ) -> None:
-    with pytest.raises(statement.Refused, match="isn't available"):
+    with pytest.raises(check_sql.Refused, match="isn't available"):
         await _through_the_gate(gated, query)
 
 
 async def test_an_unreachable_database_is_a_retry_message_even_for_the_first_query() -> None:
     # Nothing listens on port 1: the catalog read that comes first fails to connect.
-    engine = sql.make_query_engine("postgresql+psycopg://nobody:x@127.0.0.1:1/none")
+    engine = run_sql.make_query_engine("postgresql+psycopg://nobody:x@127.0.0.1:1/none")
     try:
-        gated = queries.ClockedQueries(sql.QueryRunner(engine, ("asof",)), CLOCK)
-        with pytest.raises(sql.QueryFailed, match="could not be reached"):
+        gated = query_data.ClockedQueries(run_sql.QueryRunner(engine, ("asof",)), CLOCK)
+        with pytest.raises(run_sql.QueryFailed, match="could not be reached"):
             await _through_the_gate(gated, "select 1 from needs")
     finally:
         await engine.dispose()

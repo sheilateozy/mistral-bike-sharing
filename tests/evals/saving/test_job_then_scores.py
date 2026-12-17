@@ -11,7 +11,7 @@ import pytest
 import structlog
 import yaml
 
-from velib.agent.job.run import STOP_RUNS_AFTER
+from velib.agent.job.run_hour import STOP_RUNS_AFTER
 from velib.evals.saving import job_then_scores
 
 

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { ToolStep, Trace } from "../lib/api.ts";
 import { AnswerParts } from "./AnswerParts.tsx";
-import { FoldText } from "./bits.tsx";
+import { isRecord, text } from "./readJson.ts";
 import { callMeta, callName, labelsOf } from "./steps.ts";
-import { isRecord, text } from "./values.ts";
+import { FoldText } from "./textBlocks.tsx";
 
 type Row = unknown[];
 

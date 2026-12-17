@@ -7,8 +7,8 @@ from typing import Final
 
 import pydantic
 
-from velib.agent.job.choosing import anomaly
-from velib.agent.review.tools import search
+from velib.agent.job.choose_stations import abnormal_trips
+from velib.agent.station_agent.tools.web_search import SearchLimits
 
 SETTINGS_FILE: Final = "day_settings.toml"
 STATIONS_FILE: Final = "day_stations.toml"
@@ -39,9 +39,9 @@ class AnomalySettings(pydantic.BaseModel):
     def _matches_the_code(self) -> AnomalySettings:
         """The file and the trigger's constants say the same thing."""
         if (self.low_level, self.high_level, self.min_middle) != (
-            anomaly.LOW,
-            anomaly.HIGH,
-            anomaly.MIN_MIDDLE,
+            abnormal_trips.LOW,
+            abnormal_trips.HIGH,
+            abnormal_trips.MIN_MIDDLE,
         ):
             raise ValueError("day_settings.toml's anomaly levels differ from the trigger's")
         return self
@@ -53,7 +53,7 @@ class JobSettings(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
     need_list: NeedListSettings
-    web_search: search.SearchLimits
+    web_search: SearchLimits
     anomaly: AnomalySettings
 
 

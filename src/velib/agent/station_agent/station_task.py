@@ -1,0 +1,226 @@
+"""The station task: one station's run this hour, plugged into the shared loop.
+
+`StationTask(facts)` builds everything for the one run from the facts the job
+hands it: the instructions, the "Context" brief, the strict `submit_decision`
+schema with this run's choices, the answer model that checks the same, and the
+checks on how the answer's parts fit together.
+"""
+
+from collections.abc import Sequence
+from typing import Any, Final, Literal
+
+import pydantic
+
+from velib.agent.station_agent.answer import NOW, DecisionAnswer, MoveAnswer, ReportAnswer
+from velib.agent.station_agent.facts import StationFacts
+from velib.agent.station_agent.prompts import context_message, system_message
+from velib.agent.station_agent.tools.tool_definitions import tool
+
+TASK_NAME: Final = "station"
+PROMPT_VERSION: Final = system_message.PROMPT_VERSION
+SUBMIT_DECISION: Final = "submit_decision"
+# The longest reasons of an answer, in words, counted without citation labels: what the
+# agent is told. An instruction only, never refused or cut.
+MOVE_REASON_MAX_WORDS: Final = 60
+# With a report, the move's reason only says what the problem means for bikes here.
+MOVE_REASON_WITH_REPORT_MAX_WORDS: Final = 25
+REPORT_REASON_MAX_WORDS: Final = 80
+
+# The kinds of report every run may give, and those only a run where an anomaly fired may.
+REPORT_KINDS: Final = ("station_fault", "access_blocked", "other")
+ANOMALY_REPORT_KINDS: Final = ("unusual_demand", "ordinary", "unexplained")
+
+_CITE: Final = "Put a label right after each fact, such as [context], [q1] or [q1, w2]."
+
+
+def _strict_object(properties: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    """A JSON schema object as strict mode wants it: every property required, nothing else."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+        **extra,
+    }
+
+
+class StationTask:
+    """One station's run: a `Task` whose answer is the move it chose, and its reports.
+
+    Everything is built once, from `facts`, when the task is made.
+    """
+
+    def __init__(self, facts: StationFacts) -> None:
+        self.facts = facts
+        self._kinds = REPORT_KINDS + (ANOMALY_REPORT_KINDS if facts.anomaly_fired else ())
+        self._by_when = (NOW, *facts.by_when_choices)
+        self._room_out = facts.bikes_now
+        self._room_in = facts.docks - facts.bikes_now
+        self._system_prompt = system_message.system_prompt(facts)
+        self._brief = context_message.render_brief(facts)
+        self._final_tool = self._build_final_tool()
+        self._answer_type = self._build_answer_type()
+
+    @property
+    def name(self) -> str:
+        """The task's name, saved with every run."""
+        return TASK_NAME
+
+    @property
+    def prompt_version(self) -> str:
+        """Which wording of the prompt this is."""
+        return PROMPT_VERSION
+
+    @property
+    def system_prompt(self) -> str:
+        """The instructions, with the anomaly parts only when an anomaly fired."""
+        return self._system_prompt
+
+    @property
+    def brief(self) -> str:
+        """The "Context": every fact this run is given."""
+        return self._brief
+
+    @property
+    def lookup_tools(self) -> tuple[dict[str, Any], ...]:
+        """`query_data`, told the tables this run may use, and `web_search`."""
+        return system_message.LOOKUP_TOOLS
+
+    @property
+    def final_tool(self) -> dict[str, Any]:
+        """`submit_decision`, strict, with this run's choices."""
+        return self._final_tool
+
+    @property
+    def answer_type(self) -> type[DecisionAnswer]:
+        """The model that checks `submit_decision`'s arguments as the schema does."""
+        return self._answer_type
+
+    def reasons_of(self, answer: DecisionAnswer) -> Sequence[str]:
+        """The move's reason and each report's reason: every label in them must exist."""
+        return [answer.move.reason, *(report.reason for report in answer.reports)]
+
+    def problems(self, answer: DecisionAnswer) -> list[str]:
+        """The checks on how the answer's parts fit together, one sentence each.
+
+        Only what makes an answer unusable is checked; nothing forces a look-up.
+        """
+        move = answer.move
+        problems = []
+        if move.bikes_needed > 0:
+            problems += [
+                f"With bikes_needed above 0, move.{field} must be filled."
+                for field in ("direction", "by_when")
+                if getattr(move, field) is None
+            ]
+        if move.direction is not None:
+            removing = move.direction == "remove_bikes"
+            room = self._room_out if removing else self._room_in
+            if move.bikes_needed > room:
+                problems.append(
+                    f"move.bikes_needed is {move.bikes_needed}, which doesn't fit the station's "
+                    f"capacity: you can {'remove' if removing else 'add'} at most {room} bikes "
+                    f"now ({self.facts.bikes_now} bikes and {self._room_in} free docks)."
+                )
+        if self.facts.anomaly_fired and not answer.reports:
+            problems.append(
+                "An anomaly fired at this station, so reports needs at least one item, "
+                "the first saying why it fired."
+            )
+        return problems
+
+    def _build_final_tool(self) -> dict[str, Any]:
+        """`submit_decision` in the shape verified against Mistral's strict mode."""
+        facts = self.facts
+        reports: dict[str, Any] = {
+            "type": "array",
+            "description": "One item for each thing the operator should act on. Empty when there "
+            "is nothing to act on, which is the usual case. Never a heads-up that ends in no "
+            "action.",
+            "items": _strict_object(
+                {
+                    "kind": {
+                        "type": "string",
+                        "enum": list(self._kinds),
+                        "description": "What kind of thing it is, from the kinds of report in "
+                        "your instructions.",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "At most 4 sentences and "
+                        f"{REPORT_REASON_MAX_WORDS} words: what is wrong and the evidence for it. It "
+                        "never says what the operator should do: the report's kind says that. "
+                        f"{_CITE}",
+                    },
+                }
+            ),
+        }
+        if facts.anomaly_fired:
+            reports["minItems"] = 1
+            reports["description"] += (
+                " An anomaly fired at this station: give at least one item, and make the first "
+                "say why it fired."
+            )
+        move = _strict_object(
+            {
+                "direction": {
+                    "type": ["string", "null"],
+                    "enum": ["add_bikes", "remove_bikes", None],
+                    "description": "add_bikes or remove_bikes. Null when bikes_needed is 0.",
+                },
+                "bikes_needed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": max(self._room_out, self._room_in),
+                    "description": "How many bikes to add or remove, within the station's "
+                    f"capacity: at most {self._room_out} to remove or {self._room_in} to add. "
+                    "0 means no move.",
+                },
+                "by_when": {
+                    "type": ["string", "null"],
+                    "enum": [*self._by_when, None],
+                    "description": "The latest time the bikes can be moved before riders "
+                    "start being turned away: now, or one of these Paris times. Null when "
+                    "bikes_needed is 0.",
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "At most 3 sentences and "
+                    f"{MOVE_REASON_MAX_WORDS} words, always filled. The operator "
+                    "reads it right next to the move. It says what is happening at the station "
+                    "and what drives the move. With a report: one sentence of at "
+                    f"most {MOVE_REASON_WITH_REPORT_MAX_WORDS} words, on what the problem means "
+                    f"for bikes here; the report's reason holds the rest. {_CITE}",
+                },
+            },
+            description="The bikes to move at this station.",
+        )
+        return tool(
+            SUBMIT_DECISION,
+            "End the run with your answer for this station. Call it on its own, after you have "
+            "read the results of your other calls. If a check fails you get the problems back "
+            "and can submit again.",
+            {"move": move, "reports": reports},
+            ["move", "reports"],
+        )
+
+    def _build_answer_type(self) -> type[DecisionAnswer]:
+        """The answer model with this run's choices, checking what the schema checks."""
+        kind = Literal[self._kinds]  # ty: ignore[invalid-type-form] # the run's kinds, known only at run time
+        by_when = Literal[self._by_when]  # ty: ignore[invalid-type-form] # the run's hours, known only at run time
+        report = pydantic.create_model("Report", __base__=ReportAnswer, kind=(kind, ...))
+        move = pydantic.create_model(
+            "Move",
+            __base__=MoveAnswer,
+            bikes_needed=(int, pydantic.Field(ge=0, le=max(self._room_out, self._room_in))),
+            by_when=(by_when | None, ...),
+        )
+        return pydantic.create_model(
+            "SubmitDecision",
+            __base__=DecisionAnswer,
+            move=(move, ...),
+            reports=(
+                list[report],  # ty: ignore[invalid-type-form] # the report model is built for this run
+                pydantic.Field(min_length=1 if self.facts.anomaly_fired else 0),
+            ),
+        )

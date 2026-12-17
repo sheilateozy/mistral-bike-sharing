@@ -26,7 +26,7 @@ import sys
 import sqlalchemy
 
 # Small next to the database's limit, and enough for one agent process each. The
-# activity page (web) runs at most 2 copies of 4 connections each (src/velib/web/sources.py).
+# activity page (web) runs at most 2 copies of 4 connections each (src/velib/web/databases.py).
 LIMITS = {"agent": 10, "llm_station": 5, "web": 8}
 
 

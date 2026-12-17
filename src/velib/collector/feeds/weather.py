@@ -37,12 +37,12 @@ import pydantic
 import sqlalchemy.ext.asyncio
 import structlog
 
-from velib.backfill.loading import load
+from velib.backfill.loading import bulk_save
 from velib.collector import fetching
 from velib.collector.feeds.stations import FeedEpoch
-from velib.shared import db
-from velib.shared.models import Feed, WeatherActual, WeatherForecast, WeatherModelRun
-from velib.shared.storage import STORE_ERRORS, ObjectStore
+from velib.shared import database
+from velib.shared.database_tables import Feed, WeatherActual, WeatherForecast, WeatherModelRun
+from velib.shared.raw_files import STORE_ERRORS, ObjectStore
 
 log = structlog.get_logger()
 
@@ -467,13 +467,13 @@ async def build_weather_rows(
                 }
             )
     async with session_factory() as session, session.begin():
-        await db.upsert(session, WeatherForecast, forecasts)
-        await db.upsert(session, WeatherModelRun, runs)
+        await database.upsert(session, WeatherForecast, forecasts)
+        await database.upsert(session, WeatherModelRun, runs)
         rewritten_from = beat - ACTUALS_REWRITTEN_FOR
-        await db.upsert(
+        await database.upsert(
             session, WeatherActual, [r for r in actuals if r["target_time"] >= rewritten_from]
         )
-        await load.insert_new(
+        await bulk_save.insert_new(
             session, WeatherActual, [r for r in actuals if r["target_time"] < rewritten_from]
         )
     log.info(

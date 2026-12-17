@@ -15,11 +15,11 @@ from tests.support.archive_files import (
 )
 from tests.support.fakes import MemoryObjectStore
 from tests.support.feeds import put_status, status_entry
-from velib.backfill import archives
+from velib.backfill import minute_archive
 from velib.backfill.tables import stations
-from velib.collector.tables import tidy
-from velib.shared import db
-from velib.shared.models import BackfillLog, StationStatus
+from velib.collector.tables import fifteen_minutes
+from velib.shared import database
+from velib.shared.database_tables import BackfillLog, StationStatus
 
 type SessionFactory = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -143,7 +143,7 @@ async def test_backfilled_rows_equal_the_rows_the_collector_builds_from_the_same
             ],
         )
     for mark in (nov(10, 22, 45), nov(10, 23, 0), nov(10, 23, 15), nov(10, 23, 30)):
-        await tidy.build_mark(mark, store=store, session_factory=session_factory)
+        await fifteen_minutes.build_mark(mark, store=store, session_factory=session_factory)
     from_the_collector = await table(session_factory)
     assert len(from_the_collector) == 5
     async with session_factory() as session, session.begin():
@@ -203,7 +203,7 @@ async def test_marks_before_the_archives_first_whole_window_are_not_built(
     logged = {
         (row.source, row.first_time, row.last_time) for row in await log_rows(session_factory)
     }
-    assert logged == {(archives.SOURCE, octo(27, 10, 0), octo(27, 10, 0))}
+    assert logged == {(minute_archive.SOURCE, octo(27, 10, 0), octo(27, 10, 0))}
 
 
 async def test_a_mark_with_no_snapshot_gets_no_rows(
@@ -246,7 +246,7 @@ async def test_a_row_the_collector_wrote_is_never_changed(
         "readings_full": 0,
     }
     async with session_factory() as session, session.begin():
-        await db.upsert(session, StationStatus, [live])
+        await database.upsert(session, StationStatus, [live])
     write_hugging_face(
         tmp_path,
         [
@@ -394,7 +394,7 @@ async def test_a_day_is_refused_while_the_archive_stops_before_its_last_mark(
         goes_on=False,
     )
 
-    with pytest.raises(archives.ArchiveEndsEarlyError, match="2026-11-10T22:59:30"):
+    with pytest.raises(minute_archive.ArchiveEndsEarlyError, match="2026-11-10T22:59:30"):
         await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10))
 
     assert await table(session_factory) == {}
@@ -435,7 +435,7 @@ async def test_the_archive_must_go_past_the_last_mark_itself(
         )
 
     write(moments)
-    with pytest.raises(archives.ArchiveEndsEarlyError):
+    with pytest.raises(minute_archive.ArchiveEndsEarlyError):
         await backfill(tmp_path, session_factory, day, before=nov(10, 23, 0))
     assert await table(session_factory) == {}
 
@@ -457,7 +457,7 @@ async def test_the_days_before_a_refused_day_stay_loaded(
         goes_on=False,
     )
 
-    with pytest.raises(archives.ArchiveEndsEarlyError):
+    with pytest.raises(minute_archive.ArchiveEndsEarlyError):
         await backfill(
             tmp_path, session_factory, datetime.date(2026, 11, 9), datetime.date(2026, 11, 10)
         )
@@ -479,7 +479,7 @@ async def test_a_day_is_refused_when_the_archive_folder_holds_no_reading(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
     # A wrong folder must not look like a clean run that found nothing.
-    with pytest.raises(archives.ArchiveEndsEarlyError, match="has no reading"):
+    with pytest.raises(minute_archive.ArchiveEndsEarlyError, match="has no reading"):
         await backfill(tmp_path, session_factory, datetime.date(2026, 11, 10))
 
     assert await log_rows(session_factory) == []

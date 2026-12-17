@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from velib.agent.review.checks import CONTEXT
+from velib.agent.station_agent.answer_checks import CONTEXT
 
 
 @dataclasses.dataclass(frozen=True)

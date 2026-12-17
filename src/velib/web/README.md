@@ -45,7 +45,7 @@ For work on the page itself, run `uv run fastapi dev` and `npm --prefix frontend
 | `WEB_DATABASE_HOST`, `WEB_DATABASE_PORT`, `WEB_DATABASE_NAME`, `WEB_DATABASE_USER`, `WEB_DATABASE_PASSWORD` | Instead of the URLs: one database named by its parts, which every week without a URL of its own reads. The password comes alone, so in the cloud it comes straight from Secret Manager and sits in no plain variable. All four (the port defaults to 5432) or none. |
 | `WEB_FRONTEND_BUILD` | Where the built page is. The default is `frontend/dist`; the image sets its own. Read from the environment only, not from `.env`. |
 
-The two URLs may be the same database, as in the cloud: whatever database each reads, the run kind and label keep the weeks apart (`shown.py`, with the `past-` prefix in `velib/shared/run_sets.py`). The live week shows the whole assignment week: the live job's runs, which started on 17 December at 15:00 Paris time, and the past sets, the week's earlier hours run afterwards and saved as replays with their true times under labels that start with `past-` (`past-2026-12-12` to `past-2026-12-17`). The development week shows every other replay set. Weeks on the same database share one pool. However many weeks it reads, one copy of the server holds at most 4 connections (`MAX_CONNECTIONS` in `sources.py`).
+The two URLs may be the same database, as in the cloud: whatever database each reads, the run kind and label keep the weeks apart (`tab_run_sets.py`, with the `past-` prefix in `velib/shared/run_sets.py`). The live week shows the whole assignment week: the live job's runs, which started on 17 December at 15:00 Paris time, and the past sets, the week's earlier hours run afterwards and saved as replays with their true times under labels that start with `past-` (`past-2026-12-12` to `past-2026-12-17`). The development week shows every other replay set. Weeks on the same database share one pool. However many weeks it reads, one copy of the server holds at most 4 connections (`MAX_CONNECTIONS` in `databases.py`).
 
 Every response carries the usual security headers (`SECURITY_HEADERS` in `main.py`) and `X-Robots-Tag: noindex`, and the page has a robots meta tag: search engines don't list it. `/api/health` answers without touching the database.
 
@@ -69,7 +69,7 @@ Each run saves its own settings in `agent_runs.settings`: model, reasoning effor
 
 ## API
 
-Every route is a GET under `/api`. `NAME` is `development` or `live`. The live week takes no `label`; the development week needs one, and never a `past-` one. On the live week, a day with a past set takes its riders saved (the day's total and each hour's running total) from that set alone: every score write of a past set joins in the day's live hours (`velib.evals.saving.write`). The forecast accuracy leaves out a past set's row on the days the live row already covers.
+Every route is a GET under `/api`. `NAME` is `development` or `live`. The live week takes no `label`; the development week needs one, and never a `past-` one. On the live week, a day with a past set takes its riders saved (the day's total and each hour's running total) from that set alone: every score write of a past set joins in the day's live hours (`velib.evals.saving.score_writer`). The forecast accuracy leaves out a past set's row on the days the live row already covers.
 
 | Route | What it gives |
 |---|---|

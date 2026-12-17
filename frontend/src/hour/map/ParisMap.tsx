@@ -5,8 +5,8 @@ import type { Hour, Station, StationHour } from "../../lib/api.ts";
 import { setView } from "../../lib/url.ts";
 import paris from "./paris.json";
 import { clutter, type Item, isClear, leader, type Point, place, type Rect } from "./placement.ts";
-import { WeekTotal } from "./Score.tsx";
 import { StationCard } from "./StationCard.tsx";
+import { WeekTotal } from "./WeekTotal.tsx";
 
 /** Where a latitude and longitude fall on the map drawing (same projection as the shapes). */
 function project(station: Station): Point {

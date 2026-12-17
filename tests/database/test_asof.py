@@ -27,9 +27,9 @@ import testcontainers.community.postgres
 import testcontainers.core.config
 
 from tests.conftest import alembic_config
-from velib.agent.job.setup import login
-from velib.agent.review.station import prompt as station_prompt
-from velib.agent.review.tools import queries, sql, statement
+from velib.agent.job.setup import check_login
+from velib.agent.station_agent.prompts import system_message as station_prompt
+from velib.agent.station_agent.tools import check_sql, query_data, run_sql
 
 # ruff: noqa: S608 - every statement here is built from names in this file or the catalog
 
@@ -285,22 +285,22 @@ def replay_url(migrator: sqlalchemy.Engine) -> str:
 
 
 @pytest.fixture
-async def replay(replay_url: str) -> AsyncIterator[queries.ClockedQueries]:
+async def replay(replay_url: str) -> AsyncIterator[query_data.ClockedQueries]:
     """The LLM's queries for a replay at the clock, as the replay login, through the gate."""
-    engine = sql.make_query_engine(replay_url)
-    yield queries.ClockedQueries(sql.QueryRunner(engine, ("asof",)), CLOCK)
+    engine = run_sql.make_query_engine(replay_url)
+    yield query_data.ClockedQueries(run_sql.QueryRunner(engine, ("asof",)), CLOCK)
     await engine.dispose()
 
 
 @pytest.fixture
-async def replay_runner(replay_url: str) -> AsyncIterator[sql.QueryRunner]:
+async def replay_runner(replay_url: str) -> AsyncIterator[run_sql.QueryRunner]:
     """The runner alone, as the replay login: no gate in front of it."""
-    engine = sql.make_query_engine(replay_url)
-    yield sql.QueryRunner(engine, ("asof",))
+    engine = run_sql.make_query_engine(replay_url)
+    yield run_sql.QueryRunner(engine, ("asof",))
     await engine.dispose()
 
 
-async def ask(clocked: queries.ClockedQueries, query: str) -> sql.QueryResult:
+async def ask(clocked: query_data.ClockedQueries, query: str) -> run_sql.QueryResult:
     """What the LLM gets back for `query`."""
     return await clocked.run(clocked.prepare(query))
 
@@ -330,7 +330,7 @@ def test_every_table_the_agent_is_told_of_has_a_view_and_its_records_have_none(
 
 
 async def test_no_view_gives_a_row_from_after_the_clock_and_none_is_empty(
-    replay: queries.ClockedQueries, migrator: sqlalchemy.Engine
+    replay: query_data.ClockedQueries, migrator: sqlalchemy.Engine
 ) -> None:
     for view in asof_views(migrator):
         result = await ask(replay, f"SELECT * FROM {view}")
@@ -340,7 +340,7 @@ async def test_no_view_gives_a_row_from_after_the_clock_and_none_is_empty(
 
 
 async def test_the_rows_at_and_before_the_clock_are_all_there(
-    replay: queries.ClockedQueries,
+    replay: query_data.ClockedQueries,
 ) -> None:
     async def rows(query: str) -> list[list[Any]]:
         return (await ask(replay, query)).rows
@@ -387,7 +387,7 @@ async def test_the_rows_at_and_before_the_clock_are_all_there(
 
 
 async def test_forecasts_at_the_hourly_knots_read_through_the_view_up_to_the_clock(
-    replay: queries.ClockedQueries, migrator: sqlalchemy.Engine
+    replay: query_data.ClockedQueries, migrator: sqlalchemy.Engine
 ) -> None:
     # Revision d4628aaecff8 widened the level check to Timestral's 21 knots and
     # indexed agent.forecasts after the view was made: the view must still give
@@ -469,7 +469,7 @@ INSERT INTO agent.forecasts (forecast_run_id, source, as_of, run_kind, station_i
     ],
 )
 async def test_joins_sub_queries_and_aggregates_see_only_the_rows_known_at_the_clock(
-    replay: queries.ClockedQueries, query: str
+    replay: query_data.ClockedQueries, query: str
 ) -> None:
     result = await ask(replay, query)
     assert [row for row in result.rows if poison(row)] == []
@@ -494,9 +494,11 @@ async def test_joins_sub_queries_and_aggregates_see_only_the_rows_known_at_the_c
     ],
 )
 async def test_the_real_tables_are_refused_even_by_their_full_name(
-    replay: queries.ClockedQueries, query: str
+    replay: query_data.ClockedQueries, query: str
 ) -> None:
-    with pytest.raises(sql.QueryFailed, match=r"permission denied|does not exist|isn't available"):
+    with pytest.raises(
+        run_sql.QueryFailed, match=r"permission denied|does not exist|isn't available"
+    ):
         await ask(replay, query)
 
 
@@ -510,10 +512,10 @@ async def test_the_real_tables_are_refused_even_by_their_full_name(
     ],
 )
 async def test_the_login_itself_refuses_the_real_tables_with_no_gate_in_front(
-    replay_runner: sql.QueryRunner, query: str
+    replay_runner: run_sql.QueryRunner, query: str
 ) -> None:
     # The gate refuses these first; the login's own rights are the guard behind it.
-    with pytest.raises(sql.QueryFailed, match=r"permission denied|does not exist"):
+    with pytest.raises(run_sql.QueryFailed, match=r"permission denied|does not exist"):
         await replay_runner.run(query, as_of=CLOCK)
 
 
@@ -555,13 +557,15 @@ async def test_the_login_itself_refuses_the_real_tables_with_no_gate_in_front(
         "RESET velib.as_of",
     ],
 )
-async def test_the_query_cannot_move_the_clock(replay: queries.ClockedQueries, query: str) -> None:
-    with pytest.raises(statement.Refused):
+async def test_the_query_cannot_move_the_clock(
+    replay: query_data.ClockedQueries, query: str
+) -> None:
+    with pytest.raises(check_sql.Refused):
         replay.prepare(query)
 
 
 async def test_a_clock_moved_past_the_gate_is_caught_after_the_query(
-    replay_runner: sql.QueryRunner,
+    replay_runner: run_sql.QueryRunner,
 ) -> None:
     """The gate is the guard. The runner's read-back catches a query that leaves the clock moved."""
     for query in (
@@ -571,7 +575,7 @@ async def test_a_clock_moved_past_the_gate_is_caught_after_the_query(
         ),
         "SELECT set_config('velib.as_of', '2099-01-01', false)",
     ):
-        with pytest.raises(sql.QueryFailed, match="changed a database setting"):
+        with pytest.raises(run_sql.QueryFailed, match="changed a database setting"):
             await replay_runner.run(query, as_of=CLOCK)
 
 
@@ -591,16 +595,16 @@ FIELD_FORM_LEAK = (
 
 
 async def test_a_field_form_function_with_an_escaped_name_can_t_read_past_the_clock(
-    replay: queries.ClockedQueries,
+    replay: query_data.ClockedQueries,
 ) -> None:
     # It once ran: ts_stat, in field form with its name escaped, ran SQL written in a
     # text that moved the clock and read later rows. Any escaped name is refused now.
-    with pytest.raises(statement.Refused, match="isn't available"):
+    with pytest.raises(check_sql.Refused, match="isn't available"):
         replay.prepare(FIELD_FORM_LEAK)
 
 
 async def test_an_error_in_the_callers_own_filter_says_nothing_about_later_rows(
-    replay: queries.ClockedQueries,
+    replay: query_data.ClockedQueries,
 ) -> None:
     """Only a later row has value = 987654321. Run before the cut, this filter would fail."""
     result = await ask(replay, f"SELECT count(*) FROM forecasts WHERE 1 / (value - {POISON}) < 0")
@@ -691,7 +695,7 @@ def test_the_role_reads_only_views_of_this_schema_and_no_table(migrator: sqlalch
             {"role": ROLE},
         )
     readable = {(schema, name) for schema, name, can in tables if can}
-    assert {f"{schema}.{name}" for schema, name in readable} == login.ALLOWED
+    assert {f"{schema}.{name}" for schema, name in readable} == check_login.ALLOWED
     assert agent_schema is False
     assert memberships == 0
 

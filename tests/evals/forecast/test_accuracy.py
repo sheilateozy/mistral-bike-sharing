@@ -12,7 +12,7 @@ import uuid
 import pytest
 import sqlalchemy
 
-from tests.evals.moves.test_score import _save_hours
+from tests.evals.riders_saved.test_score_days import _save_hours
 from tests.support.agent_rows import (
     HOUR,
     SessionFactory,
@@ -23,12 +23,12 @@ from tests.support.agent_rows import (
     utc,
 )
 from velib.agent import tables
-from velib.agent.job.choosing import needs
+from velib.agent.job.choose_stations import riders_turned_away
 from velib.evals import __main__ as evals_command
 from velib.evals.forecast import accuracy as forecast_scores
 from velib.evals.forecast.accuracy import Miss
-from velib.evals.moves.replay import HourRiders
-from velib.shared.models import StationHour
+from velib.evals.riders_saved.replay_riders import HourRiders
+from velib.shared.database_tables import StationHour
 
 T = utc(12, 2, 8)
 DAY = datetime.date(2026, 12, 2)
@@ -42,19 +42,19 @@ def _levels(low: float, high: float, cut: float) -> dict:
     return {level: (low if level < cut else high) for level in tables.KNOTS}
 
 
-def _forecast() -> needs.Forecast:
+def _forecast() -> riders_turned_away.Forecast:
     """Bike count: step 1 is 5 below the 0.30 level, 12 from it to the middle and 14 above
     (middle 12, chance of full 0.70); step 2 is 2 everywhere; step 3 is 0 everywhere
     (chance of empty 0.99). Middle pick-ups 1, 2, 3 and returns 4, 0, 1, below the
     middle 0 and above it 9."""
-    return needs.Forecast(
+    return riders_turned_away.Forecast(
         bikes=[
             _levels(5, 12, 0.30) | {level: 14 for level in tables.KNOTS if level >= 0.55},
             _levels(2, 2, 0),
             _levels(0, 0, 0),
         ],
-        pickups=[_levels(0, 9, 0.5) | {needs.MIDDLE: value} for value in (1, 2, 3)],
-        returns=[_levels(0, 9, 0.5) | {needs.MIDDLE: value} for value in (4, 0, 1)],
+        pickups=[_levels(0, 9, 0.5) | {riders_turned_away.MIDDLE: value} for value in (1, 2, 3)],
+        returns=[_levels(0, 9, 0.5) | {riders_turned_away.MIDDLE: value} for value in (4, 0, 1)],
     )
 
 
@@ -141,7 +141,7 @@ def test_the_ranges_are_the_forecasts_1_hour_ahead_from_the_lowest_middle_to_the
 
 def test_the_ranges_are_in_order_of_the_middle_not_the_low_end_or_the_real_number() -> None:
     def levels(low: float, middle: float) -> dict:
-        return _levels(low, 9, 0.5) | {needs.MIDDLE: middle}
+        return _levels(low, 9, 0.5) | {riders_turned_away.MIDDLE: middle}
 
     misses = [
         _miss(20, 1, 0, 0, real=0, levels=levels(1, 6)),
@@ -167,7 +167,7 @@ def test_each_series_keeps_its_own_range_and_real_number() -> None:
     """Every series and step has levels and a real number no other has."""
     now = _row(T, bikes=3, docks=17)
     rising = lambda start: {level: start + float(level) for level in tables.KNOTS}
-    forecast = needs.Forecast(
+    forecast = riders_turned_away.Forecast(
         bikes=[rising(step) for step in (10, 11, 12)],
         pickups=[rising(step) for step in (20, 21, 22)],
         returns=[rising(step) for step in (30, 31, 32)],
@@ -188,7 +188,7 @@ def test_each_series_keeps_its_own_range_and_real_number() -> None:
 def test_a_bike_range_past_the_docks_is_kept_as_forecast() -> None:
     now = _row(T, bikes=3, docks=7)  # 10 docks in all
     levels = _levels(-1, 12, 0.5)
-    forecast = needs.Forecast(
+    forecast = riders_turned_away.Forecast(
         bikes=[levels] * 3, pickups=[_levels(0, 0, 0)] * 3, returns=[_levels(0, 0, 0)] * 3
     )
     real = [_row(T + step * HOUR, bikes=10, docks=0) for step in (1, 2, 3)]

@@ -20,9 +20,9 @@ import sqlalchemy.ext.asyncio
 from tests.support.agent_rows import SessionFactory, save, utc
 from tests.web import scene
 from tests.web.test_api import _client, _eval, _get, _save_evals, _station
-from tests.web.test_scores import _accuracy
+from tests.web.test_scores_view import _accuracy
 from velib.agent.tables import AgentHour, AgentRun, StationDecision
-from velib.evals.saving.table import Eval
+from velib.evals.saving.evals_table import Eval
 from velib.web.config import WebSettings
 
 PAST_DAY_ONE = "past-2026-12-03"

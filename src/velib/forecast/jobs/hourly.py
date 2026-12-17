@@ -47,10 +47,10 @@ import structlog
 
 from velib.agent import tables
 from velib.forecast.jobs import backfill, load_backfill
-from velib.forecast.model import forecaster, inputs
-from velib.forecast.saving import saved, store
-from velib.shared import db, logs
-from velib.shared.models import StationHour
+from velib.forecast.model import timestral, timestral_inputs
+from velib.forecast.saving import rows_to_save, saved
+from velib.shared import database, logs
+from velib.shared.database_tables import StationHour
 
 log = structlog.get_logger()
 
@@ -124,11 +124,11 @@ def engine(url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:
 def settings(station_count: int, commit: str) -> dict[str, Any]:
     """What it takes to run a forecast again the same way; saved in `forecast_runs.settings`."""
     return {
-        "model_repo": forecaster.MODEL_REPO,
-        "model_revision": forecaster.MODEL_REVISION,
+        "model_repo": timestral.MODEL_REPO,
+        "model_revision": timestral.MODEL_REVISION,
         "levels": [str(level) for level in tables.KNOTS],
-        "symmetric_averaging": forecaster.SYMMETRIC_AVERAGING,
-        "covariate_groups": sorted(forecaster.DEFAULT_GROUPS),
+        "symmetric_averaging": timestral.SYMMETRIC_AVERAGING,
+        "covariate_groups": sorted(timestral.DEFAULT_GROUPS),
         "stations": station_count,
         # The stations left out because their hour hadn't come by the end of the wait.
         "missing_stations": [],
@@ -232,7 +232,7 @@ async def _save_once(
             log.info("hour_saved_meanwhile", clock=run["as_of"].isoformat())
             return False
         if rows:
-            await db.upsert(session, tables.Forecast, rows)
+            await database.upsert(session, tables.Forecast, rows)
     return True
 
 
@@ -245,7 +245,7 @@ def _stop_at(
 
 async def run_hour(
     session_factory: SessionFactory,
-    model: forecaster.QuantileModel,
+    model: timestral.QuantileModel,
     clock: datetime.datetime,
     station_ids: Sequence[int],
     *,
@@ -268,7 +268,7 @@ async def run_hour(
     row: dict[str, Any] = {
         "forecast_run_id": run,
         "source": tables.Source.TIMESTRAL,
-        "model": store.MODEL_NAME,
+        "model": rows_to_save.MODEL_NAME,
         "settings": settings(len(station_ids), commit),
         "as_of": clock,
         "run_kind": run_kind,
@@ -308,11 +308,13 @@ async def run_hour(
         log.warning("stations_without_their_hour", missing=row["settings"]["missing_stations"])
 
     async with session_factory() as session:
-        built = await inputs.build_inputs(session, ready, clock, horizon_hours=ASKED_STEPS)
+        built = await timestral_inputs.build_inputs(
+            session, ready, clock, horizon_hours=ASKED_STEPS
+        )
     try:
         result = await asyncio.wait_for(
             _in_daemon_thread(
-                lambda: forecaster.forecast(
+                lambda: timestral.forecast(
                     model, built, levels=backfill.KNOTS, targets=backfill.TARGETS
                 )
             ),
@@ -320,7 +322,7 @@ async def run_hour(
         )
     except TimeoutError:
         return await missed("timeout")
-    rows = store.forecast_rows(run, result, run_kind, levels=tables.KNOTS)
+    rows = rows_to_save.forecast_rows(run, result, run_kind, levels=tables.KNOTS)
     done = {**row, "finished_at": now(), "status": tables.ForecastRunStatus.OK}
     if not await _save_once(session_factory, done, rows):
         return "already_there"
@@ -350,14 +352,14 @@ async def _main(arguments: argparse.Namespace, hours: Sequence[datetime.datetime
     try:
         if arguments.replay is not None:
             asked = len(hours)
-            hours = await saved.missing_hours(db.make_session_factory(hour_engine), hours)
+            hours = await saved.missing_hours(database.make_session_factory(hour_engine), hours)
             log.info("hours_to_forecast", asked=asked, missing=len(hours))
             if not hours:
                 return 0
-        model = await asyncio.to_thread(forecaster.load_model)
+        model = await asyncio.to_thread(timestral.load_model)
         for clock in hours:
             outcome = await run_hour(
-                db.make_session_factory(hour_engine),
+                database.make_session_factory(hour_engine),
                 model,
                 clock,
                 stations(),

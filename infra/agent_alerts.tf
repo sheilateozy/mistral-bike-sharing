@@ -25,7 +25,7 @@ locals {
     "labels.\"k8s-pod/app_kubernetes_io/name\"=\"agent-job\"",
   ])
 
-  # Log lines of src/velib/agent/job/run.py and job_then_scores.py.
+  # Log lines of src/velib/agent/job/run_hour.py and job_then_scores.py.
   # tests/release/test_agent_alerts.py checks the code still logs each one.
   agent_failure_events = [
     "agent_hour_missed",

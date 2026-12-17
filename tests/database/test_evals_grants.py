@@ -99,6 +99,6 @@ def test_the_evals_revision_can_be_undone_and_applied_again(migrator: sqlalchemy
 
 def test_nothing_the_agent_reads_names_the_score_rows() -> None:
     """Its instructions and query_data's description: neither may point it at its own scores."""
-    station = importlib.resources.files("velib") / "agent" / "review" / "station"
+    station = importlib.resources.files("velib") / "agent" / "station_agent" / "prompts"
     for name in ("instructions.md", "query_data_tool.md"):
         assert "evals" not in (station / name).read_text(encoding="utf-8"), name

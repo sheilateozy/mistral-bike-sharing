@@ -44,8 +44,8 @@ import structlog
 
 from velib.agent import tables
 from velib.forecast.jobs import backfill
-from velib.forecast.model import forecaster
-from velib.shared import db, logs, storage
+from velib.forecast.model import timestral
+from velib.shared import database, logs, raw_files
 
 log = structlog.get_logger()
 
@@ -57,8 +57,8 @@ STATEMENT_TIMEOUT: Final = "20s"
 LOCK_TIMEOUT: Final = "5s"
 MODEL_NAME: Final = "Timestral-209M"
 # The levels kept for each target: every knot, for all three.
-KEPT_LEVELS: Final[Mapping[forecaster.Target, tuple[decimal.Decimal, ...]]] = dict.fromkeys(
-    forecaster.Target, tables.KNOTS
+KEPT_LEVELS: Final[Mapping[timestral.Target, tuple[decimal.Decimal, ...]]] = dict.fromkeys(
+    timestral.Target, tables.KNOTS
 )
 # The groups of files a clock can have: the development set, and the other stations.
 GROUPS: Final = frozenset({"dev", "rest"})
@@ -135,7 +135,7 @@ def clock_rows(
     knot = {float(value): value for value in tables.KNOTS}
     rows = []
     for row in table.to_pylist():
-        target = forecaster.Target(row["target"])
+        target = timestral.Target(row["target"])
         level = knot.get(row["level"])
         if level is None:
             raise ValueError(f"the files of {as_of.isoformat()} hold level {row['level']}")
@@ -205,7 +205,7 @@ def run_row(
     }
 
 
-async def _read_table(store: storage.ObjectStore, names: Sequence[str]) -> pyarrow.Table:
+async def _read_table(store: raw_files.ObjectStore, names: Sequence[str]) -> pyarrow.Table:
     """One table from the parquet files `names`."""
     blobs = [await store.read(name) for name in names]
     return await asyncio.to_thread(
@@ -215,7 +215,7 @@ async def _read_table(store: storage.ObjectStore, names: Sequence[str]) -> pyarr
 
 async def load(
     session_factory: SessionFactory,
-    store: storage.ObjectStore,
+    store: raw_files.ObjectStore,
     label: str,
     *,
     prefix: str = "",
@@ -277,12 +277,12 @@ async def load(
                     sqlalchemy.func.set_config("lock_timeout", LOCK_TIMEOUT, True),
                 )
             )
-            await db.upsert(
+            await database.upsert(
                 session,
                 tables.ForecastRun,
                 [run_values],
             )
-            await db.upsert(session, tables.Forecast, rows)
+            await database.upsert(session, tables.Forecast, rows)
         counts["loaded"] += 1
         counts["rows"] += len(rows)
         log.info("clock_loaded", as_of=as_of.isoformat(), rows=len(rows))
@@ -296,7 +296,7 @@ async def _main(arguments: argparse.Namespace) -> int:
     if not url:
         log.error("no_database_url", variable=arguments.database_url_env)
         return 2
-    engine = db.make_engine(url)
+    engine = database.make_engine(url)
     store, prefix = backfill.open_store(arguments.files)
     pause_s = arguments.pause
 
@@ -305,7 +305,7 @@ async def _main(arguments: argparse.Namespace) -> int:
 
     try:
         counts = await load(
-            db.make_session_factory(engine),
+            database.make_session_factory(engine),
             store,
             arguments.label,
             prefix=prefix,
