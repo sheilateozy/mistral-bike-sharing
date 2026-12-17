@@ -10,7 +10,6 @@ import cloud from "./cloud.svg";
 import text from "./design.md?raw";
 import { contentsOf } from "./headings.ts";
 import howItWorks from "./how-it-works.svg";
-import oneHour from "./one-hour.svg";
 import { slug } from "./slug.ts";
 
 /**
@@ -18,9 +17,8 @@ import { slug } from "./slug.ts";
  * size, so the page keeps its space before it loads and nothing below it moves.
  */
 const DIAGRAMS: Record<string, { src: string; width: number; height: number }> = {
-  "cloud.svg": { src: cloud, width: 880, height: 640 },
+  "cloud.svg": { src: cloud, width: 880, height: 608 },
   "how-it-works.svg": { src: howItWorks, width: 900, height: 580 },
-  "one-hour.svg": { src: oneHour, width: 880, height: 420 },
 };
 
 /** The design tests a line `[[test:<name>]]` in the write-up puts in its place. */

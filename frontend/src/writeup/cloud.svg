@@ -1,18 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 640" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 608" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>The cloud setup</title>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0L10 5L0 10z" fill="#7f93b0"/>
     </marker>
   </defs>
-  <rect width="880" height="640" rx="18" fill="#172340"/>
+  <rect width="880" height="608" rx="18" fill="#172340"/>
 
   <!-- region -->
-  <rect x="24" y="24" width="600" height="536" rx="14" fill="none" stroke="#3a4f72" stroke-dasharray="5 5"/>
+  <rect x="24" y="24" width="600" height="504" rx="14" fill="none" stroke="#3a4f72" stroke-dasharray="5 5"/>
   <text x="44" y="54" font-size="14" fill="#8fa3bd">Google Cloud, Paris (europe-west9)</text>
 
   <!-- private network -->
-  <rect x="44" y="72" width="560" height="330" rx="12" fill="#ffffff" fill-opacity="0.04" stroke="#3a4f72"/>
+  <rect x="44" y="100" width="560" height="312" rx="12" fill="#ffffff" fill-opacity="0.04" stroke="#3a4f72"/>
 
   <!-- cluster -->
   <text x="62" y="130" font-size="15" fill="#e8edf4">Google Kubernetes Engine (GKE) Autopilot cluster</text>
@@ -21,26 +21,21 @@
   <text x="80" y="194" font-size="13" fill="#b9c6d8">2 copies in 2 zones, always on</text>
   <rect x="62" y="222" width="250" height="66" rx="10" fill="#8ab4ff" fill-opacity="0.09" stroke="#8ab4ff" stroke-opacity="0.55" stroke-width="1.2"/>
   <text x="80" y="248" font-size="16" fill="#e8edf4">Forecast</text>
-  <text x="80" y="272" font-size="13" fill="#b9c6d8">CronJob, 8 past every hour</text>
+  <text x="80" y="272" font-size="13" fill="#b9c6d8">CronJob, every hour</text>
   <rect x="62" y="300" width="250" height="66" rx="10" fill="#ece7db" fill-opacity="0.09" stroke="#ece7db" stroke-opacity="0.55" stroke-width="1.2"/>
-  <text x="80" y="326" font-size="16" fill="#e8edf4">Agent, then scores</text>
-  <text x="80" y="350" font-size="13" fill="#b9c6d8">CronJob, 8 past every hour</text>
+  <text x="80" y="326" font-size="16" fill="#e8edf4">Agent &amp; eval scores</text>
+  <text x="80" y="350" font-size="13" fill="#b9c6d8">CronJob, every hour</text>
 
   <!-- database -->
-  <rect x="408" y="186" width="176" height="138" rx="10" fill="#ffffff" fill-opacity="0.07"/>
-  <text x="426" y="214" font-size="16" fill="#e8edf4">Cloud SQL</text>
-  <text x="426" y="240" font-size="13" fill="#b9c6d8">Postgres 17</text>
-  <text x="426" y="260" font-size="13" fill="#b9c6d8">private address only</text>
-  <text x="426" y="280" font-size="13" fill="#b9c6d8">standby in a 2nd zone</text>
-  <text x="426" y="300" font-size="13" fill="#b9c6d8">nightly backups</text>
+  <rect x="408" y="186" width="176" height="118" rx="10" fill="#ffffff" fill-opacity="0.07"/>
+  <text x="426" y="214" font-size="16" fill="#e8edf4">PostgreSQL 17</text>
+  <text x="426" y="240" font-size="13" fill="#b9c6d8">On Google Cloud SQL</text>
+  <text x="426" y="260" font-size="13" fill="#b9c6d8">Standby in a 2nd zone</text>
+  <text x="426" y="280" font-size="13" fill="#b9c6d8">Nightly backups</text>
 
   <path d="M312 177C360 177 360 222 402 222" fill="none" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
   <path d="M312 255H402" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
-  <path d="M312 333C360 333 360 290 402 290" fill="none" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="322" y="168" font-size="12" fill="#8fa3bd">own login</text>
-  <text x="322" y="246" font-size="12" fill="#8fa3bd">own login</text>
-  <text x="322" y="356" font-size="12" fill="#8fa3bd">2 logins</text>
-  <text x="222" y="386" font-size="12" fill="#8fa3bd">all calls out</text>
+  <path d="M318 333C362 333 360 290 402 290" fill="none" stroke="#7f93b0" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
 
   <!-- NAT -->
   <rect x="62" y="378" width="0" height="0"/>
@@ -56,21 +51,15 @@
   <text x="660" y="296" font-size="15" fill="#e8edf4">Open-Meteo weather</text>
   <text x="660" y="324" font-size="15" fill="#e8edf4">Mistral: the agent</text>
   <text x="660" y="352" font-size="15" fill="#e8edf4">Exa: web search</text>
-  <text x="660" y="380" font-size="15" fill="#e8edf4">Claude: the judges</text>
-  <text x="660" y="404" font-size="12" fill="#8fa3bd">reached only through Cloud NAT</text>
+  <text x="660" y="380" font-size="15" fill="#e8edf4">Claude: LLM judges</text>
 
   <!-- page -->
-  <rect x="62" y="430" width="250" height="100" rx="10" fill="#ffffff" fill-opacity="0.07"/>
+  <rect x="62" y="430" width="250" height="74" rx="10" fill="#ffffff" fill-opacity="0.07"/>
   <text x="80" y="458" font-size="16" fill="#e8edf4">Activity dashboard</text>
-  <text x="80" y="482" font-size="13" fill="#b9c6d8">Cloud Run, 1 to 2 copies</text>
-  <text x="80" y="502" font-size="13" fill="#b9c6d8">private until web_public is on</text>
-  <path d="M312 470C366 470 362 330 402 316" fill="none" stroke="#7f93b0" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
-  <text x="372" y="440" font-size="12" fill="#8fa3bd">read-only login,</text>
-  <text x="372" y="456" font-size="12" fill="#8fa3bd">into the private network</text>
-  <path d="M660 480H320" stroke="#7f93b0" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="660" y="476" font-size="15" fill="#e8edf4">A reviewer's browser</text>
+  <text x="80" y="482" font-size="13" fill="#b9c6d8">Google Cloud Run</text>
+  <path d="M312 470C366 470 362 312 402 298" fill="none" stroke="#7f93b0" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
 
   <!-- supporting -->
-  <line x1="24" y1="584" x2="856" y2="584" stroke="#2f4262"/>
-  <text x="24" y="614" font-size="13" fill="#8fa3bd">Also: Secret Manager keeps the passwords, Artifact Registry the images, Cloud Build builds them, Cloud Monitoring sends 7 alerts.</text>
+  <line x1="24" y1="552" x2="856" y2="552" stroke="#2f4262"/>
+  <text x="24" y="582" font-size="13" fill="#8fa3bd">Also: Secret Manager keeps the passwords, Artifact Registry the images, Cloud Build builds them, Cloud Monitoring sends alerts.</text>
 </svg>

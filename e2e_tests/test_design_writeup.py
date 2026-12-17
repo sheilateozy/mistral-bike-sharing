@@ -48,11 +48,11 @@ def test_riders_saved_is_set_apart_as_a_callout(
 
 
 def test_every_diagram_loads(page: playwright.sync_api.Page, base_url: str) -> None:
-    """The three diagrams draw: none is a broken image."""
+    """The two diagrams draw: neither is a broken image."""
     page.goto(f"{base_url}/{PAGE}")
     images = page.get_by_role("article").get_by_role("img")
-    expect(images).to_have_count(3)
-    for i in range(3):
+    expect(images).to_have_count(2)
+    for i in range(2):
         image = images.nth(i)
         image.scroll_into_view_if_needed()
         expect(image).to_have_js_property("complete", value=True)
@@ -111,8 +111,8 @@ def test_each_diagram_keeps_its_space_before_it_loads(
     """Each diagram has its size set, so text below it doesn't move as it loads."""
     page.goto(f"{base_url}/{PAGE}")
     diagrams = page.get_by_role("article").get_by_role("img")
-    expect(diagrams).to_have_count(3)
-    for i in range(3):
+    expect(diagrams).to_have_count(2)
+    for i in range(2):
         expect(diagrams.nth(i)).to_have_attribute("width", re.compile(r"^\d+$"))
         expect(diagrams.nth(i)).to_have_attribute("height", re.compile(r"^\d+$"))
 
