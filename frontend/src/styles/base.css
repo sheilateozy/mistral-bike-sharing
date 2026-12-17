@@ -21,7 +21,7 @@
   /* Pink: the judge found a problem (weak reasoning, a fact not backed), a missed hour,
      an error. */
   --alert: #f27d95;
-  /* Red: something is wrong at a station: the "!" of unusual trips, a report to act on.
+  /* Red: something is wrong at a station: the "!" of abnormal trips, a report to act on.
      Text or a "!" on it is white. */
   --unusual: #e62222;
   --on-unusual: #fff;
@@ -30,7 +30,7 @@
   --sans: "Figtree Variable", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --radius: 10px;
-  /* The Scores view's marks: the agent in the page's ink, the forecast alone in Timestral's blue. */
+  /* The Scores view's marks: the agent in the page's ink, Timestral's forecast in blue. */
   --s-agent: #ece7db;
   --s-code: #8ab4ff;
   color-scheme: dark;

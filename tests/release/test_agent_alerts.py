@@ -20,7 +20,7 @@ def _list(name: str) -> list[str]:
     return re.findall(r"^\s*\"?(\w+)\"?,", found[1], re.MULTILINE)
 
 
-def test_the_fallback_alert_watches_exactly_the_ten_stations_the_job_runs_on() -> None:
+def test_the_failed_run_alert_watches_exactly_the_ten_stations_the_job_runs_on() -> None:
     assert [int(station) for station in _list("agent_stations")] == settings.development_stations()
 
 
@@ -46,13 +46,13 @@ def test_the_failure_alert_waits_for_every_way_an_hour_is_lost_and_the_code_logs
     assert [event for event in events if f'"{event}"' not in code] == []
 
 
-def test_the_fallback_alert_reads_the_line_and_field_the_job_ends_an_hour_with() -> None:
+def test_the_failed_run_alert_reads_the_line_and_field_the_job_ends_an_hour_with() -> None:
     alerts = ALERTS.read_text()
     event = re.search(r'jsonPayload\.event=\\"(\w+)\\" AND', alerts)
     field = re.search(r'jsonPayload\.(\w+)\.\\"\$\{station\}\\"=\\"(\w+)\\"', alerts)
     assert event
     assert field
-    assert field[2] == tables.DecisionSource.FALLBACK.value
+    assert field[2] == tables.DecisionSource.FAILED.value
     logged = re.search(rf'logger\.info\(\s*"{event[1]}",(.*?)\n    \)', _job_code(), re.DOTALL)
     assert logged, f"the job logs no {event[1]} line"
     assert f"{field[1]}=" in logged[1]
@@ -79,3 +79,12 @@ def test_the_alerts_look_at_the_live_jobs_own_pods_and_names_and_not_at_developm
         assert re.search(names[1], name)
         assert re.search(names[1], f"{name}-29958128")
     assert not re.search(names[1], "dev-agent-2026-12-10-045936")
+
+
+def test_a_job_started_by_hand_from_the_cronjob_sends_no_email() -> None:
+    """Kubernetes logs a Warning, UnexpectedJob, for `kubectl create job --from=cronjob/...`."""
+    warnings = re.search(
+        r'"jsonPayload\.type=\\"Warning\\"",(.*?)\]\)', ALERTS.read_text(), re.DOTALL
+    )
+    assert warnings
+    assert re.findall(r'"(.+)",', warnings[1]) == [r"NOT jsonPayload.reason=\"UnexpectedJob\""]

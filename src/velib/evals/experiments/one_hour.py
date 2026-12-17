@@ -85,7 +85,7 @@ async def ask(
         await cases.run_one_hour(
             sessions,
             question.clock,
-            question.station_id,
+            [question.station_id],
             label=question.label,
             tools=tools,
             now=now,

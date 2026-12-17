@@ -1,20 +1,26 @@
 #!/usr/bin/env bash
-# Run one past day of the agent on the cluster, as a labelled development run, by hand.
+# Run one past day of the agent, or the whole development week, on the cluster, by hand.
 #
 #   scripts/runs/dev_day.sh agent 2026-12-08 [FIRST_HOUR]
 #   scripts/runs/dev_day.sh forecasts 2026-12-08
+#   scripts/runs/dev_day.sh week [2026-12-07 [FIRST_HOUR]]
 #
 # It copies the pod of the live CronJob (forecast-hourly, then agent-job) as the
 # cluster has it now, and changes only the command. So a development run has the live
 # run's image, database, logins, keys, settings and machine. Nothing schedules it:
-# each start is this command. The runs are saved as replays under dev-day-DAY, never
-# as live ones, and the live agent's login can't read them.
+# each start is this command. The runs are saved as replays under dev-day-DAY, or
+# dev-week-2026-12-05 for the week, never as live ones, and the live agent's login can't read them.
 #
 # `agent` first asks the live database which of the day's forecasts are missing. If any
 # are, it runs `forecasts` for the day, which saves them there, and waits. Then it runs
-# the day's hours in order, writes the score rows and judges each run. It spends API
+# the day's hours in order, judges each run and writes the score rows. It spends API
 # credit. It needs agent-job on the cluster but paused: the two don't fit next to the
 # forecast. FIRST_HOUR (0 to 23, Paris) picks up a day that stopped part way.
+#
+# `week` runs 5 to 11 December as one stretch, in order, so each run reads the notes of
+# the hours before it, across midnight too. Each day is judged and scored as soon as its
+# last hour is done. It makes no forecast: every day's must be saved first. A day and a
+# FIRST_HOUR pick up a week that stopped part way.
 #
 # `forecasts` asks Timestral for those of the day's 24 hours, and the 4 before it, which
 # the first hours' unusual-trips check reads, that have no saved forecast of any kind.
@@ -26,17 +32,18 @@
 set -euo pipefail
 
 usage() {
-  sed -n '4,5p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
-if (($# < 2 || $# > 3)); then usage; fi
+if (($# < 1 || $# > 3)); then usage; fi
 step="$1"
-day="$2"
+if (($# < 2)) && [[ "$step" != week ]]; then usage; fi
+day="${2:-2026-12-05}"
 first_hour="${3:-0}"
 case "$step" in
   forecasts) if (($# > 2)); then usage; fi ;;
-  agent) ;;
+  agent | week) ;;
   *) usage ;;
 esac
 if [[ ! "$day" =~ ^2026-12-(0[5-9]|1[01])$ ]]; then
@@ -45,14 +52,20 @@ if [[ ! "$day" =~ ^2026-12-(0[5-9]|1[01])$ ]]; then
 fi
 if [[ ! "$first_hour" =~ ^([0-9]|1[0-9]|2[0-3])$ ]]; then usage; fi
 label="dev-day-${day}"
+last_day="$day"
+if [[ "$step" == week ]]; then
+  label=dev-week-2026-12-05
+  last_day=2026-12-11
+fi
 
-# The UTC clock of a Paris hour of the day: Paris is one hour ahead all December.
+# The UTC clock of Paris hour $1 of the day $2 (by default, the day asked for): Paris is
+# one hour ahead all December.
 clock() {
   python3 -c '
 import datetime, sys
 start = datetime.datetime.fromisoformat(sys.argv[1] + "T00:00+01:00")
 moment = start + datetime.timedelta(hours=int(sys.argv[2]))
-print(moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"))' "$day" "$1"
+print(moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"))' "${2:-$day}" "$1"
 }
 
 PATH="$(gcloud info --format='value(installation.sdk_root)')/bin:${PATH}"
@@ -117,13 +130,13 @@ start_forecasts() {
     --replay "$label" --clock "$(clock -4)" --last-clock "$(clock 23)"
 }
 
-# The day's hours with no saved forecast, one a line, from a Job in the agent's own pod.
+# The hours asked for with no saved forecast, one a line, from a Job in the agent's own pod.
 missing_forecasts() {
   local found
   # Each step stops by hand: bash 3.2 has no errexit inside $(...).
   # shellcheck disable=SC2016 # $words is jq's variable
   start_job agent-job check 900 '.template.spec.containers[0].command = $words' \
-    python -m velib.forecast.saving.saved --clock "$(clock -4)" --last-clock "$(clock 23)" >&2 \
+    python -m velib.forecast.saving.saved --clock "$(clock -4)" --last-clock "$(clock 23 "$last_day")" >&2 \
     || return 1
   if ! finished "$name"; then
     echo "The check for saved forecasts failed: kubectl -n velib logs job/${name} -c agent" >&2
@@ -146,6 +159,10 @@ else
     exit 1
   fi
   missing="$(missing_forecasts)"
+  if [[ -n "$missing" && "$step" == week ]]; then
+    echo "Forecast these first, a day at a time: ${missing//$'\n'/ }" >&2
+    exit 1
+  fi
   if [[ -n "$missing" ]]; then
     echo "$(wc -l <<<"$missing" | tr -d ' ') hours have no saved forecast: forecasting them first."
     while (($(minute) < 15 || $(minute) > 25)); do sleep 30; done
@@ -158,17 +175,27 @@ else
       exit 1
     fi
   fi
-  # The live commands, one hour after another. A failed hour stops the day.
+  # The live commands, one hour after another; "score" ends a day. Judged first, so a
+  # day with a score is a whole one. Anything that fails stops the run there.
   # shellcheck disable=SC2016 # the pod's shell fills these in
   run='label="$1"; shift
 for clock in "$@"; do
-  python -m velib.agent.job --replay "$label" --clock "$clock" || exit 1
-done
-python -m velib.evals --write-scores --label "$label" && python -m velib.evals --judge --label "$label"'
+  if [ "$clock" = score ]; then
+    python -m velib.evals --judge --label "$label" || exit 1
+    python -m velib.evals --write-scores --label "$label" || exit 1
+  else
+    python -m velib.agent.job --replay "$label" --clock "$clock" || exit 1
+  fi
+done'
   hours=()
-  for ((hour = first_hour; hour < 24; hour++)); do hours+=("$(clock "$hour")"); done
+  days=1
+  if [[ "$step" == week ]]; then days=$((12 - 10#${day: -2})); fi
+  for ((hour = first_hour; hour < days * 24; hour++)); do
+    hours+=("$(clock "$hour")")
+    if ((hour % 24 == 23)); then hours+=(score); fi
+  done
   # shellcheck disable=SC2016 # $words is jq's variable
-  start_job agent-job agent 14400 '.template.spec.containers[0].command = $words' \
+  start_job agent-job "$step" "$((days * 14400))" '.template.spec.containers[0].command = $words' \
     sh -c "$run" dev-day "$label" "${hours[@]}"
 fi
 

@@ -40,7 +40,6 @@ NOTE_REFUSED_ABOVE: Final = 170
 REPORT_KINDS: Final = ("station_fault", "access_blocked", "other")
 ANOMALY_REPORT_KINDS: Final = ("unusual_demand", "ordinary", "unexplained")
 
-_KEEP_NULL: Final = "With keep, leave direction, bikes_needed and by_when null; the proposed move is filled in for you."
 _CITE: Final = "Put a label right after each fact, such as [context], [q1] or [q1, w2]."
 
 
@@ -61,7 +60,7 @@ def _strict_object(properties: dict[str, Any], **extra: Any) -> dict[str, Any]:
 
 
 class StationTask:
-    """One station's run: a `Task` whose answer keeps or changes code's move and reports.
+    """One station's run: a `Task` whose answer is the move it chose, and its reports.
 
     Everything is built once, from `facts`, when the task is made.
     """
@@ -127,33 +126,13 @@ class StationTask:
         """
         move = answer.move
         problems = []
-        sent = (move.direction, move.bikes_needed, move.by_when)
-        proposal = self.facts.proposal
-        if move.decision == "keep":
-            # A keep that repeats code's proposal is a keep; one with other numbers is unclear.
-            # With 0 bikes the schema says direction and by_when are null, so both forms match.
-            repeats = {(proposal.direction, proposal.bikes_needed, proposal.by_when)}
-            if proposal.bikes_needed == 0:
-                repeats.add((None, 0, None))
-            if sent != (None, None, None) and sent not in repeats:
-                problems.append(
-                    "You sent keep with move.direction, move.bikes_needed and move.by_when that "
-                    f"differ from the proposed move ({brief.proposal_words(self.facts)}): which do "
-                    "you mean, keep (leave the three null) or change (send the numbers you want)?"
-                )
-        elif move.bikes_needed is None:
-            problems.append("With change, move.bikes_needed must be filled: 0 means no move.")
-        elif move.bikes_needed > 0:
+        if move.bikes_needed > 0:
             problems += [
-                f"With change and bikes_needed above 0, move.{field} must be filled."
+                f"With bikes_needed above 0, move.{field} must be filled."
                 for field in ("direction", "by_when")
                 if getattr(move, field) is None
             ]
-        if (
-            move.decision == "change"
-            and move.bikes_needed is not None
-            and move.direction is not None
-        ):
+        if move.direction is not None:
             removing = move.direction == "remove_bikes"
             room = self._room_out if removing else self._room_in
             if move.bikes_needed > room:
@@ -219,44 +198,36 @@ class StationTask:
             )
         move = _strict_object(
             {
-                "decision": {
-                    "type": "string",
-                    "enum": ["keep", "change"],
-                    "description": "keep leaves the proposed move as it is: then direction, "
-                    "bikes_needed and by_when are null. change sets your own move.",
-                },
                 "direction": {
                     "type": ["string", "null"],
                     "enum": ["add_bikes", "remove_bikes", None],
-                    "description": "add_bikes or remove_bikes. Null when bikes_needed is 0. "
-                    + _KEEP_NULL,
+                    "description": "add_bikes or remove_bikes. Null when bikes_needed is 0.",
                 },
                 "bikes_needed": {
-                    "type": ["integer", "null"],
+                    "type": "integer",
                     "minimum": 0,
                     "maximum": max(self._room_out, self._room_in),
                     "description": "How many bikes to add or remove, within the station's "
                     f"capacity: at most {self._room_out} to remove or {self._room_in} to add. "
-                    f"0 means no move. {_KEEP_NULL}",
+                    "0 means no move.",
                 },
                 "by_when": {
                     "type": ["string", "null"],
                     "enum": [*self._by_when, None],
                     "description": "When the move must be done by: now, or the Paris start "
-                    "time of one of the next three hours. Null when bikes_needed is 0. "
-                    + _KEEP_NULL,
+                    "time of one of the next three hours. Null when bikes_needed is 0.",
                 },
                 "reason": {
                     "type": "string",
                     "description": "At most 3 sentences and "
-                    f"{MOVE_REASON_MAX_WORDS} words, always filled, for keep too. The operator "
-                    "reads it right next to the move. It says what is happening "
-                    "at the station and what drives the move. With a report: one sentence of at "
+                    f"{MOVE_REASON_MAX_WORDS} words, always filled. The operator "
+                    "reads it right next to the move. It says what is happening at the station "
+                    "and what drives the move. With a report: one sentence of at "
                     f"most {MOVE_REASON_WITH_REPORT_MAX_WORDS} words, on what the problem means "
                     f"for bikes here; the report's reason holds the rest. {_CITE}",
                 },
             },
-            description="The bikes to move at this station: keep the proposed move or change it.",
+            description="The bikes to move at this station.",
         )
         note = {
             "type": ["string", "null"],
@@ -270,8 +241,8 @@ class StationTask:
         return tool(
             SUBMIT_DECISION,
             "End the run with your answer for this station. Call it on its own, after you have "
-            f"read the results of your other calls. {_KEEP_NULL} If a check fails you get the "
-            "problems back and can submit again.",
+            "read the results of your other calls. If a check fails you get the problems back "
+            "and can submit again.",
             {"move": move, "reports": reports, "note_for_next_run": note},
             ["move", "reports", "note_for_next_run"],
         )
@@ -284,10 +255,7 @@ class StationTask:
         move = pydantic.create_model(
             "Move",
             __base__=MoveAnswer,
-            bikes_needed=(
-                int | None,
-                pydantic.Field(ge=0, le=max(self._room_out, self._room_in)),
-            ),
+            bikes_needed=(int, pydantic.Field(ge=0, le=max(self._room_out, self._room_in))),
             by_when=(by_when | None, ...),
         )
         return pydantic.create_model(

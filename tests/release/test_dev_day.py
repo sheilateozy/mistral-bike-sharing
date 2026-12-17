@@ -76,7 +76,7 @@ esac""",
     ]
 
 
-def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_scores_and_judges(
+def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_judges_and_scores(
     tmp_path: pathlib.Path,
 ) -> None:
     result, jobs = start(tmp_path, "agent", "2026-12-08")
@@ -112,8 +112,8 @@ def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_scores_and_ju
     assert ran == [
         *(f"-m velib.agent.job --replay {label} --clock {hour}" for hour in hours),
         # This day's rows only: the live set's are never written again.
-        f"-m velib.evals --write-scores --label {label}",
         f"-m velib.evals --judge --label {label}",
+        f"-m velib.evals --write-scores --label {label}",
     ]
 
     # A failed hour stops the day: no more paid runs on top of it.
@@ -149,7 +149,41 @@ def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
     _, jobs = start(tmp_path, "agent", "2026-12-08", "22")
 
     command = jobs[-1]["spec"]["template"]["spec"]["containers"][0]["command"]
-    assert command[-2:] == ["2026-12-08T21:00Z", "2026-12-08T22:00Z"]
+    assert command[-3:] == ["2026-12-08T21:00Z", "2026-12-08T22:00Z", "score"]
+
+
+def test_the_week_runs_its_seven_days_in_order_and_scores_each_as_it_ends(
+    tmp_path: pathlib.Path,
+) -> None:
+    result, jobs = start(tmp_path, "week")
+
+    assert result.returncode == 0, result.stderr
+    check, job = jobs
+    checked = check["spec"]["template"]["spec"]["containers"][0]["command"]
+    assert checked[-3::2] == ["2026-12-04T19:00Z", "2026-12-11T22:00Z"]
+    command = job["spec"]["template"]["spec"]["containers"][0]["command"]
+    label, *steps = command[4:]
+    assert label == "dev-week-2026-12-05"
+    assert [at for at, step in enumerate(steps) if step == "score"] == list(range(24, 175, 25))
+    hours = [step for step in steps if step != "score"]
+    assert hours == sorted(hours)
+    assert (hours[0], hours[-1], len(set(hours))) == ("2026-12-04T23:00Z", "2026-12-11T22:00Z", 168)
+
+
+def test_a_week_that_stopped_goes_on_from_the_day_and_hour_given(tmp_path: pathlib.Path) -> None:
+    _, jobs = start(tmp_path, "week", "2026-12-10", "22")
+
+    steps = jobs[-1]["spec"]["template"]["spec"]["containers"][0]["command"][5:]
+    assert steps[:4] == ["2026-12-10T21:00Z", "2026-12-10T22:00Z", "score", "2026-12-10T23:00Z"]
+    assert (steps[-1], len(steps)) == ("score", 2 + 1 + 24 + 1)
+
+
+def test_the_week_never_starts_without_every_forecast(tmp_path: pathlib.Path) -> None:
+    result, jobs = start(tmp_path, "week", checks=(f"missing 2026-12-08T10:00Z\n{ALL_SAVED}",))
+
+    assert result.returncode != 0
+    assert "2026-12-08T10:00Z" in result.stderr
+    assert names(jobs) == ["check"]
 
 
 @pytest.mark.parametrize(
@@ -162,6 +196,9 @@ def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
         pytest.param(("forecasts", "2026-12-08"), 26, True, id="too late to finish"),
         pytest.param(("agent", "2026-12-08"), 20, False, id="while the live agent is on"),
         pytest.param(("judge", "2026-12-08"), 20, True, id="no such step"),
+        pytest.param(("agent",), 20, True, id="no day"),
+        pytest.param(("week", "2026-12-12"), 20, True, id="a week from the take-home week"),
+        pytest.param(("week",), 20, False, id="the week while the live agent is on"),
     ],
 )
 def test_it_starts_nothing_when_it_should_not(

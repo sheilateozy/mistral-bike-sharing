@@ -3,24 +3,21 @@
 The world, at clock T = 2 Dec 2026 08:00 UTC (a Wednesday, 09:00 in Paris):
 
 - FILLS (8 of 10 docks): riders of the next 3 hours (pick-ups, returns) are (1, 4),
-  (0, 3), (5, 0). Code: remove 3 now. The agent changed it to remove 4 now. A truck
-  took 5 bikes away in hour 2. Played by hand: no move turns 4 away (no dock), code 1,
-  the agent 0.
+  (0, 3), (5, 0). The agent removes 4 now. A truck took 5 bikes away in hour 2.
+  Played by hand: no move turns 4 away (no dock), the agent 0.
 - EMPTY (0 of 12): hour 1 has 1 pick-up and 2 returns counted, but the station was
   empty for 30 minutes, and its usual pick-ups at that hour are 6 an hour (12 seen over
   120 served minutes on the two days before), so 3 more riders wanted a bike. Riders:
-  (4, 2), (1, 1), (0, 0). Code: add 1 now; the agent kept it. No move: 2 no bike; code
-  1. With no estimate of hidden riders, hour 1 is (1, 2) and nobody is turned away
-  under any move.
-- BROKEN (5 of 10): code add 2 at hour 1, the agent failed (fallback). Hour 2 has only
-  3 of its 4 flow rows, so it is not scored.
+  (4, 2), (1, 1), (0, 0). The agent adds 1 now. No move: 2 no bike; the agent 1. With
+  no estimate of hidden riders, hour 1 is (1, 2) and nobody is turned away either way.
+- BROKEN (5 of 10): the agent's run failed, so no bikes move. Hour 2 has only 3 of
+  its 4 flow rows, so it is not scored.
 - DEAD (0 of 10): dead all 3 hours and "empty" all 60 minutes of each, with the same
-  usual rate as EMPTY. A dead station's riders aren't counted, so every rung turns
-  away 0 (not 18 hidden pick-ups). Code: add 2 now; the agent kept it.
-- WRONG (5 of 10): on code's list as "remove 1 now"; its count falls to 0 by the end
-  of hour 2 with no riders counted, so nobody is turned away. No decision was saved.
-- LATE (5 of 10): on code's list as "remove 2" for the start of hour 2; no riders
-  counted. No decision was saved.
+  usual rate as EMPTY. A dead station's riders aren't counted, so both sides turn
+  away 0 (not 18 hidden pick-ups). The agent adds 2 now.
+- WRONG (5 of 10): its count falls to 0 by the end of hour 2 with no riders counted,
+  so nobody is turned away. No decision was saved.
+- LATE (5 of 10): no riders counted. No decision was saved.
 
 Each hour also has its four 15-minute rows, with all of the hour's riders in its last
 quarter, so the 15-minute replay (the main one) and the hourly one agree on this world.
@@ -31,8 +28,9 @@ import csv
 import datetime
 import json
 import pathlib
+import threading
 import uuid
-from typing import cast
+from typing import Any, cast
 
 import pytest
 import sqlalchemy
@@ -48,6 +46,7 @@ from tests.support.agent_rows import (
 )
 from velib.agent import tables
 from velib.evals import __main__ as evals_command
+from velib.evals.moves import score
 from velib.evals.moves.replay import Move
 from velib.evals.moves.score import _applied, score_label
 from velib.shared.models import Base, Flow, Station, StationHour, StationStatus
@@ -106,29 +105,8 @@ async def _save_hours(session_factory: SessionFactory, hours: list[dict[str, obj
     await save(session_factory, Flow, [row for _, flows in quarters for row in flows])
 
 
-def _need(hour_id: uuid.UUID, station_id: int, rank: int, **move: object) -> dict[str, object]:
-    """A listed `agent.needs` row at clock T; `move` sets the proposal (and may change the clock)."""
-    return {
-        "hour_id": hour_id,
-        "clock": T,
-        "station_id": station_id,
-        "status": tables.NeedStatus.LISTED,
-        "rank": rank,
-        "name": f"S{station_id}",
-        "bikes_now": None,
-        "docks": None,
-        "by_when": None,
-        "chance": 0.5,
-        "riders_expected": 3.0,
-        "steps": [],
-        "state": {},
-        "threshold": "0.01",
-        "sizing_rule": "middle_flows",
-    } | move
-
-
 def _decision(hour_id: uuid.UUID, station_id: int, **made: object) -> dict[str, object]:
-    """An `agent.decisions` row at clock T; `made` sets the source, the decision and the move."""
+    """An agent's `agent.decisions` row at clock T; `made` sets the move (or the source)."""
     return {
         "hour_id": hour_id,
         "clock": T,
@@ -136,6 +114,8 @@ def _decision(hour_id: uuid.UUID, station_id: int, **made: object) -> dict[str, 
         "agent_run_id": None,
         "on_need_list": True,
         "anomaly_fired": False,
+        "source": tables.DecisionSource.AGENT,
+        "decision": None,
         "by_when": None,
         "reason": None,
         "reports": [],
@@ -219,25 +199,11 @@ async def _build(session_factory: SessionFactory) -> None:
     )
     await save(
         session_factory,
-        tables.Need,
-        [
-            _need(hour_id, FILLS, 1, direction="remove_bikes", bikes_needed=3, deadline_ts=T),
-            _need(hour_id, EMPTY, 2, direction="add_bikes", bikes_needed=1, deadline_ts=T),
-            _need(hour_id, BROKEN, 3, direction="add_bikes", bikes_needed=2, deadline_ts=T + HOUR),
-            _need(hour_id, DEAD, 4, direction="add_bikes", bikes_needed=2, deadline_ts=T),
-            _need(hour_id, WRONG, 5, direction="remove_bikes", bikes_needed=1, deadline_ts=T),
-            _need(hour_id, LATE, 5, direction="remove_bikes", bikes_needed=2, deadline_ts=T + HOUR),
-        ],
-    )
-    await save(
-        session_factory,
         tables.StationDecision,
         [
             _decision(
                 hour_id,
                 FILLS,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.CHANGE,
                 direction="remove_bikes",
                 bikes_needed=4,
                 deadline_ts=T,
@@ -246,8 +212,6 @@ async def _build(session_factory: SessionFactory) -> None:
             _decision(
                 hour_id,
                 EMPTY,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.KEEP,
                 direction="add_bikes",
                 bikes_needed=1,
                 deadline_ts=T,
@@ -255,17 +219,14 @@ async def _build(session_factory: SessionFactory) -> None:
             _decision(
                 hour_id,
                 BROKEN,
-                source=tables.DecisionSource.FALLBACK,
-                decision=None,
-                direction="add_bikes",
-                bikes_needed=2,
-                deadline_ts=T + HOUR,
+                source=tables.DecisionSource.FAILED,
+                direction=None,
+                bikes_needed=0,
+                deadline_ts=None,
             ),
             _decision(
                 hour_id,
                 DEAD,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.KEEP,
                 direction="add_bikes",
                 bikes_needed=2,
                 deadline_ts=T,
@@ -280,21 +241,23 @@ def _rows(path: pathlib.Path) -> list[dict[str, str]]:
         return list(csv.DictReader(file))
 
 
-async def test_the_whole_day_plays_each_rungs_moves_with_hidden_riders_and_dead_stations(
+async def test_the_whole_day_plays_the_agents_moves_with_hidden_riders_and_dead_stations(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
     """Only the 3 hours after T have rows, so each station's day is those hours: the
-    totals are the hand-played ones of the module docstring. BROKEN's hour 2 is left
-    out, so code's move for it is never made; its other hours have no riders."""
+    totals are the hand-played ones of the module docstring. BROKEN's run failed, so
+    no move is made there; its hour 2 is left out, and its other hours have no riders."""
     await _build(session_factory)
     await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
 
     days = {(int(row["station_id"]), row["fill"]): row for row in _rows(tmp_path / "whole_day.csv")}
-    rungs = ("no_move", "code", "agent")
+    rungs = ("no_move", "agent")
     turned_away = lambda station, fill: {rung: float(days[station, fill][rung]) for rung in rungs}
-    assert turned_away(FILLS, "served_rate") == {"no_move": 4.0, "code": 1.0, "agent": 0.0}
-    # EMPTY's 3 hidden pick-ups are what code and the agent save a rider from.
-    assert turned_away(EMPTY, "served_rate") == {"no_move": 2.0, "code": 1.0, "agent": 1.0}
+    assert turned_away(FILLS, "served_rate") == {"no_move": 4.0, "agent": 0.0}
+    # EMPTY's 3 hidden pick-ups are what the agent saves a rider from.
+    assert turned_away(EMPTY, "served_rate") == {"no_move": 2.0, "agent": 1.0}
+    # Two sides only: code moves no bikes any more.
+    assert not {"code", "code_moves"} & days[FILLS, "served_rate"].keys()
     assert not {"averages", "averages_moves"} & days[FILLS, "served_rate"].keys()
     assert set(turned_away(EMPTY, "none").values()) == {0.0}
     # A dead station's riders aren't counted, at either step.
@@ -304,8 +267,8 @@ async def test_the_whole_day_plays_each_rungs_moves_with_hidden_riders_and_dead_
     # Hourly netting gives the same answers here: every rider is in one quarter.
     assert turned_away(FILLS, "hourly_served_rate") == turned_away(FILLS, "served_rate")
     assert (
-        days[BROKEN, "served_rate"]["code_moves"],
-        days[FILLS, "served_rate"]["code_moves"],
+        days[BROKEN, "served_rate"]["agent_moves"],
+        days[FILLS, "served_rate"]["agent_moves"],
     ) == (
         "0",
         "1",
@@ -313,14 +276,15 @@ async def test_the_whole_day_plays_each_rungs_moves_with_hidden_riders_and_dead_
 
     summary = json.loads((tmp_path / "summary.json").read_text())
     served = summary["dev"]["fills"]["served_rate"]
-    assert {rung: served[rung] for rung in rungs} == {"no_move": 6.0, "code": 2.0, "agent": 1.0}
+    assert {rung: served[rung] for rung in rungs} == {"no_move": 6.0, "agent": 1.0}
+    assert "code" not in served
     assert "averages" not in served
     # Six stations, each scored on the 3 hours it has: 21 hours of the day left out at
     # each, and BROKEN's hour 2 as well.
     assert (served["station_days"], served["unscored_hours"]) == (6, 6 * 21 + 1)
     report = (tmp_path / "report.md").read_text()
     assert report.startswith("# Move-decision eval: eval-test")
-    assert "| served_rate | 6 | 127 | 6.0 | 4.0 | 5.0 |\n" in report
+    assert "| served_rate | 6 | 127 | 6.0 | 5.0 |\n" in report
 
 
 async def test_the_command_reads_database_url_and_writes_the_files(
@@ -337,6 +301,10 @@ async def test_the_command_reads_database_url_and_writes_the_files(
     written = await asyncio.to_thread(lambda: {path.name for path in tmp_path.iterdir()})
     # The whole-day replay only: no decision gets a score of its own.
     assert written == {"whole_day.csv", "day_hours.csv", "summary.json", "report.md"}
+    # Code's own need list is no longer replayed: its flag is gone.
+    for gone in (["--code-days", "2026-12-02", "2026-12-02"], ["--label", LABEL, "--code-days"]):
+        with pytest.raises(SystemExit):
+            evals_command.main([*gone, "--out", str(tmp_path)])
 
 
 DAY_STATION = 21
@@ -373,10 +341,9 @@ async def test_the_whole_day_carries_the_count_and_skips_a_move_too_soon_after_a
     """Paris day 2 Dec runs from 1 Dec 23:00 to 2 Dec 23:00 UTC. The station sits at 8 of 10
     all day, except the 3 hours after T, whose riders are (1, 4), (0, 3), (5, 0).
 
-    Code says remove 4 now at T and again at T+1h; the agent says remove 3 now at both.
-    Only the first of each is applied (the second comes 1 hour after an applied move).
-    No move: 8 -> 11 (1) -> 13 (3) -> 5, 4 turned away. Code: 4 -> 7 -> 10 -> 5, none.
-    Agent: 5 -> 8 -> 11 (1) -> 5, one; had its second move been applied, none.
+    The agent says remove 3 now at T and again at T+1h. Only the first is applied (the
+    second comes 1 hour after an applied move). No move: 8 -> 11 (1) -> 13 (3) -> 5, 4
+    turned away. Agent: 5 -> 8 -> 11 (1) -> 5, one; had its second move been applied, none.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     first = utc(12, 1, 23)
@@ -397,7 +364,6 @@ async def test_the_whole_day_carries_the_count_and_skips_a_move_too_soon_after_a
     )
     rows: dict[type[Base], list[dict[str, object]]] = {
         tables.AgentHour: [],
-        tables.Need: [],
         tables.StationDecision: [],
     }
     for clock in (T, T + HOUR):
@@ -415,24 +381,11 @@ async def test_the_whole_day_carries_the_count_and_skips_a_move_too_soon_after_a
                 "finished_at": clock,
             }
         )
-        rows[tables.Need].append(
-            _need(
-                hour_id,
-                DAY_STATION,
-                1,
-                clock=clock,
-                direction="remove_bikes",
-                bikes_needed=4,
-                deadline_ts=clock,
-            )
-        )
         rows[tables.StationDecision].append(
             _decision(
                 hour_id,
                 DAY_STATION,
                 clock=clock,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.CHANGE,
                 direction="remove_bikes",
                 bikes_needed=3,
                 deadline_ts=clock,
@@ -445,27 +398,25 @@ async def test_the_whole_day_carries_the_count_and_skips_a_move_too_soon_after_a
 
     day = next(row for row in _rows(tmp_path / "whole_day.csv") if row["fill"] == "served_rate")
     assert day["scored"] == "True"
-    assert {rung: float(day[rung]) for rung in ("no_move", "code", "agent")} == {
+    assert {rung: float(day[rung]) for rung in ("no_move", "agent")} == {
         "no_move": 4.0,
-        "code": 0.0,
         "agent": 1.0,
     }
-    assert (day["code_moves"], day["agent_moves"]) == ("1", "1")
+    assert day["agent_moves"] == "1"
 
 
 async def _save_day_decisions(
     session_factory: SessionFactory,
     label: str,
     station_id: int,
-    moves: dict[datetime.datetime, tuple[int, int]],
+    moves: dict[datetime.datetime, int],
 ) -> None:
-    """One agent hour per clock, each with code's remove (first number) and the agent's (second)."""
+    """One agent hour per clock, each with the agent's move: remove that many bikes now."""
     rows: dict[type[Base], list[dict[str, object]]] = {
         tables.AgentHour: [],
-        tables.Need: [],
         tables.StationDecision: [],
     }
-    for clock, (code, agent) in moves.items():
+    for clock, agent in moves.items():
         hour_id = uuid.uuid4()
         rows[tables.AgentHour].append(
             {
@@ -480,24 +431,11 @@ async def _save_day_decisions(
                 "finished_at": clock,
             }
         )
-        rows[tables.Need].append(
-            _need(
-                hour_id,
-                station_id,
-                1,
-                clock=clock,
-                direction="remove_bikes",
-                bikes_needed=code,
-                deadline_ts=clock,
-            )
-        )
         rows[tables.StationDecision].append(
             _decision(
                 hour_id,
                 station_id,
                 clock=clock,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.CHANGE,
                 direction="remove_bikes",
                 bikes_needed=agent,
                 deadline_ts=clock,
@@ -513,11 +451,11 @@ async def test_the_whole_day_skips_an_unfit_hour_and_restarts_from_the_real_coun
     """The station sits at 8 of 10 all day. The hour before T has 3 returns; the hour after T
     has too few flow marks (and 5 returns, which must not count); the next has 4 returns.
 
-    Code says remove 4 at T and again at T+1h; the agent says remove 3 at both. The moves
-    at T fall in the unfit hour, so neither is applied, and the 2-hour rule counts only
-    applied moves: the ones at T+1h are applied. The replay restarts at T+1h from the
-    real count, 8. No move: 1 (before T) + 2 (8 + 4 - 10) = 3. Code: 1 + 0 (4 + 4).
-    Agent: 1 + 0 (5 + 4). The running totals, from the same replay, never see hour T.
+    The agent says remove 3 at T and again at T+1h. The move at T falls in the unfit
+    hour, so it isn't applied, and the 2-hour rule counts only applied moves: the one at
+    T+1h is applied. The replay restarts at T+1h from the real count, 8. No move: 1
+    (before T) + 2 (8 + 4 - 10) = 3. Agent: 1 + 0 (5 + 4). The running totals, from the
+    same replay, never see hour T.
     The count at the day's start isn't saved, so the first hour has nothing to start
     from and is left out too: 2 hours left out.
     """
@@ -541,20 +479,17 @@ async def test_the_whole_day_skips_an_unfit_hour_and_restarts_from_the_real_coun
             for step in range(1, 25)
         ],
     )
-    await _save_day_decisions(
-        session_factory, "skip-test", DAY_STATION, {T: (4, 3), T + HOUR: (4, 3)}
-    )
+    await _save_day_decisions(session_factory, "skip-test", DAY_STATION, {T: 3, T + HOUR: 3})
 
     await score_label(session_factory, label="skip-test", out_dir=tmp_path, stations=[DAY_STATION])
 
     day = next(row for row in _rows(tmp_path / "whole_day.csv") if row["fill"] == "served_rate")
     assert (day["scored"], day.get("unscored_hours")) == ("True", "2")
-    assert {rung: float(day[rung]) for rung in ("no_move", "code", "agent")} == {
+    assert {rung: float(day[rung]) for rung in ("no_move", "agent")} == {
         "no_move": 3.0,
-        "code": 1.0,
         "agent": 1.0,
     }
-    assert (day["code_moves"], day["agent_moves"]) == ("1", "1")
+    assert day["agent_moves"] == "1"
     hours = {
         datetime.datetime.fromisoformat(row["clock"]): row
         for row in _rows(tmp_path / "day_hours.csv")
@@ -582,7 +517,7 @@ async def test_the_15_minute_replay_sees_trouble_inside_an_hour_that_hourly_nett
 ) -> None:
     """A station at 9 of 10 gets 3 returns in the first quarter of hour 1 and 3 pick-ups in
     the last. Netted by the hour, nothing happens: 9 -> 9. In quarters, 9 + 3 overflows by
-    2 riders with no dock, then 10 - 3 = 7. Code says remove 2 now: 7 -> 10 -> 7, nobody
+    2 riders with no dock, then 10 - 3 = 7. The agent removes 2 now: 7 -> 10 -> 7, nobody
     turned away. The station has rows for the 3 hours after T only, so its day is those.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
@@ -620,18 +555,11 @@ async def test_the_15_minute_replay_sees_trouble_inside_an_hour_that_hourly_nett
     )
     await save(
         session_factory,
-        tables.Need,
-        [_need(hour_id, INSIDE, 1, direction="remove_bikes", bikes_needed=2, deadline_ts=T)],
-    )
-    await save(
-        session_factory,
         tables.StationDecision,
         [
             _decision(
                 hour_id,
                 INSIDE,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.KEEP,
                 direction="remove_bikes",
                 bikes_needed=2,
                 deadline_ts=T,
@@ -642,11 +570,11 @@ async def test_the_15_minute_replay_sees_trouble_inside_an_hour_that_hourly_nett
     await score_label(session_factory, label="inside-test", out_dir=tmp_path, stations=[INSIDE])
 
     days = {row["fill"]: row for row in _rows(tmp_path / "whole_day.csv")}
-    rungs = ("no_move", "code")
+    rungs = ("no_move", "agent")
     assert days["served_rate"]["step"] == "15min"
     assert {rung: float(days["served_rate"][rung]) for rung in rungs} == {
         "no_move": 2.0,
-        "code": 0.0,
+        "agent": 0.0,
     }
     assert {rung: float(days["hourly_served_rate"][rung]) for rung in rungs} == dict.fromkeys(
         rungs, 0.0
@@ -664,7 +592,7 @@ async def test_a_move_for_a_later_hour_is_made_at_that_hour_not_that_quarter(
     """A station at 5 of 10. Second quarter of hour 1: 4 pick-ups (to 1). First quarter of
     hour 2: 8 returns (to 9). First quarter of hour 3: 4 returns (13: 3 with no dock).
 
-    Code says remove 4 at the start of hour 3 (+2h): 9 - 4 = 5, then 9, nobody turned
+    The agent says remove 4 at the start of hour 3 (+2h): 9 - 4 = 5, then 9, nobody turned
     away. Made at the third quarter instead, it would empty the station early and lose 2.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
@@ -705,26 +633,16 @@ async def test_a_move_for_a_later_hour_is_made_at_that_hour_not_that_quarter(
         ],
     )
     later = {"direction": "remove_bikes", "bikes_needed": 4, "deadline_ts": T + 2 * HOUR}
-    await save(session_factory, tables.Need, [_need(hour_id, LATER, 1, **later)])
-    await save(
-        session_factory,
-        tables.StationDecision,
-        [
-            _decision(
-                hour_id,
-                LATER,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.KEEP,
-                **later,
-            )
-        ],
-    )
+    await save(session_factory, tables.StationDecision, [_decision(hour_id, LATER, **later)])
 
     await score_label(session_factory, label="later-test", out_dir=tmp_path, stations=[LATER])
 
     day = next(row for row in _rows(tmp_path / "whole_day.csv") if row["fill"] == "served_rate")
-    assert {rung: float(day[rung]) for rung in ("no_move", "code")} == {"no_move": 3.0, "code": 0.0}
-    assert day["code_moves"] == "1"
+    assert {rung: float(day[rung]) for rung in ("no_move", "agent")} == {
+        "no_move": 3.0,
+        "agent": 0.0,
+    }
+    assert day["agent_moves"] == "1"
 
 
 DAWN = 52
@@ -812,20 +730,7 @@ async def test_an_hour_whole_in_hours_but_not_in_quarters_is_left_out_of_the_qua
         ],
     )
     move = {"direction": "add_bikes", "bikes_needed": 1, "deadline_ts": T}
-    await save(session_factory, tables.Need, [_need(hour_id, GAPPY, 1, **move)])
-    await save(
-        session_factory,
-        tables.StationDecision,
-        [
-            _decision(
-                hour_id,
-                GAPPY,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.KEEP,
-                **move,
-            )
-        ],
-    )
+    await save(session_factory, tables.StationDecision, [_decision(hour_id, GAPPY, **move)])
 
     summary = await score_label(
         session_factory, label="gappy-test", out_dir=tmp_path, stations=[GAPPY]
@@ -871,20 +776,7 @@ async def test_an_hour_with_no_calendar_row_is_not_scored(
         ],
     )
     move = {"direction": "add_bikes", "bikes_needed": 1, "deadline_ts": T}
-    await save(session_factory, tables.Need, [_need(hour_id, GAPPY, 1, **move)])
-    await save(
-        session_factory,
-        tables.StationDecision,
-        [
-            _decision(
-                hour_id,
-                GAPPY,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.KEEP,
-                **move,
-            )
-        ],
-    )
+    await save(session_factory, tables.StationDecision, [_decision(hour_id, GAPPY, **move)])
 
     summary = await score_label(
         session_factory, label="no-calendar", out_dir=tmp_path, stations=[GAPPY]
@@ -897,19 +789,13 @@ async def test_an_hour_with_no_calendar_row_is_not_scored(
     assert {fill["station_days"] for fill in summary["dev"]["fills"].values()} == {0}
 
 
-async def test_a_need_of_0_bikes_with_no_deadline_is_no_move(
+async def test_a_move_of_0_bikes_with_no_deadline_is_no_move(
     session_factory: SessionFactory, tmp_path: pathlib.Path
 ) -> None:
-    """Since the job saves a 0-bike need with no deadline (NULL), WRONG's listed need
-    becomes "remove 0, no deadline": no move in the replay, never a move "now". The agent
-    kept it as saved: remove 0, no deadline."""
+    """WRONG's agent answered "remove 0, no deadline" (NULL): no move in the replay,
+    never a move "now"."""
     await _build(session_factory)
-    async with session_factory() as session, session.begin():
-        await session.execute(
-            sqlalchemy.update(tables.Need)
-            .where(tables.Need.station_id == WRONG)
-            .values(bikes_needed=0, deadline_ts=None, by_when=None)
-        )
+    async with session_factory() as session:
         hour_id = (await session.scalars(sqlalchemy.select(tables.AgentHour.hour_id))).one()
     await save(
         session_factory,
@@ -918,8 +804,6 @@ async def test_a_need_of_0_bikes_with_no_deadline_is_no_move(
             _decision(
                 hour_id,
                 WRONG,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.KEEP,
                 direction="remove_bikes",
                 bikes_needed=0,
                 deadline_ts=None,
@@ -932,7 +816,7 @@ async def test_a_need_of_0_bikes_with_no_deadline_is_no_move(
         for row in _rows(tmp_path / "whole_day.csv")
         if int(row["station_id"]) == WRONG and row["fill"] == "served_rate"
     )
-    assert (wrong["code_moves"], wrong["agent_moves"]) == ("0", "0")
+    assert wrong["agent_moves"] == "0"
 
 
 async def test_the_built_examples_label_is_never_scored(
@@ -944,3 +828,98 @@ async def test_the_built_examples_label_is_never_scored(
         await score_label(
             session_factory, label="built-examples", out_dir=tmp_path, stations=STATIONS
         )
+
+
+STUCK, UNPICKED, FULLNOW = 71, 72, 73
+
+
+async def test_every_station_is_replayed_even_one_the_agent_never_moved(
+    session_factory: SessionFactory, tmp_path: pathlib.Path
+) -> None:
+    """Three stations at T, each with 10 docks.
+
+    STUCK holds 5, and 15 pick-ups come in hour 1: the agent adds the 5 there's room
+    for, and even then 5 find no bike. No move turns 10 away, the agent 5. UNPICKED
+    holds 2 and has no decision; 4 pick-ups come in hour 1, so both sides turn 2 away.
+    FULLNOW is full and stays full with no riders and no decision: nobody is turned away.
+
+    All stations: no move 10 + 2 = 12, the agent 5 + 2 = 7.
+    """
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    await _save_hours(
+        session_factory,
+        [
+            station_hour(STUCK, T, bikes=5, docks=5),
+            station_hour(STUCK, T + HOUR, pickups=15, bikes=0, docks=10),
+            station_hour(UNPICKED, T, bikes=2, docks=8),
+            station_hour(UNPICKED, T + HOUR, pickups=4, bikes=0, docks=10),
+            *(
+                station_hour(station, T + step * HOUR, bikes=0, docks=10)
+                for station in (STUCK, UNPICKED)
+                for step in (2, 3)
+            ),
+            *(station_hour(FULLNOW, T + step * HOUR, bikes=10, docks=0) for step in range(4)),
+        ],
+    )
+    hour_id = uuid.uuid4()
+    await save(
+        session_factory,
+        tables.AgentHour,
+        [
+            {
+                "hour_id": hour_id,
+                "clock": T,
+                "run_kind": tables.RunKind.REPLAY,
+                "label": "every-station",
+                "status": tables.HourStatus.OK,
+                "why": None,
+                "forecast_run_id": None,
+                "started_at": T,
+                "finished_at": T,
+            }
+        ],
+    )
+    await save(
+        session_factory,
+        tables.StationDecision,
+        [_decision(hour_id, STUCK, direction="add_bikes", bikes_needed=5, deadline_ts=T)],
+    )
+
+    await score_label(
+        session_factory,
+        label="every-station",
+        out_dir=tmp_path,
+        stations=[STUCK, UNPICKED, FULLNOW],
+    )
+
+    days = {
+        int(row["station_id"]): row
+        for row in _rows(tmp_path / "whole_day.csv")
+        if row["fill"] == "served_rate"
+    }
+    assert {station: float(row["agent"]) for station, row in days.items()} == {
+        STUCK: 5.0,
+        UNPICKED: 2.0,
+        FULLNOW: 0.0,
+    }
+    served = json.loads((tmp_path / "summary.json").read_text())["dev"]["fills"]["served_rate"]
+    assert {rung: served[rung] for rung in ("no_move", "agent")} == {"no_move": 12.0, "agent": 7.0}
+
+
+async def test_every_replay_runs_off_the_event_loop(
+    session_factory: SessionFactory, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replay is CPU work: none of it may run on the thread of the event loop."""
+    loop_thread = threading.get_ident()
+    threads: set[int] = set()
+    real = score.play_slices
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        threads.add(threading.get_ident())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(score, "play_slices", spy)
+    await _build(session_factory)
+    await score_label(session_factory, label=LABEL, out_dir=tmp_path, stations=STATIONS)
+    assert threads
+    assert loop_thread not in threads

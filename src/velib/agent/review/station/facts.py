@@ -47,7 +47,7 @@ class StepFacts(_Fact):
     bikes: ThreeLevels  # the bike count at the end of the hour, levels 0.10/0.50/0.90
     pickups: ThreeLevels
     returns: ThreeLevels
-    pickups_average: float  # the weighted average of the 21 levels, which the sizing plays
+    pickups_average: float  # the weighted average of the 21 levels
     returns_average: float
     usual_pickups: float | None  # the averages approach; None when history has no such hour
     usual_returns: float | None
@@ -71,18 +71,6 @@ class WeatherHour(_Fact):
     rain_mm: float | None
     temperature_c: float | None
     wind_kmh: float | None
-
-
-class Proposal(_Fact):
-    """Code's proposal. "No move" is `bikes_needed` 0 with `direction` and `by_when` None.
-
-    `by_when` is "now" or one of `StationFacts.by_when_choices`, and None when no
-    bikes are needed.
-    """
-
-    direction: Direction | None
-    bikes_needed: int
-    by_when: str | None
 
 
 class AnomalyHour(_Fact):
@@ -116,13 +104,9 @@ class EarlierReport(_Fact):
 
 
 class EarlierAnswer(_Fact):
-    """One answer the agent gave for this station in the last 6 hours, brackets stripped.
-
-    The move is the one that was saved: with "keep", the proposed move then.
-    """
+    """One answer the agent gave for this station in the last 6 hours, brackets stripped."""
 
     paris_time: str  # such as "Mon 1 Dec 14:00", the Paris time of that answer's clock
-    decision: Literal["keep", "change"]
     direction: Direction | None
     bikes_needed: int
     by_when: str | None
@@ -150,7 +134,6 @@ class StationFacts(_Fact):
     arrondissement: int | None
     bikes_now: int
     docks: int  # bikes plus free docks in the row ending at t
-    proposal: Proposal
     steps: list[StepFacts]  # three, step 1 first
     state: StationState
     weather: list[WeatherHour]  # up to three; empty when no forecast was fetched

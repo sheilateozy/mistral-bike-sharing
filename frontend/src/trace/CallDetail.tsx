@@ -175,9 +175,7 @@ export function CallBody({
       <div className="call-body">
         {!call.ok && call.error && <div className="error-box">Refused: {call.error}</div>}
         <AnswerParts
-          decision={call.answer.decision}
           move={call.answer.move}
-          proposal={trace.proposal?.move ?? null}
           clock={trace.clock ?? ""}
           reason={call.answer.reason}
           reports={call.answer.reports}

@@ -3,8 +3,8 @@ import { Failure, Loading } from "../common/States.tsx";
 import { DevControls, ViewLinks } from "../common/TopBar.tsx";
 import type { WeekDay } from "../common/week.ts";
 import { getScores, type RunSet, type Scores, type Source, type Station } from "../lib/api.ts";
-import { dateInParis } from "../lib/time.ts";
-import { AccuracyPart, GroundedPart, Intro, JudgementPart, RidersPart } from "./ScoreParts.tsx";
+import { dateInParis, dayName } from "../lib/time.ts";
+import { AccuracyPart, GroundedPart, JudgementPart, RidersPart } from "./ScoreParts.tsx";
 
 function hasAny(scores: Scores): boolean {
   return [scores.saves, scores.sound, scores.grounded, scores.forecast].some(
@@ -52,10 +52,12 @@ export function ScoresView({
           week={week}
           clock={clock}
         />
+        {data?.updated_to && (
+          <p className="scores-updated">Scores updated to {dayName(data.updated_to)}</p>
+        )}
       </div>
       <div className="scores-page">
         <h1>The agent</h1>
-        <Intro />
         {scores.isPending && <Loading what="Reading the scores" />}
         {scores.isError && <Failure error={scores.error} />}
         {data && !hasAny(data) && (

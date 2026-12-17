@@ -77,13 +77,11 @@ export function Decision({
 
   const runId = trace.agent_run_id;
   const submitted = call?.answer ?? null;
-  const saved = decision?.move ?? null;
-  const proposal = trace.proposal?.move ?? null;
+  // A failed run saved no move: its 0 bikes aren't a "No move needed" of the agent's.
+  const saved = decision?.source === "agent" ? decision.move : null;
   const clock = trace.clock ?? "";
-  const kind = decision?.decision ?? submitted?.decision ?? null;
-  // A keep's move is code's proposal, and what was saved is that same move: never a
-  // "saved instead". A change shows what the agent sent, and the saved move if it differs.
-  const sent = kind === "keep" ? null : (submitted?.move ?? null);
+  // What the agent sent, and the saved move if it differs.
+  const sent = submitted?.move ?? null;
   const savedInstead =
     sent !== null && saved !== null && moveText(sent, clock) !== moveText(saved, clock)
       ? saved
@@ -97,13 +95,11 @@ export function Decision({
           {trace.status === "turn_cap"
             ? "The run ran out of turns before an accepted answer."
             : `The run ended without an accepted answer${trace.error ? `: ${trace.error}` : "."}`}{" "}
-          {decision?.source === "fallback" && "The proposed move was saved instead."}
+          {decision?.source === "failed" && "So there's no move."}
         </div>
       )}
       <AnswerParts
-        decision={kind}
-        move={kind === "keep" ? saved : (sent ?? saved)}
-        proposal={proposal}
+        move={sent ?? saved}
         clock={clock}
         reason={decision?.reason ?? submitted?.reason ?? []}
         reports={decision?.reports ?? submitted?.reports ?? []}

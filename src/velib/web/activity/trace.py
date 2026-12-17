@@ -7,7 +7,7 @@ from typing import Any, Final
 
 from velib.agent.review.checks import CONTEXT, LABEL
 from velib.agent.review.station.task import SUBMIT_DECISION
-from velib.agent.tables import Decision, Direction, ToolCall
+from velib.agent.tables import Direction, ToolCall
 from velib.web.activity import marks
 from velib.web.judging import kinds
 from velib.web.schemas import (
@@ -143,23 +143,15 @@ def _one_of[T](kind: Callable[[str], T], value: Any) -> T | None:
 
 
 def answer(arguments: Mapping[str, Any], labels: Mapping[str, int]) -> SubmittedAnswer:
-    """An answer as the agent sent it, read like a saved decision.
-
-    A keep is sent with an empty move, as its tool asks: its move is code's proposal,
-    which the page shows, so the answer holds none.
-    """
+    """An answer as the agent sent it, read like a saved decision."""
     move = arguments.get("move")
     move = move if isinstance(move, Mapping) else {}
-    decision = _one_of(Decision, move.get("decision"))
     direction = _one_of(Direction, move.get("direction"))
     bikes = move.get("bikes_needed")
     by_when = move.get("by_when")
     reports = arguments.get("reports")
     return SubmittedAnswer(
-        decision=decision,
-        move=None
-        if decision == Decision.KEEP
-        else Move(
+        move=Move(
             direction=direction,
             # The tool's schema asks for an integer; a bool is an int in Python, so refuse it.
             bikes_needed=bikes if isinstance(bikes, int) and not isinstance(bikes, bool) else 0,

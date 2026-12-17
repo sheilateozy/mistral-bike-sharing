@@ -11,7 +11,7 @@ import sqlalchemy
 
 from tests.database.test_agent_tables import agent_run
 from tests.evals.forecast import test_accuracy as forecasts
-from tests.evals.moves.test_score import DAY_STATION, T, _decision, _need, _save_hours
+from tests.evals.moves.test_score import DAY_STATION, T, _decision, _save_hours
 from tests.support.agent_rows import HOUR, SessionFactory, save, save_calendar, station_hour, utc
 from velib.agent import tables
 from velib.agent.job.run import RunSet
@@ -33,9 +33,9 @@ async def _build(session_factory: SessionFactory) -> dict[datetime.datetime, uui
 
     The station sits at 8 of 10 all day, but is full (10) at the end of the hour after
     T+1h. The hour before T has 3 returns; the hour starting at T has too few flow
-    marks; the hour starting at T+1h has 4 returns. Code says remove 4 and the agent
-    remove 1, at T and at T+1h. At T a second station has a decision with no saved run
-    (the job's "no run" answer). The set also missed an hour the next day; a missed
+    marks; the hour starting at T+1h has 4 returns. The agent says remove 1, at T and at
+    T+1h. At T a second station has a decision with no saved run (the job's "no run"
+    answer, saved as failed). The set also missed an hour the next day; a missed
     hour is not scored, so that day gets no rows.
     """
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
@@ -55,7 +55,7 @@ async def _build(session_factory: SessionFactory) -> dict[datetime.datetime, uui
         ],
     )
     runs = {T: uuid.UUID(int=101), T + HOUR: uuid.UUID(int=102)}
-    hours, needs, decisions = [], [], []
+    hours, decisions = [], []
     for clock, run_id in runs.items():
         hour_id = uuid.uuid4()
         hours.append(
@@ -71,26 +71,22 @@ async def _build(session_factory: SessionFactory) -> dict[datetime.datetime, uui
                 "finished_at": clock,
             }
         )
-        move = {"direction": "remove_bikes", "deadline_ts": clock}
-        needs.append(_need(hour_id, DAY_STATION, 1, clock=clock, bikes_needed=4, **move))
         decisions.append(
             _decision(
                 hour_id,
                 DAY_STATION,
                 clock=clock,
                 agent_run_id=run_id,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.CHANGE,
+                direction="remove_bikes",
                 bikes_needed=1,
-                **move,
+                deadline_ts=clock,
             )
         )
     decisions.append(
         _decision(
             hours[0]["hour_id"],
             NO_RUN_STATION,
-            source=tables.DecisionSource.FALLBACK,
-            decision=None,
+            source=tables.DecisionSource.FAILED,
             on_need_list=False,
             direction=None,
             bikes_needed=0,
@@ -116,7 +112,6 @@ async def _build(session_factory: SessionFactory) -> dict[datetime.datetime, uui
         {"clock": T + 24 * HOUR, "status": tables.HourStatus.MISSED, "why": "no forecast"}
     )
     await save(session_factory, tables.AgentHour, [*hours, missed])
-    await save(session_factory, tables.Need, needs)
     await save(session_factory, tables.StationDecision, decisions)
     return runs
 
@@ -138,16 +133,19 @@ async def test_every_hour_gets_its_running_total_and_the_whole_day_and_period_th
         ("period_saves", "replay", "write-test"),
     }
     assert {row.agent_run_id for row in stored} == {None}
-    # The day the set ran 2 hours on: code alone and the agent scored on those 2 hours.
+    # The day the set ran 2 hours on: the agent scored on those 2 hours.
     (day,) = [row for row in stored if row.metric == "day_saves"]
     assert (day.paris_day, day.value) == (DAY, decimal.Decimal(1))
     assert day.details is not None
     assert day.details["hours"] == 2
+    # The agent's alone: code moves no bikes any more.
+    assert "code" not in day.details
     assert "stations" not in day.details
     (period,) = [row for row in stored if row.metric == "period_saves"]
     assert period.value == decimal.Decimal(1)
     assert period.details is not None
     assert (period.details["days"], period.details["hours"]) == (1, 2)
+    assert not {"code", "days_won", "days_lost", "days_tied"} & period.details.keys()
     so_far = {
         row.clock: row.value
         for row in stored
@@ -160,11 +158,11 @@ async def test_every_hour_gets_its_running_total_and_the_whole_day_and_period_th
     }
 
 
-async def test_code_s_move_comes_from_the_set_s_own_need_list_and_the_period_counts_finished_days(
+async def test_the_moves_come_from_the_set_s_own_decisions_and_the_period_counts_finished_days(
     session_factory: SessionFactory,
 ) -> None:
-    """Another set listed the same station at the same clock with another move, and this
-    set ran one more hour on a day not yet over. Neither changes this set's rows."""
+    """Another set moved nothing at the same station and clock, and this set ran one more
+    hour on a day not yet over. Neither changes this set's rows."""
     await _build(session_factory)
     alone = {row.metric: row for row in await write_scores(session_factory, RUN_SET, [])}
     # At T+1h: the move that saves riders that day.
@@ -174,15 +172,14 @@ async def test_code_s_move_comes_from_the_set_s_own_need_list_and_the_period_cou
     await save(session_factory, tables.AgentHour, [other_hour, late_hour])
     await save(
         session_factory,
-        tables.Need,
+        tables.StationDecision,
         [
-            _need(
+            _decision(
                 other_id,
                 DAY_STATION,
-                1,
                 clock=T + HOUR,
+                direction=None,
                 bikes_needed=0,
-                direction="remove_bikes",
                 deadline_ts=None,
             )
         ],
@@ -191,10 +188,7 @@ async def test_code_s_move_comes_from_the_set_s_own_need_list_and_the_period_cou
     after = {row.metric: row for row in await write_scores(session_factory, RUN_SET, [])}
 
     for metric in ("day_saves", "period_saves"):
-        now, before = after[metric].details, alone[metric].details
-        assert now is not None
-        assert before is not None
-        assert now["code"] == before["code"]
+        assert after[metric].value == alone[metric].value == 1
     period = after["period_saves"].details
     assert period is not None
     # The late hour's day isn't over: the period counts the finished day's 2 hours only.
@@ -220,22 +214,19 @@ async def _save_gap_moves(session_factory: SessionFactory) -> None:
     removes 3 by T+1h. Each is the agent's, saved by a run."""
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     moves = {T: (uuid.UUID(int=201), T + 2 * HOUR), T + HOUR: (uuid.UUID(int=202), T + HOUR)}
-    agent_hours, needs, decisions = [], [], []
+    agent_hours, decisions = [], []
     for clock, (run_id, deadline) in moves.items():
         hour_id = uuid.uuid4()
         agent_hours.append(_hour({"hour_id": hour_id, "clock": clock}))
-        move = {"direction": "remove_bikes", "deadline_ts": deadline}
-        needs.append(_need(hour_id, GAP_STATION, 1, clock=clock, bikes_needed=3, **move))
         decisions.append(
             _decision(
                 hour_id,
                 GAP_STATION,
                 clock=clock,
                 agent_run_id=run_id,
-                source=tables.DecisionSource.AGENT,
-                decision=tables.Decision.CHANGE,
+                direction="remove_bikes",
                 bikes_needed=3,
-                **move,
+                deadline_ts=deadline,
             )
         )
     await save(
@@ -254,7 +245,6 @@ async def _save_gap_moves(session_factory: SessionFactory) -> None:
         ],
     )
     await save(session_factory, tables.AgentHour, agent_hours)
-    await save(session_factory, tables.Need, needs)
     await save(session_factory, tables.StationDecision, decisions)
 
 
@@ -580,7 +570,7 @@ async def test_the_pods_last_step_writes_the_live_running_totals_and_logs_it(
         ["--label", "x", "--out", "/nowhere", "--live"],
         ["--write-scores", "--live", "--label", "x"],
         ["--write-scores", "--judge", "--label", "x"],
-        ["--label", "x", "--code-days", "2026-12-08", "2026-12-08", "--out", "/nowhere"],
+        ["--label", "x", "--forecast-days", "2026-12-08", "2026-12-08", "--out", "/nowhere"],
         ["--out", "/nowhere"],
     ],
 )

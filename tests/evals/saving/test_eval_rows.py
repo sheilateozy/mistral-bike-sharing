@@ -80,11 +80,11 @@ DAY = datetime.date(2026, 12, 2)
 def _hour(
     station_id: int, clock: datetime.datetime, day: datetime.date = DAY, **rungs: float
 ) -> dict[str, object]:
-    """A `day_hours.csv` row as the scorer builds it: riders each rung turned away in the hour."""
+    """A `day_hours.csv` row as the scorer builds it: riders each side turned away in the hour."""
     base = {"paris_date": day.isoformat(), "clock": clock.isoformat(), "station_id": station_id}
     if not rungs:
         return base | {"scored": False, "why_not_scored": "missing_flows"}
-    return base | {"scored": True, "why_not_scored": "", "code": 0.0} | rungs
+    return base | {"scored": True, "why_not_scored": ""} | rungs
 
 
 def test_day_saves_so_far_runs_the_total_up_hour_by_hour_across_stations() -> None:
@@ -110,30 +110,30 @@ def test_day_saves_so_far_runs_the_total_up_hour_by_hour_across_stations() -> No
 
 
 def _day(station_id: int, day: datetime.date, fill: str = "served_rate", **found: object) -> dict:
-    """A `whole_day.csv` row: riders each rung turned away over the day, and hours left out."""
+    """A `whole_day.csv` row: riders each side turned away over the day, and hours left out."""
     base = {"paris_date": day.isoformat(), "station_id": station_id, "fill": fill}
     return base | {"scored": True, "unscored_hours": 0} | found
 
 
 def test_day_saves_sums_the_stations_and_counts_the_hours_left_out() -> None:
     days = [
-        _day(1, DAY, no_move=3.0, code=1.0, agent=1.0, unscored_hours=2),
-        _day(2, DAY, no_move=0.0, code=0.5, agent=0.0),
+        _day(1, DAY, no_move=3.0, agent=1.0, unscored_hours=2),
+        _day(2, DAY, no_move=0.0, agent=0.5),
         _day(3, DAY, scored=False, unscored_hours=24),
         # Another estimate: read for neither the riders nor the hours left out.
-        _day(1, DAY, "served_rate_x0.5", no_move=9.0, code=0.0, agent=0.0, unscored_hours=5),
+        _day(1, DAY, "served_rate_x0.5", no_move=9.0, agent=0.0, unscored_hours=5),
     ]
     rows = eval_rows.day_saves(days, REPLAY, {DAY.isoformat(): 2})
-    # `hours`: the hours the job ran that day, on which both code and the agent are scored.
+    # `hours`: the hours the job ran that day, on which the agent is scored. The agent's
+    # move cost half a rider at station 2: saved 2 there, -0.5 here.
     # No list of stations: the page no longer shows them.
     assert [(row.metric, row.paris_day, row.clock, row.value, row.details) for row in rows] == [
         (
             "day_saves",
             DAY,
             None,
-            2.0,
+            1.5,
             {
-                "code": 1.5,
                 "no_move": 3.0,
                 "unscored_hours": 26,
                 "hours": 2,
@@ -143,30 +143,26 @@ def test_day_saves_sums_the_stations_and_counts_the_hours_left_out() -> None:
 
 
 def _period_days(count: int) -> list[dict]:
-    """`count` days at one station: the agent saves 4, 2, 3, 5, 6; code saves 3, 3, 3, 3, 5."""
-    agent, code = [4.0, 2.0, 3.0, 5.0, 6.0], [3.0, 3.0, 3.0, 3.0, 5.0]
+    """`count` days at one station: the agent saves 4, 2, 3, 5, 6."""
+    agent = [4.0, 2.0, 3.0, 5.0, 6.0]
     rows = []
     for n in range(count):
         day = DAY + datetime.timedelta(days=n)
-        rows.append(_day(1, day, no_move=10.0, agent=10.0 - agent[n], code=10.0 - code[n]))
-        rows.append(_day(1, day, "served_rate_x0.5", no_move=5.0, agent=4.0, code=4.0))
-        rows.append(_day(1, day, "served_rate_x1.5", no_move=20.0, agent=17.0, code=17.0))
+        rows.append(_day(1, day, no_move=10.0, agent=10.0 - agent[n]))
+        rows.append(_day(1, day, "served_rate_x0.5", no_move=5.0, agent=4.0))
+        rows.append(_day(1, day, "served_rate_x1.5", no_move=20.0, agent=17.0))
     return rows
 
 
-def test_period_saves_totals_the_days_and_counts_the_days_won_against_code() -> None:
+def test_period_saves_totals_the_days_with_the_estimates_either_side() -> None:
     row = eval_rows.period_saves(_period_days(5), REPLAY, hours=40)
     assert (row.metric, row.value) == ("period_saves", 20.0)
     details = row.details
     assert details is not None
     assert {key: details[key] for key in details if key not in ("low", "high")} == {
-        "code": 17.0,
         "at_half": 5.0,
         "at_one_and_half": 15.0,
         "days": 5,
-        "days_won": 3,
-        "days_lost": 1,
-        "days_tied": 1,
         "hours": 40,
     }
     # The range of the agent's total, resampling whole days: around 20, not a point.

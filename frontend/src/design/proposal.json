@@ -1,0 +1,16 @@
+{
+  "days": ["2026-12-08", "2026-12-10"],
+  "stations": 10,
+  "turned_away_with_no_moves": 288.6,
+  "with_proposal": {
+    "runs": 110,
+    "saved": 94.8,
+    "saved_at_half": 72.5,
+    "kept": 110
+  },
+  "choosing_alone": {
+    "runs": 110,
+    "saved": 160.7,
+    "saved_at_half": 66.0
+  }
+}

@@ -101,27 +101,6 @@
   line-height: 1.15;
 }
 
-/* A card whose run hasn't answered yet: code's proposal, quietly marked. */
-.move[data-pending="true"] {
-  opacity: 0.6;
-}
-
-.move .pending {
-  margin-left: 10px;
-  font-family: var(--sans);
-  font-size: 0.8rem;
-  color: var(--ink-faint);
-  vertical-align: 0.2em;
-}
-
-.move[data-tone="add"] {
-  color: var(--add);
-}
-
-.move[data-tone="remove"] {
-  color: var(--remove);
-}
-
 .not-final {
   color: var(--ink-faint);
   font-size: 0.86rem;

@@ -14,8 +14,8 @@ Both need only the saved run, so they run in three places, all through `judge_sa
 
 Each check gets `CHECK_SECONDS`. A check that fails, for any reason, or runs out of
 time, writes no row and is logged: the run counts as not judged, and a later catch-up tries again.
-Only runs that ended with the agent's own answer are judged; a run that failed, where
-code's move stood, has nothing to judge.
+Only runs that ended with the agent's own answer are judged; a run that failed has
+nothing to judge.
 """
 
 import asyncio
@@ -188,7 +188,6 @@ def _saved(run: tables.AgentRun, made: tables.StationDecision, place: str) -> Sa
         tools=(run.settings or {}).get("tools"),
         answer={
             "move": {
-                "decision": made.decision,
                 "direction": made.direction,
                 "bikes_needed": made.bikes_needed,
                 "by_when": made.by_when,

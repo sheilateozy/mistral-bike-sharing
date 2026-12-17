@@ -44,7 +44,7 @@ async def test_a_station_with_only_an_anomaly_gets_an_answer_too(
     answer = await one_hour.ask(
         session_factory, question, tools=tools_of(StationModels(fail=()), engine), now=now
     )
-    assert (answer.net, answer.reports) == (0, ("ordinary",))
+    assert (answer.net, answer.reports) == (-1, ("ordinary",))
 
 
 async def test_a_station_that_is_not_listed_is_an_error_not_an_answer(

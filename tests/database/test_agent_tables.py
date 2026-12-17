@@ -142,6 +142,7 @@ COLUMNS = {
         "state",
         "threshold",
         "sizing_rule",
+        "turned_away",
     ],
     "anomalies": [
         "hour_id",
@@ -180,11 +181,17 @@ COLUMNS = {
     ],
 }
 
+# The contract below revision b4f80c6a2d17, before the agent chose the move: needs had
+# no `turned_away`.
+COLUMNS_BEFORE_AGENT_CHOOSES = COLUMNS | {
+    "needs": [name for name in COLUMNS["needs"] if name != "turned_away"]
+}
+
 # The same contract at revision c71e4d9a2b58, before the nightly design was removed:
 # its three plan tables and forecast scores, and four more columns of agent_runs.
 # The eval's score rows (3da93b6ccdc7) come after the removal, so they aren't here.
 COLUMNS_BEFORE_REMOVAL = {
-    **{table: names for table, names in COLUMNS.items() if table != "evals"},
+    **{table: names for table, names in COLUMNS_BEFORE_AGENT_CHOOSES.items() if table != "evals"},
     "forecast_scores": [
         "forecast_run_id",
         "source",
@@ -373,7 +380,11 @@ def agent_hour(**changed: object) -> Row:
 
 
 def need(**changed: object) -> Row:
-    """The top station of `agent_hour()`'s need list: it may empty by 16:00 Paris time."""
+    """The top station of `agent_hour()`'s need list: with no move, 4.5 riders are turned away.
+
+    It holds no move, chance or threshold: the agent chooses the move. Only hours run
+    before 17 December 2026 hold those, and the rule that sized the move (see `old_need()`).
+    """
     return {
         "hour_id": uuid.UUID(int=4),
         "clock": CLOCK,
@@ -383,17 +394,36 @@ def need(**changed: object) -> Row:
         "name": "Godard",
         "bikes_now": 2,
         "docks": 25,
-        "direction": "add_bikes",
-        "bikes_needed": 6,
-        "by_when": "16:00",
-        "deadline_ts": CLOCK + datetime.timedelta(hours=1),
-        "chance": 0.62,
-        "riders_expected": 7.5,
+        "direction": None,
+        "bikes_needed": None,
+        "by_when": None,
+        "deadline_ts": None,
+        "chance": None,
+        "riders_expected": None,
         "steps": [{"chance_empty": 0.62, "bikes_middle": 0.4, "usual_riders": 7.0}],
         "state": {"is_renting": True, "hours_since_last_trip": 0.5},
-        "threshold": decimal.Decimal("0.30"),
-        "sizing_rule": "cover_the_middle_forecast",
+        "threshold": None,
+        "sizing_rule": None,
+        "turned_away": 4.5,
     } | changed
+
+
+def old_need(**changed: object) -> Row:
+    """`need()` as an hour run before 17 December 2026 saved it: with code's move, add 6 by 16:00."""
+    return (
+        need(
+            direction="add_bikes",
+            bikes_needed=6,
+            by_when="16:00",
+            deadline_ts=CLOCK + datetime.timedelta(hours=1),
+            chance=0.62,
+            riders_expected=7.5,
+            threshold=decimal.Decimal("0.30"),
+            sizing_rule="cover_the_middle_forecast",
+            turned_away=None,
+        )
+        | changed
+    )
 
 
 def anomaly(**changed: object) -> Row:
@@ -418,7 +448,7 @@ def anomaly(**changed: object) -> Row:
 
 
 def station_decision(**changed: object) -> Row:
-    """What the agent decided for the station of `need()`: change the move."""
+    """What the agent chose for the station of `need()`: add 8 bikes now."""
     return {
         "hour_id": uuid.UUID(int=4),
         "clock": CLOCK,
@@ -427,7 +457,7 @@ def station_decision(**changed: object) -> Row:
         "agent_run_id": uuid.UUID(int=3),
         "on_need_list": True,
         "anomaly_fired": True,
-        "decision": "change",
+        "decision": None,
         "direction": "add_bikes",
         "bikes_needed": 8,
         "by_when": "now",
@@ -511,9 +541,8 @@ async def test_one_row_of_each_table_reads_back_as_it_was_saved(
         (Need, need(rank=0)),
         (Need, need(bikes_needed=-1)),
         (Need, need(rank=None)),
-        (Need, need(direction=None)),
-        (Need, need(bikes_needed=None)),
-        (Need, need(chance=None)),
+        (Need, need(turned_away=None)),
+        (Need, old_need(direction=None)),
         (Need, need(status="no_reading")),
         (Anomaly, anomaly(kind="odd")),
         (Anomaly, anomaly(outcome="dropped")),
@@ -524,7 +553,8 @@ async def test_one_row_of_each_table_reads_back_as_it_was_saved(
         (StationDecision, station_decision(direction="move_bikes")),
         (StationDecision, station_decision(bikes_needed=-1)),
         (StationDecision, station_decision(source="fallback")),
-        (StationDecision, station_decision(decision=None)),
+        (StationDecision, station_decision(source="failed", decision="keep")),
+        (StationDecision, station_decision(source="failed", decision="change")),
     ],
 )
 async def test_a_value_outside_the_contract_is_refused(
@@ -550,11 +580,17 @@ ALLOWED: list[tuple[type[Base], Any, str, list[Any]]] = [
     (AgentRun, agent_run, "task", ["station"]),
     (AgentHour, agent_hour, "status", ["running", "ok", "missed"]),
     (Need, need, "rank", [1, 5]),
-    (Need, need, "direction", ["add_bikes", "remove_bikes"]),
-    (Need, need, "bikes_needed", [0]),
+    (Need, need, "direction", ["add_bikes", "remove_bikes", None]),
+    (Need, need, "bikes_needed", [0, None]),
+    (Need, need, "sizing_rule", ["weighted_mean_flows", None]),
+    (Need, need, "turned_away", [1.0]),
+    (Need, old_need, "turned_away", [None]),
+    (Need, need, "chance", [0.62, None]),
+    (Need, need, "threshold", [decimal.Decimal("0.01"), None]),
     (Anomaly, anomaly, "kind", ["quiet", "surge"]),
     (Anomaly, anomaly, "explained", ["explained", "not_explained", None]),
-    (StationDecision, station_decision, "decision", ["keep", "change"]),
+    (StationDecision, station_decision, "decision", ["keep", "change", None]),
+    (StationDecision, station_decision, "source", ["agent", "failed"]),
     (StationDecision, station_decision, "direction", ["add_bikes", "remove_bikes", None]),
     (StationDecision, station_decision, "bikes_needed", [0]),
 ]
@@ -609,7 +645,7 @@ def test_the_value_lists_in_python_are_the_contract_ones() -> None:
         ["quiet", "surge"],
         ["sent", "held_back"],
         ["explained", "not_explained"],
-        ["agent", "fallback"],
+        ["agent", "failed"],
     ]
     assert tables.MIDDLE in tables.KNOTS
     assert tables.MAX_HOURS_AHEAD == 24
@@ -901,8 +937,8 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
         # Each revision's SQL starts with a "-- Running upgrade A -> B" line.
         revisions = sql.split("-- Running ")[1:]
         # The hourly job's 5, the nightly agent's removal, the reply times, the score rows,
-        # then the activity page's role and the agent's narrower one.
-        assert len(revisions) == 10
+        # the activity page's role, the agent's narrower one, then the agent choosing the move.
+        assert len(revisions) == 11
         for revision in revisions:
             first_statement = revision.split("\n", 1)[1].strip().split(";")[0]
             assert first_statement == "SET LOCAL lock_timeout = '5s'", revision
@@ -981,6 +1017,7 @@ def listed_need(rank: int) -> Row:
         "direction": "add_bikes",
         "bikes_needed": 3,
         "chance": 0.4,
+        "riders_expected": 5.0,
         "threshold": decimal.Decimal("0.01"),
         "sizing_rule": "weighted_mean_flows",
     }
@@ -1083,7 +1120,9 @@ def test_the_reply_times_revision_can_be_undone_and_applied_again(database_url: 
         alembic.command.upgrade(config, REPLY_TIMES_REVISION)
         # The score rows' table comes with the next revision.
         assert agent_columns(database_url) == {
-            table: names for table, names in COLUMNS.items() if table != "evals"
+            table: names
+            for table, names in COLUMNS_BEFORE_AGENT_CHOOSES.items()
+            if table != "evals"
         }
         with engine.connect() as connection:
             # A run saved before the column has no times: NULL, not an empty list.
@@ -1101,4 +1140,215 @@ def test_the_reply_times_revision_can_be_undone_and_applied_again(database_url: 
         with engine.begin() as connection:
             connection.execute(sqlalchemy.delete(AgentRun))
         engine.dispose()
+        alembic.command.upgrade(config, "head")
+
+
+AGENT_CHOOSES_REVISION = "b4f80c6a2d17"
+BEFORE_AGENT_CHOOSES = "a7d35c1e9f48"
+OTHER_STATION = 213688170
+
+
+def decisions_checks(database_url: str) -> dict[str, str]:
+    """The CHECK constraints of agent.decisions, by name."""
+    engine = sqlalchemy.create_engine(database_url)
+    with engine.connect() as connection:
+        found = dict(
+            connection.execute(
+                sqlalchemy.text(
+                    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
+                    " WHERE conrelid = 'agent.decisions'::regclass AND contype = 'c'"
+                )
+            ).all()
+        )
+    engine.dispose()
+    return found
+
+
+def below_the_revision(row: Row) -> Row:
+    """`row` with no `turned_away`: below revision b4f80c6a2d17 the column isn't there."""
+    return {key: value for key, value in row.items() if key != "turned_away"}
+
+
+def save_old_hour(engine: sqlalchemy.Engine, failed_as: str) -> None:
+    """An hour as it was saved before the agent chose the move.
+
+    Code listed the station with a move; the agent kept it. At another station the
+    run failed and code's move was saved, with source `failed_as`: "fallback" below
+    the revision, "failed" above it.
+    """
+    with engine.begin() as connection:
+        connection.execute(sqlalchemy.insert(ForecastRun).values(forecast_run()))
+        connection.execute(sqlalchemy.insert(AgentRun).values(agent_run()))
+        connection.execute(sqlalchemy.insert(AgentHour).values(agent_hour()))
+        connection.execute(sqlalchemy.insert(Need).values(below_the_revision(old_need())))
+        connection.execute(
+            sqlalchemy.insert(StationDecision).values(
+                station_decision(decision="keep", bikes_needed=6, by_when="16:00")
+            )
+        )
+        connection.execute(
+            sqlalchemy.insert(StationDecision).values(
+                station_decision(
+                    station_id=OTHER_STATION,
+                    source=failed_as,
+                    agent_run_id=None,
+                    decision=None,
+                    reason=None,
+                    note_for_next_run=None,
+                )
+            )
+        )
+
+
+def saved_decisions(engine: sqlalchemy.Engine) -> dict[int, tuple[str, str | None, int]]:
+    """Each saved decision's source, decision and bikes, by station."""
+    with engine.connect() as connection:
+        found = connection.execute(
+            sqlalchemy.text(
+                "SELECT station_id, source, decision, bikes_needed FROM agent.decisions"
+            )
+        ).all()
+    return {station: (source, decision, bikes) for station, source, decision, bikes in found}
+
+
+async def test_an_old_agent_row_that_kept_codes_move_still_loads(
+    session_factory: SessionFactory,
+) -> None:
+    await save_parents_of(session_factory, Need)
+    await save(session_factory, Need, [old_need()])
+    await save(session_factory, StationDecision, [station_decision(decision="keep")])
+
+    async with session_factory() as session:
+        need_row = (await session.scalars(sqlalchemy.select(Need))).one()
+        decision = (await session.scalars(sqlalchemy.select(StationDecision))).one()
+    assert (need_row.direction, need_row.bikes_needed, need_row.sizing_rule) == (
+        "add_bikes",
+        6,
+        "cover_the_middle_forecast",
+    )
+    assert (decision.source, decision.decision) == (tables.DecisionSource.AGENT, "keep")
+
+
+def test_the_agent_chooses_revision_renames_a_saved_fallback_and_runs_again_over_itself(
+    database_url: str,
+) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    engine = sqlalchemy.create_engine(database_url)
+    try:
+        alembic.command.downgrade(config, BEFORE_AGENT_CHOOSES)
+        save_old_hour(engine, "fallback")
+
+        alembic.command.upgrade(config, "head")
+
+        upgraded = {
+            STATION: ("agent", "keep", 6),
+            OTHER_STATION: ("failed", None, 8),
+        }
+        assert saved_decisions(engine) == upgraded
+        # Every statement runs again over itself, and changes nothing.
+        alembic.command.stamp(config, BEFORE_AGENT_CHOOSES)
+        alembic.command.upgrade(config, "head")
+        assert saved_decisions(engine) == upgraded
+        assert "ck_decisions_fallback_has_no_decision" not in decisions_checks(database_url)
+        assert "ck_needs_listed_has_its_order" in needs_checks(database_url)
+        assert "ck_needs_listed_has_a_move" not in needs_checks(database_url)
+        # The old need keeps the move it was given.
+        with engine.connect() as connection:
+            kept = connection.execute(
+                sqlalchemy.select(Need.direction, Need.bikes_needed, Need.sizing_rule)
+            ).one()
+        assert tuple(kept) == ("add_bikes", 6, "cover_the_middle_forecast")
+    finally:
+        engine.dispose()
+        empty_the_agent_tables(database_url)
+        alembic.command.upgrade(config, "head")
+
+
+def test_undoing_the_agent_chooses_revision_keeps_old_rows_and_calls_failed_fallback(
+    database_url: str,
+) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    engine = sqlalchemy.create_engine(database_url)
+    try:
+        save_old_hour(engine, "failed")
+
+        alembic.command.downgrade(config, BEFORE_AGENT_CHOOSES)
+
+        assert saved_decisions(engine) == {
+            STATION: ("agent", "keep", 6),
+            OTHER_STATION: ("fallback", None, 8),
+        }
+        assert "ck_needs_listed_has_a_move" in needs_checks(database_url)
+        assert "ck_decisions_fallback_has_no_decision" in decisions_checks(database_url)
+        # Below the revision, a listed station must hold a move again.
+        with (
+            pytest.raises(sqlalchemy.exc.IntegrityError, match="listed_has_a_move"),
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                sqlalchemy.insert(Need).values(
+                    below_the_revision(
+                        old_need(station_id=OTHER_STATION, direction=None, bikes_needed=None)
+                    )
+                )
+            )
+    finally:
+        engine.dispose()
+        empty_the_agent_tables(database_url)
+        alembic.command.upgrade(config, "head")
+
+
+@pytest.mark.parametrize(
+    ("model", "row", "refused_by"),
+    [
+        # Only the missing move stops this one: its threshold and rule are there.
+        (
+            Need,
+            need(threshold=decimal.Decimal("0.30"), sizing_rule="rule"),
+            "listed_has_a_move",
+        ),
+        (
+            Need,
+            need(status="no_reading", rank=None, turned_away=None, sizing_rule="rule"),
+            '"threshold"',
+        ),
+        (
+            Need,
+            need(
+                status="no_reading", rank=None, turned_away=None, threshold=decimal.Decimal("0.30")
+            ),
+            '"sizing_rule"',
+        ),
+        (StationDecision, station_decision(), "fallback_has_no_decision"),
+    ],
+)
+def test_the_agent_chooses_revision_is_not_undone_while_an_hour_run_after_it_is_saved(
+    database_url: str, model: type[Base], row: Row, refused_by: str
+) -> None:
+    """A listed need without a move, a need without a threshold or a sizing rule, or an
+    agent's row without keep or change: going back would have to make one up, so it
+    fails and changes nothing."""
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    engine = sqlalchemy.create_engine(database_url)
+    try:
+        with engine.begin() as connection:
+            for parent, parent_row in ONE_OF_EACH:
+                if parent is model:
+                    break
+                if parent is not Need:
+                    connection.execute(sqlalchemy.insert(parent).values(parent_row))
+            connection.execute(sqlalchemy.insert(model).values(row))
+
+        with pytest.raises(sqlalchemy.exc.IntegrityError, match=refused_by):
+            alembic.command.downgrade(config, BEFORE_AGENT_CHOOSES)
+
+        # The whole downgrade was rolled back.
+        assert "ck_needs_listed_has_its_order" in needs_checks(database_url)
+        assert "ck_decisions_failed_has_no_decision" in decisions_checks(database_url)
+    finally:
+        engine.dispose()
+        empty_the_agent_tables(database_url)
         alembic.command.upgrade(config, "head")

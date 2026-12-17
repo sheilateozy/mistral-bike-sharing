@@ -53,10 +53,18 @@ export interface WeekDay {
   runs: string[];
 }
 
+/**
+ * The development week's own run set, run over the whole week. When it exists, every
+ * development day shows it alone: a day it hasn't reached is not run yet, and the older
+ * day-by-day sets stay saved but never show beside it.
+ */
+export const DEV_WEEK = "dev-week-2026-12-05";
+
 /** The week's seven days, each with the set it shows and the hours it ran. */
 export function weekOf(source: SourceName, sets: RunSet[]): WeekDay[] {
+  const whole = source === "development" ? sets.find((set) => set.label === DEV_WEEK) : undefined;
   return WEEKS[source].map((day) => {
-    const set = setForDay(sets, day);
+    const set = whole ?? setForDay(sets, day);
     const runs = set
       ? hoursOn(set, day)
           .filter(ran)

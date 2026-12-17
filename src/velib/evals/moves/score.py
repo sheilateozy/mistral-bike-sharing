@@ -1,8 +1,8 @@
-"""Replay whole Paris days with each rung's moves, for a replay label or code's own list; write the files.
+"""Replay whole Paris days with the agent's moves and with none, for a replay label; write the files.
 
 Each day is played from 00:00 to 24:00 Paris time, carrying the count from hour to
-hour, with the moves of each rung applied at their deadline's hour: no move, code's
-proposals, and the agent's answers (spec, "the ladder"). No decision gets a
+hour, two ways: with no move, and with the agent's moves applied at their deadline's
+hour. No decision gets a
 score of its own (spec, "How long a move is scored for"). Riders saved count from no
 move. Riders play in 15-minute slices (the main step) and in hours; hidden riders
 (the minutes a station sat empty or full) are estimated in five ways at each step,
@@ -27,10 +27,8 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from velib.agent import tables
-from velib.agent.job.choosing import needs as job_needs
 from velib.agent.job.choosing.needs import STEPS
-from velib.agent.job.gathering import inputs, readers
-from velib.agent.job.setup.settings import job_settings
+from velib.agent.job.gathering import readers
 from velib.evals.moves import report
 from velib.evals.moves.replay import (
     NO_MOVE,
@@ -55,7 +53,7 @@ NEVER_SCORED: Final = {
         "don't match what the agent saw"
     ),
 }
-# A whole-day change is applied only if none was applied at the station this long before.
+# A move is applied only if none was applied at the station this long before.
 GAP_HOURS: Final = 2
 
 
@@ -141,7 +139,7 @@ class World:
 
 @dataclasses.dataclass(frozen=True)
 class Decided:
-    """One saved decision: the agent's move at a station and clock (code's own, when no agent ran)."""
+    """One saved decision: the agent's move at a station and clock (none, when its run failed)."""
 
     clock: datetime.datetime
     station_id: int
@@ -172,83 +170,8 @@ async def score_label(
             raise ValueError(f"no finished replay hours for label {label}")
         hour_ids = [hour.hour_id for hour in hours]
         decided = await _decided(session, hour_ids)
-        needs = await _listed(session, hour_ids)
     clocks = sorted({hour.clock for hour in hours})
-    return await _score(session_factory, label, decided, needs, clocks, stations, out_dir, {})
-
-
-async def score_code_days(
-    session_factory: SessionFactory,
-    *,
-    first_day: datetime.date,
-    last_day: datetime.date,
-    out_dir: pathlib.Path,
-    stations: Sequence[int],
-) -> dict[str, Any]:
-    """Score code's own need list at every clock of whole Paris days, from saved Timestral runs.
-
-    No agent: at each clock, code's need list is worked out again by the job's own
-    functions and settings (`inputs.forecast_run`, `inputs.station_now`,
-    `needs.work_out`, `needs.need_list`: its threshold, order and sizing) from the saved
-    run made at that clock. Each listed station is a decision whose agent answer is
-    code's own, so the agent rung plays code's moves. A clock with no saved run is
-    counted, not scored. A clock whose 3 hours run past `last_day` is left out too: it
-    guards no read any more (it was for the averages rung, now gone), and is kept only
-    so the figures stay comparable with earlier runs. Refuses the held-out week and a
-    run that lists nobody.
-    """
-    if first_day > last_day:
-        raise ValueError(f"the first day {first_day} comes after the last {last_day}")
-    if last_day >= HELD_OUT[0]:
-        raise ValueError(f"{first_day} to {last_day}: days from {HELD_OUT[0]} on are held out")
-    chosen = job_settings().need_list
-    days = [first_day + datetime.timedelta(days=n) for n in range((last_day - first_day).days + 1)]
-    end = day_hour_ends(last_day)[-1]
-    read: list[tuple[datetime.datetime, inputs.RunLevels, dict[tuple[int, datetime.datetime], Any]]]
-    read = []
-    missing, past_the_end = 0, 0
-    async with session_factory() as session:
-        for clock in (hour_end - HOUR for day in days for hour_end in day_hour_ends(day)):
-            if clock + STEPS * HOUR > end:
-                past_the_end += 1
-                continue
-            run = await inputs.forecast_run(session, clock, live_only=False)
-            if run is None:
-                missing += 1
-                continue
-            levels = await inputs.forecast_levels(session, run.forecast_run_id, stations)
-            rows = await inputs.hourly_rows(session, stations, [clock])
-            read.append((clock, levels, rows))
-    # Working out every station's step chances and sizing at every clock is CPU work,
-    # so the lists are built off the event loop.
-    listed = await asyncio.to_thread(
-        lambda: {
-            clock: job_needs.need_list(
-                [
-                    job_needs.work_out(
-                        inputs.station_now(station, rows.get((station, clock)), levels),
-                        threshold=chosen.threshold,
-                    )
-                    for station in stations
-                ],
-                order=chosen.order,
-            )
-            for clock, levels, rows in read
-        }
-    )
-    needs = {
-        (clock, need.station_id): _need_move(need)
-        for clock, found in listed.items()
-        for need in found
-    }
-    decided = [Decided(clock, station_id, move) for (clock, station_id), move in needs.items()]
-    extra = {"clocks_without_forecast": missing, "clocks_past_the_last_day": past_the_end}
-    label = f"code {first_day} to {last_day}"
-    if not decided:
-        raise ValueError(f"{label}: no decision to score")
-    return await _score(
-        session_factory, label, decided, needs, list(listed), stations, out_dir, extra
-    )
+    return await _score(session_factory, label, decided, clocks, stations, out_dir)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -287,9 +210,6 @@ async def score_run_set(
     (`_unfit`) gives nothing until it is final or rebuilt fit: no row for it while any
     station's copy is unfit, so a page never shows a running total over a skipped hour
     that the rebuild then fills. A whole day is given by the same rule, by its last hour.
-
-    Code's moves come from the need lists of the set's own hours only, as the agent's
-    come from their decisions: both are scored on the hours the set ran.
     """
     async with session_factory() as session:
         hours = list(
@@ -305,7 +225,6 @@ async def score_run_set(
             return NO_SCORES
         hour_ids = [hour.hour_id for hour in hours]
         decided = await _decided(session, hour_ids)
-        needs = await _listed(session, hour_ids)
         newest = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
     if newest is None:
         return NO_SCORES
@@ -315,7 +234,7 @@ async def score_run_set(
     async with session_factory() as session:
         world = await _read_world(session, stations, days)
     day_rows, rows = await asyncio.to_thread(
-        _run_set_rows, label or run_kind, decided, needs, days, stations, world
+        _run_set_rows, label or run_kind, decided, days, stations, world
     )
     unfit = any(_unfit(station_id, newest, world) for station_id in stations)
     final = lambda end: end < newest or (end == newest and not unfit)
@@ -345,7 +264,6 @@ def _unfit(station_id: int, end: datetime.datetime, world: World) -> bool:
 def _run_set_rows(
     label: str,
     decided: Sequence[Decided],
-    needs: Mapping[tuple[datetime.datetime, int], Move],
     days: Sequence[datetime.date],
     stations: Sequence[int],
     world: World,
@@ -354,7 +272,7 @@ def _run_set_rows(
     day_rows, hour_rows = [], []
     for day in days:
         for station_id in stations:
-            whole, hourly = _whole_day_rows(label, day, station_id, decided, needs, world)
+            whole, hourly = _whole_day_rows(label, day, station_id, decided, world)
             day_rows += whole
             hour_rows += hourly
     return day_rows, hour_rows
@@ -364,43 +282,37 @@ async def _score(
     session_factory: SessionFactory,
     label: str,
     decided: Sequence[Decided],
-    needs: Mapping[tuple[datetime.datetime, int], Move],
     clocks: Sequence[datetime.datetime],
     stations: Sequence[int],
     out_dir: pathlib.Path,
-    extra: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Replay the days of `clocks` with each rung's moves; write the files; return the summary."""
+    """Replay the days of `clocks` with each side's moves; write the files; return the summary."""
     if not clocks:
         raise ValueError(f"{label}: no clock to score")
     days = sorted({_paris_day(clock) for clock in clocks})
     async with session_factory() as session:
         world = await _read_world(session, stations, days)
     # Every replay is CPU work: it runs off the event loop.
-    return await asyncio.to_thread(
-        _score_world, label, decided, needs, days, stations, world, out_dir, extra
-    )
+    return await asyncio.to_thread(_score_world, label, decided, days, stations, world, out_dir)
 
 
 def _score_world(
     label: str,
     decided: Sequence[Decided],
-    needs: Mapping[tuple[datetime.datetime, int], Move],
     days: Sequence[datetime.date],
     stations: Sequence[int],
     world: World,
     out_dir: pathlib.Path,
-    extra: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Replay every day on what `world` holds, then write the files and return the summary."""
     day_rows, hour_rows = [], []
     for day in days:
         for station_id in stations:
-            whole, hourly = _whole_day_rows(label, day, station_id, decided, needs, world)
+            whole, hourly = _whole_day_rows(label, day, station_id, decided, world)
             day_rows += whole
             hour_rows += hourly
     scored = report.Scored(day_rows, hour_rows)
-    summary = report.summarise(label, scored, [fill.name for fill in FILLS]) | dict(extra)
+    summary = report.summarise(label, scored, [fill.name for fill in FILLS])
     report.write_files(out_dir, summary, scored)
     return summary
 
@@ -422,51 +334,6 @@ async def _decided(
         )
         for made in found
     ]
-
-
-async def station_sources(
-    session_factory: SessionFactory, station_id: int, day: datetime.date, *, label: str
-) -> list[str]:
-    """Who gave each saved decision of replay `label` at one station on one Paris day."""
-    ends = day_hour_ends(day)
-    async with session_factory() as session:
-        found = await session.scalars(
-            sqlalchemy.select(tables.StationDecision.source)
-            .join(tables.AgentHour, tables.AgentHour.hour_id == tables.StationDecision.hour_id)
-            .where(
-                tables.AgentHour.run_kind == tables.RunKind.REPLAY,
-                tables.AgentHour.label == label,
-                tables.AgentHour.status == tables.HourStatus.OK,
-                tables.StationDecision.station_id == station_id,
-                tables.StationDecision.clock >= ends[0] - HOUR,
-                tables.StationDecision.clock < ends[-1],
-            )
-        )
-        return list(found)
-
-
-async def _listed(
-    session: sqlalchemy.ext.asyncio.AsyncSession, hour_ids: Sequence[uuid.UUID]
-) -> dict[tuple[datetime.datetime, int], Move]:
-    """Code's proposal for every station on the hours' need lists, by (clock, station)."""
-    found = await session.scalars(
-        sqlalchemy.select(tables.Need).where(
-            tables.Need.hour_id.in_(hour_ids), tables.Need.status == tables.NeedStatus.LISTED
-        )
-    )
-    return {
-        (need.clock, need.station_id): _move(
-            need.clock, need.direction, need.bikes_needed, need.deadline_ts
-        )
-        for need in found
-    }
-
-
-def _need_move(need: job_needs.Need) -> Move:
-    """Code's proposal for a listed need: a 0-bike need is no move, as the job saves it."""
-    if not need.bikes_needed or need.direction is None:
-        return NO_MOVE
-    return Move(need.direction, need.bikes_needed, max((need.by_when_step or 1) - 1, 0))
 
 
 def _move(
@@ -632,10 +499,10 @@ def _hour_slices(
 
 @dataclasses.dataclass(frozen=True)
 class DayPlay:
-    """One station's Paris day, replayed hour by hour with each rung's applied moves.
+    """One station's Paris day, replayed hour by hour with each side's applied moves.
 
-    `hours` holds, for each hour of the day in order, the riders each rung turned away
-    in it, or why the hour was left out. `applied` is each rung's applied moves.
+    `hours` holds, for each hour of the day in order, the riders each side turned away
+    in it, or why the hour was left out. `applied` is each side's applied moves.
     """
 
     hours: list[dict[str, float] | str]
@@ -645,16 +512,16 @@ class DayPlay:
 def _day_play(
     station_id: int,
     day: datetime.date,
-    proposals: Mapping[str, Sequence[tuple[datetime.datetime, Move]]],
+    sides: Mapping[str, Sequence[tuple[datetime.datetime, Move]]],
     rule: FillRule,
     world: World,
 ) -> DayPlay:
-    """Replay one station's day for every rung, skipping each hour that can't be scored.
+    """Replay one station's day for both sides, skipping each hour that can't be scored.
 
     An hour left out is skipped: no move is applied in it and its riders aren't
     played. The station's replay then starts again at the next good hour from its
     real count, so the riders turned away up to any hour never change once that hour
-    is scored. Each rung's moves are applied at their deadline's hour by `_applied`,
+    is scored. Each side's moves are applied at their deadline's hour by `_applied`,
     over the hours that can be scored. Usual rates are those known at the day's start.
     """
     ends = day_hour_ends(day)
@@ -680,10 +547,10 @@ def _day_play(
     good = {index for index, slices in enumerate(found) if not isinstance(slices, str)}
     hour_of = lambda clock, move: int((clock - day_start) / HOUR) + move.at_hour
     applied = {
-        rung: _applied(
+        side: _applied(
             [(clock, move) for clock, move in moves if hour_of(clock, move) in good], hour_of
         )
-        for rung, moves in proposals.items()
+        for side, moves in sides.items()
     }
     played: dict[int, dict[str, float]] = collections.defaultdict(dict)
     for first, last, (bikes, docks) in runs:
@@ -693,7 +560,7 @@ def _day_play(
             if not isinstance(slices, str)
             for one in slices
         ]
-        for rung, moves in applied.items():
+        for side, moves in applied.items():
             # A move outside this run falls on no slice of it, so the replay never makes it.
             shifted = [
                 dataclasses.replace(move, at_hour=(hour_of(clock, move) - first) * rule.per_hour)
@@ -702,7 +569,7 @@ def _day_play(
             lost = play_slices(bikes, docks, riders, *shifted)
             for offset in range(last - first + 1):
                 part = lost[offset * rule.per_hour : (offset + 1) * rule.per_hour]
-                played[first + offset][rung] = sum(one.total for one in part)
+                played[first + offset][side] = sum(one.total for one in part)
     hours = [
         slices if isinstance(slices, str) else played[index] for index, slices in enumerate(found)
     ]
@@ -722,28 +589,22 @@ def _whole_day_rows(
     day: datetime.date,
     station_id: int,
     decided: Sequence[Decided],
-    needs: Mapping[tuple[datetime.datetime, int], Move],
     world: World,
 ) -> tuple[list[Row], list[Row]]:
     """One row per estimate for one station's whole Paris day, and one row per hour at the main one.
 
     The day is replayed by `_day_play`: hours that can't be scored are skipped and the
-    station restarts from its real count after them, and each rung's moves of the day
+    station restarts from its real count after them, and each side's moves of the day
     are applied in the order they land, at their deadline's hour, by `_applied`: the
     newest advice wins an hour two moves land in, and a move applies only if none was
     applied at the station in the `GAP_HOURS` hours before its own. A move of 0 bikes
-    is never applied. The hour rows hold the riders each rung turned away in that hour, from
+    is never applied. The hour rows hold the riders each side turned away in that hour, from
     the same replay, so a running total of them never changes once an hour is scored.
     """
     ends = day_hour_ends(day)
     in_day = lambda clock: _paris_day(clock) == day
-    proposals = {
+    sides = {
         "no_move": [],
-        "code": [
-            (clock, move)
-            for (clock, sid), move in needs.items()
-            if sid == station_id and in_day(clock)
-        ],
         "agent": [
             (one.clock, one.agent)
             for one in decided
@@ -758,7 +619,7 @@ def _whole_day_rows(
     }
     rows, hour_rows = [], []
     for rule in FILLS:
-        played = _day_play(station_id, day, proposals, rule, world)
+        played = _day_play(station_id, day, sides, rule, world)
         left_out = [why for why in played.hours if isinstance(why, str)]
         good = [hour for hour in played.hours if not isinstance(hour, str)]
         row: Row = common | {
@@ -768,9 +629,9 @@ def _whole_day_rows(
             "why_not_scored": "" if good else collections.Counter(left_out).most_common(1)[0][0],
             "unscored_hours": len(left_out),
         }
-        for rung in proposals:
-            row[rung] = round(sum(hour[rung] for hour in good), 6)
-            row[f"{rung}_moves"] = len(played.applied[rung])
+        for side in sides:
+            row[side] = round(sum(hour[side] for hour in good), 6)
+            row[f"{side}_moves"] = len(played.applied[side])
         rows.append(row)
         if rule.name != MAIN_FILL:
             continue
@@ -782,7 +643,7 @@ def _whole_day_rows(
             hour_rows.append(
                 hour_row
                 | {"scored": True, "why_not_scored": ""}
-                | {rung: round(hour[rung], 6) for rung in proposals}
+                | {side: round(hour[side], 6) for side in sides}
             )
     return rows, hour_rows
 

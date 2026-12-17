@@ -58,9 +58,9 @@ def test_each_kind_tells_the_operator_what_to_do_in_plain_words() -> None:
         ("station_fault", "Station fault \u2014 Send technician"),
         ("access_blocked", "Access blocked \u2014 Plan no moves here until it reopens"),
         ("other", "Needs a look"),
-        ("unusual_demand", "Unusual trips: Event found"),
-        ("ordinary", "Unusual trips: Nothing found"),
-        ("unexplained", "Unusual trips: Cause unknown"),
+        ("unusual_demand", "Abnormal trips: Event found"),
+        ("ordinary", "Abnormal trips: Nothing found"),
+        ("unexplained", "Abnormal trips: Cause unknown"),
         # A kind the page doesn't know, such as one an old run holds, is plain text.
         ("faulty_bikes", "Faulty bikes"),
         ("made_up", "Made up"),

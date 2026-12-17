@@ -2,8 +2,8 @@
 
 Writes `day_saves_so_far`: one row per Paris day and hour of the set's days; then
 `day_saves`, one row per day whose last hour is built, and `period_saves`, one row for
-those days together. Code alone and the agent are scored on the hours the set ran,
-counted in both rows' details. And `forecast_accuracy`, one row for the forecasts of
+those days together. The agent is scored on the hours the set ran, counted in both
+rows' details. And `forecast_accuracy`, one row for the forecasts of
 the set's clocks (live: every forecast made live on its days), then one row for each
 of its Paris days alone. No decision gets a score of its own.
 
