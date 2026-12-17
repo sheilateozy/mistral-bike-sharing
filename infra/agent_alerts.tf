@@ -101,7 +101,9 @@ resource "google_monitoring_alert_policy" "agent_hour_missed" {
 }
 
 # Alert 2: Kubernetes reported a problem with an agent Job, the final score write's
-# Job, or either CronJob. Same events as the forecast's alert 2.
+# Job, or either CronJob. Same events as the forecast's alert 2, but for UnexpectedJob:
+# Kubernetes logs that Warning when a person starts a Job by hand from the CronJob
+# (`kubectl create job --from=cronjob/...`), and nothing has failed.
 resource "google_monitoring_alert_policy" "agent_job_failed" {
   display_name = "Velib: hourly agent job failed or didn't start"
   combiner     = "OR"
@@ -118,6 +120,7 @@ resource "google_monitoring_alert_policy" "agent_job_failed" {
         "jsonPayload.involvedObject.namespace=\"velib\"",
         "jsonPayload.involvedObject.name=~\"^agent-(job|final-scores)(-[0-9]+)?$\"",
         "jsonPayload.type=\"Warning\"",
+        "NOT jsonPayload.reason=\"UnexpectedJob\"",
       ])
 
       label_extractors = {
