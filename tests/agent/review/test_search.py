@@ -420,6 +420,9 @@ WRITTEN_LATER = (
     "Par Arthur Martin Publié le 18 déc. 2026 à 8h55",
     "Les bars ouverts. Par La rédaction NiteMap Publié le mardi 18 décembre 2026",
     "By Mary Smith Updated December 18, 2026",
+    "Par Jean-Pierre Dupont Mis à jour le 18/12/2026",
+    "Par Mathilde D'Hérouville Publié le 18/12/2026",
+    "Par J. Martin Publié le 18/12/2026",
     "Publié le 7 décembre 2026 Mis à jour le 18 décembre 2026",
     "Publié le 07/12/2026 à 08h30 Mis à jour le 18/12/2026",
     "Publié le 07/12/26 Modifié le 18/12/26",
@@ -459,6 +462,8 @@ WRITTEN_BEFORE = (
     "Line 4 Service Modified December 20, 2026",
     "Timetable Updated on 20 December 2026",
     "Horaires 2026 modifiés le 20 décembre 2026 et programme 2026 modifié le 20 décembre 2026",
+    "Par les services de la ville de Paris Modifié le 20/12/2026",  # too long for a name
+    "Par Modifié le 20/12/2026",
     "Mis à jour : concert 20 décembre 2026",  # one other word between them
     "Mise à jour le 31/02/2027",  # not a day
 )
