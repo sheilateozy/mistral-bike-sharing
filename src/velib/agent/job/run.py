@@ -89,13 +89,15 @@ class Tools:
     """What an agent run talks to: the model, the LLM's SQL runner and web search per clock.
 
     `judge_run` judges each run that ends with the agent's own answer, once it is saved;
-    None judges nothing (replays are judged by command).
+    None judges nothing (replays are judged by command). `task` builds each station's
+    run; only a test of another setup (`evals.no_proposal`) gives another one.
     """
 
     model: ChatModel
     queries: QueryRunner
     search_for: Callable[[datetime.datetime], SearchBackend]
     judge_run: JudgeRun | None = None
+    task: Callable[[facts.StationFacts], StationTask] = StationTask
 
 
 @dataclasses.dataclass(frozen=True)
@@ -442,7 +444,7 @@ async def _run_station(
     stop = asyncio.timeout(seconds_left)
     try:
         async with stop:
-            task = StationTask(station)
+            task = tools.task(station)
             search = tools.search_for(station.clock)
             settings = run_settings(task, tools.model, search)
             return await run_task(
@@ -482,12 +484,13 @@ async def _save_answer(
     record: RunRecord,
     run_set: RunSet,
     now: Clock,
+    build_task: Callable[[facts.StationFacts], StationTask],
 ) -> str:
     """Save the run, its decision (the agent's, or the fallback) and the anomaly's outcome, together."""
     answer = record.answer
     if record.status == tables.AgentRunStatus.OK and answer is not None:
         move = station_answer.final_move(
-            station, StationTask(station).answer_type.model_validate(answer)
+            station, build_task(station).answer_type.model_validate(answer)
         )
     else:
         move = station_answer.fallback_move(station)
@@ -550,7 +553,7 @@ async def _station_task(
     """
     record = await _run_station(station, tools, now, stop_at)
     try:
-        source = await _save_answer(sessions, hour_id, station, record, run_set, now)
+        source = await _save_answer(sessions, hour_id, station, record, run_set, now, tools.task)
     except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others
         log_failure("station_save_failed", error, station_id=station.station_id)
         bare = _failed_record(
@@ -562,7 +565,7 @@ async def _station_task(
             record.settings,
         )
         try:
-            source = await _save_answer(sessions, hour_id, station, bare, run_set, now)
+            source = await _save_answer(sessions, hour_id, station, bare, run_set, now, tools.task)
         except Exception as again:  # noqa: BLE001 - reported instead of cancelling the others
             log_failure("station_not_saved", again, station_id=station.station_id)
             return "unsaved", record.cost_usd, None

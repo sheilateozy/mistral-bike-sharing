@@ -424,6 +424,27 @@ async def _decided(
     ]
 
 
+async def station_sources(
+    session_factory: SessionFactory, station_id: int, day: datetime.date, *, label: str
+) -> list[str]:
+    """Who gave each saved decision of replay `label` at one station on one Paris day."""
+    ends = day_hour_ends(day)
+    async with session_factory() as session:
+        found = await session.scalars(
+            sqlalchemy.select(tables.StationDecision.source)
+            .join(tables.AgentHour, tables.AgentHour.hour_id == tables.StationDecision.hour_id)
+            .where(
+                tables.AgentHour.run_kind == tables.RunKind.REPLAY,
+                tables.AgentHour.label == label,
+                tables.AgentHour.status == tables.HourStatus.OK,
+                tables.StationDecision.station_id == station_id,
+                tables.StationDecision.clock >= ends[0] - HOUR,
+                tables.StationDecision.clock < ends[-1],
+            )
+        )
+        return list(found)
+
+
 async def _listed(
     session: sqlalchemy.ext.asyncio.AsyncSession, hour_ids: Sequence[uuid.UUID]
 ) -> dict[tuple[datetime.datetime, int], Move]:
@@ -750,6 +771,7 @@ def _whole_day_rows(
         for rung in proposals:
             row[rung] = round(sum(hour[rung] for hour in good), 6)
             row[f"{rung}_moves"] = len(played.applied[rung])
+            row[f"{rung}_bikes"] = sum(move.bikes for _, move in played.applied[rung])
         rows.append(row)
         if rule.name != MAIN_FILL:
             continue

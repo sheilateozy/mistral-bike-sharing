@@ -23,6 +23,7 @@ from velib.agent import tables
 from velib.agent.job import needs, run, settings
 from velib.agent.review import sql
 from velib.agent.review.station.prompt import PROMPT_VERSION
+from velib.agent.review.station.task import StationTask
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -35,6 +36,7 @@ async def _hour(
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
     models: StationModels,
     judge_run: run.JudgeRun | None = None,
+    task: Any = StationTask,
 ) -> run.HourSummary:
     """Run the scene's clock as a replay; `judge_run` is the live judges' hook."""
     return await run.run_hour(
@@ -46,6 +48,7 @@ async def _hour(
             queries=sql.QueryRunner(engine, ("asof",)),
             search_for=lambda _clock: ListedSearch(pages("Nothing on")),
             judge_run=judge_run,
+            task=task,
         ),
         run_set=REPLAY,
         now=lambda: NOW,
@@ -431,19 +434,15 @@ async def test_a_failure_before_the_runs_saves_the_hour_as_missed_and_raises(
 async def test_a_station_whose_run_cannot_be_built_gets_the_fallback_and_the_others_go_on(
     session_factory: Sessions,
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await scene.build(session_factory)
-    real = run.StationTask
 
     def breaks_for_surge(station: Any) -> Any:
         if station.station_id == scene.SURGE:
             raise RuntimeError("The brief could not be built.")
-        return real(station)
+        return StationTask(station)
 
-    monkeypatch.setattr(run, "StationTask", breaks_for_surge)
-
-    summary = await _hour(session_factory, engine, StationModels(fail=()))
+    summary = await _hour(session_factory, engine, StationModels(fail=()), task=breaks_for_surge)
 
     assert summary.status == tables.HourStatus.OK
     assert summary.runs == {scene.FILLS: "agent", scene.SURGE: "fallback", scene.BOTH: "agent"}
