@@ -10,6 +10,7 @@ import { dateInParis } from "./lib/time.ts";
 import { useView, type View } from "./lib/url.ts";
 import { ScoresView } from "./scores/ScoresView.tsx";
 import { TracePanel } from "./trace/TracePanel.tsx";
+import { WriteupView } from "./writeup/WriteupView.tsx";
 
 /**
  * What the page shows: the run set the view names (a link to an older set or a built
@@ -46,6 +47,13 @@ export function App() {
   const view = useView();
   const sources = useQuery({ queryKey: ["sources"], queryFn: getSources });
 
+  if (view.page === "about") {
+    return (
+      <div className="page">
+        <WriteupView />
+      </div>
+    );
+  }
   if (view.page === "design") {
     return (
       <div className="page">

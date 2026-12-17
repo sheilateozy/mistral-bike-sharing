@@ -1553,7 +1553,7 @@ def test_the_day_strip_opens_a_day_and_the_arrows_run_on_across_midnight(
     with page.expect_request(re.compile(r"/scores\?.*day=2026-12-10")):
         page.get_by_role("link", name="Evaluation scores").click()
     expect(days.nth(5)).to_have_attribute("aria-current", "date")
-    page.get_by_role("link", name="Agent decisions").click()
+    page.get_by_role("link", name="Agent runs").click()
 
     # The live week, from fake answers: the newest day with runs opens on its last run.
     page.get_by_role("button", name="Live runs", exact=True).click()
