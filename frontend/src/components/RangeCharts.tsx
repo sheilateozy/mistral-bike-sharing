@@ -141,10 +141,6 @@ export function RangeCharts({
         <b>{share(inside, hours.length)}</b>
         <span>of the time</span>
       </p>
-      <p className="ranges-say">
-        We want these two numbers to be as close as possible. A forecast that’s {sure.percent}% sure
-        should be right about {sure.percent}% of the time.
-      </p>
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border and legend this row doesn't want */}
       <div className="ranges-pick" role="group" aria-label="How sure Timestral is">
         <span>How sure</span>
