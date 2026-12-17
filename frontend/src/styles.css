@@ -2966,3 +2966,157 @@ table.accuracy {
   background: var(--s-code);
   margin-top: 8px;
 }
+
+/* How sure Timestral is: each forecast's range as a thin line, the real number as a dot. */
+.ranges {
+  --s-range: #3d5f9e;
+  margin-top: 72px;
+}
+
+.metric-result .ranges .top {
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.ranges-say {
+  max-width: 62ch;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.ranges-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 22px 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.ranges-pick span {
+  margin-right: 10px;
+}
+
+.ranges-pick button {
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ranges-pick button:hover {
+  color: var(--ink);
+}
+
+.ranges-pick button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+  border-color: var(--s-code);
+}
+
+.range-key {
+  width: 8px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--s-range);
+}
+
+.range-key[data-dot] {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.range-key[data-dot="outside"] {
+  background: var(--alert);
+}
+
+.ranges figure {
+  margin: 34px 0 0;
+}
+
+.ranges figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.ranges figcaption span {
+  color: var(--ink-soft);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.range-plot {
+  position: relative;
+  height: 210px;
+  margin-left: 26px;
+}
+
+.range-plot svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.range-mark {
+  position: absolute;
+  left: -26px;
+  right: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 0;
+}
+
+.range-mark::after {
+  content: "";
+  position: absolute;
+  left: 26px;
+  right: 0;
+  border-top: 1px solid var(--line);
+}
+
+.range-lines {
+  fill: var(--s-range);
+}
+
+.range-dots {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 4;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.range-dots[data-outside] {
+  stroke: var(--alert);
+  stroke-width: 5;
+}
+
+.range-tip {
+  position: absolute;
+  bottom: calc(100% - 60px);
+  z-index: 2;
+  margin-left: 14px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--ground-deep);
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.range-tip[data-left="true"] {
+  margin-left: -14px;
+  transform: translateX(-100%);
+}

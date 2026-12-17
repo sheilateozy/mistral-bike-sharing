@@ -282,7 +282,30 @@ async def test_a_set_shows_its_own_forecast_accuracy_and_no_other(
             {"series": "pickups", "more_accurate": [11.0, None, 11.0]},
             {"series": "returns", "more_accurate": [-3.0, 12.1, 11.0]},
         ],
+        # A row saved before the ranges were has none to show.
+        "ranges": None,
     }
+
+
+async def test_a_forecast_row_gives_each_forecasts_range_and_the_real_number(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    clock = "2026-12-04T08:00:00+00:00"
+    ranges = {
+        "bikes": [[A, clock, 3, 0.5, 1, 2, 2.5, 4, 6], [B, clock, 9, 1, 2, 3, 4, 5, 8]],
+        "pickups": [[A, clock, 0, 0, 0, 0.1, 0.2, 1, 2]],
+        "returns": [],
+    }
+    details = _accuracy(5.2, 1, "2026-12-04", "2026-12-04") | {"ranges": ranges}
+    await _save(evals, [_row("forecast_accuracy", None, details)])
+    shown = _scores(client)["forecast"]["ranges"]
+    assert [series["series"] for series in shown] == ["bikes", "pickups", "returns"]
+    at = "2026-12-04T08:00:00Z"
+    assert shown[0]["hours"] == [
+        {"station_id": A, "clock": at, "real": 3, "levels": [0.5, 1, 2, 2.5, 4, 6]},
+        {"station_id": B, "clock": at, "real": 9, "levels": [1, 2, 3, 4, 5, 8]},
+    ]
+    assert [len(series["hours"]) for series in shown] == [2, 1, 0]
 
 
 async def test_a_set_with_no_forecast_row_of_its_own_shows_none(

@@ -495,6 +495,26 @@ class AccuracyRow(pydantic.BaseModel):
     more_accurate: list[float | None]
 
 
+class RangedForecast(pydantic.BaseModel):
+    """One station's forecast made at `clock` for the next hour, and the real number after it.
+
+    `levels` are the ends of its 90%, 50% and 10% ranges, from the lowest to the highest:
+    the 0.05, 0.25, 0.45, 0.55, 0.75 and 0.95 levels.
+    """
+
+    station_id: int
+    clock: datetime.datetime
+    real: int
+    levels: list[float] = pydantic.Field(min_length=6, max_length=6)
+
+
+class SeriesRanges(pydantic.BaseModel):
+    """One series' forecasts made 1 hour ahead, from the lowest middle to the highest."""
+
+    series: Literal["bikes", "pickups", "returns"]
+    hours: list[RangedForecast]
+
+
 class ForecastAccuracy(pydantic.BaseModel):
     """Timestral against the baseline over the set's own days."""
 
@@ -503,6 +523,8 @@ class ForecastAccuracy(pydantic.BaseModel):
     first_day: datetime.date | None
     last_day: datetime.date | None
     rows: list[AccuracyRow]
+    # None for a row saved before the ranges were.
+    ranges: list[SeriesRanges] | None
 
 
 class Scores(pydantic.BaseModel):

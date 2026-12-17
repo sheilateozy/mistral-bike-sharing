@@ -97,7 +97,8 @@ def test_no_usual_value_means_no_miss() -> None:
 def _miss(day: int, step: int, timestral: float, averages: float, **changed: object) -> Miss:
     """A pick-ups miss of a 09:00 clock on a calm hour, `day` of November, with fields changed."""
     shape = {"day": datetime.date(2026, 11, day), "paris_hour": 9, "step": step,
-             "series": "pickups", "stuck": False, "timestral": timestral, "averages": averages}  # fmt: skip
+             "series": "pickups", "stuck": False, "timestral": timestral, "averages": averages,
+             "station_id": STATION, "clock": T, "real": 1, "levels": _levels(0, 2, 0.5)}  # fmt: skip
     return Miss(**(shape | changed))  # ty: ignore[invalid-argument-type] # the shape's types are Miss's
 
 
@@ -118,6 +119,83 @@ def test_accuracy_gives_each_miss_the_lead_its_range_and_the_days_won() -> None:
     assert calm_step["lead"] == pytest.approx(15 / 6 - 1)
     assert calm_step["low"] <= calm_step["lead"] <= calm_step["high"]
     assert calm_step["low"] > 0
+
+
+def test_the_ranges_are_the_forecasts_1_hour_ahead_from_the_lowest_middle_to_the_highest() -> None:
+    """Six levels, outermost first on each side; a forecast 2 hours ahead is left out."""
+    rising = {level: float(level) for level in tables.KNOTS}
+    misses = [
+        _miss(20, 1, 0, 0, real=7, levels={level: 10 + value for level, value in rising.items()}),
+        _miss(20, 1, 0, 0, real=0, levels=rising, station_id=OTHER),
+        _miss(20, 2, 0, 0, real=3, levels=rising),
+    ]
+    assert forecast_scores.ranges(misses) == {
+        "bikes": [],
+        "pickups": [
+            [OTHER, T.isoformat(), 0, 0.05, 0.25, 0.45, 0.55, 0.75, 0.95],
+            [STATION, T.isoformat(), 7, 10.05, 10.25, 10.45, 10.55, 10.75, 10.95],
+        ],
+        "returns": [],
+    }
+
+
+def test_the_ranges_are_in_order_of_the_middle_not_the_low_end_or_the_real_number() -> None:
+    def levels(low: float, middle: float) -> dict:
+        return _levels(low, 9, 0.5) | {needs.MIDDLE: middle}
+
+    misses = [
+        _miss(20, 1, 0, 0, real=0, levels=levels(1, 6)),
+        _miss(20, 1, 0, 0, real=8, levels=levels(3, 4), station_id=OTHER),
+    ]
+    found = forecast_scores.ranges(misses)["pickups"]
+    assert [station for station, *_ in found] == [OTHER, STATION]
+
+
+def test_the_ranges_hold_the_same_forecasts_the_accuracy_scores_1_hour_ahead() -> None:
+    misses = [
+        _miss(20, 1, 1, 2),
+        _miss(20, 1, 1, 2, stuck=True, station_id=OTHER),
+        _miss(21, 1, 1, 2, paris_hour=3, station_id=SKEW),
+        _miss(21, 2, 1, 2),
+    ]
+    found = forecast_scores.ranges(misses)["pickups"]
+    assert {station for station, *_ in found} == {STATION, OTHER, SKEW}
+    assert len(found) == forecast_scores.accuracy(misses)["pickups"][1]["cases"]
+
+
+def test_each_series_keeps_its_own_range_and_real_number() -> None:
+    """Every series and step has levels and a real number no other has."""
+    now = _row(T, bikes=3, docks=17)
+    rising = lambda start: {level: start + float(level) for level in tables.KNOTS}
+    forecast = needs.Forecast(
+        bikes=[rising(step) for step in (10, 11, 12)],
+        pickups=[rising(step) for step in (20, 21, 22)],
+        returns=[rising(step) for step in (30, 31, 32)],
+    )
+    real = [
+        _row(T + step * HOUR, bikes=step, docks=20 - step, pickups=3 + step, returns=6 + step)
+        for step in (1, 2, 3)
+    ]
+    misses = forecast_scores.station_cases(T, now, forecast, [HourRiders(1, 1)] * 3, real)
+    at = T.isoformat()
+    assert forecast_scores.ranges(misses) == {
+        "bikes": [[STATION, at, 1, 10.05, 10.25, 10.45, 10.55, 10.75, 10.95]],
+        "pickups": [[STATION, at, 4, 20.05, 20.25, 20.45, 20.55, 20.75, 20.95]],
+        "returns": [[STATION, at, 7, 30.05, 30.25, 30.45, 30.55, 30.75, 30.95]],
+    }
+
+
+def test_a_bike_range_past_the_docks_is_kept_as_forecast() -> None:
+    now = _row(T, bikes=3, docks=7)  # 10 docks in all
+    levels = _levels(-1, 12, 0.5)
+    forecast = needs.Forecast(
+        bikes=[levels] * 3, pickups=[_levels(0, 0, 0)] * 3, returns=[_levels(0, 0, 0)] * 3
+    )
+    real = [_row(T + step * HOUR, bikes=10, docks=0) for step in (1, 2, 3)]
+    misses = forecast_scores.station_cases(T, now, forecast, [HourRiders(1, 1)] * 3, real)
+    assert forecast_scores.ranges(misses)["bikes"] == [
+        [STATION, T.isoformat(), 10, -1, -1, -1, 12, 12, 12]
+    ]
 
 
 async def _build(

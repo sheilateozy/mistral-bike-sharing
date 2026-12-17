@@ -637,6 +637,13 @@ async def test_each_set_gets_its_forecast_accuracy_with_its_first_and_last_day(
         row = stored[key]
         assert row.value is None
         assert row.details is not None
+        # The forecast made 1 hour ahead, with its range at each level and the real number.
+        clock = {"replay": forecasts.T, "live": live_clock}[key[0]].isoformat()
+        assert row.details["ranges"] == {
+            "bikes": [[forecasts.STATION, clock, 2, 4, 4, 4, 4, 4, 4]],
+            "pickups": [[forecasts.STATION, clock, 0, 0, 0, 0, 0, 0, 0]],
+            "returns": [[forecasts.STATION, clock, 0, 0, 0, 0, 0, 0, 0]],
+        }
         # Timestral's 4 against a real 2: a miss of 2 at every step; one day.
         assert row.details["bikes"]["1"]["timestral"] == 2
         assert (row.details["days"], row.details["first_day"], row.details["last_day"]) == (

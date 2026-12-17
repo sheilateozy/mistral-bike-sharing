@@ -68,7 +68,7 @@ export function ScoresView({
               starting point.
             </p>
             <div className="metrics">
-              <AccuracyPart forecast={data.forecast} />
+              <AccuracyPart forecast={data.forecast} names={names} />
             </div>
           </>
         )}
