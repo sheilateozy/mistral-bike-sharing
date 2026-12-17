@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <title>One hour, minute by minute</title>
+  <title>An hour, minute by minute</title>
   <rect width="880" height="420" rx="18" fill="#172340"/>
   <!-- scale: minute m -> x = 170 + m*15 -->
   <g font-size="13" fill="#8fa3bd" text-anchor="middle">
