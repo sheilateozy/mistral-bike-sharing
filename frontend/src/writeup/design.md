@@ -118,14 +118,14 @@ trips catches it. This is explained below under
 
 ### Timestral's covariates
 
-| Covariate                                  | Kind  | What it is                                                                                                                           | Why it's there                                                                                                                                                                                  |
-| ------------------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Weekend, public holiday, school holiday    | Known | 3 flags for each hour, each 0 or 1                                                                                                   | Riders ride differently on these days. Timestral reads every covariate as an amount, so a day type goes in as yes-or-no flags, not as a single code where Sunday would count as 6 times Monday. |
-| Rain, temperature, wind                    | Known | The weather forecast for the station's spot, as it was issued before each hour                                                       | Fewer people ride in the rain. Past hours hold the forecast too, never the weather measured afterwards, so the series means the same thing on both sides of the present.                        |
-| Station shut, nearby stations shut         | Known | Whether this station was out of service, and how many stations within 300 m were. The last hour's value is kept for the hours ahead. | A shut station has no trips, and its riders go to the stations around it.                                                                                                                       |
-| Pick-ups across the whole network          | Past  | All riders' pick-ups in Paris that hour                                                                                              | How busy the city is right now.                                                                                                                                                                 |
-| Minutes nearby stations were empty or full | Past  | Added up over the stations within 300 m                                                                                              | When the neighbours are empty, their riders come here.                                                                                                                                          |
-| Bikes now                                  | Past  | The bike count, given to the pick-ups and returns call                                                                               | Where the day starts. A station with few bikes can't have many pick-ups.                                                                                                                        |
+| Covariate                                  | Kind  | What it is                                                                        | Why it's there                                                            |
+| ------------------------------------------ | ----- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Weekend, public holiday, school holiday    | Known | 3 flags for each hour. Each flag is 0 or 1.                                       | Riders ride differently on these days.                                    |
+| Rain, temperature, wind                    | Known | The weather forecast for the station's spot, as it was issued before each hour    | Fewer people ride in the rain.                                            |
+| Station shut, nearby stations shut         | Known | Whether this station was out of service, and how many stations within 300 m were. | A shut station has no trips, and its riders go to the stations around it. |
+| Pick-ups across the whole network          | Past  | All riders' pick-ups in Paris that hour                                           | How busy the city is right now.                                           |
+| Minutes nearby stations were empty or full | Past  | Added up over the stations within 300 m                                           | When the neighbours are empty, their riders come here.                    |
+| Bikes now                                  | Past  | The bike count, given to the pick-ups and returns call                            | Where the day starts. A station with few bikes can't have many pick-ups.  |
 
 #### What the covariates add
 
@@ -185,8 +185,10 @@ Why trips, and not the bike count? If a station breaks, its count just stands st
 8 bikes. That looks normal, because 8 is still inside the forecast's range. But its trips
 drop to zero, which is below the range.
 
-On 6 stations known to have been broken, the bike
-count's range caught none, and the trips' range caught all 6. The levels were chosen to
+I tested this on 6 real stations that broke in November. The bike count's check missed
+them, and the trips' check caught them.
+
+The levels were chosen to
 fire about once a day across the 10 stations: 26 first firings in 22 development days.
 
 ## Why the agent chooses the bike move itself
