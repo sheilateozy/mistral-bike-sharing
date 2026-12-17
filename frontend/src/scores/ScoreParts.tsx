@@ -327,7 +327,7 @@ export function JudgementPart({
             <dt>Bike move</dt>
             <dd>How many bikes to add or take away, and by when.</dd>
             <dt>Report</dt>
-            <dd>Whether to flag a problem at the station, such as faulty bikes.</dd>
+            <dd>Whether to flag a problem at the station, such as a station that isn’t working.</dd>
           </dl>
           <p>
             Claude Sonnet 5.5 reads the whole agent trace, then judges the agent’s bike move and
