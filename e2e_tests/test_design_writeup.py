@@ -15,7 +15,7 @@ def test_the_design_tab_opens_from_the_top_bar_with_the_write_up(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """Every view links to the Design tab, and it opens on the write-up's headline."""
-    page.goto(f"{base_url}/?page=design")
+    page.goto(f"{base_url}/?page=scores")
     views = page.get_by_role("navigation", name="Views")
     views.get_by_role("link", name="Design", exact=True).click()
     expect(page).to_have_url(f"{base_url}/{PAGE}")
@@ -57,11 +57,77 @@ def test_every_diagram_loads(page: playwright.sync_api.Page, base_url: str) -> N
         assert image.evaluate("img => img.naturalWidth") > 0
 
 
-def test_a_tab_named_in_the_text_links_to_that_tab(
+def test_a_tab_named_in_the_text_opens_in_place_keeping_the_run_set(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
-    """A click on a tab's name in the write-up opens that tab."""
+    """A tab's name in the write-up opens that tab without reloading the page, as the top
+    bar does, and keeps the week and run set; its address does too, for a new browser tab."""
+    page.goto(f"{base_url}/?page=about&source=development&label=dev-job-check")
+    link = page.get_by_role("article").get_by_role("link", name="Evaluation scores").first
+    expect(link).to_have_attribute("href", "/?page=scores&source=development&label=dev-job-check")
+    page.evaluate("window.notReloaded = true")
+    link.click()
+    expect(page).to_have_url(f"{base_url}/?page=scores&source=development&label=dev-job-check")
+    assert page.evaluate("window.notReloaded === true")
+
+
+def test_a_link_to_a_section_scrolls_to_its_heading(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """Headings carry GitHub-style anchors, and a link to one lands on it."""
     page.goto(f"{base_url}/{PAGE}")
-    page.get_by_role("article").get_by_role("link", name="Why this design").first.click()
-    expect(page).to_have_url(f"{base_url}/?page=design")
-    expect(page.get_by_role("heading", level=1, name="Why this design")).to_be_visible()
+    target = page.get_by_role("heading", level=2, name="Why the agent chooses the move itself")
+    expect(target).to_have_attribute("id", "why-the-agent-chooses-the-move-itself")
+    expect(target).not_to_be_in_viewport()
+    page.get_by_role("article").get_by_role(
+        "link", name="Why the agent chooses the move itself"
+    ).first.click()
+    expect(target).to_be_in_viewport()
+
+
+def test_a_web_source_opens_in_a_new_tab_and_a_repo_path_is_plain_text(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """Sources on the web open beside the dashboard; a path in the repo isn't served here,
+    so it reads as text, never as a link that goes nowhere."""
+    page.goto(f"{base_url}/{PAGE}")
+    article = page.get_by_role("article")
+    links = article.get_by_role("link")
+    expect(links.first).to_be_visible()
+    hrefs = [(links.nth(i), links.nth(i).get_attribute("href") or "") for i in range(links.count())]
+    web = [link for link, href in hrefs if href.startswith("http")]
+    assert web, "the write-up cites sources on the web"
+    for link in web:
+        expect(link).to_have_attribute("target", "_blank")
+    assert not [href for _, href in hrefs if href.startswith(("src/", "deploy/"))]
+    expect(article.get_by_text("src/velib/README.md").first).to_be_visible()
+
+
+def test_the_browser_tab_names_the_agent(page: playwright.sync_api.Page, base_url: str) -> None:
+    """The page's title is the project's name, not the old tab's."""
+    page.goto(f"{base_url}/{PAGE}")
+    expect(page).to_have_title("Vélib' station agent")
+
+
+def test_each_design_test_sits_in_the_write_up_beside_its_choice(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """The covariate and proposal tests are figures in the write-up; there is no separate
+    tab for them, and an old link to that tab opens the write-up."""
+    page.goto(f"{base_url}/?page=design")
+    article = page.get_by_role("article")
+    expect(article.get_by_role("heading", level=1)).to_have_text("Vélib' station agent")
+    views = page.get_by_role("navigation", name="Views")
+    expect(views.get_by_role("link", name="Why this design")).to_have_count(0)
+    covariates = article.get_by_role("figure", name="Timestral with or without covariates")
+    expect(covariates).to_contain_text("Final designUse covariates")
+    proposal = article.get_by_role("figure", name="Agent with or without a proposed move")
+    expect(proposal).to_contain_text("Final designThe agent chooses the move")
+    # Each sits in the section of the text that makes its choice.
+    heading_before = """figure => {
+        let node = figure.previousElementSibling;
+        while (node && !/^H[23]$/.test(node.tagName)) node = node.previousElementSibling;
+        return node?.id;
+    }"""
+    assert covariates.evaluate(heading_before) == "the-covariates"
+    assert proposal.evaluate(heading_before) == "why-the-agent-chooses-the-move-itself"

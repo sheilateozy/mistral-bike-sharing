@@ -1647,9 +1647,9 @@ def test_the_agent_chooses_each_move_a_failed_run_has_none_and_a_late_one_is_bei
     assert tones == ["still", "still"]
     page.unroute_all(behavior="ignoreErrors")
 
-    # Why this design: the agent with or without a proposed move, from proposal.json.
-    page.get_by_role("link", name="Why this design").click()
-    section = page.get_by_role("region", name="Agent with or without a proposed move")
+    # The Design tab: the agent with or without a proposed move, from proposal.json.
+    page.get_by_role("link", name="Design", exact=True).click()
+    section = page.get_by_role("figure", name="Agent with or without a proposed move")
     expect(
         section.get_by_text(
             re.compile(r"^Choosing the move itself, the agent saves about\s*70%\s*more riders$")

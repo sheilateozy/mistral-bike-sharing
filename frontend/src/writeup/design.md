@@ -7,12 +7,12 @@ concert ends nearby_.
 
 It also flags anything abnormal the operator should act on, such as a broken station.
 
-This tab explains the design. The other tabs show it working:
+This tab explains the design, with the tests behind its main choices. The other tabs show
+it working:
 
 - [_Agent runs_](?page=hours): each hour's moves on a map, with the agent's full trace behind
   every card.
 - [_Evaluation scores_](?page=scores): how good the forecasts and decisions are.
-- [_Why this design_](?page=design): the tests behind the main design choices.
 
 ## The problem
 
@@ -29,13 +29,12 @@ stricter on 1 January 2027. Fines came to €685,000 in 2025
 > is saved when a move gives them a bike or a free dock that they would not have found
 > otherwise.
 
-## The ten stations
+## Focusing on 10 of Vélib's 1,525 stations
 
-The ten are the stations where a move can help most. Each of Vélib's 1,525 stations was
-scored on how often it _became_ full or empty each day, from 27 October to 11 December
-2026. The 5 that filled most often and the 5 that emptied most often made the list.
-
-Ten keeps an agent that runs every hour affordable. The list is in
+The agent covers 10 stations, which keeps an agent that runs every hour affordable. I
+picked the stations where a move can help most. For each of Vélib's 1,525 stations, I
+counted how often it _became_ full or empty each day, from 27 October to 11 December 2026.
+Then I kept the 5 that filled most often and the 5 that emptied most often. The list is in
 `src/velib/agent/job/setup/day_stations.toml`.
 
 ## How it works
@@ -134,20 +133,12 @@ present.
 | Minutes nearby stations were empty or full | Past  | Added up over the stations within 300 m                                                                                              | When the neighbours are empty, their riders come here.                                                                                                                                       |
 | Bikes now                                  | Past  | The bike count, given to the pick-ups and returns call                                                                               | Where the day starts. A station with few bikes can't have many pick-ups.                                                                                                                     |
 
-**What the covariates add.** The same forecasts were made again with no covariates at all, for
-525 past hours (20 November to 11 December), at all 10 stations, 1 to 3 hours ahead: 15,675
-forecasts for each series.
+**What the covariates add.** I made the same forecasts again with no covariates at all,
+for 525 past hours (20 November to 11 December), at all 10 stations, 1 to 3 hours ahead:
+15,675 forecasts for each series. The covariates make pick-ups and returns more accurate,
+and add nothing clear to the bike count.
 
-| Series   | Average miss, with covariates | Without    | Days better with | Width of the 90% range, with / without |
-| -------- | ----------------------------- | ---------- | ---------------- | -------------------------------------- |
-| Pick-ups | 1.37 trips                    | 1.40 trips | 14 of 22         | 5.6 / 6.0 trips                        |
-| Returns  | 1.34 trips                    | 1.37 trips | 15 of 22         | 5.4 / 5.8 trips                        |
-| Bikes    | 1.85 bikes                    | 1.84 bikes | 7 of 22          | 7.5 / 7.6 bikes                        |
-
-So the covariates make pick-ups and returns about 2% more accurate, and narrow their range
-by about 7%. Over days, the gain stays above zero: a 95% range of 0.01 to 0.05 trips for
-pick-ups, and 0.01 to 0.06 for returns. They add nothing to the bike count: the difference
-is within noise. The [_Why this design_](?page=design) tab shows this test in full.
+[[test:covariates]]
 
 The code is in `src/velib/forecast/model/`: `inputs.py` builds what Timestral reads, and
 `forecaster.py` calls it.
@@ -180,20 +171,22 @@ fire about once a day across the ten stations: 26 first firings in 22 developmen
 
 ## Why the agent chooses the move itself
 
-The first design had a calculation propose each move, and the agent keep or change it.
-That was tested against an agent that chooses the move itself, from the forecast,
+My first design had a calculation propose each move, and the agent keep or change it. I
+tested that against an agent that chooses the move itself, from the forecast,
 the database and the web.
 
-To score a move, the real day is replayed, counting the riders who would have found a bike
+To score a move, I replay the real day and count the riders who would have found a bike
 or a free dock because of it. One part of that is an estimate: nobody records a rider who
 came to an empty station and found no bike, or to a full one and found no dock. So for the
-minutes a station was empty or full, riders are assumed to have come at the station's usual rate.
+minutes a station was empty or full, I assume riders came at the station's usual rate.
 
-On 8 and 10 December, at the ten stations, with one run of each agent on Mistral Large 4,
-an estimated 289 riders would have been turned away with no moves at all. The agent that
-chose alone saved 161 of them. The agent given a proposal saved 95, and it kept the proposal
-110 times out of 110. So the proposal didn't add a second opinion: the agent just followed
-it.
+On 8 and 10 December, at the ten stations, each agent ran once on Mistral Large 4. With no
+moves at all, an estimated 289 riders would have been turned away.
+
+[[test:proposal]]
+
+The agent given a proposal kept it every time, so the proposal didn't add a second
+opinion: the agent just followed it.
 
 This is a small test: two development days, and one run of each agent. If hidden riders are
 half the estimate, the two are about level: 66 riders saved choosing alone, against 72 with
@@ -229,7 +222,7 @@ agent, read every run. _Groundedness_ checks each claim against the source it ci
 _Agent judgement_ reads the whole trace, and asks whether each decision follows from what
 the agent found. `<results: to come>`
 
-**Did each design choice earn its place?** The [_Why this design_](?page=design) tab shows each test.
+**Did each design choice earn its place?** Each test sits beside the choice it settled.
 
 | Choice                                                  | Test                                       | Result                                                                          |
 | ------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------- |

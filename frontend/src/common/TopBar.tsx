@@ -168,11 +168,11 @@ function AboutWeeks() {
 }
 
 /**
- * The page's views, top left: the write-up first, then the chosen run set's hours and its
- * scores, then the tests behind the design. All keep the week and run set; the current one
+ * The page's views, top left: the write-up, with the tests behind the design, first; then
+ * the chosen run set's hours and its scores. All keep the week and run set; the current one
  * is marked.
  */
-export function ViewLinks({ page }: { page: "about" | "hours" | "scores" | "design" }) {
+export function ViewLinks({ page }: { page: "about" | "hours" | "scores" }) {
   const links = [
     {
       name: "about",
@@ -184,11 +184,6 @@ export function ViewLinks({ page }: { page: "about" | "hours" | "scores" | "desi
       name: "scores",
       text: "Evaluation scores",
       changes: { page: "scores", run: null, step: null, cite: null },
-    },
-    {
-      name: "design",
-      text: "Why this design",
-      changes: { page: "design", run: null, step: null, cite: null },
     },
   ] as const;
   return (
