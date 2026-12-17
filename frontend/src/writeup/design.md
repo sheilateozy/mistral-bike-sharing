@@ -10,18 +10,16 @@ It also flags anything abnormal the operator should act on, such as a broken sta
 This tab explains the design, with the tests behind its main choices. The other tabs show
 it working:
 
-- [_Agent runs_](?page=hours): each hour's bike moves on a map, with the agent's full trace behind
-  every card.
-- [_Evaluation scores_](?page=scores): how good the forecasts and decisions are.
+- [_Agent runs_](?page=hours): the bike moves proposed by the agent every hour, with its full
+  agent trace.
+- [_Evaluation scores_](?page=scores): how good the agent's decisions and Timestral forecasts are.
 
 ## The problem
 
 When a station is empty or full, riders are turned away, and that costs Vélib' twice. Riders
 leave: yearly subscribers fell from 530,000 to 391,000 in a year
 ([press, July 2026](https://lebonbon.fr/paris/news/trouver-velib-marche-reve-bientot-realite/)).
-And the operator pays fines: under
-[its contract](https://agemob.fr/wp-content/uploads/2023/02/Marche-public-Velib-2026.zip),
-it is fined every week for stations that are often empty or often full, and the rule gets
+And the operator is fined every week for stations that are often empty or often full, and the rule gets
 stricter on 1 January 2027. Fines came to €685,000 in 2025
 ([Agemob, April 2026](https://agemob.fr/wp-content/uploads/2026/05/16-04-2026-Comites-des-usagers.zip)).
 
