@@ -162,8 +162,11 @@ Timestral's 5% level, or rise above its 95% level.
 ### Step 3: The agent runs
 
 Each run of the agent looks at 1 station for 1 hour. The agent is given this context: the
-bikes and free docks now, the forecast, the station's usual hour, the weather, the calendar,
-and its own answers from the last 6 hours.
+bikes and free docks now, the forecast, the station's usual hour, the weather and the calendar.
+
+Every run starts fresh: the agent sees nothing an earlier run wrote, but it can look up
+the past in the database. I tried showing it its earlier answers, but it mostly repeated its
+last number instead of working it out from the bikes there now.
 
 It decides 2 things:
 
@@ -233,9 +236,8 @@ Each question has its own section on the [_Evaluation scores_](?page=scores) tab
 for every day the agent has run.
 
 Before the take-home week, the agent was run on
-development days, 5 to 11 December 2026. Each day ran on its own, from a fresh start:
-its hours in order, with no answers carried over from the day before. Only the live week runs
-as one unbroken stretch. Every setting and instruction was worked out on
+development days, 5 to 11 December 2026. Because every run starts fresh, all the hours
+of a day ran independently, at the same time. Every setting and instruction was worked out on
 days that include them, so they are not a test set.
 
 #### Is the forecast accurate?
