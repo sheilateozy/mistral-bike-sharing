@@ -92,12 +92,22 @@ const COMPONENTS: Components = {
   ),
 };
 
+/** The heading id a link's #section names; a broken %-escape is read as typed, never thrown. */
+function sectionId(hash: string): string {
+  const raw = hash.slice(1);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /** The Design tab: the system's write-up, with its design tests, the same for every day. */
 export function WriteupView() {
   // The browser looks for a link's #section before the text is drawn, so it finds nothing;
   // once the text is in, go there.
   useEffect(() => {
-    const id = decodeURIComponent(window.location.hash.slice(1));
+    const id = sectionId(window.location.hash);
     if (id) document.getElementById(id)?.scrollIntoView();
   }, []);
   return (

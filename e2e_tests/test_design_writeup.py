@@ -4,6 +4,8 @@ It needs no database: start the server (or Vite) and run
 `uv run --project e2e_tests pytest e2e_tests/test_design_writeup.py --base-url <url>`.
 """
 
+import re
+
 import playwright.sync_api
 
 expect = playwright.sync_api.expect
@@ -78,9 +80,41 @@ def test_a_section_link_opened_directly_lands_on_its_heading(
     page.goto(f"{base_url}/{PAGE}#why-the-agent-chooses-the-move-itself")
     target = page.get_by_role("heading", level=2, name="Why the agent chooses the move itself")
     expect(target).to_be_in_viewport()
-    # Diagrams above it keep its place once they load.
     page.wait_for_load_state("networkidle")
     expect(target).to_be_in_viewport()
+
+
+def test_a_section_link_with_an_accent_lands_on_its_heading(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """A heading id with an accent, as a browser sends it, percent-encoded."""
+    page.goto(f"{base_url}/{PAGE}#focusing-on-10-of-v%C3%A9libs-1525-stations")
+    expect(
+        page.get_by_role("heading", level=2, name="Focusing on 10 of Vélib's 1,525 stations")
+    ).to_be_in_viewport()
+
+
+def test_a_broken_section_link_still_shows_the_page(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """A link cut off mid-escape, or with a stray %, opens the tab at the top."""
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"{base_url}/{PAGE}#%E0%A4%A")
+    expect(page.get_by_role("heading", level=1, name="Vélib' station agent")).to_be_visible()
+    assert errors == []
+
+
+def test_each_diagram_keeps_its_space_before_it_loads(
+    page: playwright.sync_api.Page, base_url: str
+) -> None:
+    """Each diagram has its size set, so text below it doesn't move as it loads."""
+    page.goto(f"{base_url}/{PAGE}")
+    diagrams = page.get_by_role("article").get_by_role("img")
+    expect(diagrams).to_have_count(3)
+    for i in range(3):
+        expect(diagrams.nth(i)).to_have_attribute("width", re.compile(r"^\d+$"))
+        expect(diagrams.nth(i)).to_have_attribute("height", re.compile(r"^\d+$"))
 
 
 def test_a_link_to_a_section_scrolls_to_its_heading(

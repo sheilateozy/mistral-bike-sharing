@@ -219,7 +219,7 @@ It ends by calling `submit_decision`, whose fields are fixed, so every answer ha
 shape.
 
 **Every fact cites its source.** Each look-up gets a label: `[q1]` for a query, `[w1]` for a
-web search, and `[context]` for the brief. The agent puts the label right after the fact it
+page a web search found, and `[context]` for the brief. The agent puts the label right after the fact it
 backs, so each fact can be traced on the [_Agent runs_](?page=hours) tab.
 
 **Code checks the answer before it's saved.** Every label must exist in that run. A move of
