@@ -172,7 +172,7 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
     # Moved on whenever the prompt, the tools or the station map changes.
-    assert PROMPT_VERSION == "station-2026-12-16.25"
+    assert PROMPT_VERSION == "station-2026-12-17.26"
     assert NEED.name == "station"
 
 
@@ -463,12 +463,24 @@ def test_no_code_in_the_agent_package_mentions_faulty_bikes() -> None:
 
 FACTS_IN_A_REASON = (
     '**Facts in a reason.** Say "all", "every", "since" or "through" only when every row '
-    'in that span shows it. If not, give the count: "returns beat pick-ups in 5 of the last 7 '
+    "in that span shows it. Before you say it of the next 3 hours, compare the two averages in "
+    'each row. If not, give the count: "returns beat pick-ups in 5 of the last 7 '
     'hours". Give every time as a Paris time. In winter, the hourly row 14:00 UTC is 14:00 to '
     "15:00 in Paris, and the 15-minute row 14:00 UTC is 14:45 to 15:00 in Paris. If your note "
     "or an earlier answer gives a figure that the context gives too, use the context's. State "
     "a distance or a crowd size only when a source gives it."
 )
+
+
+def test_a_crowd_brings_bikes_before_the_start_and_takes_them_after_the_end() -> None:
+    """The agent once read a show's audience going home as bikes coming in."""
+    flat = _flat(NEED.system_prompt)
+    change = flat[flat.index("**When to change the number.**") :]
+
+    assert "before the start they arrive, after the end they leave" in change
+    assert (
+        "People arriving at a place return bikes near it. People leaving it take bikes." in change
+    )
 
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
