@@ -272,15 +272,14 @@ agent decision follows from what the agent found.
 
 ### B. Offline evals
 
-#### Does it act on news that matters, and only that?
+#### Does the web search tool impact the agent's decisions, and does the agent act on web findings correctly?
 
 I took 5 real stations at real hours, and made up web pages about an event near each. Each
 event comes in 2 versions that differ in 1 fact: one should change the bike move, and one
 shouldn't. Each answer is compared with the agent's bike move when there's no event at all.
-A bike move counts as changed when it's more than 3 bikes away from that.
 
-- **Event that matters:** 15 of 15 runs changed the bike move the right way.
-- **Event that doesn't matter:** 15 of 15 runs left it alone.
+- **Event that matters:** 15 of 15 agent runs changed the bike move the right way.
+- **Event that doesn't matter:** 15 of 15 agent runs left it alone.
 
 These runs used Claude Opus 5.5, not Mistral Large 4, the agent's own model: 3 runs of each
 version. 5 scenes are a spot check, not a rate. The test is in
