@@ -981,7 +981,9 @@ a.cite-part:hover {
      controls or the note on the two weeks. */
   isolation: isolate;
   flex: 1;
-  min-height: 420px;
+  /* Down to the window's bottom edge: cards keep the same 10px from it as from the sides,
+     and nothing below it is cut off or left empty. */
+  min-height: 0;
   margin: 20px calc(-1 * clamp(20px, 2.6vw, 40px)) 0;
   overflow: hidden;
   --side: clamp(20px, 2.6vw, 40px);

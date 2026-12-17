@@ -4,7 +4,7 @@ import paris from "../map/paris.json";
 import { setView } from "../url.ts";
 import { VerdictGlyph } from "./Marks.tsx";
 import { markOf, moveOf, moveTone } from "./moves.ts";
-import { type Item, isClear, leader, type Point, place, type Rect } from "./placement.ts";
+import { clutter, type Item, isClear, leader, type Point, place, type Rect } from "./placement.ts";
 import { DayTotal } from "./Score.tsx";
 import { StationCard } from "./StationCard.tsx";
 
@@ -107,14 +107,16 @@ function keyOf(width: number, height: number, keep: Rect[], items: Item[]): stri
 }
 
 /**
- * What no card may cover, the same every hour of a day: the map key as drawn, and room for the day total (top left) and for the hour's notice (top centre),
- * whatever their text this hour.
+ * What no card may cover: the map key, the day total and the hour's notice as drawn this
+ * hour, and room for the day total (top left) whatever its text. An hour with no notice
+ * leaves the map's top centre to the cards.
  */
-function keepClear(stage: HTMLElement, width: number): Rect[] {
+function keepClear(stage: HTMLElement): Rect[] {
   const box = stage.getBoundingClientRect();
-  const keep = [...stage.querySelectorAll(".keep-clear")].map((kept) => boxOf(kept, box));
+  const keep = [...stage.querySelectorAll(".keep-clear, .hour-notice:not(:empty)")].map((kept) =>
+    boxOf(kept, box),
+  );
   keep.push({ x: 0, y: 0, w: 330, h: 120 });
-  keep.push({ x: width * 0.2, y: 0, w: width * 0.6, h: 56 });
   return keep;
 }
 
@@ -191,7 +193,7 @@ export function ParisMap({
   useLayoutEffect(() => {
     const element = stage.current;
     if (!element || width === 0 || dayCards === null) return;
-    const keep = keepClear(element, width);
+    const keep = keepClear(element);
     const ground = { width, height, dots, keep };
     const floats = [...element.querySelectorAll<HTMLElement>(".float")];
     const base =
@@ -234,25 +236,41 @@ export function ParisMap({
         h: item.h,
       });
     }
-    // A closed card taller than its slot, or one whose home covers another station's dot
-    // this hour, finds a place among the others left at home. Only when none is clear do
-    // the others step aside, each staying near its home, and only when that is not clear
-    // either is the hour laid out afresh.
+    // A closed card taller than its slot, one whose home covers another station's dot or
+    // the page's labels this hour, or one whose home overlaps a card already kept home
+    // (a short screen can't fit every home of a busy day apart), finds a place among the
+    // others left at home. Only when none is clear do the others step aside, each staying
+    // near its home, and only when that is not clear either is the hour laid out afresh.
+    const kept = new Map<number, Rect>();
     const movers = items.filter((item) => {
       const slot = homes.get(item.id);
       const home = atHome.get(item.id);
-      return !slot || !home || item.h > slot.h || !isClear(new Map([[item.id, home]]), [], dots);
+      const stays =
+        slot !== undefined &&
+        home !== undefined &&
+        item.h <= slot.h &&
+        isClear(new Map([...kept, [item.id, home]]), keep, dots);
+      if (stays) kept.set(item.id, home);
+      return !stays;
     });
     const closed = movers.length
       ? placeOnce(`${homesKey}|${keyOf(width, height, keep, items)}`, () => {
-          const still = new Map([...atHome].filter(([id]) => !movers.some((m) => m.id === id)));
-          const alone = place(movers, ground, { stay: atHome, fixed: still });
+          const alone = place(movers, ground, { stay: atHome, fixed: kept });
           if (isClear(alone, keep, dots)) return alone;
           const near = place(items, ground, { stay: atHome });
           if (isClear(near, keep, dots)) return near;
           // Nothing clear near home: lay the hour out afresh, if that is clear.
           const fresh = place(items, ground);
-          return isClear(fresh, keep, dots) ? fresh : near;
+          if (isClear(fresh, keep, dots)) return fresh;
+          // A crowded hour on a short screen: let cards sit past their dot's corner too.
+          const wideNear = place(items, ground, { stay: atHome, wide: true });
+          if (isClear(wideNear, keep, dots)) return wideNear;
+          const wideFresh = place(items, ground, { wide: true });
+          if (isClear(wideFresh, keep, dots)) return wideFresh;
+          // Nothing is clear: the least cluttered, which covers a dot before it stacks cards.
+          return [alone, near, fresh, wideNear, wideFresh].reduce((best, next) =>
+            clutter(next, ground) < clutter(best, ground) ? next : best,
+          );
         })
       : atHome;
     // An open card keeps the left and top it had closed and grows downward, shifting up
@@ -377,7 +395,7 @@ export function ParisMap({
           )}
         </svg>
       )}
-      <div className="stage-total">
+      <div className="stage-total keep-clear">
         <DayTotal saves={hour.day_saves_so_far} />
       </div>
       {notice}

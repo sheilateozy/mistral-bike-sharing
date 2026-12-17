@@ -193,25 +193,44 @@ def test_cards_float_by_their_dots_on_a_full_screen_map_and_never_cover_each_oth
     assert opened["places"] == {k: v for k, v in first["places"].items() if k in opened["places"]}
     assert "Danton - Serpente covers a card" in opened["problems"]
     # A press on a covered card brings it to the front and opens it; the card that was in
-    # front stays open behind it.
-    below = page.get_by_role("article", name="Vigée-Lebrun - Anselme Payen", exact=True)
-    below.click(position={"x": 228, "y": 30})
+    # front stays open behind it. The press lands on the covered card's top row, clear of
+    # the open one.
+    covered = page.evaluate(
+        """() => {
+            const cards = [...document.querySelectorAll(".float")];
+            const name = (f) => f.querySelector("h3").textContent;
+            const open = cards.find((f) => name(f) === "Danton - Serpente").getBoundingClientRect();
+            for (const f of cards.filter((f) => name(f) !== "Danton - Serpente")) {
+                const r = f.getBoundingClientRect();
+                if (r.right <= open.left || open.right <= r.left
+                    || r.bottom <= open.top || open.bottom <= r.top) continue;
+                const left = r.left < open.left ? r.left : Math.max(r.left, open.right);
+                const right = r.left < open.left ? Math.min(r.right, open.left) : r.right;
+                if (right - left > 24) return {name: name(f), x: (left + right) / 2 - r.left};
+            }
+            return null;
+        }"""
+    )
+    assert covered
+    below_name = covered["name"]
+    below = page.get_by_role("article", name=below_name, exact=True)
+    below.click(position={"x": covered["x"], "y": 30})
     expect(below.get_by_role("button", name="Show less")).to_be_visible()
     expect(danton.get_by_role("button", name="Show less")).to_be_visible()
-    front = """(name) => {
+    front = """([name, pair]) => {
         const [a, b] = [...document.querySelectorAll(".float")]
-            .filter((f) => ["Danton - Serpente", "Vigée-Lebrun - Anselme Payen"]
-                .includes(f.querySelector("h3").textContent))
+            .filter((f) => pair.includes(f.querySelector("h3").textContent))
             .map((f) => f.getBoundingClientRect());
         const x = (Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2;
         const y = (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2;
         return document.elementFromPoint(x, y).closest("article").ariaLabel === name;
     }"""
-    assert page.evaluate(front, "Vigée-Lebrun - Anselme Payen")
+    pair = ["Danton - Serpente", below_name]
+    assert page.evaluate(front, [below_name, pair])
     # Pressed again, the covered open card only comes forward; a front card nothing
     # covers closes.
     danton.get_by_role("heading", level=3).click()
-    assert page.evaluate(front, "Danton - Serpente")
+    assert page.evaluate(front, ["Danton - Serpente", pair])
     expect(danton.get_by_role("button", name="Show less")).to_be_visible()
     danton.get_by_role("heading", level=3).click()
     expect(danton.get_by_role("button", name="Show more")).to_be_visible()
