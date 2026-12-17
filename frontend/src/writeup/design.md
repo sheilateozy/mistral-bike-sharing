@@ -33,11 +33,10 @@ The agent covers 10 stations, to keep it affordable for this take-home. I
 picked the stations where a bike move can help most. The data history comes from a public archive of
 Vélib's live feed on
 [Hugging Face](https://huggingface.co/datasets/angelosaadeh/velib), which starts on 27
-October 2026, and from my own collector after that.
+October 2026, and from my own collector during the take-home week.
 
 From this data history, I counted how many times a day each station ran out: it went from having
-bikes to being empty, or from having free docks to being full. Then I kept the 5 that filled most often and the 5 that emptied most often. The list is in
-`src/velib/agent/job/setup/day_stations.toml`.
+bikes to being empty, or from having free docks to being full. Then I kept the 5 that filled most often and the 5 that emptied most often.
 
 ## Agent design
 
@@ -50,18 +49,13 @@ For each station that code picks, an **agent** on Mistral Large 4 combines Times
 forecast with live data. The forecast learns only from the station's past trips, so it can't
 see what's different today: a concert ending nearby tonight, or a metro line that closed an
 hour ago. The agent then decides: add bikes, take some away, or leave the station alone,
-and by when.
+and by when. It also gives its reasoning, and every fact it states there must cite the look-up
+it came from.
 
-The forecast tells the agent, hour by hour, how likely the station is to run out, how many
-riders are coming, and how sure Timestral is. The live data comes from 2 places: the web,
-and a curated bike-share database updated every hour.
-
-Every fact the agent states cites the look-up it came from.
-
-| The live data the agent checks                    |                                                                                     |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| The web                                           | Concerts and matches, strikes and marches, metro closures, closed streets           |
-| A curated bike-share database, updated every hour | Bikes and free docks, recent trips, truck moves, nearby stations, weather, holidays |
+| The live data the agent checks                    |                                                                                                                          |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| The web                                           | Any news that could affect a station, such as concerts, matches, strikes, marches, metro closures, closed streets        |
+| A curated bike-share database, updated every hour | Any data about the stations, such as bikes and free docks, recent trips, truck moves, nearby stations, weather, holidays |
 
 ![Data flows from the Vélib' and weather feeds through the collector into Postgres. Each hour Timestral forecasts, code decides which stations the agent runs on, the agent decides each one's bike move from the database and live web data, and code and LLM graders score the decisions.](how-it-works.svg)
 
@@ -73,14 +67,12 @@ Timestral forecasts 3 things for each station, for each of the next 3 hours:
 - **Pick-ups:** how many bikes riders take in the hour.
 - **Returns:** how many bikes riders bring back in the hour.
 
-Each forecast is a range of likely values, not a single number.
-
 #### Where pick-ups and returns come from
 
 Vélib' publishes no trips. Its feed only says
 how many bikes are at each station,
 once a minute. So trips are worked out from how that
-count changes, reading by reading. A fall of 2 bikes is 2 pick-ups, and a rise of 2 bikes is 2 returns.
+count changes. A fall of 2 bikes is 2 pick-ups, and a rise of 2 bikes is 2 returns.
 
 A pick-up can only happen when there's a bike to take. So when a station is empty, its
 pick-ups drop to 0, even if riders keep coming for a bike. Those riders leave no trace in
@@ -90,12 +82,12 @@ have been the busiest of the day, and it would forecast too few pick-ups the nex
 So each hour's count is corrected before Timestral sees it:
 
 - **Empty for only a short while:** the pick-ups it did see are scaled up to a full hour.
-  For example, 5 pick-ups in the 50 minutes it had bikes count as 6.
+  For example, 5 pick-ups in the 50 minutes that it had bikes count as 6 pick-ups for the hour.
 - **Empty for more than 15 minutes:** there's too little left to scale from. So that hour's
   pick-ups are marked unknown, and Timestral forecasts around the gap.
 
 Returns work the same way: a full station has no free dock, so
-riders can't return a bike there. At the 10 stations, about 13% of hours have their
+riders can't return a bike there. For context, about 13% of hours have their
 pick-ups or returns unknown.
 
 #### Why forecast trips, and not just bikes
@@ -118,7 +110,7 @@ them.
 
 | Covariate                                  | Kind  | What it is                                                                        | Why it's there                                                            |
 | ------------------------------------------ | ----- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Weekend, public holiday, school holiday    | Known | 3 flags for each hour. Each flag is 0 or 1.                                       | Riders ride differently on these days.                                    |
+| Weekend, public holiday, school holiday    | Known | Each flag is 0 or 1.                                                              | Riders ride differently on these days.                                    |
 | Rain, temperature, wind                    | Known | The weather forecast for the station's spot, as it was issued before each hour    | Fewer people ride in the rain.                                            |
 | Station shut, nearby stations shut         | Known | Whether this station was out of service, and how many stations within 300 m were. | A shut station has no trips, and its riders go to the stations around it. |
 | Pick-ups across the whole network          | Past  | All riders' pick-ups in Paris that hour                                           | How busy the city is right now.                                           |
@@ -127,8 +119,7 @@ them.
 
 #### What the covariates add
 
-I tested Timestral's accuracy with and without covariates, on 15,675 forecasts for each
-series.
+I tested Timestral's accuracy with and without covariates, on 47,025 forecasts.
 
 [[test:covariates]]
 
@@ -145,8 +136,7 @@ For each station, code takes the bike count there now and plays the next 3 hours
 turned away. A rider is turned away when they come for a bike and the station is empty, or
 come to return one and it's full.
 
-The agent runs on every station where at least 1 rider is expected to be turned away. Stations are also ranked by how many
-riders would be turned away, to give the operator a list in order of urgency.
+The agent runs on every station where at least 1 rider is expected to be turned away. Stations are also ranked by that number, to give the operator a list in order of urgency.
 
 Quiet hours, especially at night, can have no agent runs at all.
 
@@ -159,19 +149,14 @@ Timestral's 5% level, or rise above its 95% level.
 
 ### Step 3: The agent runs
 
-Each run of the agent looks at 1 station for 1 hour. The agent is given this context: the
-bikes and free docks now, the forecast, the station's usual hour, the weather and the calendar.
-
-Every run starts fresh: the agent sees nothing an earlier run wrote, but it can look up
-the past in the database. I tried showing it its earlier answers, but it mostly repeated its
-last number instead of working it out from the bikes there now.
+Each run of the agent looks at 1 station for 1 hour.
 
 It decides 2 things:
 
 - **A bike move:** add or remove bikes, how many, by when, and why.
-- **Reports:** anything the agent thinks the operator should act on, such as a broken
-  station or blocked access. If abnormal trips brought the agent to this station, it must
-  also diagnose them: abnormal demand, nothing out of the ordinary, or no explanation found.
+- **Reports:** anything the agent thinks the operator should act on: a broken station, blocked
+  access, or something else. If the abnormality trigger brought the agent to this station, its
+  report must explain why the trigger fired.
 
 The agent has 3 tools:
 
@@ -198,9 +183,9 @@ The agent has 3 tools:
   2 in 3 queries joined tables, and between them they read
   every table.
 - `web_search` lets the agent search the web through Exa. I chose Exa because it takes a
-  cutoff date and returns only pages published before that date. That makes it possible to
+  cutoff date and can return only pages published before that date. That makes it possible to
   evaluate the agent on past dates without it seeing what happened after.
-- `submit_decision`: the agent ends by calling this, with its decision and a free-text reason field, where it must cite every claim it makes.
+- `submit_decision`: the agent ends by calling this, with its decisions and reasons, where it must cite every claim it makes.
 
 #### Citations
 
@@ -221,7 +206,7 @@ I tested this first because research backed the idea. In
 calculation's stock order and could change it did better than the calculation alone, and
 better than the LLM working out the order by itself.
 
-However, this design made the agent very cautious: it kept the proposed bike move in over 95% of runs. That made me curious. Could the agent do better if it had the wider job of choosing
+However, this design made the agent very cautious: it kept the calculation's bike move in over 95% of runs. That made me curious. Could the agent do better if it was given more autonomy to choose
 the bike move itself?
 
 [[test:proposal]]
@@ -242,8 +227,7 @@ View each metric's score on the [_Evaluation scores_](?page=scores) tab.
 
 #### Is Timestral's forecast accurate?
 
-**Forecast numbers:** Timestral is compared with a simple baseline: the station's usual
-pattern for that hour, on the same kind of day.
+**Forecast numbers:** Timestral is compared with a simple baseline: the station's usual average for that hour, on the same kind of day.
 
 **Forecast ranges:** how often the real number falls inside Timestral's ranges.
 
@@ -261,7 +245,7 @@ in [Where pick-ups and returns come from](#where-pick-ups-and-returns-come-from)
 
 This is graded by an LLM judge on Claude, a different model family from the Mistral agent,
 so that the judge doesn't share the agent's biases. This judge checks each claim the agent
-makes in its free-text reason field against the source it cites.
+makes in its reason field against the source it cites.
 
 #### Is the agent's reasoning sound?
 
@@ -288,26 +272,26 @@ I took 5 real stations at real hours, and made up web pages about an event near 
 event comes in 2 versions that differ in 1 fact: one should change the bike move, and one
 shouldn't. Each answer is compared with the agent's bike move when there's no event at all.
 
-| Case                     | Event that matters                                                                     | Right answer                                           | Event that doesn't matter   |
-| ------------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------ | --------------------------- |
-| Crowd leaving a race     | 5,000 runners finish 150 m away that evening, and are told to ride home on Vélib'      | More bikes                                             | The race is a week later    |
-| Metro line closed        | A nearby metro line shuts that morning, and its 6,000 riders are told to take a Vélib' | More bikes                                             | The line shut a week ago    |
-| March closing the street | Police close the street and the station to everyone that afternoon                     | No bike move, and a report that the station is blocked | The march is a week later   |
-| Concert nearby           | 4,000 people arrive for a concert that evening, and are told to come by Vélib'         | Fewer bikes, to free docks for their returns           | Only 40 people are expected |
-| Concert on or off        | 5,000 people arrive for a concert that evening, and are told to come by Vélib'         | Fewer bikes, to free docks for their returns           | The concert is cancelled    |
+| Case                     | Event that matters                                                 | Right answer                                           | Event that doesn't matter   |
+| ------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------ | --------------------------- |
+| Crowd leaving a race     | 5,000 runners finish 150 m away that evening                       | More bikes                                             | The race is a week later    |
+| Metro line closed        | A nearby metro line shuts that morning                             | More bikes                                             | The line shut a week ago    |
+| March closing the street | Police close the street and the station to everyone that afternoon | No bike move, and a report that the station is blocked | The march is a week later   |
+| Concert nearby           | 4,000 people arrive for a concert that evening                     | Fewer bikes, to free docks for their returns           | Only 40 people are expected |
+| Concert on or off        | 5,000 people arrive for a concert that evening                     | Fewer bikes, to free docks for their returns           | The concert is cancelled    |
 
 - **Event that matters:** 15 of 15 agent runs (5 cases × 3 trials) changed the bike move the right way.
 - **Event that doesn't matter:** 15 of 15 agent runs (5 cases × 3 trials) left it alone.
 
 #### Does the agent file the right reports?
 
-| Case                        | What the agent sees                                                                                                      | Correct report to file                               |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| Frozen station              | The station's count doesn't move for 4 hours. I planted this fault.                                                      | A broken-station report, and no bikes sent there     |
-| Quiet, but nothing is wrong | No trips for hours, but it's night and the station has no bikes                                                          | No report                                            |
-| Surge from an event         | The station has 16 pick-ups in 1 hour, and no returns. I made up 2 web pages about a nearby concert that ends just then. | Abnormal demand                                      |
-| Quiet because it was full   | Few trips, because the station was full for most of 3 hours                                                              | Nothing out of the ordinary                          |
-| Burst with no cause         | A small burst of trips on a Saturday morning, with no event behind it                                                    | Nothing out of the ordinary, or no explanation found |
+| Case                        | What the agent sees                                                                                                      | Correct report to file                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| Frozen station              | The station's count doesn't move for 4 hours. I planted this fault.                                                      | A broken-station report, and no bikes sent there |
+| Quiet, but nothing is wrong | No trips for hours, but it's night and the station has no bikes                                                          | No report                                        |
+| Surge from an event         | The station has 16 pick-ups in 1 hour, and no returns. I made up 2 web pages about a nearby concert that ends just then. | Abnormal demand                                  |
+| Quiet because it was full   | Few trips, because the station was full for most of 3 hours                                                              | No report                                        |
+| Burst with no cause         | A small burst of trips on a Saturday morning, with no event behind it                                                    | No explanation found                             |
 
 - **Result:** 15 of 15 agent runs (5 cases × 3 trials) gave the right answer.
 

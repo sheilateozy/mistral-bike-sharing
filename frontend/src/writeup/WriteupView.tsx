@@ -17,7 +17,7 @@ import { slug } from "./slug.ts";
  * size, so the page keeps its space before it loads and nothing below it moves.
  */
 const DIAGRAMS: Record<string, { src: string; width: number; height: number }> = {
-  "cloud.svg": { src: cloud, width: 880, height: 608 },
+  "cloud.svg": { src: cloud, width: 880, height: 582 },
   "how-it-works.svg": { src: howItWorks, width: 900, height: 580 },
 };
 
