@@ -3,15 +3,23 @@
  * agent choosing the bike move itself, on the same days and stations. Its figures are in
  * proposal.json, written by the experiment command.
  */
-import { dayName } from "../lib/time.ts";
 import { FinalDesign } from "./FinalDesign.tsx";
 import found from "./proposal.json";
 import { TestFigure } from "./TestFigure.tsx";
 
 const WAYS = [
-  { key: "with_proposal", name: "Given a proposed bike move" },
-  { key: "choosing_alone", name: "Choosing the bike move itself" },
+  { key: "choosing_alone", name: "Agent chooses the bike move itself" },
+  { key: "with_proposal", name: "Agent given a proposed bike move, asked to keep or change it" },
 ] as const;
+
+/** A day such as "2026-12-08" as "8 December". */
+function longDay(day: string): string {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  });
+}
 
 /** The proposal test's result, as a figure in the write-up beside the choice it settled. */
 export function ProposalTest() {
@@ -19,13 +27,13 @@ export function ProposalTest() {
   const given = found.with_proposal;
   const alone = found.choosing_alone;
   const more = Math.round(((alone.saved - given.saved) / given.saved) * 100);
-  const days = found.days.map((day) => dayName(day).split(" ").slice(1).join(" ")).join(" and ");
+  const days = found.days.map(longDay).join(" and ");
   return (
     <TestFigure name="Agent with or without a proposed bike move">
       <p className="top lead wide breaks">
-        <span>Choosing the bike move itself, the agent saves about</span>
+        <span>The agent saves</span>
         <b>{more}%</b>
-        <span>more riders</span>
+        <span>more riders when it chooses the bike move itself</span>
       </p>
       <dl className="saved-of">
         {WAYS.map(({ key, name }) => {
@@ -44,20 +52,10 @@ export function ProposalTest() {
           );
         })}
       </dl>
-      <p className="saved-of-key">
-        Each bar is the {Math.round(total)} riders turned away when no bikes are moved; the filled
-        part is the riders saved.
-      </p>
-      <p className="design-say">
-        Given a proposed bike move, the agent kept it {given.kept} of {given.runs} times.
-      </p>
       <p className="design-scope">
-        {`Run on ${found.days.length} development days (${days}), at ${found.stations} stations, 1 run each.`}{" "}
-        At half the estimate of hidden riders, the proposed bike move does slightly better:{" "}
-        {Math.round(given.saved_at_half)} riders saved against {Math.round(alone.saved_at_half)}.
+        {`On ${days}, at ${found.stations} stations, 1 run of each on Mistral Large 4.`}
       </p>
-      <p className="design-scope">{found.verdict}</p>
-      <FinalDesign>The agent chooses the bike move</FinalDesign>
+      <FinalDesign>The agent chooses the bike move itself</FinalDesign>
     </TestFigure>
   );
 }

@@ -31,8 +31,14 @@ const TESTS: Record<string, () => React.JSX.Element> = {
 
 const TEST_LINE = /^\[\[test:([a-z]+)\]\]$/m;
 
-/** The write-up cut at each test line: Markdown, then a test's name, then Markdown, and so on. */
-const PARTS = text.split(TEST_LINE);
+/** A side note: the lines between `[[aside]]` and `[[/aside]]` go in a box of their own. */
+const ASIDE_LINES = /^\[\[aside\]\]$([\s\S]*?)^\[\[\/aside\]\]$/m;
+
+/**
+ * The write-up cut at each side note: the main text, then a side note's text, then the main
+ * text, and so on. Each piece is cut again at its test lines when it's drawn.
+ */
+const PIECES = text.split(ASIDE_LINES);
 
 /** The sections and steps the contents list. */
 const ENTRIES = contentsOf(text);
@@ -108,6 +114,23 @@ function sectionId(hash: string): string {
   }
 }
 
+/** Markdown, with each `[[test:<name>]]` line drawn as that design test's figure. */
+function Piece({ text: piece }: { text: string }) {
+  return piece.split(TEST_LINE).map((part, i) => {
+    if (i % 2 === 0) {
+      return (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts are fixed at build time and never reorder
+        <ReactMarkdown key={i} remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+          {part}
+        </ReactMarkdown>
+      );
+    }
+    const Test = TESTS[part];
+    if (!Test) throw new Error(`The write-up names a test this page doesn't have: ${part}`);
+    return <Test key={part} />;
+  });
+}
+
 /** The Design tab: the system's write-up, with its design tests, the same for every day. */
 export function WriteupView() {
   // The browser looks for a link's #section before the text is drawn, so it finds nothing;
@@ -123,19 +146,17 @@ export function WriteupView() {
       </div>
       <Contents entries={ENTRIES} />
       <article className="writeup">
-        {PARTS.map((part, i) => {
-          if (i % 2 === 0) {
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the parts are fixed at build time and never reorder
-              <ReactMarkdown key={i} remarkPlugins={[remarkGfm]} components={COMPONENTS}>
-                {part}
-              </ReactMarkdown>
-            );
-          }
-          const Test = TESTS[part];
-          if (!Test) throw new Error(`The write-up names a test this page doesn't have: ${part}`);
-          return <Test key={part} />;
-        })}
+        {PIECES.map((piece, i) =>
+          i % 2 === 0 ? (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the pieces are fixed at build time and never reorder
+            <Piece key={i} text={piece} />
+          ) : (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the pieces are fixed at build time and never reorder
+            <aside key={i} className="side-box" aria-label="Side note">
+              <Piece text={piece} />
+            </aside>
+          ),
+        )}
       </article>
     </main>
   );

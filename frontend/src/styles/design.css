@@ -52,6 +52,18 @@
   font-size: 16px;
 }
 
+/* On a phone the label sits above its bar, so the bar keeps its width. */
+@media (max-width: 600px) {
+  .saved-of > div {
+    grid-template-columns: minmax(0, 1fr) 40px;
+    row-gap: 6px;
+  }
+
+  .saved-of dt {
+    grid-column: 1 / -1;
+  }
+}
+
 .saved-of dd {
   display: contents;
 }

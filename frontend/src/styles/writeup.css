@@ -130,6 +130,35 @@
   color: var(--s-agent);
 }
 
+/* A side note, such as a design tested and dropped: set apart from the main line of the
+   text by a dotted frame, in the body's own size. */
+.writeup .side-box {
+  margin: 36px 0 44px;
+  padding: 4px 30px 10px;
+  border: 2px dotted var(--ink-faint);
+  border-radius: var(--radius);
+}
+
+.writeup .side-box h4 {
+  margin-top: 26px;
+}
+
+/* On a phone the frame keeps a narrow margin, and a long headline wraps inside it. */
+@media (max-width: 600px) {
+  .writeup .side-box {
+    padding: 2px 16px 8px;
+  }
+
+  .writeup .side-box .top span {
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .writeup .side-box .final-design {
+    flex-wrap: wrap;
+  }
+}
+
 /* Diagrams run a little wider than the text, on their own ground. */
 .writeup .diagram {
   display: block;

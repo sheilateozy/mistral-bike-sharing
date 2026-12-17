@@ -1659,12 +1659,11 @@ def test_the_agent_chooses_each_move_a_failed_run_has_none_and_a_late_one_is_bei
     expect(
         section.get_by_text(
             re.compile(
-                r"^Choosing the bike move itself, the agent saves about\s*70%\s*more riders$"
+                r"^The agent saves\s*70%\s*more riders when it chooses the bike move itself$"
             )
         )
     ).to_be_visible()
     expect(section.get_by_role("definition")).to_have_text(
-        [re.compile(r"^95 of 289 riders saved$"), re.compile(r"^161 of 289 riders saved$")]
+        [re.compile(r"^161 of 289 riders saved$"), re.compile(r"^95 of 289 riders saved$")]
     )
-    expect(section).to_contain_text("Given a proposed move, the agent kept it 110 of 110 times.")
-    expect(section).to_contain_text("Final designThe agent chooses the bike move")
+    expect(section).to_contain_text("Design decision:The agent chooses the bike move itself")

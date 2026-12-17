@@ -175,21 +175,54 @@ It decides 2 things:
 The agent has 3 tools:
 
 - `query_data` runs a read-only SQL query on the curated bike-share database. The agent
-  writes the query itself, so it can pull any data and run any calculation it needs. I
-  didn't limit it to a few preset calculations, because the database holds many kinds of
-  data (bikes and free docks, recent trips, truck moves, nearby stations, weather,
-  holidays), and no preset list could cover every question a station raises.
-- `web_search` searches the web, through Exa. I chose Exa because it takes a cutoff date:
-  it returns only pages published before that date. That makes it useful for eval cases on
+  writes the query itself, so it can pull any data and run any calculation it needs, across
+  any tables.
+
+  The alternative was a few tools that each return a predetermined calculation. I decided
+  against limiting the agent to those, because the database holds many kinds of data
+  (bikes and free docks; pick-ups and returns, per hour and per 15 minutes; truck moves;
+  whether the station is open and lets riders take or return bikes; what riders wanted
+  while it was empty or full; nearby stations and how empty or full they were; trips over
+  the whole network; each station's name, place and number of docks; the calendar and
+  holidays; past weather). No predetermined tools could cover every analysis that might
+  help the agent.
+
+  The runs show the agent using this freedom. In 226 runs on the development days, on
+  Mistral Large 4, it wrote 1,078 queries. 2 in 3 joined tables, and between them they read
+  every table. Most pull rows for the agent to read, though: few work out sums or averages.
+- `web_search` searches the web, through Exa. I chose Exa because it takes a cutoff date and
+  returns only pages published before that date. That makes it useful for eval cases on
   past dates.
-- `submit_decision`: the agent ends by calling it, with its decision in a predetermined,
-  structured format and a free-text reason field, where it must cite every claim it makes.
+- `submit_decision`: the agent ends by calling this, with its decision and a free-text reason field, where it must cite every claim it makes.
 
 #### Citations
 
-Each tool call gets a label: `[q1]` for a database query, and `[w1]` for a page a web search
-found. In its reason, the agent puts the label right after the fact it backs, so each fact
-can be traced on the [_Agent runs_](?page=hours) tab.
+Each tool call gets a citation label: `[q1]` for a database query, and `[w1]` for a page a
+web search found. In the reason field of `submit_decision`, the agent must put the citation
+label right after the fact it backs.
+
+[[aside]]
+
+#### A design I tested and dropped
+
+At first, code proposed each bike move, and the agent only decided whether to keep or change
+it. The code took Timestral's forecasts, tried every number of bikes to add or remove, and kept
+the one that should turn away the fewest riders.
+
+Research backs this idea. LLMs are poor at working out amounts themselves: in
+[Large Language Newsvendor](https://arxiv.org/abs/2512.12552) (2025), LLMs ordered too much or
+too little stock, and GPT-4 drifted away from the right formula. And in
+[AI Agents for Inventory Control](https://arxiv.org/abs/2602.12631) (2026), an LLM that saw a
+calculation's order and could override it did better than the calculation alone, and better
+than the LLM alone.
+
+However, this design made the agent very cautious: it kept the proposed bike move in 110 of
+110 runs. That made me curious. Could the agent do better if it had the wider job of choosing
+the bike move itself?
+
+[[test:proposal]]
+
+[[/aside]]
 
 #### Does it act on news that matters, and only that?
 
@@ -221,30 +254,6 @@ spot check, not a rate. The test is in `src/velib/evals/experiments/report_cases
 Each run starts knowing nothing. So it leaves a note of at most
 150 words for the next run at that station.
 
-#### Why the agent chooses the bike move itself
-
-My first design had a calculation propose each bike move, and the agent keep or change it. I
-tested that against an agent that chooses the bike move itself, from the forecast,
-the database and the web.
-
-To score a bike move, I replay the real day and count the riders who would have found a bike
-or a free dock because of it. Part of that is an estimate: nobody records a rider who
-came to an empty station and found no bike, or to a full one and found no dock. So for the
-minutes a station was empty or full, I assume riders came at the station's usual rate.
-
-On 8 and 10 December, at the 10 stations, each agent ran once on Mistral Large 4. With no
-bike moves at all, an estimated 289 riders would have been turned away.
-
-[[test:proposal]]
-
-The agent given a proposal kept it every time, so the proposal didn't add a second
-opinion: the agent just followed it.
-
-This is a small test: 2 development days, and 1 run of each agent. If hidden riders are half
-the estimate, the proposed bike move does slightly better: 73 riders saved, against 66
-choosing alone. It doesn't show that the agent beats a simple rule. The test is in
-`src/velib/evals/experiments/proposal/`.
-
 ## How it's checked
 
 Each question has its own section on the [_Evaluation scores_](?page=scores) tab, with the numbers
@@ -267,8 +276,10 @@ returns, 1 to 3 hours ahead. Its range is honest: the real number falls inside t
 #### Do the bike moves save riders?
 
 Each bike move is replayed against the real day, and compared
-with no bike move at all. Part of the count is an estimate, as
-[Why the agent chooses the bike move itself](#why-the-agent-chooses-the-bike-move-itself) explains.
+with no bike move at all. Part of the count is an estimate:
+nobody records a rider who came to an empty station and found no bike, or to a full one and
+found no dock. So for the minutes a station was empty or full, I assume riders came at the
+station's usual rate.
 `<riders saved on the development days: to come>`
 
 #### Is the agent's reasoning sound?
@@ -282,13 +293,13 @@ the agent found. `<results: to come>`
 
 Each test sits beside the choice it settled.
 
-| Choice                                                       | Test                                                                  | Result                                                                                                |
-| ------------------------------------------------------------ | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Covariates in the forecast                                   | With and without, 525 past hours                                      | Pick-ups and returns about 2% more accurate; no gain on bikes                                         |
-| The agent chooses the bike move, with no calculated proposal | Both ways, 8 and 10 December, 1 run each                              | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate                     |
-| The agent reads the web for events                           | 5 made-up events, each in 2 versions, 3 runs each, on Claude Opus 5.5 | 15 of 15 changed the bike move for an event that matters; 15 of 15 left it alone for one that doesn't |
-| The agent reports only what the operator should act on       | 5 hours, 1 with a planted fault, 3 runs each, on Claude Opus 5.5      | 15 of 15 right                                                                                        |
-| `<more to come>`                                             |                                                                       |                                                                                                       |
+| Choice                                                                                                              | Test                                                                  | Result                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Covariates in the forecast                                                                                          | With and without, 525 past hours                                      | Pick-ups and returns about 2% more accurate; no gain on bikes                                         |
+| The agent chooses the bike move itself ([tested and dropped](#a-design-i-tested-and-dropped): a proposed bike move) | Both ways, 8 and 10 December, 1 run each                              | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate                     |
+| The agent reads the web for events                                                                                  | 5 made-up events, each in 2 versions, 3 runs each, on Claude Opus 5.5 | 15 of 15 changed the bike move for an event that matters; 15 of 15 left it alone for one that doesn't |
+| The agent reports only what the operator should act on                                                              | 5 hours, 1 with a planted fault, 3 runs each, on Claude Opus 5.5      | 15 of 15 right                                                                                        |
+| `<more to come>`                                                                                                    |                                                                       |                                                                                                       |
 
 ## System design
 

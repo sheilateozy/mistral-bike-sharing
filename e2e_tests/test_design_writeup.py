@@ -42,7 +42,9 @@ def test_riders_saved_is_set_apart_as_a_callout(
 ) -> None:
     """The business metric stands out from the paragraphs around it."""
     page.goto(f"{base_url}/{PAGE}")
-    callout = page.get_by_role("article").get_by_role("complementary")
+    callout = (
+        page.get_by_role("article").get_by_role("complementary").filter(has_text="riders saved")
+    )
     expect(callout).to_have_count(1)
     expect(callout).to_contain_text("riders saved")
 
@@ -77,8 +79,8 @@ def test_a_section_link_opened_directly_lands_on_its_heading(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """A section link pasted into a new tab opens at that section, below every diagram."""
-    page.goto(f"{base_url}/{PAGE}#why-the-agent-chooses-the-bike-move-itself")
-    target = page.get_by_role("heading", level=4, name="Why the agent chooses the bike move itself")
+    page.goto(f"{base_url}/{PAGE}#a-design-i-tested-and-dropped")
+    target = page.get_by_role("heading", level=4, name="A design I tested and dropped")
     expect(target).to_be_in_viewport()
     page.wait_for_load_state("networkidle")
     expect(target).to_be_in_viewport()
@@ -122,12 +124,10 @@ def test_a_link_to_a_section_scrolls_to_its_heading(
 ) -> None:
     """Headings carry GitHub-style anchors, and a link to one lands on it."""
     page.goto(f"{base_url}/{PAGE}")
-    target = page.get_by_role("heading", level=4, name="Why the agent chooses the bike move itself")
-    expect(target).to_have_attribute("id", "why-the-agent-chooses-the-bike-move-itself")
+    target = page.get_by_role("heading", level=4, name="A design I tested and dropped")
+    expect(target).to_have_attribute("id", "a-design-i-tested-and-dropped")
     expect(target).not_to_be_in_viewport()
-    page.get_by_role("article").get_by_role(
-        "link", name="Why the agent chooses the bike move itself"
-    ).first.click()
+    page.get_by_role("article").get_by_role("link", name="tested and dropped").first.click()
     expect(target).to_be_in_viewport()
 
 
@@ -168,10 +168,17 @@ def test_each_design_test_sits_in_the_write_up_beside_its_choice(
     covariates = article.get_by_role("figure", name="Timestral with or without covariates")
     expect(covariates).to_contain_text("Design decision:Use covariates")
     proposal = article.get_by_role("figure", name="Agent with or without a proposed bike move")
-    expect(proposal).to_contain_text("Design decision:The agent chooses the bike move")
-    # The rule set before the runs wasn't met, and the figure says so beside the numbers.
-    expect(proposal).to_contain_text("73 riders saved against 66")
-    expect(proposal).to_contain_text("this isn't proof that it is better")
+    expect(proposal).to_contain_text("Design decision:The agent chooses the bike move itself")
+    expect(proposal).to_contain_text(
+        re.compile(r"The agent saves\s*70%\s*more riders when it chooses the bike move itself")
+    )
+    expect(proposal.get_by_role("term")).to_have_text(
+        [
+            "Agent chooses the bike move itself",
+            "Agent given a proposed bike move, asked to keep or change it",
+        ]
+    )
+    expect(proposal).not_to_contain_text("Each bar is")
     # Each sits in the section of the text that makes its choice.
     heading_before = """figure => {
         let node = figure.previousElementSibling;
@@ -179,7 +186,13 @@ def test_each_design_test_sits_in_the_write_up_beside_its_choice(
         return node?.id;
     }"""
     assert covariates.evaluate(heading_before) == "what-the-covariates-add"
-    assert proposal.evaluate(heading_before) == "why-the-agent-chooses-the-bike-move-itself"
+    # The proposal test is a side note in its own box, right after Citations.
+    box = article.get_by_role("complementary", name="Side note")
+    expect(box).to_have_count(1)
+    expect(box.get_by_role("heading", level=4)).to_have_text("A design I tested and dropped")
+    expect(box.get_by_role("figure")).to_have_count(1)
+    expect(box).to_contain_text("110 of 110")
+    assert box.evaluate(heading_before) == "citations"
 
 
 def test_the_contents_open_from_a_button_and_jump_to_a_section(
