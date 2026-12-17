@@ -245,18 +245,19 @@ View each metric's score on the [_Evaluation scores_](?page=scores) tab.
 #### Is Timestral's forecast accurate?
 
 **Forecast numbers:** Timestral is compared with a simple baseline: the station's usual
-pattern for that hour, on the same kind of day. The score is how much less Timestral misses
-by.
+pattern for that hour, on the same kind of day.
 
 **Forecast ranges:** how often the real number falls inside Timestral's ranges.
 
-#### Do the bike moves save riders?
+#### Do the agent's proposed bike moves save riders?
 
-Each bike move is replayed against the real day, and compared
-with no bike move at all. Part of the count is an estimate:
-nobody records a rider who came to an empty station and found no bike, or to a full one and
-found no dock. So for the minutes a station was empty or full, I assume riders came at the
-station's usual rate.
+A rider is saved when a bike move gives them a bike or a free dock that they would not have
+found otherwise. Each of the agent's proposed bike moves is replayed against the real day.
+
+Part of the replay is an estimate: nobody records a rider who came to an empty station and
+found no bike, or to a full one and found no dock. So for the minutes a station was empty or
+full, I assume riders came at the station's usual rate. It's the same hidden-rider problem as
+in [Where pick-ups and returns come from](#where-pick-ups-and-returns-come-from).
 
 #### Is the agent's reasoning sound?
 
