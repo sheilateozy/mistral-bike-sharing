@@ -1,7 +1,7 @@
 [project]
 name = "e2e-tests"
 version = "0.1.0"
-description = "Browser tests and proof videos of the activity page."
+description = "Browser tests of the activity page."
 requires-python = ">=3.14"
 dependencies = [
     "playwright>=1.66.0",

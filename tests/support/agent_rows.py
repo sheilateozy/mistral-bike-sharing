@@ -3,7 +3,7 @@
 import datetime
 import decimal
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import sqlalchemy.ext.asyncio
@@ -114,12 +114,6 @@ def station_status(station_id: int, ts: datetime.datetime, **changed: object) ->
         "readings_empty": 0,
         "readings_full": 0,
     } | changed
-
-
-def stepping_clock(start: datetime.datetime) -> Callable[[], datetime.datetime]:
-    """A clock for tests: each call returns a time one second after the last."""
-    ticks = iter(range(1_000_000))
-    return lambda: start + datetime.timedelta(seconds=next(ticks))
 
 
 def forecast_run(run_id: uuid.UUID, as_of: datetime.datetime, **changed: object) -> Row:

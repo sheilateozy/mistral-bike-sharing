@@ -80,11 +80,6 @@ def per_station_clock(max_step: int = DEFAULT_MAX_STEP) -> int:
     return max_step * sum(len(levels) for levels in KEPT_LEVELS.values())
 
 
-def expected_rows(clocks: int, stations: int, max_step: int = DEFAULT_MAX_STEP) -> int:
-    """How many `forecasts` rows `clocks` whole clocks of `stations` stations add."""
-    return clocks * stations * per_station_clock(max_step)
-
-
 def group_clocks(names: Sequence[str]) -> tuple[dict[datetime.datetime, dict[str, str]], int]:
     """The forecast files' names grouped by clock, oldest first: clock -> group -> name.
 

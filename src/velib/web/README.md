@@ -8,7 +8,6 @@ A read-only web page that shows what the hourly agent did and how well it did it
 
 The Agent runs tab has two views:
 
-
 - **The hour view is for the operator.** One laptop screen per hour: a map of the ten stations and a card for each station with a move, a report to act on, or an anomaly the agent looked at, with the move (add or remove bikes, how many, by when, or no move), the agent's reason, and each report with what to do about it. A card and its map dot share a marker: the move's colour, and the station's rank on the hour's need list. A run that failed shows as a card with no move. A listed station whose run hasn't answered yet shows as a pending card. A click on a card shows more of its text. A missed hour shows as missed. Above the map, a running total shows the riders saved from the week's first day to the end of this hour.
 - **The trace view is for the engineer.** Click a card's "View trace" to open the run: model, effort, turns, run time and cost on top; then the instructions, the context, each thinking turn and tool call (its objective, input, output, time and errors), and the final answer. Citations such as `[q1]` and `[w1]` in a reason open the cited call's box under the final answer. The left and right arrow keys step to the same station's other runs.
 
@@ -88,7 +87,7 @@ Every route is a GET under `/api`. `NAME` is `development` or `live`. The live w
 
 ## Map
 
-`frontend/src/hour/map/paris.json` is drawn from Paris open data (districts, and the Seine and canals), credited "Ville de Paris, ODbL". `scripts/page/build_paris_map.py` rebuilds it. No map service or account is needed.
+`frontend/src/hour/map/paris.json` is drawn from two Paris open datasets, [arrondissements](https://opendata.paris.fr/explore/dataset/arrondissements/) and [voies d'eau](https://opendata.paris.fr/explore/dataset/plan-de-voirie-voies-deau/), credited "Ville de Paris, ODbL". No map service or account is needed.
 
 ## In the cloud
 

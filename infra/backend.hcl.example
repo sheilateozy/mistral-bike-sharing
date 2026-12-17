@@ -1,4 +1,4 @@
 # Copy to backend.hcl (which Git ignores) and put in the name of your state bucket.
 # Create that bucket once, by hand, before the first `terraform init`.
-# The README has the command.
+# RUNNING.md has the command.
 bucket = "YOUR-PROJECT-ID-tfstate"

@@ -360,67 +360,6 @@ def test_check_logins_passes_the_station_login_and_fails_one_that_reads_more(
     assert check_logins.passes_the_start_up_check(url) == station_like
 
 
-# How a retired login is set up in each case below, and whether check_logins passes it.
-RETIRED_CASES = {
-    "gone": (None, True),
-    "bare": ("", True),
-    "member": ("IN ROLE agent_rw", False),
-    # A role with no rights at all: the membership alone must fail the check.
-    "empty_group": ("IN ROLE test_retired_group", False),
-    "column": ("GRANT SELECT (station_id) ON agent.decisions TO {login}", False),
-    "write": ("GRANT INSERT ON public.stations TO {login}", False),
-    "view": ("GRANT SELECT ON asof.needs TO {login}", False),
-    # Rights only a whole table carries: no column grant stands in for them.
-    "delete": ("GRANT DELETE ON agent.decisions TO {login}", False),
-    "truncate": ("GRANT TRUNCATE ON public.stations TO {login}", False),
-    # Write paths outside tables and views.
-    "sequence": ("GRANT UPDATE ON SEQUENCE public.backfill_log_id_seq TO {login}", False),
-    "create": ("GRANT CREATE ON SCHEMA agent TO {login}", False),
-}
-
-
-@pytest.mark.parametrize(("case", "passes"), [(c, ok) for c, (_, ok) in RETIRED_CASES.items()])
-def test_check_logins_passes_a_retired_login_only_with_no_role_and_no_privilege(
-    migrator: sqlalchemy.Engine, case: str, *, passes: bool
-) -> None:
-    check_logins = _check_logins()
-    retired = f"test_retired_{case}"
-    setup = RETIRED_CASES[case][0]
-    with migrator.begin() as connection:
-        connection.execute(sqlalchemy.text(f"DROP ROLE IF EXISTS {retired}"))
-        if not connection.scalar(
-            sqlalchemy.text("SELECT count(*) FROM pg_roles WHERE rolname = 'test_retired_group'")
-        ):
-            connection.execute(sqlalchemy.text("CREATE ROLE test_retired_group NOLOGIN"))
-        if setup is not None:
-            member_of = setup if setup.startswith("IN ROLE") else ""
-            connection.execute(sqlalchemy.text(f"CREATE ROLE {retired} LOGIN {member_of}"))
-            if setup.startswith("GRANT"):
-                connection.execute(sqlalchemy.text(setup.format(login=retired)))
-    # Asked as a login like `agent`, the one check_logins already connects as.
-    url = sqlalchemy.make_url(make_login(migrator, "test_retired_checker", "agent_rw"))
-    try:
-        with psycopg.connect(
-            url.set(drivername="postgresql").render_as_string(hide_password=False)
-        ) as checker:
-            results = check_logins.retired_login_checks(checker, (retired,))
-    finally:
-        with migrator.begin() as connection:
-            connection.execute(sqlalchemy.text("DROP ROLE IF EXISTS test_retired_checker"))
-            if setup is not None and setup.startswith("GRANT"):
-                revoke = setup.replace("GRANT", "REVOKE", 1).replace(" TO ", " FROM ")
-                connection.execute(sqlalchemy.text(revoke.format(login=retired)))
-            connection.execute(sqlalchemy.text(f"DROP ROLE IF EXISTS {retired}"))
-
-    assert results
-    assert all(retired in name for name, _ in results)
-    assert all(ok for _, ok in results) == passes, results
-
-
-def test_check_logins_checks_the_two_retired_logins_by_default() -> None:
-    assert _check_logins().RETIRED_LOGINS == ("llm", "llm_replay")
-
-
 def _tool_text_examples() -> list[str]:
     """Every SQL example in the `query_data` text."""
     return re.findall(r"```sql\n(.*?)```", TOOL_TEXT, re.DOTALL)
