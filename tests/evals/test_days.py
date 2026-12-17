@@ -8,10 +8,13 @@ from typing import Any
 import pytest
 import sqlalchemy
 import sqlalchemy.ext.asyncio
+import structlog.testing
 
 from tests.agent.job import scene
 from tests.agent.job.models import StationModels
+from tests.agent.job.test_command import MARKER, _said_anywhere, wiring
 from tests.agent.review.fakes import ListedSearch, pages
+from tests.support.agent_rows import save
 from velib.agent import tables
 from velib.agent.job.__main__ import Opened
 from velib.agent.job.run import Tools
@@ -21,6 +24,7 @@ from velib.evals import days
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
 HOUR = datetime.timedelta(hours=1)
+__all__ = ["wiring"]  # a fixture, found by its name
 # The scene's clock, 1 December at 14:00 in Paris, is the only one with a forecast.
 DAYS = [datetime.date(2026, 12, 1), datetime.date(2026, 12, 2)]
 LABELS = ["try-2026-12-01", "try-2026-12-02"]
@@ -144,3 +148,89 @@ async def test_a_day_that_breaks_stops_there_unscored_and_the_other_goes_on(
     assert broken == [LABELS[0]]
     assert (ran.count(LABELS[0]), ran.count(LABELS[1])) == (1, 24)
     assert steps == [("judged", LABELS[1]), ("scored", LABELS[1])]
+
+
+async def test_only_this_labels_own_finished_replay_hours_are_skipped(
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    steps: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Not an older set's, not a live one's, and not one left "running" by a stopped pod."""
+    first = datetime.datetime(2026, 11, 30, 23, tzinfo=datetime.UTC)
+    rows = [
+        (first, "replay", LABELS[0], "ok"),
+        (first + HOUR, "replay", "older-2026-12-01", "ok"),
+        (first + 2 * HOUR, "live", None, "ok"),
+        (first + 3 * HOUR, "replay", LABELS[0], "running"),
+    ]
+    await save(
+        session_factory,
+        tables.AgentHour,
+        [
+            {
+                "hour_id": uuid.uuid4(),
+                "clock": clock,
+                "run_kind": kind,
+                "label": label,
+                "status": status,
+                "started_at": clock,
+            }
+            for clock, kind, label, status in rows
+        ],
+    )
+    ran: list[datetime.datetime] = []
+
+    async def hour(clock: datetime.datetime, **_kwargs: Any) -> None:
+        ran.append(clock)
+
+    monkeypatch.setattr(days, "run_hour", hour)
+
+    await days.run_days(DAYS[:1], "try", opened(session_factory, engine, StationModels()))
+
+    assert ran == [first + step * HOUR for step in range(1, 24)]
+    assert len(steps) == 2
+
+
+async def _none_finished(_sessions: Any, _label: str) -> set[datetime.datetime]:
+    return set()
+
+
+@pytest.mark.usefixtures("wiring", "steps")
+async def test_the_command_searches_each_hour_up_to_its_own_clock_and_judges_after_the_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cutoffs: dict[datetime.datetime, datetime.datetime | None] = {}
+
+    async def hour(clock: datetime.datetime, *, tools: Tools, **_kwargs: Any) -> None:
+        assert tools.judge_run is None
+        backend: Any = tools.search_for(clock)
+        cutoffs[clock] = backend._published_before
+
+    monkeypatch.setattr(days, "run_hour", hour)
+    monkeypatch.setattr(days, "_finished", _none_finished)
+    monkeypatch.setattr(scene, "STATIONS", (1, 2))  # the wiring's stations
+
+    assert await days._main(DAYS, "try") == 0
+    assert len(cutoffs) == 48
+    assert all(cutoff == clock for clock, cutoff in cutoffs.items())
+
+
+@pytest.mark.usefixtures("wiring", "steps")
+async def test_the_command_exits_1_when_a_day_broke_and_never_logs_the_errors_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def hour(_clock: datetime.datetime, *, run_set: Any, **_kwargs: Any) -> None:
+        if run_set.label == LABELS[0]:
+            raise RuntimeError(MARKER)
+
+    monkeypatch.setattr(days, "run_hour", hour)
+    monkeypatch.setattr(days, "_finished", _none_finished)
+    monkeypatch.setattr(scene, "STATIONS", (1, 2))
+
+    with structlog.testing.capture_logs() as logs:
+        assert await days._main(DAYS, "try") == 1
+
+    (failed,) = [line for line in logs if line["event"] == "day_failed"]
+    assert (failed["label"], failed["error_type"]) == (LABELS[0], "RuntimeError")
+    assert not _said_anywhere(logs, MARKER)

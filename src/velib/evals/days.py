@@ -5,9 +5,9 @@ other, so each run reads the notes of the hours before it; nothing carries over 
 day before. As soon as a day's last hour is done, its runs are judged and its score rows
 written, whatever the other days are doing.
 
-One process runs them all, on one query runner: the agent's login may hold only 5
-connections, and the runner's cap on queries at once is what keeps the days together
-under it, and the database free for the collector.
+One process runs them all, on one query runner: the login of the agent's own queries may
+hold only 5 connections, and the runner's cap on queries at once keeps all the days
+together under it, and the database free for the collector.
 
 Run again with the same label, it carries on: an hour that finished keeps its answers, and
 a run that has its judges' rows isn't judged again. A day whose job breaks stops there,
@@ -77,7 +77,8 @@ async def _run_day(
             await judges.judge_set(
                 opened.sessions, make_asker, run_kind=run_set.run_kind, label=label
             )
-        await write.write_scores(opened.sessions, run_set, opened.stations)
+            # Here too: scoring reads a lot, and the other days' hours need the connections.
+            await write.write_scores(opened.sessions, run_set, opened.stations)
     except Exception as error:  # noqa: BLE001 - one day's failure must not stop the others; its text can hold the database's address
         log_failure("day_failed", error, label=label)
         return False
