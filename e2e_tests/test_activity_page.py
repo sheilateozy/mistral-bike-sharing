@@ -1562,7 +1562,7 @@ def test_the_day_strip_opens_a_day_and_the_arrows_run_on_across_midnight(
     with page.expect_request(re.compile(r"/scores\?.*day=2026-12-10")):
         page.get_by_role("link", name="Evaluation scores").click()
     expect(days.nth(5)).to_have_attribute("aria-current", "date")
-    page.get_by_role("link", name="Agent decisions").click()
+    page.get_by_role("link", name="Agent runs").click()
 
     # The live week, from fake answers: the newest day with runs opens on its last run.
     page.get_by_role("button", name="Live runs", exact=True).click()
@@ -1653,9 +1653,9 @@ def test_the_agent_chooses_each_move_a_failed_run_has_none_and_a_late_one_is_bei
     assert tones == ["still", "still"]
     page.unroute_all(behavior="ignoreErrors")
 
-    # Why this design: the agent with or without a proposed move, from proposal.json.
-    page.get_by_role("link", name="Why this design").click()
-    section = page.get_by_role("region", name="Agent with or without a proposed move")
+    # The Design tab: the agent with or without a proposed move, from proposal.json.
+    page.get_by_role("link", name="Design", exact=True).click()
+    section = page.get_by_role("figure", name="Agent with or without a proposed move")
     expect(
         section.get_by_text(
             re.compile(r"^Choosing the move itself, the agent saves about\s*70%\s*more riders$")

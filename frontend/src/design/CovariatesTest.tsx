@@ -2,25 +2,15 @@
  * The covariate test: Timestral's forecasts with covariates against the same ones without.
  * Its figures are in covariates.json, written by `python -m velib.evals.forecast.covariates`.
  */
-import { Metric } from "../common/Metric.tsx";
 import found from "./covariates.json";
 import { FinalDesign } from "./FinalDesign.tsx";
+import { TestFigure } from "./TestFigure.tsx";
 
 const SERIES = [
   { key: "pickups", name: "Pick-ups" },
   { key: "returns", name: "Returns" },
   { key: "bikes", name: "Bikes docked" },
 ] as const;
-
-const COVARIATES = [
-  { name: "Calendar", what: "Weekends, public and school holidays" },
-  { name: "Weather", what: "Rain, temperature, wind" },
-  { name: "Closures", what: "This station or its neighbours shut" },
-  {
-    name: "Recent activity",
-    what: "Trips across Paris; how long nearby stations were empty or full",
-  },
-];
 
 /**
  * How much smaller a series' average miss is with covariates, in whole percent; null when
@@ -33,26 +23,13 @@ function gainOf(key: (typeof SERIES)[number]["key"]): number | null {
   return Math.round((extra_miss_without / without.average_miss) * 100);
 }
 
+/** The covariate test's result, as a figure in the write-up beside the covariates' table. */
 export function CovariatesTest() {
   const rows = SERIES.map(({ key, name }) => ({ key, name, gain: gainOf(key) }));
   const gains = rows.flatMap((row) => (row.gain === null ? [] : [row.gain]));
   const typical = Math.round(gains.reduce((sum, gain) => sum + gain, 0) / gains.length);
   return (
-    <Metric
-      id="covariates"
-      name="Timestral with or without covariates"
-      question="These are the main covariate types used:"
-      how={
-        <dl className="types">
-          {COVARIATES.map((each) => (
-            <div key={each.name}>
-              <dt>{each.name}</dt>
-              <dd>{each.what}</dd>
-            </div>
-          ))}
-        </dl>
-      }
-    >
+    <TestFigure name="Timestral with or without covariates">
       <p className="top lead wide">
         <span>With covariates, forecasts are about</span>
         <b>{typical}%</b>
@@ -71,6 +48,6 @@ export function CovariatesTest() {
         ))}
       </dl>
       <FinalDesign>Use covariates</FinalDesign>
-    </Metric>
+    </TestFigure>
   );
 }

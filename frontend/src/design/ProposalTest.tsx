@@ -3,10 +3,10 @@
  * agent choosing the move itself, on the same days and stations. Its figures are in
  * proposal.json, written by the experiment command.
  */
-import { Metric } from "../common/Metric.tsx";
 import { dayName } from "../lib/time.ts";
 import { FinalDesign } from "./FinalDesign.tsx";
 import found from "./proposal.json";
+import { TestFigure } from "./TestFigure.tsx";
 
 const WAYS = [
   { key: "with_proposal", name: "Given a proposed move" },
@@ -20,6 +20,7 @@ function inWords(n: number): string {
   return WORDS[n] ?? String(n);
 }
 
+/** The proposal test's result, as a figure in the write-up beside the choice it settled. */
 export function ProposalTest() {
   const total = found.turned_away_with_no_moves;
   const given = found.with_proposal;
@@ -27,12 +28,7 @@ export function ProposalTest() {
   const more = Math.round(((alone.saved - given.saved) / given.saved) * 100);
   const days = found.days.map((day) => dayName(day).split(" ").slice(1).join(" ")).join(" and ");
   return (
-    <Metric
-      id="proposal"
-      name="Agent with or without a proposed move"
-      question="Should the agent start from a calculated move and keep or change it, or choose the move itself?"
-      how={<p>We ran the same hours both ways and counted the riders each one saved.</p>}
-    >
+    <TestFigure name="Agent with or without a proposed move">
       <p className="top lead wide breaks">
         <span>Choosing the move itself, the agent saves about</span>
         <b>{more}%</b>
@@ -67,10 +63,10 @@ export function ProposalTest() {
           /^./,
           (c) => c.toUpperCase(),
         )}{" "}
-        At half our estimate of hidden riders, the proposed move does slightly better:{" "}
+        At half the estimate of hidden riders, the proposed move does slightly better:{" "}
         {Math.round(given.saved_at_half)} riders saved against {Math.round(alone.saved_at_half)}.
       </p>
       <FinalDesign>The agent chooses the move</FinalDesign>
-    </Metric>
+    </TestFigure>
   );
 }

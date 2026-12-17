@@ -1,0 +1,172 @@
+/* ---------- Design: the write-up ----------
+   One reading column on the page's ground: Fraunces headings, Figtree text, quiet tables
+   with rules and no boxes. The one callout, the business metric, sits on a lighter ground
+   with the agent's cream bar beside it. */
+
+.writeup {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 56px 32px 0;
+  font-size: 17px;
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+.writeup h1 {
+  margin: 0 0 28px;
+  font: 500 48px / 1.1 var(--serif);
+  letter-spacing: -0.015em;
+}
+
+.writeup h2 {
+  margin: 72px 0 18px;
+  font: 500 32px / 1.2 var(--serif);
+  letter-spacing: -0.01em;
+  scroll-margin-top: 24px;
+}
+
+.writeup h3 {
+  margin: 44px 0 12px;
+  font: 500 22px / 1.3 var(--serif);
+  scroll-margin-top: 24px;
+}
+
+.writeup p,
+.writeup ul,
+.writeup ol {
+  margin: 0 0 18px;
+}
+
+.writeup ul,
+.writeup ol {
+  padding-left: 24px;
+}
+
+.writeup li + li {
+  margin-top: 8px;
+}
+
+.writeup li::marker {
+  color: var(--ink-faint);
+}
+
+.writeup strong {
+  font-weight: 600;
+}
+
+.writeup a {
+  color: var(--s-code);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.writeup a:hover {
+  color: var(--ink);
+}
+
+.writeup code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--raise);
+  font-family: var(--mono);
+  font-size: 0.82em;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.writeup pre {
+  margin: 0 0 22px;
+  padding: 16px 20px;
+  border-radius: var(--radius);
+  background: var(--ground-deep);
+  overflow-x: auto;
+}
+
+.writeup pre code {
+  padding: 0;
+  background: none;
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-wrap: normal;
+}
+
+/* The business metric: inside a dotted outline, so a reviewer can't miss what the agent is
+   scored on, without the weight of a filled box. */
+.writeup .callout {
+  margin: 36px 0 40px;
+  padding: 24px 30px;
+  border: 2px dotted var(--ink-faint);
+  border-radius: var(--radius);
+  font-size: 19px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.writeup .callout p {
+  margin: 0;
+}
+
+.writeup .callout strong {
+  font-weight: 600;
+  color: var(--s-agent);
+}
+
+/* Diagrams run a little wider than the text, on their own ground. */
+.writeup .diagram {
+  display: block;
+  width: min(940px, calc(100vw - 48px));
+  max-width: none;
+  height: auto;
+  margin: 32px 50% 32px;
+  transform: translateX(-50%);
+  border-radius: var(--radius);
+}
+
+/* Quiet tables: rules between rows, no boxes. */
+.writeup .table-scroll {
+  margin: 8px 0 26px;
+  overflow-x: auto;
+}
+
+.writeup table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.writeup th,
+.writeup td {
+  padding: 10px 14px 10px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.writeup th {
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.writeup td:first-child {
+  color: var(--ink);
+}
+
+/* A design test's result, set in the text: named in the heading face, between hairlines. */
+.writeup .test-figure {
+  margin: 36px 0 40px;
+  padding: 28px 0 32px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.writeup .test-figure figcaption {
+  margin-bottom: 18px;
+  font: 500 21px / 1.3 var(--serif);
+  color: var(--ink-soft);
+}
+
+.writeup .test-figure p {
+  margin: 0 0 12px;
+}
