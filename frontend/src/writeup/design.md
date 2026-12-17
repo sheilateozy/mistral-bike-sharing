@@ -239,21 +239,14 @@ I evaluate the agent in 2 ways:
 
 ### A. Checks on every agent run
 
-Each check has its own section on the [_Evaluation scores_](?page=scores) tab, with the numbers
-for every day the agent has run.
-
-Before the take-home week, the agent was run on development days, 5 to 11 December 2026.
-Because every run starts fresh, all the hours of a day ran independently, at the same time.
-Every setting and instruction was worked out on days that include them, so they are not a
-test set.
+View each metric's score on the [_Evaluation scores_](?page=scores) tab.
 
 #### Is Timestral's forecast accurate?
 
-Timestral is compared with the station's usual pattern: the
-average for that hour on the same kind of day. On the 22 development days (20 November to
-11 December), it misses by 5 to 9% less on bikes, and 11 to 12% less on pick-ups and
-returns, 1 to 3 hours ahead. Its range is honest: the real number falls inside the 90% range
-89 to 90% of the time.
+Timestral is compared with the station's usual pattern: the average for that hour on the same
+kind of day. The score is how much less Timestral misses by, 1 to 3 hours ahead, for bikes,
+pick-ups and returns. A second score checks its ranges: how often the real number falls
+inside each one.
 
 #### Do the bike moves save riders?
 
@@ -262,14 +255,13 @@ with no bike move at all. Part of the count is an estimate:
 nobody records a rider who came to an empty station and found no bike, or to a full one and
 found no dock. So for the minutes a station was empty or full, I assume riders came at the
 station's usual rate.
-`<riders saved on the development days: to come>`
 
 #### Is the agent's reasoning sound?
 
 Every run is read by 2 judges on Claude, a different model family from the
 agent. _Groundedness_ checks each claim against the source it cites.
 _Agent judgement_ reads the whole trace, and asks whether each decision follows from what
-the agent found. `<results: to come>`
+the agent found.
 
 ### B. Curated test sets for each design choice
 
