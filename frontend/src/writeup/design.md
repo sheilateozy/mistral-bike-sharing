@@ -172,14 +172,19 @@ It decides 2 things:
   station or blocked access. If abnormal trips brought the agent to this station, it must
   also diagnose them: abnormal demand, nothing out of the ordinary, or no explanation found.
 
-To find what the forecast can't know, it has 2 tools:
+The agent has 3 tools:
 
 - `query_data` runs 1 read-only SQL query, which the agent writes itself, on 9 views of the
   bike-share database.
 - `web_search` searches the web, through Exa.
+- `submit_decision`: the agent ends by calling it, with its decision in a predetermined,
+  structured format and a free-text reason field where it cites every claim it makes.
 
-It ends by calling `submit_decision`, whose fields are fixed, so every answer has the same
-shape.
+#### Citations
+
+Each tool call gets a label: `[q1]` for a database query, and `[w1]` for a page a web search
+found. In its reason, the agent puts the label right after the fact it backs, so each fact
+can be traced on the [_Agent runs_](?page=hours) tab.
 
 #### Does it act on news that matters, and only that?
 
@@ -205,13 +210,6 @@ frozen for 4 hours, with no trips.
 
 These runs also used Claude Opus 5.5, not Mistral Large 4: 3 runs of each hour. 5 hours are a
 spot check, not a rate. The test is in `src/velib/evals/experiments/report_cases/`.
-
-#### Every fact cites its source
-
-Each tool call gets a label: `[q1]` for a database query, and `[w1]` for a page a web search
-found. The agent must give a reason for each decision, and that's where it cites: it puts
-the label right after the fact it backs, so each fact can be traced on the
-[_Agent runs_](?page=hours) tab.
 
 #### A note for the next run
 
