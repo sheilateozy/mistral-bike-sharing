@@ -19,10 +19,9 @@ uv run pytest
 ## One hour of the agent, on your machine
 
 This loads two weeks of past data, forecasts 7 December and runs the agent for 18:00 in Paris
-that day. It takes about 30 minutes, nearly all of it loading, and costs about 15 cents.
+that day. It takes about 30 minutes, nearly all of it loading, and costs under $0.50.
 
-1. Copy `.env.example` to `.env` and fill in `MISTRAL_API_KEY` and `EXA_API_KEY`. Add
-   `ANTHROPIC_API_KEY` too: it's for the judges, which read each run as it ends.
+1. Copy `.env.example` to `.env` and fill in `MISTRAL_API_KEY` and `EXA_API_KEY`.
 
 2. Start a database, and make its tables and the agent's read-only login:
 
@@ -34,9 +33,13 @@ that day. It takes about 30 minutes, nearly all of it loading, and costs about 1
    docker exec velib psql -U postgres velib -c "CREATE ROLE llm_station LOGIN PASSWORD 'velib' IN ROLE llm_asof_station_ro"
    ```
 
-3. Load the past data, which is in `data/`, and build the hourly tables from it:
+3. Load the station list and the past data, which are in `data/`, and build the hourly tables
+   from them:
 
    ```bash
+   docker exec velib psql -U postgres velib -c "CREATE TABLE list (id bigint, code text, name text, lat float, lon float, house text, street text, postcode text, city text, docks int, seen float, gap float, day text)"
+   docker exec -i velib psql -U postgres velib -c "\copy list FROM STDIN CSV HEADER" < data/archives/hf_angelosaadeh_velib/stations.csv
+   docker exec velib psql -U postgres velib -c "INSERT INTO stations SELECT id, code, name, lat, lon, docks, '2026-10-29' FROM list" -c "DROP TABLE list"
    load="uv run python -m velib.backfill"
    $load stations --archives data/archives --first 2026-11-23 --last 2026-12-07 --before 2026-12-08T00:00Z --pause-seconds 0
    $load flows --archives data/archives --first 2026-11-23 --last 2026-12-07 --before 2026-12-08T00:00Z
