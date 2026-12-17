@@ -399,7 +399,12 @@ async def test_the_command_judges_a_replay_label_and_redoes_only_when_told(
     assert fake.judged() == 2
 
     assert set(await _stored(session_factory)) == {("grounding", run_id), ("trace_judge", run_id)}
-    for alone in (["--judge"], ["--redo", "--live"], ["--judge", "--live", "--label", LABEL]):
+    for alone in (
+        ["--judge"],
+        ["--redo", "--live"],
+        ["--judge", "--live", "--label", LABEL],
+        ["--judge", "--forecast-days", "2026-12-05", "2026-12-06"],
+    ):
         with pytest.raises(SystemExit):
             evals_command.main(alone)
 
