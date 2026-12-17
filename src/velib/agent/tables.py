@@ -82,7 +82,11 @@ class Task(enum.StrEnum):
 
 
 class Decision(enum.StrEnum):
-    """Whether the agent kept code's proposed move or changed it."""
+    """Whether an agent given a proposed move kept it or changed it.
+
+    Only hours run before 17 December 2026 hold one, and the experiment that still
+    proposes a move (`velib.evals.experiments.proposal`) asks for one.
+    """
 
     KEEP = "keep"
     CHANGE = "change"
@@ -141,10 +145,10 @@ class Explained(enum.StrEnum):
 
 
 class DecisionSource(enum.StrEnum):
-    """Who made a station's saved decision: the agent, or code's own move when the agent failed."""
+    """Whether a station's saved decision is the agent's, or its run failed and no bike moves."""
 
     AGENT = "agent"
-    FALLBACK = "fallback"
+    FAILED = "failed"
 
 
 # Every level a forecast row may hold: Timestral's 21 quantile knots. The hourly
@@ -407,19 +411,19 @@ sqlalchemy.Index(
 
 
 class Need(Base):
-    """One station of an hour's need list: it may fill or empty in the next 3 hours.
+    """One station of an hour's need list: riders will be turned away there if no bikes move.
 
-    `rank` is the station's place on the list, from 1, by `chance` (the chance it
-    fills or empties within the 3 hours) times `riders_expected`, highest first. The
-    list is every candidate whose bikes needed is above 0. A station the job could not judge
-    (no fresh count, no forecast) has a row with no rank and no move.
-    `direction` and `bikes_needed` are code's proposed move, sized by
-    `sizing_rule`; `threshold` is the chance a station needed to be listed.
-    `by_when` is when the truck must be there, as the planner reads it: `now`,
-    or a Paris clock time such as `14:00`. `deadline_ts` is the same moment in
-    UTC, the start of that hour (`now` is stored as the clock). `steps` holds,
-    per hour ahead, the chances, the forecast levels and the usual riders;
-    `state` the station's flags and the hours since its last trip.
+    `turned_away` is how many, over the next 3 hours, by the forecast's average pick-ups
+    and returns. The list is every station where it reaches the job's minimum, and `rank`
+    is the station's place on it, from 1, the most riders first. A station the job could
+    not judge (no fresh count, no forecast) has a row with no rank. `steps` holds, per hour
+    ahead, the chances, the forecast levels and the usual riders; `state` the station's
+    flags and the hours since its last trip.
+
+    Only hours run before 17 December 2026 hold the other columns. Code then proposed a
+    move that the agent kept or changed (`direction`, `bikes_needed`, `by_when`,
+    `deadline_ts`, sized by `sizing_rule`), and it listed and ranked the stations by
+    `chance`, `threshold` and `riders_expected`. Those hours have no `turned_away`.
     """
 
     __tablename__ = "needs"
@@ -431,9 +435,8 @@ class Need(Base):
             f"(status = '{NeedStatus.LISTED}') = (rank IS NOT NULL)", name="rank_only_when_listed"
         ),
         sqlalchemy.CheckConstraint(
-            f"status <> '{NeedStatus.LISTED}'"
-            " OR (direction IS NOT NULL AND bikes_needed IS NOT NULL AND chance IS NOT NULL)",
-            name="listed_has_a_move",
+            f"status <> '{NeedStatus.LISTED}' OR turned_away IS NOT NULL OR direction IS NOT NULL",
+            name="listed_has_its_order",
         ),
         sqlalchemy.CheckConstraint("bikes_needed >= 0", name="bikes_needed_not_negative"),
         sqlalchemy.Index("ix_needs_station_id_clock", "station_id", "clock"),
@@ -451,6 +454,7 @@ class Need(Base):
     name: sqlalchemy.orm.Mapped[str | None]
     bikes_now: sqlalchemy.orm.Mapped[int | None]
     docks: sqlalchemy.orm.Mapped[int | None]
+    turned_away: sqlalchemy.orm.Mapped[float | None]
     direction: sqlalchemy.orm.Mapped[str | None]
     bikes_needed: sqlalchemy.orm.Mapped[int | None]
     by_when: sqlalchemy.orm.Mapped[str | None]
@@ -463,10 +467,10 @@ class Need(Base):
         _json()
     )
     state: sqlalchemy.orm.Mapped[dict[str, Any] | None] = sqlalchemy.orm.mapped_column(_json())
-    threshold: sqlalchemy.orm.Mapped[decimal.Decimal] = sqlalchemy.orm.mapped_column(
+    threshold: sqlalchemy.orm.Mapped[decimal.Decimal | None] = sqlalchemy.orm.mapped_column(
         sqlalchemy.Numeric(3, 2)
     )
-    sizing_rule: sqlalchemy.orm.Mapped[str]
+    sizing_rule: sqlalchemy.orm.Mapped[str | None]
 
 
 class Anomaly(Base):
@@ -514,17 +518,22 @@ class Anomaly(Base):
 
 
 class StationDecision(Base):
-    """What was decided for one station in one hour: by the agent, or code's move as a fallback.
+    """What was decided for one station in one hour: by the agent, or no move when its run failed.
 
     `agent_run_id` is the agent's run, when one was saved. `on_need_list` and
-    `anomaly_fired` say why the station was run. `decision` is the agent's
-    `keep` or `change` of code's move, and is NULL exactly when the agent failed
-    and code's move was saved as it was. `direction`, `bikes_needed`, `by_when`
-    and `deadline_ts` are the move that stands, read as in `needs`. `reports` is a
+    `anomaly_fired` say why the station was run. `direction`, `bikes_needed`,
+    `by_when` and `deadline_ts` are the agent's move; 0 bikes is no move. `by_when`
+    is when the truck must be there, as the planner reads it: `now`, or a Paris clock
+    time such as `14:00`. `deadline_ts` is the same moment in UTC, the start of that
+    hour (`now` is stored as the clock). `reports` is a
     JSON list of what the agent reported, `[]` when nothing.
     `note_for_next_run` is what the agent left for the station's next run, never
-    shown to the operator; NULL when it left none or for a fallback. `saved_at` is
+    shown to the operator; NULL when it left none or its run failed. `saved_at` is
     the wall-clock time the row was written.
+
+    `decision` is NULL: only hours run before 17 December 2026 hold the agent's `keep`
+    or `change` of the move code proposed then. A failed run of those hours holds that
+    proposed move.
     """
 
     __tablename__ = "decisions"
@@ -533,8 +542,8 @@ class StationDecision(Base):
         _one_of("decision", Decision, "decision_known"),
         _one_of("direction", Direction, "direction_known"),
         sqlalchemy.CheckConstraint(
-            f"(source = '{DecisionSource.FALLBACK}') = (decision IS NULL)",
-            name="fallback_has_no_decision",
+            f"source <> '{DecisionSource.FAILED}' OR decision IS NULL",
+            name="failed_has_no_decision",
         ),
         sqlalchemy.CheckConstraint("bikes_needed >= 0", name="bikes_needed_not_negative"),
         sqlalchemy.Index("ix_decisions_station_id_clock", "station_id", "clock"),

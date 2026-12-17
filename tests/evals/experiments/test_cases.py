@@ -1,4 +1,4 @@
-"""One station's whole day for an experiment: every hour run once well, and nothing else scored."""
+"""A whole day for an experiment: every hour run once well, and nothing else scored."""
 
 import datetime
 import uuid
@@ -21,11 +21,11 @@ from velib.evals.experiments import cases
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
-CASE = cases.Case(scene.BOTH, scene.CLOCK.date())
+DAY = scene.CLOCK.date()
 
 
 class FailsFirst(StationModels):
-    """Fails its first `failures` calls, then keeps the move."""
+    """Fails its first `failures` calls, then answers as `StationModels` does."""
 
     def __init__(self, failures: int) -> None:
         super().__init__(fail=())
@@ -67,8 +67,8 @@ async def test_a_failed_run_is_run_again_and_a_finished_hour_never_is(
     await scene.build(session_factory)
     chat = FailsFirst(1)
     for _ in range(2):  # the second pass finds the hour finished
-        await cases.run_case(
-            session_factory, CASE, label="own", tools=tools_of(chat, engine), now=now
+        await cases.run_day(
+            session_factory, DAY, [scene.BOTH], label="own", tools=tools_of(chat, engine), now=now
         )
     assert chat.calls == 2
     async with session_factory() as session:
@@ -80,16 +80,16 @@ async def test_a_failed_run_is_run_again_and_a_finished_hour_never_is(
 async def test_an_hour_that_keeps_failing_stops_the_pass_and_is_not_scored(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
-    """A failed run saves the calculation's move: scoring it would credit the agent with it."""
+    """A failed run saves no move: scoring it would count against the agent."""
     await scene.build(session_factory)
     chat = FailsFirst(99)
     with pytest.raises(RuntimeError, match="kept failing"):
-        await cases.run_case(
-            session_factory, CASE, label="own", tools=tools_of(chat, engine), now=now
+        await cases.run_day(
+            session_factory, DAY, [scene.BOTH], label="own", tools=tools_of(chat, engine), now=now
         )
     assert chat.calls == cases.TRIES
     with pytest.raises(ValueError, match="gave its own answer"):
-        await cases.score_case(session_factory, CASE, label="own")
+        await cases.score_day(session_factory, DAY, [scene.BOTH], label="own")
 
 
 async def test_a_database_with_live_hours_is_refused(session_factory: Sessions) -> None:

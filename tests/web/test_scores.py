@@ -15,8 +15,6 @@ import sqlalchemy.ext.asyncio
 from tests.support.agent_rows import SessionFactory, utc
 from tests.web import scene
 from tests.web.test_api import UNREACHABLE, _client
-from velib.agent import tables
-from velib.agent.tables import Need
 from velib.evals.saving.table import Eval
 from velib.web import schemas
 from velib.web import scores as scores_read
@@ -72,12 +70,9 @@ def _row(metric: str, value: str | None, details: dict[str, Any], **changed: obj
     } | changed
 
 
-def _day(
-    day: datetime.date, agent: str, code: float, stations: list[dict], **changed: object
-) -> dict:
+def _day(day: datetime.date, agent: str, stations: list[dict], **changed: object) -> dict:
     """A day_saves row with the spec's fields."""
     details = {
-        "code": code,
         "no_move": 900.0,
         "stations": stations,
         "hours": 24,
@@ -86,9 +81,9 @@ def _day(
     return _row("day_saves", agent, details, paris_day=day, **changed)
 
 
-def _station(station_id: int, agent: float, code: float) -> dict:
+def _station(station_id: int, agent: float) -> dict:
     """One station of a day_saves row."""
-    return {"station_id": station_id, "name": f"Station {station_id}", "agent": agent, "code": code}
+    return {"station_id": station_id, "name": f"Station {station_id}", "agent": agent}
 
 
 async def _save(engine: sqlalchemy.ext.asyncio.AsyncEngine, rows: list[dict]) -> None:
@@ -122,19 +117,20 @@ async def test_riders_saved_come_from_the_day_rows_of_this_set_alone(
         evals,
         [
             # A row's station list is not read; a missing name never drops the day.
-            _day(DAY_ONE, "10", 6.0, [_station(A, 7, 5), _station(B, 3, 1) | {"name": None}]),
-            _day(DAY_TWO, "-2", 4.0, [_station(A, -2, 3), _station(B, 0, 1)]),
+            _day(DAY_ONE, "10", [_station(A, 7), _station(B, 3) | {"name": None}]),
+            _day(DAY_TWO, "-2", [_station(A, -2), _station(B, 0)]),
             # Another set's day: never mixed in.
-            _day(DAY_ONE, "500", 500.0, [_station(A, 500, 500)], label=scene.OLDER_LABEL),
+            _day(DAY_ONE, "500", [_station(A, 500)], label=scene.OLDER_LABEL),
         ],
     )
-    saves = _scores(client)["saves"]
-    assert saves["agent"] == 8
-    assert saves["code"] == 10
-    assert saves["days"] == [
-        {"paris_day": "2026-12-04", "agent": 10, "code": 6},
-        {"paris_day": "2026-12-05", "agent": -2, "code": 4},
-    ]
+    # The agent's alone: code moves no bikes any more, so there is nothing beside it.
+    assert _scores(client)["saves"] == {
+        "agent": 8,
+        "days": [
+            {"paris_day": "2026-12-04", "agent": 10},
+            {"paris_day": "2026-12-05", "agent": -2},
+        ],
+    }
 
 
 async def test_the_period_row_gives_the_total_when_there_is_one(
@@ -143,12 +139,12 @@ async def test_the_period_row_gives_the_total_when_there_is_one(
     await _save(
         evals,
         [
-            _day(DAY_ONE, "10", 6.0, []),
-            _row("period_saves", "11.5", {"code": 7.25, "days": 1, "low": None, "high": None}),
+            _day(DAY_ONE, "10", []),
+            _row("period_saves", "11.5", {"days": 1, "low": None, "high": None}),
         ],
     )
     saves = _scores(client)["saves"]
-    assert (saves["agent"], saves["code"]) == (11.5, 7.25)
+    assert saves["agent"] == 11.5
     assert len(saves["days"]) == 1
 
 
@@ -348,7 +344,7 @@ async def test_a_row_with_another_shape_is_left_out_not_a_failure(
     await _save(
         evals,
         [
-            _row("day_saves", "10", {"code": "not a number"}, paris_day=DAY_ONE),
+            _row("day_saves", None, {"no_move": 900.0}, paris_day=DAY_ONE),
             _row("forecast_accuracy", None, {"bikes": "?"}),
             _row("trace_judge", "1", {}, agent_run_id=scene.RUN_A),
             _row(
@@ -375,9 +371,9 @@ async def test_every_figure_is_the_whole_set_s_and_each_finished_day_is_listed(
     await _save(
         evals,
         [
-            _day(DAY_TWO, "-2", 4.0, []),
-            _day(DAY_ONE, "10", 6.0, []),
-            _row("period_saves", "8", {"code": 10.0, "days": 2}),
+            _day(DAY_TWO, "-2", []),
+            _day(DAY_ONE, "10", []),
+            _row("period_saves", "8", {"days": 2}),
             judge(scene.RUN_A, utc(12, 3, 23)),
             judge(scene.RUN_B, utc(12, 5, 8)),
         ],
@@ -387,12 +383,12 @@ async def test_every_figure_is_the_whole_set_s_and_each_finished_day_is_listed(
     assert "day" not in scores
     assert "finished_days" not in scores
     saves = scores["saves"]
-    assert (saves["agent"], saves["code"], len(scores["sound"])) == (8, 10, 2)
-    assert saves["result"] == "The forecast alone saves 25% more riders than the agent."
+    assert (saves["agent"], len(scores["sound"])) == (8, 2)
+    assert "result" not in saves
     # The daily chart's days, oldest first, a day below zero as it is.
-    assert [(d["paris_day"], d["agent"], d["code"]) for d in saves["days"]] == [
-        ("2026-12-04", 10, 6),
-        ("2026-12-05", -2, 4),
+    assert [(d["paris_day"], d["agent"]) for d in saves["days"]] == [
+        ("2026-12-04", 10),
+        ("2026-12-05", -2),
     ]
 
 
@@ -402,9 +398,9 @@ async def test_the_live_week_s_rows_never_show_on_a_replay_set(
     await _save(
         evals,
         [
-            _day(DAY_ONE, "500", 500.0, [], run_kind="live", label=None),
+            _day(DAY_ONE, "500", [], run_kind="live", label=None),
             # A live row wrongly given a replay set's label is still live.
-            _day(DAY_TWO, "500", 500.0, [], run_kind="live"),
+            _day(DAY_TWO, "500", [], run_kind="live"),
         ],
     )
     assert _scores(client)["saves"] is None
@@ -499,47 +495,13 @@ async def test_an_odd_row_shows_no_marks_and_never_fails_a_route(
         assert all(p["facts"] is None for p in decision["reason"])
 
 
-@pytest.mark.parametrize(
-    ("agent", "forecast", "expected"),
-    [
-        (55.35, 52.35, "The agent saves 6% more riders than the forecast alone."),
-        (52.35, 55.35, "The forecast alone saves 6% more riders than the agent."),
-        # From the unrounded totals: 10.4 against 10.0 is 4%, though both round to 10.
-        (10.4, 10.0, "The agent saves 4% more riders than the forecast alone."),
-        # A gap that rounds to 0%, and an exact tie, read as a tie.
-        (52.2, 52.0, "The agent saves as many riders as the forecast alone."),
-        (52.0, 52.0, "The agent saves as many riders as the forecast alone."),
-        # Half a percent rounds up.
-        (100.5, 100.0, "The agent saves 1% more riders than the forecast alone."),
-        # A total at zero or below: no share, the bars alone.
-        (0.0, 5.0, None),
-        (5.0, -1.0, None),
-    ],
-)
-def test_the_box_says_who_saved_more_and_by_how_much(
-    agent: float, forecast: float, expected: str | None
-) -> None:
-    assert scores_read.result(agent, forecast) == expected
-
-
-async def test_a_judged_run_says_what_it_decided_and_what_code_proposed(
+async def test_a_judged_run_says_what_it_decided(
     client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     details = {
         "move": {"verdict": "sound", "reasons": "Fine."},
         "reports": {"verdict": "sound", "reasons": "Fine."},
     }
-    async with evals.begin() as connection:
-        await connection.execute(
-            sqlalchemy.insert(Need),
-            [
-                # Code listed E in another hour of the set: not E's proposal at 08:00.
-                scene._need(E, 1, hour_id=scene.MISSED_HOUR_ID, bikes_needed=9),
-                # G had a need row at 08:00, but code didn't list it: no proposal either.
-                scene._need(G, 1)
-                | {"status": "no_reading", "rank": None, "direction": None, "bikes_needed": None},
-            ],
-        )
     await _save(
         evals,
         [
@@ -550,28 +512,27 @@ async def test_a_judged_run_says_what_it_decided_and_what_code_proposed(
     scores = _scores(client)
     decided = {s["agent_run_id"]: s["decided"] for s in scores["sound"]}
     add = {"direction": "add_bikes", "by_when": "now"}
-    # A kept code's move and filed a faulty-bikes report, which the page names by its title.
+    # A added 4 bikes and filed a faulty-bikes report, which the page names by its title.
     assert decided[str(scene.RUN_A)] == {
-        "decision": "keep",
         "move": add | {"bikes_needed": 4},
-        "proposed": add | {"bikes_needed": 4},
         "reported": ["Faulty bikes"],
     }
-    # E came for an anomaly, so code proposed nothing; it changed the move to 3 bikes.
     assert decided[str(scene.RUN_E)] == {
-        "decision": "change",
         "move": add | {"bikes_needed": 3},
-        "proposed": None,
-        "reported": ["Unusual trips: Nothing found"],
+        "reported": ["Abnormal trips: Nothing found"],
     }
-    assert decided[str(scene.RUN_G)]["proposed"] is None
+    # G moved no bikes; it filed a station fault.
+    assert decided[str(scene.RUN_G)] == {
+        "move": {"direction": None, "bikes_needed": 0, "by_when": None},
+        "reported": ["Station fault"],
+    }
     # A run with no decision, as when its hour ran again, counts in no figure.
     assert str(scene.RUN_A_LATER) not in decided
-    # The route gives the examples. All three moves are sound: E's change first, then the
-    # kept ones in station order.
-    examples = scores["examples"]
-    assert examples["move_sound"] == [str(scene.RUN_E), str(scene.RUN_G), str(scene.RUN_A)]
-    assert examples["move_weak"] == []
+    # The route gives the examples. All three moves are sound, in one hour: the two
+    # that moved bikes first, in station order, then G.
+    moved = [str(run) for _, run in sorted([(A, scene.RUN_A), (E, scene.RUN_E)])]
+    assert scores["examples"]["move_sound"] == [*moved, str(scene.RUN_G)]
+    assert scores["examples"]["move_weak"] == []
 
 
 def _judged(
@@ -581,11 +542,13 @@ def _judged(
     *,
     move: bool = True,
     reports: bool = True,
-    decision: str = "keep",
+    moved: bool = False,
     reported: tuple[str, ...] = (),
 ) -> schemas.Judged:
-    """A judged run for the example rule: its hour on 10 December, station and verdicts."""
-    still = schemas.Move(direction=None, bikes_needed=0, by_when=None)
+    """A judged run for the example rule: its hour on 10 December, station and verdicts.
+
+    `moved` gives it a move of 2 bikes; otherwise it moved none.
+    """
     return schemas.Judged(
         agent_run_id=uuid.UUID(int=run),
         clock=utc(12, 10, hour),
@@ -593,9 +556,9 @@ def _judged(
         move=schemas.Verdict(sound=move, reasons="."),
         reports=schemas.Verdict(sound=reports, reasons="."),
         decided=schemas.Decided(
-            decision=tables.Decision(decision),
-            move=still,
-            proposed=still,
+            move=schemas.Move(direction="add_bikes", bikes_needed=2, by_when="now")
+            if moved
+            else schemas.Move(direction=None, bikes_needed=0, by_when=None),
             reported=list(reported),
         ),
     )
@@ -607,17 +570,18 @@ def _ids(runs: list[uuid.UUID]) -> list[int]:
 
 def test_the_examples_put_decisions_that_did_something_first_newest_first_one_a_station() -> None:
     runs = [
-        _judged(1, 10, 1, decision="change"),
-        _judged(2, 11, 1, decision="change", reported=("Faulty bikes",)),
+        _judged(1, 10, 1, moved=True),
+        _judged(2, 11, 1, moved=True, reported=("Faulty bikes",)),
         _judged(3, 9, 2),
         _judged(4, 12, 3, reported=("Station fault",)),
-        _judged(5, 8, 4, decision="change"),
-        # Weak runs: one keeps, one changes, at the same hour; station order breaks the tie.
+        _judged(5, 8, 4, moved=True),
+        # Weak runs, neither moved bikes, at the same hour; station order breaks the tie.
         _judged(6, 7, 6, move=False, reports=False),
         _judged(7, 7, 5, move=False, reports=False),
     ]
     examples = scores_read.examples(runs)
-    # Changed moves first, newest first, then a kept one: station 1's older change waits.
+    # Runs that moved bikes first, newest first, then one that didn't: station 1's
+    # older move waits, since its station already shows.
     assert _ids(examples.move_sound) == [2, 5, 4]
     assert _ids(examples.move_weak) == [7, 6]
     # Filed reports first, newest first, then the newest that filed none.
@@ -625,33 +589,23 @@ def test_the_examples_put_decisions_that_did_something_first_newest_first_one_a_
     assert _ids(examples.reports_weak) == [7, 6]
 
 
-def test_a_station_repeats_only_when_no_other_is_left() -> None:
+def test_a_run_that_moved_bikes_comes_before_one_that_did_not_even_at_the_same_station() -> None:
     runs = [
-        _judged(1, 10, 1, decision="change"),
+        _judged(1, 10, 1, moved=True),
         _judged(2, 11, 1),
-        _judged(3, 9, 1, decision="change"),
-        _judged(4, 8, 1, decision="change"),
+        _judged(3, 9, 1, moved=True),
+        _judged(4, 8, 1, moved=True),
     ]
     examples = scores_read.examples(runs)
-    # Both kinds exist, so two changes and the kept move, though all share one station.
-    assert _ids(examples.move_sound) == [1, 3, 2]
-    # Reports keep the old rule: none filed one, so the newest come first.
+    # One station only: once it shows, the other runs that moved bikes still come first.
+    assert _ids(examples.move_sound) == [1, 3, 4]
+    # None filed a report, so the newest come first.
     assert _ids(examples.reports_sound) == [2, 1, 3]
-
-
-def test_each_kind_is_listed_newest_first_whatever_order_it_was_picked_in() -> None:
-    runs = [
-        _judged(1, 11, 1, decision="change"),
-        # Picked second, since the change already shows its station; still the newer of the two.
-        _judged(2, 10, 1),
-        _judged(3, 9, 2),
-    ]
-    assert _ids(scores_read.examples(runs).move_sound) == [1, 2, 3]
 
 
 def test_each_part_is_picked_by_its_own_verdict_and_its_own_doing() -> None:
     runs = [
-        # Newest, but it filed nothing and changed nothing.
+        # Newest, but it filed nothing and moved nothing.
         _judged(1, 12, 1, reports=False),
         # Older, at another station: it filed a report, so it comes first among reports.
         _judged(2, 9, 2, move=False, reports=False, reported=("Station fault",)),
@@ -664,6 +618,37 @@ def test_each_part_is_picked_by_its_own_verdict_and_its_own_doing() -> None:
     # Runs judged under the older shape have no report verdict, so they give no example.
     older = runs[0].model_copy(update={"reports": None})
     assert _ids(scores_read.examples([older]).reports_sound) == []
+
+
+async def test_scores_are_updated_to_the_newest_day_with_a_day_row_whatever_day_is_shown(
+    client: fastapi.testclient.TestClient, evals: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    def judge(run: object, clock: datetime.datetime) -> dict:
+        details = {"verdict": "sound", "reasons": "Fine.", "judge_prompt_version": "1"}
+        return _row("trace_judge", "1", details, agent_run_id=run, clock=clock)
+
+    # Before any day row: a judged run of a later day doesn't make the scores reach it.
+    await _save(evals, [judge(scene.RUN_B, utc(12, 6, 8))])
+    assert _scores(client)["updated_to"] is None
+    await _save(
+        evals,
+        [
+            _day(DAY_TWO, "3", []),
+            _day(DAY_ONE, "10", []),
+            # Another set's later day, and this set's forecast row of a later day: neither counts.
+            _day(datetime.date(2026, 12, 9), "1", [], label=scene.OLDER_LABEL),
+            _row(
+                "forecast_accuracy",
+                None,
+                _accuracy(5.2, 1, "2026-12-07", "2026-12-07"),
+                paris_day=datetime.date(2026, 12, 7),
+            ),
+        ],
+    )
+    assert _scores(client)["updated_to"] == "2026-12-05"
+    # The earlier day chosen: its own figures, but the scores still reach the newest day.
+    day_one = _scores(client, f"{PATH}&day=2026-12-04")
+    assert (day_one["updated_to"], day_one["saves"]["agent"]) == ("2026-12-05", 10)
 
 
 async def test_a_day_scope_shows_only_that_paris_day_s_rows(
@@ -680,10 +665,10 @@ async def test_a_day_scope_shows_only_that_paris_day_s_rows(
     await _save(
         evals,
         [
-            _day(DAY_ONE, "10.4", 6.0, []),
-            _day(DAY_TWO, "-2", 4.0, []),
+            _day(DAY_ONE, "10.4", []),
+            _day(DAY_TWO, "-2", []),
             # The set's whole-period total is never a day's.
-            _row("period_saves", "8", {"code": 10.0, "days": 2}),
+            _row("period_saves", "8", {"days": 2}),
             # 23:00 UTC on 3 Dec is 00:00 in Paris on 4 Dec: day one.
             judge(scene.RUN_A, utc(12, 3, 23)),
             judge(scene.RUN_B, utc(12, 5, 8)),
@@ -693,7 +678,7 @@ async def test_a_day_scope_shows_only_that_paris_day_s_rows(
     )
     day = _scores(client, f"{PATH}&day=2026-12-04")
     saves = day["saves"]
-    assert (saves["agent"], saves["code"]) == (10.4, 6)
+    assert saves["agent"] == 10.4
     assert [d["paris_day"] for d in saves["days"]] == ["2026-12-04"]
     assert [s["agent_run_id"] for s in day["sound"]] == [str(scene.RUN_A)]
     assert (day["grounded"]["claims"], day["grounded"]["supported"]) == (1, 0)
@@ -733,8 +718,8 @@ async def test_the_live_week_is_cut_by_paris_day(
     await _save(
         evals,
         [
-            _day(DAY_ONE, "10", 6.0, [], **live),
-            _day(DAY_TWO, "3", 2.0, [], **live),
+            _day(DAY_ONE, "10", [], **live),
+            _day(DAY_TWO, "3", [], **live),
             _row(
                 "forecast_accuracy",
                 None,
@@ -742,11 +727,11 @@ async def test_the_live_week_is_cut_by_paris_day(
                 **live,
             ),
             # A replay set's day is never the live week's.
-            _day(DAY_ONE, "500", 500.0, []),
+            _day(DAY_ONE, "500", []),
         ],
     )
     day = _scores(both_weeks, "/api/sources/live/scores?day=2026-12-05")
-    assert (day["saves"]["agent"], day["saves"]["code"]) == (3, 2)
+    assert day["saves"]["agent"] == 3
     assert [d["paris_day"] for d in day["saves"]["days"]] == ["2026-12-05"]
     # The week's accuracy covers two days: never shown as one day's.
     assert day["forecast"] is None

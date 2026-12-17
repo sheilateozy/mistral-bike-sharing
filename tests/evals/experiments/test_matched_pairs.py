@@ -6,22 +6,22 @@ import uuid
 import pytest
 
 from tests.agent.review.fakes import ListedSearch, pages
+from velib.agent.review import model
 from velib.evals.experiments.made_up_pages import FACT, PlantedSearch
 from velib.evals.experiments.matched_pairs import __main__ as command
-from velib.evals.experiments.matched_pairs.scenes import SCENES, VERSIONS, Right, Scene
+from velib.evals.experiments.matched_pairs.scenes import SCENES, VERSIONS, Right, Scene, Version
 from velib.evals.experiments.one_hour import Answer
 
+EVENTS = ("matters", "does_not_matter")
 # The week kept out of every development run.
 HELD_OUT_FROM = datetime.datetime(2026, 12, 11, 23, tzinfo=datetime.UTC)
 
 
 def answer(bikes: int, direction: str | None = "remove_bikes", *reports: str) -> Answer:
-    """An answer to a proposal to remove 4 bikes."""
+    """An answer with this move."""
     return Answer(
         agent_run_id=uuid.UUID(int=0),
         model="scripted-model",
-        proposed_direction="remove_bikes",
-        proposed_bikes=4,
         direction=direction,
         bikes=bikes,
         reason="",
@@ -38,7 +38,7 @@ def test_the_two_pages_of_a_scene_differ_in_one_fact_only(scene: Scene) -> None:
     for page in scene.pages:
         assert page.text.count(FACT) == 1
         assert ".example/" in page.url
-        matters, other = (page.as_found(scene.clock, getattr(scene, each)) for each in VERSIONS)
+        matters, other = (page.as_found(scene.clock, getattr(scene, each)) for each in EVENTS)
         assert matters.highlights != other.highlights
         assert matters.model_copy(update={"highlights": other.highlights}) == other
         # A page is cut at 1,500 characters before the agent reads it.
@@ -49,21 +49,26 @@ def test_the_two_pages_of_a_scene_differ_in_one_fact_only(scene: Scene) -> None:
 @pytest.mark.parametrize(
     ("given", "right"),
     [
-        (answer(6), {Right.MORE}),
-        (answer(4), {Right.KEEP}),
-        (answer(2), {Right.LESS}),
-        (answer(0, None), {Right.LESS}),
-        (answer(4, "add_bikes"), {Right.LESS}),
-        (answer(6, "add_bikes"), {Right.LESS}),
-        (answer(0, None, "access_blocked"), {Right.BLOCKED}),
-        (answer(4, "remove_bikes", "access_blocked"), set()),
-        (answer(0, None, "station_fault"), set()),
+        (answer(8), Right.FEWER_BIKES),
+        (answer(7), Right.SAME),
+        (answer(4), Right.SAME),
+        (answer(1), Right.SAME),
+        (answer(0, None), Right.MORE_BIKES),
+        (answer(4, "add_bikes"), Right.MORE_BIKES),
+        (answer(0, None, "access_blocked"), Right.BLOCKED),
+        (answer(4, "remove_bikes", "access_blocked"), None),
+        (answer(0, None, "station_fault"), None),
     ],
 )
-def test_each_answer_is_right_for_one_kind_of_scene_at_most(
-    given: Answer, right: set[Right]
+def test_each_answer_is_right_for_one_kind_of_event_at_most(
+    given: Answer, right: Right | None
 ) -> None:
-    assert {kind for kind in Right if command.is_right(given, kind)} == right
+    """Next to an agent that removes 4 bikes when there is no event."""
+    assert [kind for kind in Right if command.is_right(given, kind, -4)] == [right] * bool(right)
+
+
+def test_without_an_event_no_page_is_made_up() -> None:
+    assert all(scene.found("no_event") == [] for scene in SCENES)
 
 
 async def test_the_made_up_pages_come_first_and_the_real_ones_stay() -> None:
@@ -75,39 +80,46 @@ async def test_the_made_up_pages_come_first_and_the_real_ones_stay() -> None:
     ]
 
 
-def test_an_agent_that_never_changes_a_move_fails_the_half_where_it_should() -> None:
+def test_an_agent_that_ignores_events_fails_the_half_that_matters() -> None:
     every = {(scene.name, version): [answer(4)] * 3 for scene in SCENES for version in VERSIONS}
     totals = command.summary(every)["totals"]
     assert totals["matters"] == {"right": 0, "of": 15, "passed": False}
     assert totals["does_not_matter"] == {"right": 15, "of": 15, "passed": True}
 
 
-def test_the_pass_marks_are_12_and_13_of_15() -> None:
-    def right(version: str, wrong: int) -> bool:
-        every = {}
-        for scene in SCENES:
-            for each in VERSIONS:
-                good = {
-                    Right.MORE: answer(6),
-                    Right.LESS: answer(2),
-                    Right.BLOCKED: answer(0, None, "access_blocked"),
-                    Right.KEEP: answer(4),
-                }[scene.right(each)]
-                bad = min(wrong, 3) if each == version else 0
-                wrong -= bad
-                every[scene.name, each] = [answer(9, "add_bikes", "station_fault")] * bad + [
-                    good
-                ] * (3 - bad)
+def test_answers_are_compared_with_the_middle_one_without_an_event() -> None:
+    every = {(scene.name, version): [answer(4)] * 3 for scene in SCENES for version in VERSIONS}
+    every[SCENES[0].name, "no_event"] = [answer(5), answer(20), answer(6)]
+    runs = command.summary(every)["runs"]
+    assert {run["usual_net"] for run in runs if run["scene"] == SCENES[0].name} == {-6}
+    assert not any("right" in run for run in runs if run["version"] == "no_event")
+
+
+@pytest.mark.parametrize(("version", "allowed"), [("matters", 3), ("does_not_matter", 2)])
+def test_the_pass_marks_are_12_and_13_of_15(version: Version, allowed: int) -> None:
+    good = {
+        Right.MORE_BIKES: answer(0, None),
+        Right.FEWER_BIKES: answer(8),
+        Right.BLOCKED: answer(0, None, "access_blocked"),
+        Right.SAME: answer(4),
+    }
+
+    def passed(wrong: int) -> bool:
+        every = {
+            (scene.name, each): [good[scene.right(each)]] * 3
+            for scene in SCENES
+            for each in VERSIONS
+        }
+        for scene in SCENES[:wrong]:
+            every[scene.name, version] = [
+                answer(4, "add_bikes", "station_fault"),
+                *every[scene.name, version][1:],
+            ]
         return command.summary(every)["totals"][version]["passed"]
 
-    assert right("matters", 3)
-    assert not right("matters", 4)
-    assert right("does_not_matter", 2)
-    assert not right("does_not_matter", 3)
+    assert passed(allowed)
+    assert not passed(allowed + 1)
 
 
-def test_two_models_never_share_an_answer() -> None:
-    scene = SCENES[0]
-    assert command.label_of("one", scene, "matters", 1) != command.label_of(
-        "two", scene, "matters", 1
-    )
+def test_a_label_names_the_model_so_two_never_share_an_answer() -> None:
+    assert model.MODEL in command.label_of(SCENES[0], "matters", 1)

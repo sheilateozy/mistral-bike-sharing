@@ -6,8 +6,8 @@ The spec's "At a glance" and "When a run crashes" (agent-plan-v2):
    isn't in by 25 past, the hour is saved as missed, and never filled in later.
 2. Work out the need list and the anomaly list, and save both.
 3. Run the agent once for each station on either list, all at once, as async
-   tasks in this one process. A run that fails gives its station code's
-   proposal (the fallback); it never stops the others.
+   tasks in this one process. A run that fails gives its station no
+   move, saved as failed; it never stops the others.
 4. Save each station's answer as soon as its run ends, then (later) its live evals.
 
 Every row hangs off one `agent_hours` row per clock and run set (live, or one
@@ -51,7 +51,7 @@ HOUR: Final = datetime.timedelta(hours=1)
 POLL: Final = datetime.timedelta(seconds=15)
 GIVE_UP_AFTER: Final = datetime.timedelta(minutes=25)
 # The job stops its own runs here, a minute before Kubernetes stops the whole Job
-# at 36 past, so each station still running gets its fallback saved.
+# at 36 past, so each station still running is saved as failed.
 STOP_RUNS_AFTER: Final = datetime.timedelta(minutes=35)
 # A live hour row still "running" this long after its clock was never finished.
 STALE_AFTER: Final = datetime.timedelta(minutes=36)
@@ -110,7 +110,7 @@ class HourSummary:
     status: str
     listed: list[int]
     anomalies_sent: list[int]
-    runs: dict[int, str]  # station -> "agent" or "fallback"
+    runs: dict[int, str]  # station -> "agent" or "failed"
     cost_usd: float
 
 
@@ -263,7 +263,7 @@ async def _earlier_answers(
 ) -> list[facts.EarlierAnswer]:
     """The agent's own answers for this station in the last 6 hours, in this run set, oldest first.
 
-    Fallbacks are left out: they are code's proposal, not an answer. Citation
+    A failed run left no answer, so it isn't there. Citation
     brackets are stripped, because a label points at nothing in a new run.
     """
     decisions, hours = tables.StationDecision, tables.AgentHour
@@ -285,7 +285,6 @@ async def _earlier_answers(
         facts.EarlierAnswer.model_validate(
             {
                 "paris_time": context.paris_moment(row.clock),
-                "decision": row.decision,
                 "direction": row.direction,
                 "bikes_needed": row.bikes_needed,
                 "by_when": row.by_when,
@@ -307,7 +306,6 @@ async def _earlier_answers(
             }
         )
         for row in found
-        if row.decision is not None
     ]
 
 
@@ -319,12 +317,8 @@ def _need_row(
     name: str | None,
     state: dict | None,
     steps: list[dict] | None,
-    chosen: settings.NeedListSettings,
 ) -> tables.Need:
     """One `agent.needs` row: a listed station with its rank, or one skipped for a missing input."""
-    # As in a saved decision: no deadline when no number of bikes helps.
-    step = need.by_when_step if rank is not None and (need.bikes_needed or 0) > 0 else None
-    by_when = context.by_when_label(clock, step) if step is not None else None
     return tables.Need(
         hour_id=hour_id,
         clock=clock,
@@ -334,16 +328,9 @@ def _need_row(
         name=name,
         bikes_now=need.bikes_now,
         docks=need.docks,
-        direction=need.direction if rank is not None else None,
-        bikes_needed=need.bikes_needed if rank is not None else None,
-        by_when=by_when,
-        deadline_ts=clock + max(step - 1, 0) * HOUR if step is not None else None,
-        chance=need.chance if rank is not None else None,
-        riders_expected=need.riders_expected if rank is not None else None,
+        turned_away=need.turned_away if rank is not None else None,
         steps=steps,
         state=state,
-        threshold=chosen.threshold,
-        sizing_rule=chosen.sizing_rule,
     )
 
 
@@ -458,7 +445,7 @@ async def _run_station(
                 search=search,
                 clock=now,
             )
-    except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others; it gets the fallback
+    except Exception as error:  # noqa: BLE001 - one station's failure must not stop the others; it is saved as failed
         if stop.expired():
             logger.warning("station_run_stopped", station_id=station.station_id)
             why = "Stopped with the job at 35 past."
@@ -469,7 +456,7 @@ async def _run_station(
 
 
 def _explained(move: station_answer.Move) -> tables.Explained:
-    """Whether the agent found the anomaly's cause: not for a fallback, nor an `unexplained` report.
+    """Whether the agent found the anomaly's cause: not for a failed run, nor an `unexplained` report.
 
     The task asks for the anomaly's finding as the first report.
     """
@@ -488,14 +475,12 @@ async def _save_answer(
     now: Clock,
     build_task: Callable[[facts.StationFacts], StationTask],
 ) -> str:
-    """Save the run, its decision (the agent's, or the fallback) and the anomaly's outcome, together."""
+    """Save the run, its decision (the agent's, or none) and the anomaly's outcome, together."""
     answer = record.answer
     if record.status == tables.AgentRunStatus.OK and answer is not None:
-        move = station_answer.final_move(
-            station, build_task(station).answer_type.model_validate(answer)
-        )
+        move = station_answer.final_move(build_task(station).answer_type.model_validate(answer))
     else:
-        move = station_answer.fallback_move(station)
+        move = station_answer.FAILED_MOVE
     async with sessions.begin() as session:
         store.add_run(
             session,
@@ -515,7 +500,6 @@ async def _save_answer(
                 agent_run_id=record.agent_run_id,
                 on_need_list=station.on_need_list,
                 anomaly_fired=station.anomaly_fired,
-                decision=move.decision,
                 direction=move.direction,
                 bikes_needed=move.bikes_needed,
                 by_when=move.by_when,
@@ -551,7 +535,7 @@ async def _station_task(
 
     Gives where the saved move came from, the cost, and the run when the judges can read it.
 
-    If the full record can't be saved, a bare failed run and the fallback are saved instead.
+    If the full record can't be saved, a bare failed run with no move is saved instead.
     """
     record = await _run_station(station, tools, now, stop_at)
     try:
@@ -583,11 +567,10 @@ def _no_run_decision(
         hour_id=hour_id,
         clock=clock,
         station_id=station_id,
-        source=tables.DecisionSource.FALLBACK,
+        source=tables.DecisionSource.FAILED,
         agent_run_id=None,
         on_need_list=on_need_list,
         anomaly_fired=True,
-        decision=None,
         direction=None,
         bikes_needed=0,
         by_when=None,
@@ -683,11 +666,12 @@ def _work_out_lists(
     worked = {
         station: needs.work_out(
             inputs.station_now(station, read.rows.get((station, clock)), read.levels),
-            threshold=chosen.need_list.threshold,
         )
         for station in ids
     }
-    listed = needs.need_list(list(worked.values()), order=chosen.need_list.order)
+    listed = needs.need_list(
+        list(worked.values()), min_turned_away=chosen.need_list.min_turned_away
+    )
     readings: dict[int, tuple[anomaly.Reading, anomaly.Outcome]] = {}
     for station in ids:
         now_reading = anomaly.read(inputs.trigger_window(station, clock, read.rows, read.levels_3h))
@@ -769,7 +753,6 @@ async def _save_lists(
     read: _Inputs,
     lists: _Lists,
     built: dict[int, facts.StationFacts],
-    chosen: settings.JobSettings,
     now: Clock,
 ) -> None:
     """Save both lists, and a no-run decision for each anomaly station that can't run."""
@@ -789,7 +772,6 @@ async def _save_lists(
                     if station in built
                     else _state_of(read.rows.get((station, clock))),
                     _steps_json(built.get(station), need),
-                    chosen.need_list,
                 )
             )
         if read.run_3h is not None:
@@ -848,7 +830,7 @@ async def run_hour(
         read = await _read_inputs(sessions, ids, clock, run, run_set)
         lists = _work_out_lists(ids, clock, read, chosen)
         built = await _build_facts(sessions, clock, read, lists, run_set)
-        await _save_lists(sessions, hour_id, clock, read, lists, built, chosen, now)
+        await _save_lists(sessions, hour_id, clock, read, lists, built, now)
     except Exception as error:
         why = f"The job failed before the station runs ({type(error).__name__})."
         await _close_hour(sessions, hour_id, tables.HourStatus.MISSED, now, why=why)

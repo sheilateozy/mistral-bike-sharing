@@ -16,7 +16,7 @@ import sqlalchemy.ext.asyncio
 
 from tests.support.agent_rows import SessionFactory, utc
 from tests.web import scene
-from velib.agent.tables import AgentHour, RunKind
+from velib.agent.tables import AgentHour, RunKind, StationDecision
 from velib.evals.saving.table import Eval
 from velib.web import schemas
 from velib.web.activity import trace
@@ -192,20 +192,18 @@ async def test_live_with_no_hour_yet_still_lists_its_empty_set(
     assert (live["hours"], live["last_run_at"], live["last_clock"]) == ([], None, None)
 
 
-def test_a_trace_knows_codes_proposal_and_the_stations_runs_either_side(
+def test_a_trace_knows_the_stations_runs_either_side(
     client: fastapi.testclient.TestClient,
 ) -> None:
     a = _get(client, f"/api/sources/development/runs/{scene.RUN_A}")
-    assert a["proposal"]["rank"] == 1
-    assert a["proposal"]["move"] == {"direction": "add_bikes", "bikes_needed": 4, "by_when": "now"}
+    # Code proposes no move any more, so a trace shows none.
+    assert "proposal" not in a
     assert (a["previous_run"], a["next_run"]) == (None, str(scene.RUN_A_LATER))
     later = _get(client, f"/api/sources/development/runs/{scene.RUN_A_LATER}")
     assert (later["previous_run"], later["next_run"]) == (str(scene.RUN_A), None)
     # Each arrow can name the hour it goes to.
     assert (a["previous_run_clock"], a["next_run_clock"]) == (None, "2026-12-04T11:00:00Z")
     assert later["previous_run_clock"] == a["clock"]
-    # B ran for an anomaly, not from code's list, so it has no proposal.
-    assert _get(client, f"/api/sources/development/runs/{scene.RUN_B}")["proposal"] is None
 
 
 def test_a_database_failing_mid_request_answers_503_in_plain_words(database_url: str) -> None:
@@ -237,19 +235,17 @@ def test_an_hour_shows_each_station_with_its_move_reports_and_citations(
     assert len(hour["stations"]) == 10
 
     a = _station(hour, scene.A)
-    assert a["display"] == "card"
-    assert a["proposal"] == {
-        "rank": 1,
-        "move": {"direction": "add_bikes", "bikes_needed": 4, "by_when": "now"},
-        "chance": 0.65,
-    }
+    assert (a["display"], a["rank"]) == ("card", 1)
+    assert "proposal" not in a
     decision = a["decision"]
-    assert (decision["source"], decision["decision"]) == ("agent", "keep")
+    assert decision["source"] == "agent"
+    assert "decision" not in decision
+    assert decision["move"] == {"direction": "add_bikes", "bikes_needed": 4, "by_when": "now"}
     assert decision["agent_run_id"] == str(scene.RUN_A)
     # [context] is dropped; q1 points at tool call 1, w2 at the search, call 2.
     assert decision["reason"] == [
         {
-            "text": "Kept the move: the station emptied last hour",
+            "text": "Add 4 bikes: the station emptied last hour",
             "citations": [{"label": "q1", "seq": 1}],
             "facts": None,
         },
@@ -284,11 +280,11 @@ def test_a_card_for_each_move_report_to_act_on_or_anomaly_sent_to_the_agent(
     assert b["decision"]["reports"][0]["kind"]["operator_does"] == "Nothing."
     # A move of bikes is worth a card, whatever brought the station here.
     assert _station(hour, scene.E)["display"] == "card"
-    # So does one whose run failed and whose fallback moves nothing: it was still sent.
+    # So does one whose run failed and moved nothing: it was still sent.
     f = _station(hour, scene.F)
     assert (f["display"], f["decision"]["source"], f["decision"]["move"]["bikes_needed"]) == (
         "card",
-        "fallback",
+        "failed",
         0,
     )
     # An anomaly held back as a repeat had no run: no card.
@@ -300,26 +296,45 @@ def test_a_card_for_each_move_report_to_act_on_or_anomaly_sent_to_the_agent(
     # Code listed H, but the agent moved no bikes and reported nothing, and H's
     # anomaly was held back, not sent: it folds.
     h = _station(hour, scene.H)
-    assert (h["display"], h["proposal"]["rank"], h["decision"]["move"]["bikes_needed"]) == (
+    assert (h["display"], h["rank"], h["decision"]["move"]["bikes_needed"]) == (
         "checked",
         3,
         0,
     )
     quiet = _station(hour, scene.STATIONS[9])
-    assert (quiet["display"], quiet["proposal"], quiet["anomaly"]) == ("none", None, None)
+    assert (quiet["display"], quiet["rank"], quiet["anomaly"]) == ("none", None, None)
 
 
-def test_a_fallback_shows_codes_move_and_still_links_its_failed_run(
+def test_a_failed_run_is_a_card_with_no_move_that_still_links_its_run(
     client: fastapi.testclient.TestClient,
 ) -> None:
     hour = _get(client, "/api/sources/development/hours/2026-12-04T08:00:00Z?label=trial")
     c = _station(hour, scene.C)
-    assert c["display"] == "card"
-    assert c["decision"]["source"] == "fallback"
-    assert c["decision"]["decision"] is None
-    assert c["decision"]["move"]["bikes_needed"] == 6
-    assert c["decision"]["reason"] == []
+    assert (c["display"], c["rank"]) == ("card", 2)
+    assert c["decision"]["source"] == "failed"
+    assert c["decision"]["move"] == {"direction": None, "bikes_needed": 0, "by_when": None}
+    assert (c["decision"]["reason"], c["decision"]["reports"]) == ([], [])
     assert c["decision"]["agent_run_id"] == str(scene.RUN_C)
+
+
+async def test_a_failed_run_is_a_card_even_with_nothing_else_to_read(
+    client: fastapi.testclient.TestClient, session_factory: SessionFactory
+) -> None:
+    """H's run is saved as failed instead: no move, no report, and its anomaly held
+    back. Had it answered, it would fold (see the test above); failed, it shows."""
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            sqlalchemy.update(StationDecision)
+            .where(StationDecision.station_id == scene.H)
+            .values(source="failed", reason=None)
+        )
+    hour = _get(client, "/api/sources/development/hours/2026-12-04T08:00:00Z?label=trial")
+    h = _station(hour, scene.H)
+    assert (h["display"], h["decision"]["source"], h["decision"]["move"]["bikes_needed"]) == (
+        "card",
+        "failed",
+        0,
+    )
 
 
 def test_missed_hours_and_hours_with_no_row_are_shown_not_hidden(
@@ -335,9 +350,9 @@ def test_missed_hours_and_hours_with_no_row_are_shown_not_hidden(
 def test_a_live_hour_still_running_says_so(both: fastapi.testclient.TestClient) -> None:
     live = _get(both, "/api/sources/live/hours/2026-12-04T08:00:00Z")
     assert (live["state"], live["run_kind"], live["label"]) == ("running", "live", None)
-    # Code listed B and its run hasn't answered: a card with code's move, pending.
+    # Code listed B and its run hasn't answered: a card, pending, with no move yet.
     b = _station(live, scene.B)
-    assert (b["display"], b["decision"], b["proposal"]["rank"]) == ("card", None, 1)
+    assert (b["display"], b["decision"], b["rank"]) == ("card", None, 1)
     # A station with neither a listing nor a run shows nothing.
     assert _station(live, scene.A)["display"] == "none"
 
@@ -402,7 +417,7 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
         "kind": "turn",
         "number": 3,
         "thinking": "I have enough.",
-        "text": "I will keep the move.",
+        "text": "I will add 4 bikes.",
         "tools": None,
         "seconds": None,
     }
@@ -415,13 +430,14 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
     assert trace["decision"]["reports"][0]["kind"]["kind"] == "faulty_bikes"
 
 
-def test_a_failed_runs_trace_shows_its_error_and_the_fallback(
+def test_a_failed_runs_trace_shows_its_error_and_no_move(
     client: fastapi.testclient.TestClient,
 ) -> None:
     trace = _get(client, f"/api/sources/development/runs/{scene.RUN_C}")
     assert (trace["status"], trace["error"]) == ("failed", "The model call failed after retries.")
     assert trace["steps"] == []
-    assert trace["decision"]["source"] == "fallback"
+    assert trace["decision"]["source"] == "failed"
+    assert trace["decision"]["move"]["bikes_needed"] == 0
 
 
 def test_each_answer_the_agent_sent_reads_like_the_final_one(
@@ -434,9 +450,9 @@ def test_each_answer_the_agent_sent_reads_like_the_final_one(
     assert refused["ok"] is False
     for call in (refused, accepted):
         answer = call["answer"]
-        # A keep is sent with an empty move: there is no move of its own to show.
-        assert (answer["decision"], answer["move"]) == ("keep", None)
-        assert "".join(p["text"] for p in answer["reason"]).startswith("Kept the move")
+        assert "decision" not in answer
+        assert answer["move"] == {"direction": "add_bikes", "bikes_needed": 4, "by_when": "now"}
+        assert "".join(p["text"] for p in answer["reason"]).startswith("Add 4 bikes")
         assert answer["note_for_next_run"][0]["citations"] == [{"label": "q1", "seq": 1}]
     assert refused["answer"]["reports"] == []
     [report] = accepted["answer"]["reports"]
@@ -517,7 +533,7 @@ def test_a_given_note_that_ends_the_context_is_read_whole() -> None:
 def test_a_brief_that_ends_with_its_own_note_section_gives_no_note_to_lift() -> None:
     """New briefs carry the note as their last section: the page shows them as sent."""
     context = (
-        "## Earlier answers for this station\n\n### Fri 4 Dec 08:00\n\n- Move: keep\n\n"
+        "## Earlier answers for this station\n\n### Fri 4 Dec 08:00\n\n- Move: add 4 bikes now\n\n"
         "## Your note to yourself from your previous run, at 08:00\n\nFirst line [w2].\n"
     )
     assert trace.given_note(context) is None

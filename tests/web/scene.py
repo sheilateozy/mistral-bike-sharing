@@ -3,15 +3,15 @@
 Two replay hours and one live hour, on the job's ten stations:
 
 - Replay `trial`, 4 Dec 08:00 UTC (09:00 in Paris), state ok:
-  - station A: on the need list, the agent kept code's move; its run made a
+  - station A: on the need list, the agent added 4 bikes now; its run made a
     query (q1), a web search (w1, w2), a refused answer, then an accepted one,
     with a code nudge between; one report of a kind the agent no longer offers
     (`faulty_bikes`, with its count), as an old run holds.
   - station B: only an anomaly fired; the agent found it ordinary and moved nothing.
-  - station C: on the need list, the agent failed, code's move was saved as a fallback.
+  - station C: on the need list, the agent failed, so no bikes move.
   - station D: an anomaly held back as a repeat, so no run.
   - station E: only an anomaly fired; the agent found it ordinary but moved bikes.
-  - station F: only an anomaly fired; the agent failed, so the fallback moved nothing.
+  - station F: only an anomaly fired; the agent failed, so no bikes move.
   - station H: on the need list, the agent moved nothing; its anomaly was held back.
 - Replay `trial`, 4 Dec 10:00 UTC: missed, with a reason. 09:00 has no row.
 - Live, 4 Dec 08:00 UTC: running; code listed station B, whose run hasn't answered yet.
@@ -91,7 +91,7 @@ CONTEXT_A: Final = (
 SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
 CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."
 REASON_A: Final = (
-    "Kept the move: the station emptied last hour [context, q1], and the march is far away [w2]."
+    "Add 4 bikes: the station emptied last hour [context, q1], and the march is far away [w2]."
 )
 SQL: Final = "SELECT ts, bikes FROM station_hourly WHERE station_id = 1 LIMIT 3"
 
@@ -125,7 +125,7 @@ def _hour(hour_id: uuid.UUID, clock: datetime.datetime, **changed: object) -> di
 
 
 def _need(station_id: int, rank: int, **changed: object) -> dict[str, Any]:
-    """A listed `needs` row: add 4 bikes now."""
+    """A listed `needs` row as the job saves it now: no move turns 6.5 riders away."""
     return {
         "hour_id": HOUR_ID,
         "clock": CLOCK,
@@ -135,16 +135,17 @@ def _need(station_id: int, rank: int, **changed: object) -> dict[str, Any]:
         "name": None,
         "bikes_now": 2,
         "docks": 20,
-        "direction": "add_bikes",
-        "bikes_needed": 4,
-        "by_when": "now",
-        "deadline_ts": CLOCK,
-        "chance": 0.65,
-        "riders_expected": 7.5,
+        "direction": None,
+        "bikes_needed": None,
+        "by_when": None,
+        "deadline_ts": None,
+        "chance": None,
+        "riders_expected": None,
         "steps": [],
         "state": {},
-        "threshold": decimal.Decimal("0.01"),
-        "sizing_rule": "middle_flows",
+        "threshold": None,
+        "sizing_rule": None,
+        "turned_away": 6.5,
     } | changed
 
 
@@ -170,7 +171,7 @@ def _anomaly(station_id: int, **changed: object) -> dict[str, Any]:
 
 
 def _decision(station_id: int, run_id: uuid.UUID | None, **changed: object) -> dict[str, Any]:
-    """A `decisions` row: the agent kept code's move of 4 bikes now, with no reports."""
+    """A `decisions` row: the agent added 4 bikes now, with no reports."""
     return {
         "hour_id": HOUR_ID,
         "clock": CLOCK,
@@ -179,12 +180,12 @@ def _decision(station_id: int, run_id: uuid.UUID | None, **changed: object) -> d
         "agent_run_id": run_id,
         "on_need_list": True,
         "anomaly_fired": False,
-        "decision": "keep",
+        "decision": None,
         "direction": "add_bikes",
         "bikes_needed": 4,
         "by_when": "now",
         "deadline_ts": CLOCK,
-        "reason": "Kept the move [context].",
+        "reason": "Add 4 bikes [context].",
         "reports": [],
         "note_for_next_run": None,
         "saved_at": CLOCK + datetime.timedelta(minutes=10),
@@ -240,14 +241,13 @@ SEARCH_RESULT: Final = {
     ]
 }
 REFUSED: Final = {"error": "[q4] is not a result of this run."}
-# Run A's answer: a keep, sent with an empty move by design, as the agent's tool asks.
+# Run A's answer: add 4 bikes now.
 ANSWER: Final = {
     "note_for_next_run": NOTE_A,
     "move": {
-        "decision": "keep",
-        "direction": None,
-        "bikes_needed": None,
-        "by_when": None,
+        "direction": "add_bikes",
+        "bikes_needed": 4,
+        "by_when": "now",
         "reason": REASON_A,
     },
     "reports": [
@@ -266,7 +266,7 @@ def _run_a_messages() -> list[dict[str, Any]]:
         _tool_message("c1", "query_data", QUERY_RESULT),
         _assistant("Now the news.", _call("c2", "web_search", {"query": "Paris marche"})),
         _tool_message("c2", "web_search", SEARCH_RESULT),
-        _assistant("I have enough.", text="I will keep the move."),
+        _assistant("I have enough.", text="I will add 4 bikes."),
         {"role": "user", "content": NUDGE},
         _assistant("Submit.", _call("c3", "submit_decision", ANSWER | {"reports": []})),
         _tool_message("c3", "submit_decision", REFUSED),
@@ -359,8 +359,8 @@ async def build(session_factory: SessionFactory) -> None:
         Need,
         [
             _need(A, 1),
-            _need(C, 2, bikes_needed=6),
-            _need(H, 3, bikes_needed=0),
+            _need(C, 2),
+            _need(H, 3),
             _need(B, 1, hour_id=LIVE_HOUR_ID),
         ],
     )
@@ -464,9 +464,11 @@ async def build(session_factory: SessionFactory) -> None:
             _decision(
                 C,
                 RUN_C,
-                source="fallback",
-                decision=None,
-                bikes_needed=6,
+                source="failed",
+                direction=None,
+                bikes_needed=0,
+                by_when=None,
+                deadline_ts=None,
                 reason=None,
             ),
             _decision(
@@ -474,7 +476,6 @@ async def build(session_factory: SessionFactory) -> None:
                 RUN_E,
                 on_need_list=False,
                 anomaly_fired=True,
-                decision="change",
                 bikes_needed=3,
                 reports=[
                     {"kind": "ordinary", "faulty_bikes_count": None, "reason": "A rush [context]."}
@@ -483,10 +484,9 @@ async def build(session_factory: SessionFactory) -> None:
             _decision(
                 F,
                 RUN_F,
-                source="fallback",
+                source="failed",
                 on_need_list=False,
                 anomaly_fired=True,
-                decision=None,
                 direction=None,
                 bikes_needed=0,
                 by_when=None,
@@ -512,7 +512,7 @@ async def build(session_factory: SessionFactory) -> None:
                     }
                 ],
             ),
-            # H: on code's list, the agent kept a move of no bikes.
+            # H: on the need list, the agent moved no bikes.
             _decision(
                 H,
                 RUN_H,

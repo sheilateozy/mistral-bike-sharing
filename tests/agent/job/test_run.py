@@ -73,9 +73,9 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
     summary = await _hour(session_factory, engine, models)
 
     assert summary.status == tables.HourStatus.OK
-    assert summary.listed == [scene.FILLS, scene.BOTH]
+    assert summary.listed == [scene.BOTH, scene.FILLS]
     assert sorted(summary.anomalies_sent) == [scene.SURGE, scene.BOTH]
-    assert summary.runs == {scene.FILLS: "agent", scene.SURGE: "agent", scene.BOTH: "fallback"}
+    assert summary.runs == {scene.FILLS: "agent", scene.SURGE: "agent", scene.BOTH: "failed"}
 
     (hour,) = await _rows(session_factory, tables.AgentHour)
     assert (hour.clock, hour.run_kind, hour.label, hour.status) == (
@@ -87,8 +87,12 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
     assert hour.forecast_run_id is not None
 
     listed = sorted(await _rows(session_factory, tables.Need), key=lambda need: need.rank or 0)
-    assert [(need.station_id, need.rank) for need in listed] == [(scene.FILLS, 1), (scene.BOTH, 2)]
-    assert (listed[0].direction, listed[0].bikes_needed) == ("remove_bikes", 6)
+    assert [(need.station_id, need.rank) for need in listed] == [(scene.BOTH, 1), (scene.FILLS, 2)]
+    # What sets the order is saved, and no move: choosing one is the agent's job.
+    assert all(need.turned_away for need in listed)
+    assert {(need.direction, need.bikes_needed, need.by_when) for need in listed} == {
+        (None, None, None)
+    }
 
     fired = {row.station_id: row for row in await _rows(session_factory, tables.Anomaly)}
     assert {station: (row.kind, row.outcome, row.explained) for station, row in fired.items()} == {
@@ -99,24 +103,24 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
     decided = {row.station_id: row for row in await _rows(session_factory, tables.StationDecision)}
     assert set(decided) == {scene.FILLS, scene.SURGE, scene.BOTH}
     fills = decided[scene.FILLS]
-    assert (fills.source, fills.decision, fills.direction, fills.bikes_needed) == (
+    assert (fills.source, fills.direction, fills.bikes_needed, fills.by_when) == (
         "agent",
-        "keep",
         "remove_bikes",
-        6,
+        1,
+        "now",
     )
     assert (fills.on_need_list, fills.anomaly_fired) == (True, False)
-    assert fills.reason == "As code proposes [context]."
+    assert fills.reason == "It may fill [context]."
     assert fills.note_for_next_run == SAVED_NOTE
     both = decided[scene.BOTH]
     assert both.note_for_next_run is None
-    assert (both.source, both.decision, both.on_need_list, both.anomaly_fired) == (
-        "fallback",
+    assert (both.source, both.reason, both.on_need_list, both.anomaly_fired) == (
+        "failed",
         None,
         True,
         True,
     )
-    assert (both.direction, both.bikes_needed) == (listed[1].direction, listed[1].bikes_needed)
+    assert (both.direction, both.bikes_needed, both.by_when) == (None, 0, None)
     assert (decided[scene.SURGE].on_need_list, decided[scene.SURGE].anomaly_fired) == (False, True)
 
     runs = {row.station_id: row for row in await _rows(session_factory, tables.AgentRun)}
@@ -273,7 +277,6 @@ async def _earlier_hour(
                 source=source,
                 on_need_list=True,
                 anomaly_fired=False,
-                decision="keep" if source == "agent" else None,
                 direction="remove_bikes",
                 bikes_needed=5,
                 by_when="now",
@@ -297,7 +300,7 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
         note="No transport strike today [w2]; market until 13:30.",
     )
     await _earlier_hour(session_factory, "other-set", "agent", "From another set entirely.")
-    await _earlier_hour(session_factory, "job-test", "fallback", "Code's own move.", back=2)
+    await _earlier_hour(session_factory, "job-test", "failed", "From a failed run.", back=2)
     await _earlier_hour(
         session_factory, "job-test", "agent", "Six hours back.", back=6, note="A stale note."
     )
@@ -316,7 +319,7 @@ async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citation
     assert "another set" not in fills_brief
     # Only the agent's own answers, from the last 6 hours.
     assert "Six hours back." in fills_brief
-    assert "Code's own move." not in fills_brief
+    assert "From a failed run." not in fills_brief
     assert "Seven hours back." not in fills_brief
 
 
@@ -433,7 +436,7 @@ async def test_a_failure_before_the_runs_saves_the_hour_as_missed_and_raises(
     )
 
 
-async def test_a_station_whose_run_cannot_be_built_gets_the_fallback_and_the_others_go_on(
+async def test_a_station_whose_run_cannot_be_built_is_saved_as_failed_and_the_others_go_on(
     session_factory: Sessions,
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
 ) -> None:
@@ -447,7 +450,7 @@ async def test_a_station_whose_run_cannot_be_built_gets_the_fallback_and_the_oth
     summary = await _hour(session_factory, engine, StationModels(fail=()), task=breaks_for_surge)
 
     assert summary.status == tables.HourStatus.OK
-    assert summary.runs == {scene.FILLS: "agent", scene.SURGE: "fallback", scene.BOTH: "agent"}
+    assert summary.runs == {scene.FILLS: "agent", scene.SURGE: "failed", scene.BOTH: "agent"}
     runs = {row.station_id: row for row in await _rows(session_factory, tables.AgentRun)}
     assert (runs[scene.SURGE].status, runs[scene.SURGE].error) == (
         "failed",
@@ -456,51 +459,23 @@ async def test_a_station_whose_run_cannot_be_built_gets_the_fallback_and_the_oth
     assert runs[scene.SURGE].settings is None
 
 
-def test_a_listed_need_with_no_bikes_to_move_saves_no_deadline() -> None:
-    chosen = settings.job_settings().need_list
-    none_help = needs.Need(
-        station_id=scene.FILLS,
-        bikes_now=20,
-        docks=20,
-        direction="remove_bikes",
-        first_step=1,
-        by_when_step=2,
-        bikes_needed=0,
-        chance=0.4,
-        riders_expected=6.0,
-    )
-    row = run._need_row(uuid.uuid4(), scene.CLOCK, none_help, 1, "x", {}, [], chosen)
-    assert (row.bikes_needed, row.by_when, row.deadline_ts) == (0, None, None)
-    some = none_help.model_copy(update={"bikes_needed": 4})
-    row = run._need_row(uuid.uuid4(), scene.CLOCK, some, 1, "x", {}, [], chosen)
-    assert row.by_when is not None
-    assert row.deadline_ts == scene.CLOCK + scene.HOUR
-
-
-async def test_the_need_list_is_made_in_the_order_the_settings_file_names(
+async def test_the_settings_file_s_minimum_decides_who_gets_a_run(
     session_factory: Sessions,
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await scene.build(session_factory)
-    asked: list[str] = []
-    real = needs.need_list
-
-    def records(worked: Any, *, order: needs.Order) -> list[needs.Need]:
-        asked.append(order)
-        return real(worked, order=order)
-
-    monkeypatch.setattr(run.needs, "need_list", records)
     chosen = settings.job_settings()
-    old_order = chosen.model_copy(
-        update={"need_list": chosen.need_list.model_copy(update={"order": "chance"})}
+    out_of_reach = chosen.need_list.model_copy(update={"min_turned_away": 1000.0})
+    monkeypatch.setattr(
+        run.settings, "job_settings", lambda: chosen.model_copy(update={"need_list": out_of_reach})
     )
 
-    await _hour(session_factory, engine, StationModels())
-    monkeypatch.setattr(run.settings, "job_settings", lambda: old_order)
-    await _hour(session_factory, engine, StationModels())
+    summary = await _hour(session_factory, engine, StationModels(fail=()))
 
-    assert asked == ["chance_times_riders", "chance"]
+    assert summary.listed == []
+    # A station with an anomaly still gets its run.
+    assert set(summary.runs) == {scene.SURGE, scene.BOTH}
 
 
 async def test_an_hour_with_no_listed_station_and_no_anomaly_runs_nothing_and_is_ok(
@@ -509,7 +484,7 @@ async def test_an_hour_with_no_listed_station_and_no_anomaly_runs_nothing_and_is
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await scene.build(session_factory)
-    monkeypatch.setattr(run.needs, "need_list", lambda worked, *, order: [])
+    monkeypatch.setattr(run.needs, "need_list", lambda worked, *, min_turned_away: [])
     monkeypatch.setattr(run.anomaly, "outcome", lambda now, *, before: None)
     models = StationModels()
 
@@ -525,7 +500,7 @@ async def test_an_hour_with_no_listed_station_and_no_anomaly_runs_nothing_and_is
     assert await _rows(session_factory, tables.AgentRun) == []
 
 
-async def test_a_listed_station_s_steps_keep_the_averages_its_move_was_sized_on(
+async def test_a_listed_station_s_steps_keep_the_averages_the_agent_is_shown(
     session_factory: Sessions,
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,

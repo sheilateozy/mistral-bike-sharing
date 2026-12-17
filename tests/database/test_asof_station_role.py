@@ -240,7 +240,7 @@ def test_every_column_the_tool_text_names_is_one_the_role_can_select(
     tables = {table for table, _ in columns}
     # Words in backticks that are SQL or values, not names of the table.
     sql_words = {"using", "on", "and", "or", "null", "true", "false", "working_day", "saturday",
-                 "sunday_or_holiday", "agent", "fallback"}  # fmt: skip
+                 "sunday_or_holiday", "agent"}  # fmt: skip
     wrong = []
     for table, named in described_tables().items():
         for name in named - sql_words - tables:

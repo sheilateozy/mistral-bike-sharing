@@ -14,7 +14,8 @@ from velib.agent.review.tools import queries, sql
 
 RUN_ID = uuid.UUID("00000000-0000-4000-8000-000000000002")
 TRIPS = "select sum(pickups) as total from rides where station_id = 7 limit 1"
-KEEP_MOVE = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
+NO_MOVE = {"direction": None, "bikes_needed": 0, "by_when": None}
+MOVE = {"direction": "remove_bikes", "bikes_needed": 6, "by_when": "15:00"}
 
 
 def tool_content(message: dict[str, Any]) -> dict[str, Any]:
@@ -42,12 +43,12 @@ async def test_a_bad_label_is_refused_by_name_and_the_fixed_answer_is_accepted(
 ) -> None:
     task = StationTask(station_facts())
     bad = {
-        "move": KEEP_MOVE | {"reason": "Pick-ups total 60 [q1]."},
+        "move": NO_MOVE | {"reason": "Pick-ups total 60 [q1]."},
         "reports": [{"kind": "station_fault", "reason": "Frozen since 09:00 [q4]."}],
         "note_for_next_run": None,
     }
     good = {
-        "move": KEEP_MOVE | {"reason": "Pick-ups total 60 [q1], as usual [context]."},
+        "move": MOVE | {"reason": "Pick-ups total 60 [q1], as usual [context]."},
         "reports": [{"kind": "station_fault", "reason": "No pick-up for hours [q1]."}],
         # A label in the note, even one that names no result, is never refused.
         "note_for_next_run": "Checked at 14:00 [q4].",
@@ -77,10 +78,9 @@ async def test_a_bad_label_is_refused_by_name_and_the_fixed_answer_is_accepted(
     assert (refused.ok, refused.error) == (False, "[q4] is not a result of this run.")
     assert accepted.ok
 
-    # The job turns the accepted answer into the saved move: code's proposal, with the reports.
-    saved = final_move(task.facts, task.answer_type.model_validate(record.answer))
-    assert (saved.decision, saved.direction, saved.bikes_needed, saved.by_when) == (
-        "keep",
+    # The job turns the accepted answer into the saved move, with the reports.
+    saved = final_move(task.answer_type.model_validate(record.answer))
+    assert (saved.direction, saved.bikes_needed, saved.by_when) == (
         "remove_bikes",
         6,
         "15:00",
@@ -95,7 +95,7 @@ async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
     runner: sql.QueryRunner,
 ) -> None:
     task = StationTask(anomaly_facts())
-    keep_with_number = {"move": KEEP_MOVE | {"bikes_needed": 3, "reason": "x"}, "reports": [
+    no_time = {"move": NO_MOVE | {"bikes_needed": 3, "reason": "x"}, "reports": [
         {"kind": "ordinary", "reason": "Rain [context]."}],
         "note_for_next_run": None}  # fmt: skip
     scripted = ScriptedModel(
@@ -103,18 +103,18 @@ async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
             call(
                 "submit_decision",
                 "c1",
-                move=KEEP_MOVE | {"reason": "x"},
+                move=NO_MOVE | {"reason": "x"},
                 reports=[],
                 note_for_next_run=None,
             )
         ),
-        says(call("submit_decision", "c2", **keep_with_number)),
+        says(call("submit_decision", "c2", **no_time)),
         says(
             call(
                 "submit_decision",
                 "c3",
-                move=KEEP_MOVE | {"reason": "Nothing to move."},
-                reports=keep_with_number["reports"],
+                move=NO_MOVE | {"reason": "Nothing to move."},
+                reports=no_time["reports"],
                 note_for_next_run=None,
             )
         ),
@@ -125,4 +125,4 @@ async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
     assert record.status == "ok"
     # An anomaly run with no report is refused by the schema's own minItems.
     assert "reports" in (record.tool_calls[0].error or "")
-    assert "move.bikes_needed" in (record.tool_calls[1].error or "")
+    assert "move.by_when must be filled" in (record.tool_calls[1].error or "")

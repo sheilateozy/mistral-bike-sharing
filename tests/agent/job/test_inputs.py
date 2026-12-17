@@ -1,7 +1,5 @@
 """The job's reads on a real database: the scene's stations come out on the right lists."""
 
-import decimal
-
 import sqlalchemy.ext.asyncio
 
 from tests.agent.job import scene
@@ -35,17 +33,12 @@ async def test_the_scene_gives_the_expected_lists(
     worked = [
         needs.work_out(
             inputs.station_now(station, rows.get((station, scene.CLOCK)), levels),
-            threshold=decimal.Decimal("0.01"),
         )
         for station in scene.STATIONS
     ]
-    listed = needs.need_list(worked, order="chance_times_riders")
-    assert [need.station_id for need in listed] == [scene.FILLS, scene.BOTH]
-    fills = listed[0]
-    assert fills.direction == "remove_bikes"
-    assert fills.bikes_needed == 6
-    assert fills.by_when_step == 1
-    assert listed[1].direction == "add_bikes"
+    listed = needs.need_list(worked, min_turned_away=1.0)
+    assert [need.station_id for need in listed] == [scene.BOTH, scene.FILLS]
+    assert listed[0].turned_away > listed[1].turned_away >= 1.0
 
     fired = {}
     for station in scene.STATIONS:

@@ -18,11 +18,7 @@ from velib.agent.review.station.facts import (
 )
 
 _PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
-_DID: Final = {"keep": "You kept the proposed move.", "change": "You changed the proposed move."}
-_DIRECTION_WORDS: dict[Direction, tuple[str, str]] = {
-    "add_bikes": ("add", "add bikes"),
-    "remove_bikes": ("remove", "remove bikes"),
-}
+_DIRECTION_WORDS: Final[dict[Direction, str]] = {"add_bikes": "add", "remove_bikes": "remove"}
 _ANOMALY_WORDS = {
     "quiet": "It went quiet: over the last 3 hours, its real trips (pick-ups plus returns) fell "
     "to or below the bottom of Timestral's range.",
@@ -58,15 +54,13 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
     return "\n".join("| " + " | ".join(line) + " |" for line in lines)
 
 
-def _move_words(direction: Direction | None, bikes_needed: int, by_when: str | None) -> str:
+def move_words(direction: Direction | None, bikes_needed: int, by_when: str | None) -> str:
     """A move in words: "remove 6 bikes by 15:00", "add 2 bikes now" or "no move"."""
     if bikes_needed == 0 or direction is None:
-        if direction is None:
-            return "no move"
-        return f"no move ({_DIRECTION_WORDS[direction][1]}, but no number of bikes helps)"
+        return "no move"
     when = "now" if by_when == "now" else f"by {by_when}"
     bikes = "bike" if bikes_needed == 1 else "bikes"
-    return f"{_DIRECTION_WORDS[direction][0]} {bikes_needed} {bikes} {when}"
+    return f"{_DIRECTION_WORDS[direction]} {bikes_needed} {bikes} {when}"
 
 
 def _steps(facts: StationFacts) -> str:
@@ -92,19 +86,17 @@ def _steps(facts: StationFacts) -> str:
             for step in facts.steps
         ],
     )
-    # The averages are what the proposed move was sized on: shown only when there is one.
-    sized = facts.on_need_list
     riders = _table(
         [
             "Hour",
             "Pick-ups low",
             "Pick-ups middle",
             "Pick-ups high",
-            *(["Pick-ups average"] if sized else []),
+            "Pick-ups average",
             "Returns low",
             "Returns middle",
             "Returns high",
-            *(["Returns average"] if sized else []),
+            "Returns average",
             "Usual pick-ups",
             "Usual returns",
         ],
@@ -114,28 +106,26 @@ def _steps(facts: StationFacts) -> str:
                 _number(step.pickups.low),
                 _number(step.pickups.middle),
                 _number(step.pickups.high),
-                *([_number(step.pickups_average)] if sized else []),
+                _number(step.pickups_average),
                 _number(step.returns.low),
                 _number(step.returns.middle),
                 _number(step.returns.high),
-                *([_number(step.returns_average)] if sized else []),
+                _number(step.returns_average),
                 _number(step.usual_pickups),
                 _number(step.usual_returns),
             ]
             for step in facts.steps
         ],
     )
-    average = ", and the average over all 21 levels, which the proposed move was sized on"
-    average = average if sized else ""
     return (
         "## The next 3 hours\n\n"
         "Timestral's chance that the station is full, and that it is empty, at the end of each "
         "hour, and its forecast of the bike count then, at three levels: low (0.10), middle "
         "(0.50) and high (0.90). A wide gap between low and high means Timestral is unsure.\n\n"
         f"{chances}\n\n"
-        f"Timestral's forecast of pick-ups and returns in each hour, at the same three "
-        f"levels{average}, and the usual pick-ups and returns for that hour and kind of day, "
-        "from the averages approach.\n\n"
+        "Timestral's forecast of pick-ups and returns in each hour, at the same three "
+        "levels, and the average over all 21 levels, and the usual pick-ups and returns for that "
+        "hour and kind of day, from the averages approach.\n\n"
         f"{riders}"
     )
 
@@ -179,11 +169,11 @@ def _earlier(earlier: Sequence[EarlierAnswer]) -> str:
         return heading + "None in the last 6 hours."
     blocks = []
     for answer in earlier:
-        move = _move_words(answer.direction, answer.bikes_needed, answer.by_when)
+        move = move_words(answer.direction, answer.bikes_needed, answer.by_when)
         lines = [
             f"### {answer.paris_time}",
             "",
-            f"- Move: {move}. {_DID[answer.decision]}",
+            f"- Move: {move}.",
             f"- Reason: {answer.reason}",
         ]
         lines += [f"- Report: {report.kind}: {report.reason}" for report in answer.reports]
@@ -278,19 +268,6 @@ def _where(facts: StationFacts) -> list[str]:
     return lines
 
 
-def _sentence(words: str) -> str:
-    """Words as a sentence: "add 3 bikes now" becomes "Add 3 bikes now."."""
-    return f"{words[0].upper()}{words[1:]}."
-
-
-def proposal_words(facts: StationFacts) -> str:
-    """The proposed move in words, such as "remove 6 bikes by 15:00"; "no move" for an anomaly only."""
-    if not facts.on_need_list:
-        return "no move"
-    proposal = facts.proposal
-    return _move_words(proposal.direction, proposal.bikes_needed, proposal.by_when)
-
-
 def render_brief(facts: StationFacts) -> str:
     """The whole "Context" for one run, in plain text and Markdown tables."""
     station = "\n".join(
@@ -307,7 +284,6 @@ def render_brief(facts: StationFacts) -> str:
         "# Context",
         f"It is {facts.paris_time} in Paris on {facts.paris_date}, a {facts.day_kind}.",
         station,
-        f"## The proposed move\n\n{_sentence(proposal_words(facts))}",
         _steps(facts),
         _state(facts.state),
         _weather(facts.weather),

@@ -1,22 +1,20 @@
-"""The station run's answer, and the move the job saves from it or from code alone.
+"""The station run's answer, and the move the job saves from it.
 
 `DecisionAnswer` is the shape of `submit_decision`'s arguments; the task builds a
 stricter copy of it for each run (see `task.py`). The job turns an accepted
-answer into a `Move` with `final_move`, or uses `fallback_move` when the run
-gave no valid answer.
+answer into a `Move` with `final_move`. A run that gave no valid answer moves no
+bikes: `FAILED_MOVE`.
 """
 
 import datetime
 import re
-from typing import Any, Final, Literal
+from typing import Final, Literal
 
 import pydantic
 
 from velib.agent.review import checks
 from velib.agent.review.station.facts import Direction, StationFacts
 from velib.agent.review.tools.specs import Arguments
-
-type Decision = Literal["keep", "change"]
 
 # What `by_when` holds for a move that must be done straight away.
 NOW: Final = "now"
@@ -38,11 +36,10 @@ class ReportAnswer(Arguments):
 
 
 class MoveAnswer(Arguments):
-    """The agent's move: keep code's proposal, or change it."""
+    """The move the agent chose; 0 bikes is no move."""
 
-    decision: Decision
     direction: Direction | None
-    bikes_needed: int | None = pydantic.Field(ge=0)
+    bikes_needed: int = pydantic.Field(ge=0)
     by_when: str | None
     reason: str = pydantic.Field(min_length=1)
 
@@ -58,74 +55,46 @@ class DecisionAnswer(Arguments):
 class Move(pydantic.BaseModel):
     """The move saved for one station and hour, with the reports and who gave it.
 
-    `decision` is None for a fallback. With "keep" the move is code's proposal.
     `direction` and `by_when` are None whenever `bikes_needed` is 0.
     """
 
     model_config = pydantic.ConfigDict(frozen=True)
 
-    decision: Decision | None
     direction: Direction | None
     bikes_needed: int
     by_when: str | None
     reason: str | None
     reports: list[ReportAnswer]
     note_for_next_run: str | None
-    source: Literal["agent", "fallback"]
+    source: Literal["agent", "failed"]
 
 
-def final_move(facts: StationFacts, answer: DecisionAnswer) -> Move:
-    """The move to save from an accepted answer.
+# A run that gave no valid answer, after its retries: no bikes move, and nothing is reported.
+FAILED_MOVE: Final = Move(
+    direction=None,
+    bikes_needed=0,
+    by_when=None,
+    reason=None,
+    reports=[],
+    note_for_next_run=None,
+    source="failed",
+)
 
-    With "keep", code's proposal fills in direction, bikes_needed and by_when;
-    with "change", the answer's own. Raises ValueError for a change with no
-    bikes_needed, which the checks never accept.
-    """
+
+def final_move(answer: DecisionAnswer) -> Move:
+    """The move to save from an accepted answer."""
     move = answer.move
-    if move.decision == "keep":
-        proposal = facts.proposal
-        direction, bikes_needed, by_when = (
-            proposal.direction,
-            proposal.bikes_needed,
-            proposal.by_when,
-        )
-    elif move.bikes_needed is None:
-        raise ValueError("a change with no bikes_needed did not pass the checks")
-    else:
-        direction, bikes_needed, by_when = move.direction, move.bikes_needed, move.by_when
-    return _move(
-        decision=move.decision,
-        direction=direction,
-        bikes_needed=bikes_needed,
-        by_when=by_when,
+    moves_bikes = move.bikes_needed > 0
+    return Move(
+        direction=move.direction if moves_bikes else None,
+        bikes_needed=move.bikes_needed,
+        by_when=move.by_when if moves_bikes else None,
         reason=move.reason,
         reports=answer.reports,
         # The note holds no labels; any that slipped in point at nothing in the next run.
         note_for_next_run=strip_citations(answer.note_for_next_run or "") or None,
         source="agent",
     )
-
-
-def fallback_move(facts: StationFacts) -> Move:
-    """The move to save when the run gave no valid answer: code's proposal, no reports."""
-    proposal = facts.proposal
-    return _move(
-        decision=None,
-        direction=proposal.direction,
-        bikes_needed=proposal.bikes_needed,
-        by_when=proposal.by_when,
-        reason=None,
-        reports=[],
-        note_for_next_run=None,
-        source="fallback",
-    )
-
-
-def _move(**fields: Any) -> Move:
-    """A `Move`, with direction and by_when None when no bike moves, as the spec saves it."""
-    if fields["bikes_needed"] == 0:
-        fields |= {"direction": None, "by_when": None}
-    return Move(**fields)
 
 
 def deadline_of(facts: StationFacts, by_when: str | None) -> datetime.datetime | None:

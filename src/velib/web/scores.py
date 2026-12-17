@@ -18,8 +18,7 @@ import pydantic
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
-from velib.agent import tables
-from velib.agent.tables import AgentRun, Need, NeedStatus, RunKind, StationDecision
+from velib.agent.tables import AgentRun, RunKind, StationDecision
 from velib.web import schemas
 from velib.web.activity import reading
 from velib.web.judging import evals, judged, kinds
@@ -152,51 +151,29 @@ async def _rows(session: Session, kind: RunKind, label: str | None) -> list[_Row
 
 
 def _day(row: _Row) -> schemas.DaySaves:
-    """A day_saves row: the day's riders saved, with the agent and with code alone."""
+    """A day_saves row: the day's riders saved."""
     if row.paris_day is None or row.value is None or not math.isfinite(row.value):
         raise _Odd("a day row needs its day and value")
-    code = _number(_mapping(row.details)["code"])
-    return schemas.DaySaves(paris_day=row.paris_day, agent=row.value, code=code)
+    return schemas.DaySaves(paris_day=row.paris_day, agent=row.value)
 
 
-def _period(row: _Row) -> tuple[float, float]:
-    """A period_saves row: the agent's and code's totals over the set."""
+def _period(row: _Row) -> float:
+    """A period_saves row: the riders saved over the set."""
     if row.value is None or not math.isfinite(row.value):
         raise _Odd("a period row needs its value")
-    return row.value, _number(_mapping(row.details)["code"])
+    return row.value
 
 
 def saves(rows: list[_Row]) -> schemas.Saves | None:
-    """Riders saved: the period row's totals if there is one, else the days' sums."""
+    """Riders saved: the period row's total if there is one, else the days' sums."""
     days = _kept((r for r in rows if r.metric == "day_saves"), _day)
     periods = _kept((r for r in rows if r.metric == "period_saves"), _period)
     if not days and not periods:
         return None
-    agent, code = periods[0] if periods else (sum(d.agent for d in days), sum(d.code for d in days))
     return schemas.Saves(
-        agent=agent,
-        code=code,
+        agent=periods[0] if periods else sum(day.agent for day in days),
         days=sorted(days, key=lambda day: day.paris_day),
-        result=result(agent, code),
     )
-
-
-def result(agent: float, forecast: float) -> str | None:
-    """The sentence above the two bars, from the unrounded totals.
-
-    The percentage is the gap over the lower total, rounded half up. With either total
-    at zero or below, a share means nothing: None, and the page shows the bars alone.
-    """
-    if agent <= 0 or forecast <= 0:
-        return None
-    share = math.floor(
-        (max(agent, forecast) - min(agent, forecast)) / min(agent, forecast) * 100 + 0.5
-    )
-    if share == 0:
-        return "The agent saves as many riders as the forecast alone."
-    if agent > forecast:
-        return f"The agent saves {share}% more riders than the forecast alone."
-    return f"The forecast alone saves {share}% more riders than the agent."
 
 
 def _judged(row: _Row) -> schemas.Judged:
@@ -291,32 +268,19 @@ def _ranges(saved: Mapping[str, Any]) -> list[schemas.SeriesRanges]:
 
 
 async def _decided(session: Session, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, schemas.Decided]:
-    """What each run decided, with code's proposal for its station in its hour."""
+    """What each run decided."""
     if not run_ids:
         return {}
-    found = await session.execute(
-        sqlalchemy.select(StationDecision, Need)
-        .outerjoin(
-            Need,
-            sqlalchemy.and_(
-                Need.hour_id == StationDecision.hour_id,
-                Need.station_id == StationDecision.station_id,
-                Need.status == NeedStatus.LISTED,
-            ),
-        )
-        .where(StationDecision.agent_run_id.in_(run_ids))
+    found = await session.scalars(
+        sqlalchemy.select(StationDecision).where(StationDecision.agent_run_id.in_(run_ids))
     )
     decided: dict[uuid.UUID, schemas.Decided] = {}
-    for row, need in found:
+    for row in found:
         if row.agent_run_id is None:
             continue
         reports = [r for r in row.reports or [] if isinstance(r, Mapping)]
         decided[row.agent_run_id] = schemas.Decided(
-            decision=tables.Decision(row.decision) if row.decision else None,
             move=reading.move(row.direction, row.bikes_needed, row.by_when),
-            proposed=None
-            if need is None
-            else reading.move(need.direction, need.bikes_needed or 0, need.by_when),
             reported=[kinds.kind_of(str(r.get("kind", ""))).title for r in reports],
         )
     return decided
@@ -340,67 +304,19 @@ def _picked(runs: list[schemas.Judged], did: Callable[[schemas.Judged], bool]) -
     return [run.agent_run_id for run in picked]
 
 
-def _mixed(runs: list[schemas.Judged], did: Callable[[schemas.Judged], bool]) -> list[uuid.UUID]:
-    """Up to `EXAMPLES` moves, a mix of changed and kept ones (spec, "Agent judgement").
-
-    When both kinds exist, at least one of each is shown, and the third is a change if
-    there is one; with one kind only, just that kind. Within each kind the newest come
-    first (station order within an hour), and a station isn't repeated while another is
-    left. The changes are listed before the kept moves.
-    """
-    ordered = sorted(runs, key=lambda run: (-run.clock.timestamp(), run.station_id))
-    changed = [run for run in ordered if did(run)]
-    kept = [run for run in ordered if not did(run)]
-    if not changed or not kept:
-        return [run.agent_run_id for run in _one_a_station(ordered)[:EXAMPLES]]
-    n_changed = min(len(changed), EXAMPLES - 1)
-    n_kept = min(len(kept), EXAMPLES - n_changed)
-    picked: dict[bool, list[schemas.Judged]] = {True: [], False: []}
-
-    def take(kind: bool, pool: list[schemas.Judged], count: int) -> None:
-        for fresh in (True, False):
-            for run in pool:
-                if len(picked[kind]) >= count:
-                    return
-                seen = {p.station_id for p in picked[True] + picked[False]}
-                if run not in picked[kind] and not (fresh and run.station_id in seen):
-                    picked[kind].append(run)
-
-    # One of each first, so each kind gets a station of its own; then the rest.
-    take(True, changed, 1)
-    take(False, kept, 1)
-    take(True, changed, n_changed)
-    take(False, kept, n_kept)
-    return [run.agent_run_id for kind in (True, False) for run in sorted(picked[kind], key=_newest)]
-
-
-def _newest(run: schemas.Judged) -> tuple[float, int]:
-    """Sorts runs newest first, in station order within an hour."""
-    return -run.clock.timestamp(), run.station_id
-
-
-def _one_a_station(ordered: list[schemas.Judged]) -> list[schemas.Judged]:
-    """`ordered` with each station's first run before any station's second."""
-    first: list[schemas.Judged] = []
-    for run in ordered:
-        if run.station_id not in {p.station_id for p in first}:
-            first.append(run)
-    return first + [run for run in ordered if run not in first]
-
-
 def examples(judged: list[schemas.Judged]) -> schemas.Examples:
-    """The example runs of each verdict: a changed move, or a filed report, counts as doing something."""
+    """The example runs of each verdict: moving bikes, or filing a report, counts as doing something."""
 
-    def changed(run: schemas.Judged) -> bool:
-        return run.decided is not None and run.decided.decision == tables.Decision.CHANGE
+    def moved(run: schemas.Judged) -> bool:
+        return run.decided is not None and run.decided.move.bikes_needed > 0
 
     def reported(run: schemas.Judged) -> bool:
         return run.decided is not None and bool(run.decided.reported)
 
     with_reports = [run for run in judged if run.reports is not None]
     return schemas.Examples(
-        move_sound=_mixed([r for r in judged if r.move.sound], changed),
-        move_weak=_mixed([r for r in judged if not r.move.sound], changed),
+        move_sound=_picked([r for r in judged if r.move.sound], moved),
+        move_weak=_picked([r for r in judged if not r.move.sound], moved),
         reports_sound=_picked([r for r in with_reports if r.reports and r.reports.sound], reported),
         reports_weak=_picked(
             [r for r in with_reports if r.reports and not r.reports.sound], reported
@@ -461,6 +377,11 @@ async def scores(
     """
     rows = await _rows(session, kind, label) if await evals.present(session) else []
     accuracy = _accuracy(rows, day)
+    # A day's row is written once all its hours are run and judged, so the newest day
+    # with one is how far the set's scores go, whatever day is shown.
+    updated_to = max(
+        (row.paris_day for row in rows if row.metric == "day_saves" and row.paris_day), default=None
+    )
     if day is not None:
         rows = [row for row in rows if _in_scope(row, day)]
     sound = _kept((r for r in rows if r.metric == "trace_judge"), _judged)
@@ -469,6 +390,7 @@ async def scores(
     return schemas.Scores(
         run_kind=kind,
         label=label,
+        updated_to=updated_to,
         saves=saves(rows),
         sound=sound or None,
         examples=examples(sound) if sound else None,

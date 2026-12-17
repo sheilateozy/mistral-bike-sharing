@@ -51,12 +51,10 @@ class Question:
 
 @dataclasses.dataclass(frozen=True)
 class Answer:
-    """What the agent saved, beside the move the calculation proposed."""
+    """What the agent saved."""
 
     agent_run_id: uuid.UUID
     model: str
-    proposed_direction: str | None
-    proposed_bikes: int
     direction: str | None
     bikes: int
     reason: str
@@ -65,9 +63,9 @@ class Answer:
     searches: int
 
     @property
-    def kept(self) -> bool:
-        """Whether the saved move is the proposed one: the same bikes, the same way."""
-        return (self.direction, self.bikes) == (self.proposed_direction, self.proposed_bikes)
+    def net(self) -> int:
+        """How many more bikes the move leaves at the station: below 0 when it removes some."""
+        return -self.bikes if self.direction == tables.Direction.REMOVE_BIKES else self.bikes
 
 
 async def ask(
@@ -80,14 +78,14 @@ async def ask(
     """The agent's answer to `question`: the saved one if it was asked before, else a new run.
 
     Raises:
-        ValueError: The station got no run at this hour, such as one on neither list.
+        ValueError: The station got no run at this hour, such as one that isn't listed.
     """
     saved = await _saved(sessions, question)
     if saved is None:
         await cases.run_one_hour(
             sessions,
             question.clock,
-            question.station_id,
+            [question.station_id],
             label=question.label,
             tools=tools,
             now=now,
@@ -133,21 +131,14 @@ async def save(out: pathlib.Path, result: dict[str, Any]) -> None:
 
 async def _saved(sessions: Sessions, question: Question) -> Answer | None:
     """The agent's own saved answer to `question`, or None."""
-    decisions, hours, needs = tables.StationDecision, tables.AgentHour, tables.Need
+    decisions, hours = tables.StationDecision, tables.AgentHour
     runs, calls = tables.AgentRun, tables.ToolCall
     async with sessions() as session:
         found = (
             await session.execute(
-                sqlalchemy.select(decisions, needs, runs.agent_run_id, runs.model)
+                sqlalchemy.select(decisions, runs.agent_run_id, runs.model)
                 .join(hours, hours.hour_id == decisions.hour_id)
                 .join(runs, runs.agent_run_id == decisions.agent_run_id)
-                .outerjoin(
-                    needs,
-                    sqlalchemy.and_(
-                        needs.hour_id == decisions.hour_id,
-                        needs.station_id == decisions.station_id,
-                    ),
-                )
                 .where(
                     hours.run_kind == tables.RunKind.REPLAY,
                     hours.label == question.label,
@@ -159,18 +150,15 @@ async def _saved(sessions: Sessions, question: Question) -> Answer | None:
         ).one_or_none()
         if found is None:
             return None
-        decision, need, run_id, model_name = found
+        decision, run_id, model_name = found
         searches = await session.scalar(
             sqlalchemy.select(sqlalchemy.func.count())
             .select_from(calls)
             .where(calls.agent_run_id == run_id, calls.tool == "web_search")
         )
-    proposed = 0 if need is None else need.bikes_needed or 0
     return Answer(
         agent_run_id=run_id,
         model=model_name,
-        proposed_direction=need.direction if need is not None and proposed else None,
-        proposed_bikes=proposed,
         direction=decision.direction,
         bikes=decision.bikes_needed,
         reason=decision.reason or "",

@@ -176,7 +176,7 @@ def test_the_pod_command_runs_the_agent_job_then_the_live_write(
 
 def test_the_agent_jobs_pod_runs_this_command_and_its_deadline_has_room_for_the_write() -> None:
     """The agent hour keeps its time as before: from the start at 8 past to the agent
-    runs' stop at 35 past, plus a minute to save code's proposals. The score write's
+    runs' stop at 35 past, plus a minute to save the runs still going as failed. The score write's
     180 s and a minute of room come on top: 1,920 s, stopped at 40 past."""
     repo = pathlib.Path(__file__).resolve().parents[3]
     manifest = yaml.safe_load((repo / "deploy/agent-job/cronjob.yaml").read_text())

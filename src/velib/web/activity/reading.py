@@ -15,7 +15,6 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 import sqlalchemy.orm
 
-from velib.agent import tables
 from velib.agent.job.setup.settings import development_stations
 from velib.agent.review import loop, model
 from velib.agent.review.station.prompt import LOOKUP_TOOLS
@@ -204,7 +203,6 @@ def _decision(
     )
     return schemas.Decision(
         source=DecisionSource(row.source),
-        decision=tables.Decision(row.decision) if row.decision else None,
         move=move(row.direction, row.bikes_needed, row.by_when),
         reason=trace.passages(row.reason, labels, placed[0]),
         reports=[
@@ -219,22 +217,23 @@ def _decision(
 
 
 def _display(
-    proposal: schemas.Proposal | None,
+    rank: int | None,
     anomaly: schemas.Anomaly | None,
     decision: schemas.Decision | None,
 ) -> schemas.Display:
     """How a station shows: a card, folded under the map, or not at all.
 
-    A card when the operator has something to read: the saved move (the agent's, or
-    code's fallback) moves bikes, a report asks a person to act, or an anomaly went to
-    the agent, whatever it decided. A station code listed whose run hasn't answered
-    yet also gets one, with code's move, pending. Every other station that ran folds
+    A card when the operator has something to read: the move moves bikes, a report asks a
+    person to act, the run failed, or an anomaly went to the agent, whatever it decided.
+    A station code listed (`rank`) whose run hasn't answered yet also gets one, pending.
+    Every other station that ran folds
     under the map, its run one click away. An anomaly held back as a repeat had no run.
     """
     if decision is None:
-        return schemas.Display.CARD if proposal else schemas.Display.NONE
+        return schemas.Display.NONE if rank is None else schemas.Display.CARD
     something_to_read = (
         decision.move.bikes_needed > 0
+        or decision.source == DecisionSource.FAILED
         or any(report.kind.needs_action for report in decision.reports)
         or (anomaly is not None and anomaly.outcome == AnomalyOutcome.SENT)
     )
@@ -251,7 +250,7 @@ async def hour(session: Session, clock: datetime.datetime, label: str | None) ->
             AgentHour.label.is_(None) if label is None else AgentHour.label == label,
         )
     )
-    proposals: dict[int, schemas.Proposal] = {}
+    ranks: dict[int, int | None] = {}
     anomalies: dict[int, schemas.Anomaly] = {}
     decisions: dict[int, schemas.Decision] = {}
     if row is not None:
@@ -260,11 +259,7 @@ async def hour(session: Session, clock: datetime.datetime, label: str | None) ->
                 Need.hour_id == row.hour_id, Need.status == NeedStatus.LISTED
             )
         ):
-            proposals[need.station_id] = schemas.Proposal(
-                rank=need.rank or 0,
-                move=move(need.direction, need.bikes_needed or 0, need.by_when),
-                chance=need.chance or 0.0,
-            )
+            ranks[need.station_id] = need.rank
         for anomaly in await session.scalars(
             sqlalchemy.select(Anomaly).where(Anomaly.hour_id == row.hour_id)
         ):
@@ -297,9 +292,9 @@ async def hour(session: Session, clock: datetime.datetime, label: str | None) ->
         schemas.StationHour(
             station_id=station_id,
             display=_display(
-                proposals.get(station_id), anomalies.get(station_id), decisions.get(station_id)
+                ranks.get(station_id), anomalies.get(station_id), decisions.get(station_id)
             ),
-            proposal=proposals.get(station_id),
+            rank=ranks.get(station_id),
             anomaly=anomalies.get(station_id),
             decision=decisions.get(station_id),
         )
@@ -348,28 +343,6 @@ def _settings(saved: dict[str, Any] | None) -> schemas.RunSettings:
             if isinstance(t, dict) and "function" in t
         ],
         saved=saved,
-    )
-
-
-async def _proposal(session: Session, found: AgentRun) -> schemas.Proposal | None:
-    """Code's own proposal for the run's station in the run's hour, if code listed it."""
-    need = await session.scalar(
-        sqlalchemy.select(Need)
-        .join(AgentHour, AgentHour.hour_id == Need.hour_id)
-        .where(
-            AgentHour.clock == found.clock,
-            AgentHour.run_kind == found.run_kind,
-            _same_label(AgentHour.label, found.label),
-            Need.station_id == found.station_id,
-            Need.status == NeedStatus.LISTED,
-        )
-    )
-    if need is None:
-        return None
-    return schemas.Proposal(
-        rank=need.rank or 0,
-        move=move(need.direction, need.bikes_needed or 0, need.by_when),
-        chance=need.chance or 0.0,
     )
 
 
@@ -470,7 +443,6 @@ async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schem
             saved.note_for_next_run if saved else None, trace.label_index(calls)
         ),
         given_note=trace.given_note(opening(1)),
-        proposal=await _proposal(session, found),
         previous_run=previous_run,
         previous_run_clock=previous_clock,
         next_run=next_run,

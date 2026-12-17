@@ -19,7 +19,7 @@ Data flows down this list: the collector saves it, Timestral forecasts from it, 
 | `agent/job/run.py` | One hour from start to finish |
 | `agent/job/setup/` | The job's settings, its stations, its database login |
 | `agent/job/gathering/` | Reads the hour's data and writes each station's context |
-| `agent/job/choosing/` | Works out which stations need the agent, and the proposed move |
+| `agent/job/choosing/` | Works out which stations need the agent, and in what order |
 | `agent/review/station/` | The agent's instructions, its context, and the answer it must give |
 | `agent/review/tools/` | Its two tools: SQL queries, and web search |
 | `agent/review/` | The loop that runs the LLM, and the checks on its answer |
