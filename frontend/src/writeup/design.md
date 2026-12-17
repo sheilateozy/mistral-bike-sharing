@@ -10,9 +10,9 @@ It also flags anything abnormal the operator should act on, such as a broken sta
 This tab explains the design, with the tests behind its main choices. The other tabs show
 it working:
 
-- [_Agent runs_](?page=hours): each hour's bike moves on a map, with the agent's full trace behind
-  every card.
-- [_Evaluation scores_](?page=scores): how good the forecasts and decisions are.
+- [_Agent runs_](?page=hours): the bike moves proposed by the agent every hour, with its full
+  agent trace.
+- [_Evaluation scores_](?page=scores): how good the agent's decisions and Timestral forecasts are.
 
 ## The problem
 
