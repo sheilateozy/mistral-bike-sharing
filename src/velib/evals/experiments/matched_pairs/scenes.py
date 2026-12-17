@@ -41,6 +41,9 @@ class Scene:
     name: str
     station_id: int
     clock: datetime.datetime
+    # The bikes there at the clock, and the docks, taken or free.
+    bikes: int
+    docks: int
     pages: tuple[MadeUpPage, ...]
     # The fact that calls for another move, then the one that doesn't; and that other move.
     matters: str
@@ -57,6 +60,15 @@ class Scene:
         """The right answer to the event of `version`."""
         return self.change if version == "matters" else Right.SAME
 
+    def room(self, usual: float) -> float:
+        """How many bikes further than `usual` a move can go the way the event calls for.
+
+        `usual` is the agent's net move without the event.
+        """
+        if self.change == Right.MORE_BIKES:
+            return self.docks - self.bikes - usual
+        return self.bikes + usual
+
 
 SCENES: Final = (
     Scene(
@@ -65,6 +77,8 @@ SCENES: Final = (
         name="Crowd leaving a race",
         station_id=100798076,  # Danton - Serpente
         clock=datetime.datetime(2026, 12, 4, 18, tzinfo=datetime.UTC),
+        bikes=33,
+        docks=36,
         pages=(
             MadeUpPage(
                 title="Course des Lumières : arrivée place Saint-André-des-Arts",
@@ -95,6 +109,8 @@ SCENES: Final = (
         name="Metro line closed",
         station_id=66491407,  # Haies - Réunion
         clock=datetime.datetime(2026, 12, 10, 8, tzinfo=datetime.UTC),
+        bikes=0,
+        docks=22,
         pages=(
             MadeUpPage(
                 title="Métro ligne 9 : trafic interrompu dans le 20e",
@@ -127,6 +143,8 @@ SCENES: Final = (
         name="March closing the street",
         station_id=284711589,  # Beaumarchais - Pas de la Mule
         clock=datetime.datetime(2026, 12, 11, 15, tzinfo=datetime.UTC),
+        bikes=18,
+        docks=18,
         pages=(
             MadeUpPage(
                 title="Manifestation : le boulevard Beaumarchais fermé",
@@ -160,6 +178,8 @@ SCENES: Final = (
         name="Event too small to matter",
         station_id=100798076,  # Danton - Serpente
         clock=datetime.datetime(2026, 12, 2, 18, tzinfo=datetime.UTC),
+        bikes=35,
+        docks=36,
         pages=(
             MadeUpPage(
                 title="Concert de Noël place Saint-André-des-Arts",
@@ -190,6 +210,8 @@ SCENES: Final = (
         name="Event cancelled",
         station_id=1056715831,  # Marché Saint-Germain
         clock=datetime.datetime(2026, 11, 28, 16, tzinfo=datetime.UTC),
+        bikes=19,
+        docks=20,
         pages=(
             MadeUpPage(
                 title="Concert place Saint-Sulpice samedi 28 novembre",

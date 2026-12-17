@@ -68,20 +68,30 @@ def summary(answers: dict[tuple[str, Version], list[one_hour.Answer]]) -> dict[s
     """Every answer, the events' ones graded, and their totals against the pass marks.
 
     `answers` holds each scene's repeats under its name and version. The usual move is the
-    middle one of the repeats without an event.
+    middle one of the repeats without an event. When that move leaves too few bikes or docks
+    for any answer to be right, the scene's "matters" answers get None and aren't counted.
     """
     runs: list[dict[str, Any]] = []
     for scene, version in itertools.product(SCENES, VERSIONS):
         usual = statistics.median(answer.net for answer in answers[scene.name, "no_event"])
         for answer in answers[scene.name, version]:
-            run = {"scene": scene.name, "version": version, "net": answer.net, "usual_net": usual}
+            run: dict[str, Any] = {
+                "scene": scene.name,
+                "version": version,
+                "net": answer.net,
+                "usual_net": usual,
+            }
             if version != "no_event":
                 right = scene.right(version)
-                run |= {"right_answer": right, "right": is_right(answer, right, usual)}
+                run |= {"right_answer": right, "right": None}
+                if version != "matters" or right == Right.BLOCKED or scene.room(usual) > ALLOWANCE:
+                    run["right"] = is_right(answer, right, usual)
             runs.append(run | dataclasses.asdict(answer))
     totals = {}
     for version, mark in PASS_MARKS.items():
-        graded = [run["right"] for run in runs if run["version"] == version]
+        graded = [
+            run["right"] for run in runs if run["version"] == version and run["right"] is not None
+        ]
         totals[version] = {
             "right": sum(graded),
             "of": len(graded),
