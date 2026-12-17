@@ -1,7 +1,7 @@
 # Vélib' station agent
 
 Every hour, this agent tells the operator of Vélib' Métropole, Paris's bike-share, which
-stations need a **move** in the next 3 hours. A move is bikes added to a station or taken
+stations need a **bike move** in the next 3 hours. A bike move is bikes added to a station or taken
 away from it: how many, by when, and why. For example: _add 2 bikes by 11:00, because a
 concert ends nearby_.
 
@@ -31,7 +31,7 @@ stricter on 1 January 2027. Fines came to €685,000 in 2025
 
 ## Focusing on 10 of Vélib's 1,525 stations
 
-The agent covers 10 stations, which keeps an agent that runs every hour affordable. I
+The agent covers 10 stations, to keep it affordable for this take-home. I
 picked the stations where a move can help most. For each of Vélib's 1,525 stations, I
 counted how often it _became_ full or empty each day, from 27 October to 11 December 2026.
 Then I kept the 5 that filled most often and the 5 that emptied most often. The list is in
