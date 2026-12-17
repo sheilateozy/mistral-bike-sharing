@@ -7,6 +7,7 @@ table, or an hour without a row, has no total yet, and the page shows none.
 
 import datetime
 import math
+from collections.abc import Sequence
 from typing import Final
 
 import sqlalchemy
@@ -54,25 +55,28 @@ async def present(session: Session) -> bool:
     return bool(readable)
 
 
-def _same_set(kind: RunKind, label: str | None) -> sqlalchemy.ColumnElement[bool]:
-    """Rows of run set (`kind`, `label`): live has no label."""
+def _same_sets(kind: RunKind, labels: Sequence[str]) -> sqlalchemy.ColumnElement[bool]:
+    """Rows of the run sets (`kind`, each of `labels`); no label is the live set's NULL."""
     return sqlalchemy.and_(
         EVALS.c.run_kind == kind,
-        EVALS.c.label.is_(None) if label is None else EVALS.c.label == label,
+        EVALS.c.label.in_(labels) if labels else EVALS.c.label.is_(None),
     )
 
 
 async def day_saves_so_far(
-    session: Session, kind: RunKind, label: str | None, clock: datetime.datetime
+    session: Session, kind: RunKind, labels: Sequence[str], clock: datetime.datetime
 ) -> float | None:
-    """The set's riders saved from the day's first hour to the end of hour `clock`."""
+    """The sets' riders saved from the day's first hour to the end of hour `clock`.
+
+    No label is the live set. The newest row counts.
+    """
     if not await present(session):
         return None
     value = await session.scalar(
         sqlalchemy.select(EVALS.c.value)
         .where(
             EVALS.c.metric == DAY_SAVES_SO_FAR,
-            _same_set(kind, label),
+            _same_sets(kind, labels),
             EVALS.c.clock == clock,
         )
         .order_by(EVALS.c.created_at.desc())

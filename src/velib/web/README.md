@@ -41,11 +41,11 @@ For work on the page itself, run `uv run fastapi dev` and `npm --prefix frontend
 |---|---|
 | `WEB_SOURCES` | The weeks the page offers, as a JSON list. The default is `["live"]`. With one week there is no switch. The cloud service offers both weeks (`infra/web.tf`). |
 | `WEB_DEVELOPMENT_DATABASE_URL` | The database the development week (5 to 11 December) is read from: its replay sets. Unset means "isn't set up here". |
-| `WEB_LIVE_DATABASE_URL` | The database the live week (12 to 18 December) is read from: the live job's runs. Unset means "isn't set up here". |
+| `WEB_LIVE_DATABASE_URL` | The database the live week (12 to 18 December) is read from: the live job's runs, and the past sets (see below). Unset means "isn't set up here". |
 | `WEB_DATABASE_HOST`, `WEB_DATABASE_PORT`, `WEB_DATABASE_NAME`, `WEB_DATABASE_USER`, `WEB_DATABASE_PASSWORD` | Instead of the URLs: one database named by its parts, which every week without a URL of its own reads. The password comes alone, so in the cloud it comes straight from Secret Manager and sits in no plain variable. All four (the port defaults to 5432) or none. |
 | `WEB_FRONTEND_BUILD` | Where the built page is. The default is `frontend/dist`; the image sets its own. Read from the environment only, not from `.env`. |
 
-The two URLs may be the same database, as in the cloud: the development week shows only replay runs and the live week only live runs, whatever database each reads. Weeks on the same database share one pool. However many weeks it reads, one copy of the server holds at most 4 connections (`MAX_CONNECTIONS` in `sources.py`).
+The two URLs may be the same database, as in the cloud: whatever database each reads, the run kind and label keep the weeks apart (`shown.py`). The live week shows the whole assignment week: the live job's runs, which started on 17 December at 15:00 Paris time, and the past sets, the week's earlier hours run afterwards and saved as replays with their true times under labels that start with `past-` (`past-2026-12-12` to `past-2026-12-17`). The development week shows every other replay set. Weeks on the same database share one pool. However many weeks it reads, one copy of the server holds at most 4 connections (`MAX_CONNECTIONS` in `sources.py`).
 
 Every response carries the usual security headers (`SECURITY_HEADERS` in `main.py`) and `X-Robots-Tag: noindex`, and the page has a robots meta tag: search engines don't list it. `/api/health` answers without touching the database.
 
@@ -59,7 +59,7 @@ Every connection opens with `default_transaction_read_only=on` and a 10-second `
 
 The address bar holds the view, so any view can be shared:
 `?source=development&label=dev-job-check&hour=2026-12-04T08:00:00Z&run=<agent_run_id>&step=answer&cite=q3`.
-The live week shows the live job's runs only. The development week shows replay sets only, one set for each day. A `label` opens that one set alone. `page=scores` opens the Evaluation scores tab and `page=about` opens the Design tab; `page=design` opens it too. `hour` is the job's clock in UTC (the end of the last whole hour); the page shows it in Paris time. `cite` opens one cited tool call under the final answer.
+The live week is one set: the live hours and the past sets' hours in clock order, a live hour winning a clock run both ways. Each hour, and each hour in the overview, still says how it truly ran (`run_kind`, and its `label` for a past hour). The development week shows the other replay sets, one set for each day. A `label` opens that one set alone. `page=scores` opens the Evaluation scores tab and `page=about` opens the Design tab; `page=design` opens it too. `hour` is the job's clock in UTC (the end of the last whole hour); the page shows it in Paris time. `cite` opens one cited tool call under the final answer.
 
 The left and right arrow keys step one hour. In the trace, the up and down arrow keys (or `j` and `k`) move between steps, left and right go to the station's previous and next run, and Escape closes it.
 
@@ -69,7 +69,7 @@ Each run saves its own settings in `agent_runs.settings`: model, reasoning effor
 
 ## API
 
-Every route is a GET under `/api`. `NAME` is `development` or `live`. The live week takes no `label`; the development week needs one.
+Every route is a GET under `/api`. `NAME` is `development` or `live`. The live week takes no `label`; the development week needs one, and never a `past-` one. On the live week, a day with a past set takes its riders saved (the day's total and each hour's running total) from that set alone: it is scored with the day's live hours joined in (`python -m velib.evals --write-scores --label L --with-live`). The forecast accuracy leaves out a past set's row on the days the live row already covers.
 
 | Route | What it gives |
 |---|---|

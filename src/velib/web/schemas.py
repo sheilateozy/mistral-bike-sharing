@@ -98,14 +98,22 @@ class Station(pydantic.BaseModel):
 
 
 class HourMark(pydantic.BaseModel):
-    """One clock hour that has a row in a run set."""
+    """One clock hour that has a row in a run set, and how it ran.
+
+    On the live tab a set's hours can be live or replay: the week's hours before the
+    live job started were run afterwards, as past sets.
+    """
 
     clock: datetime.datetime
     state: HourState
+    run_kind: RunKind
 
 
 class RunSet(pydantic.BaseModel):
     """The live runs, or one labelled replay set: each is stepped through on its own.
+
+    The live set is the assignment week: the live job's hours and the past sets' hours
+    together, a live hour winning a clock run both ways.
 
     `last_clock` is where the arrows stop: for the live set the last whole hour
     now, so hours the job left nothing for still show; for a replay its newest

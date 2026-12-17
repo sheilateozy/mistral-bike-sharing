@@ -1,7 +1,9 @@
 """The Scores view's read: the score rows of one week's run sets from agent.evals.
 
-The live week is one set. The development week is one set a day, so the view reads
-several sets together: every figure is over all of them.
+The development week is one set a day, so the view reads several sets together: every
+figure is over all of them. The live week is the live set and the past sets (the week's
+hours before the live job started, run afterwards), read together the same way, each
+day and each forecast counted once.
 
 The evals write the rows (velib.evals.saving); the page only reads them. A part whose
 rows aren't there yet is None, and the page leaves it out. A row whose details don't
@@ -21,7 +23,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from velib.agent.tables import AgentRun, RunKind, StationDecision
-from velib.web import schemas
+from velib.web import schemas, shown
 from velib.web.activity import reading
 from velib.web.judging import evals, judged, kinds
 
@@ -45,6 +47,7 @@ EXAMPLES: Final = 3
 class _Row(pydantic.BaseModel):
     """One agent.evals row as read, with the station and hour of its run if it has one."""
 
+    run_kind: RunKind
     metric: str
     agent_run_id: uuid.UUID | None
     paris_day: datetime.date | None
@@ -103,12 +106,20 @@ def _kept[T](rows: Iterable[_Row], read: Callable[[_Row], T]) -> list[T]:
 
 
 async def _rows(
-    session: Session, kind: RunKind, labels: Sequence[str], metrics: Sequence[str] = METRICS
+    session: Session,
+    source: schemas.SourceName,
+    labels: Sequence[str],
+    metrics: Sequence[str] = METRICS,
 ) -> list[_Row]:
-    """The sets' rows of `metrics`, with each run's station; run rows in their run's hour order."""
+    """The sets' rows of `metrics`, with each run's station; run rows in their run's hour order.
+
+    Development reads the replay sets of `labels`; the live tab, the live set and the
+    past sets together (`shown`).
+    """
     table = evals.EVALS
     found = await session.execute(
         sqlalchemy.select(
+            table.c.run_kind,
             table.c.metric,
             table.c.agent_run_id,
             table.c.paris_day,
@@ -129,8 +140,9 @@ async def _rows(
                     )
                 ),
             ),
-            table.c.run_kind == kind,
-            table.c.label.in_(labels) if labels else table.c.label.is_(None),
+            shown.shown("live", table.c.run_kind, table.c.label)
+            if source == "live"
+            else sqlalchemy.and_(table.c.run_kind == RunKind.REPLAY, table.c.label.in_(labels)),
         )
         .order_by(
             table.c.metric,
@@ -141,6 +153,7 @@ async def _rows(
     )
     return [
         _Row(
+            run_kind=row.run_kind,
             metric=row.metric,
             agent_run_id=row.agent_run_id,
             paris_day=row.paris_day,
@@ -229,6 +242,7 @@ def grounded(rows: list[_Row]) -> schemas.Grounded | None:
 class _Accuracy(pydantic.BaseModel):
     """A forecast_accuracy row: each series' average misses by step, and the ranges."""
 
+    run_kind: RunKind
     days: int
     first_day: datetime.date | None
     last_day: datetime.date | None
@@ -248,6 +262,7 @@ def _accuracy(row: _Row) -> _Accuracy:
         return None if timestral is None or averages is None else (timestral, averages)
 
     return _Accuracy(
+        run_kind=row.run_kind,
         days=int(_number(details["days"])),
         first_day=None if first is None else datetime.date.fromisoformat(_text(first)),
         last_day=None if last is None else datetime.date.fromisoformat(_text(last)),
@@ -274,10 +289,23 @@ def forecast(rows: list[_Row]) -> schemas.ForecastAccuracy | None:
 
     A set has one row for all its days (no `paris_day`), read here, and one for each of
     its Paris days, left alone.
+
+    The live set's row holds every forecast made live on its days, so a past set's row
+    whose first day falls within them is left out: no forecast counts twice.
     """
-    sets = _kept(
+    read = _kept(
         (r for r in rows if r.metric == "forecast_accuracy" and r.paris_day is None), _accuracy
     )
+    live = [(f.first_day, f.last_day) for f in read if f.run_kind == RunKind.LIVE]
+    sets = [
+        found
+        for found in read
+        if found.run_kind == RunKind.LIVE
+        or not any(
+            first and last and found.first_day and first <= found.first_day <= last
+            for first, last in live
+        )
+    ]
     if not sets:
         return None
     with_ranges = [found.ranges for found in sets if found.ranges is not None]
@@ -381,25 +409,53 @@ def examples(judged: list[schemas.Judged]) -> schemas.Examples:
     )
 
 
-async def day_saves(
-    session: Session, kind: RunKind, labels: Sequence[str]
-) -> list[schemas.DaySaves]:
-    """Riders saved on each scored day of the run sets of `labels`, oldest first.
+async def _read(
+    session: Session,
+    source: schemas.SourceName,
+    labels: Sequence[str],
+    metrics: Sequence[str] = METRICS,
+) -> list[_Row]:
+    """The rows of `_rows`, with each day counted once on the live tab.
 
-    With no label, the live set's.
+    A Paris day with a past set takes its day_saves from the past set alone: scored with
+    the live hours joined in, it is the whole day's. The live set's row of that day is
+    left out.
     """
     if not await evals.present(session):
         return []
-    found = saves(await _rows(session, kind, labels, ("day_saves",)))
+    rows = await _rows(session, source, labels, metrics)
+    if source != "live":
+        return rows
+    past = await shown.past_days(session)
+    return [
+        row
+        for row in rows
+        if not (
+            row.metric == "day_saves" and row.run_kind == RunKind.LIVE and row.paris_day in past
+        )
+    ]
+
+
+async def day_saves(
+    session: Session, source: schemas.SourceName, labels: Sequence[str]
+) -> list[schemas.DaySaves]:
+    """Riders saved on each scored day of the run sets of `labels`, oldest first.
+
+    On the live tab (no label), the week's: the live set's and the past sets'.
+    """
+    found = saves(await _read(session, source, labels, ("day_saves",)))
     return found.days if found else []
 
 
-async def scores(session: Session, kind: RunKind, labels: Sequence[str]) -> schemas.Scores:
+async def scores(
+    session: Session, source: schemas.SourceName, labels: Sequence[str]
+) -> schemas.Scores:
     """Everything the Scores view shows, over all the run sets of `labels` together.
 
-    Each label holds its own days. With no label, the live set.
+    Each label holds its own days. On the live tab (no label), the week: the live set
+    and the past sets.
     """
-    rows = await _rows(session, kind, labels) if await evals.present(session) else []
+    rows = await _read(session, source, labels)
     sound = _kept((r for r in rows if r.metric == "trace_judge"), _judged)
     decided = await _decided(session, [run.agent_run_id for run in sound])
     sound = [run.model_copy(update={"decided": decided.get(run.agent_run_id)}) for run in sound]

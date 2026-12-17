@@ -19,8 +19,7 @@ import pydantic
 import sqlalchemy.exc
 import starlette.types
 
-from velib.agent.tables import RunKind
-from velib.web import schemas
+from velib.web import schemas, shown
 from velib.web import scores as scores_read
 from velib.web.activity import reading
 from velib.web.config import WebSettings, get_settings
@@ -147,17 +146,26 @@ async def hour(
     sources: ReadyDep,
     label: Annotated[str | None, fastapi.Query(max_length=200)] = None,
 ) -> schemas.Hour:
-    """One clock hour of the live set, or of replay set `label`."""
+    """One clock hour of the live week (no label), or of replay set `label`."""
     if clock.tzinfo is None or clock != clock.replace(minute=0, second=0, microsecond=0):
         raise fastapi.HTTPException(
             fastapi.status.HTTP_422_UNPROCESSABLE_CONTENT,
             "A clock is a whole hour with its time zone, such as 2026-12-04T08:00:00Z.",
         )
-    # Live shows the live set only (no label); development shows replay sets only (a label).
-    if (reading.KIND_OF_SOURCE[name] == RunKind.LIVE) != (label is None):
-        raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
+    _check_labels(name, [label] if label is not None else [])
     async with sources.session(name) as session:
-        return await reading.hour(session, clock.astimezone(datetime.UTC), label)
+        return await reading.hour(session, name, clock.astimezone(datetime.UTC), label)
+
+
+def _check_labels(name: schemas.SourceName, labels: list[str]) -> None:
+    """404 unless the labels fit the source: live takes none, development a set it shows.
+
+    The live tab is one set, the week, so it is never asked by label; development never
+    names a past set, which the live tab shows.
+    """
+    fits = not labels if name == "live" else bool(labels) and not any(map(shown.is_past, labels))
+    if not fits:
+        raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
 
 
 def _week_labels(
@@ -167,10 +175,8 @@ def _week_labels(
         fastapi.Query(max_length=31),
     ] = None,
 ) -> list[str]:
-    """The run sets of one week: replay sets `label`, one each day, or none for the live set."""
-    # Live shows the live set only (no label); development shows replay sets only (labels).
-    if (reading.KIND_OF_SOURCE[name] == RunKind.LIVE) != (not label):
-        raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
+    """The run sets of one week: replay sets `label`, one each day, or none for the live week."""
+    _check_labels(name, label or [])
     return label or []
 
 
@@ -181,7 +187,7 @@ type WeekDep = Annotated[list[str], fastapi.Depends(_week_labels)]
 async def scores(name: schemas.SourceName, sources: ReadyDep, labels: WeekDep) -> schemas.Scores:
     """The Scores view of one week, every day together."""
     async with sources.session(name) as session:
-        return await scores_read.scores(session, reading.KIND_OF_SOURCE[name], labels)
+        return await scores_read.scores(session, name, labels)
 
 
 @api.get("/sources/{name}/day-saves")
@@ -190,7 +196,7 @@ async def day_saves(
 ) -> list[schemas.DaySaves]:
     """Riders saved on each scored day of one week, for the running total above the map."""
     async with sources.session(name) as session:
-        return await scores_read.day_saves(session, reading.KIND_OF_SOURCE[name], labels)
+        return await scores_read.day_saves(session, name, labels)
 
 
 @api.get("/sources/{name}/runs/{agent_run_id}")
@@ -199,7 +205,7 @@ async def run(
 ) -> schemas.Trace:
     """One agent run's whole trace."""
     async with sources.session(name) as session:
-        found = await reading.run(session, agent_run_id, reading.KIND_OF_SOURCE[name])
+        found = await reading.run(session, agent_run_id, name)
     if found is None:
         raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run.")
     return found

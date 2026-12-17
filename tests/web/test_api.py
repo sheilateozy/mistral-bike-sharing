@@ -138,8 +138,8 @@ def test_overview_has_the_ten_stations_and_each_run_set(
     assert trial["prompt_versions"] == [scene.NEWER_PROMPT, "station-test.1"]
     assert older["prompt_versions"] == ["station-test.1"]
     assert trial["hours"] == [
-        {"clock": "2026-12-04T08:00:00Z", "state": "ok"},
-        {"clock": "2026-12-04T10:00:00Z", "state": "missed"},
+        {"clock": "2026-12-04T08:00:00Z", "state": "ok", "run_kind": "replay"},
+        {"clock": "2026-12-04T10:00:00Z", "state": "missed", "run_kind": "replay"},
     ]
     assert (trial["first_clock"], trial["last_clock"]) == (
         "2026-12-04T08:00:00Z",
@@ -168,7 +168,9 @@ def test_live_shows_live_runs_only_and_development_replays_only(
 ) -> None:
     (live,) = _get(both, "/api/sources/live/overview")["run_sets"]
     assert (live["run_kind"], live["label"]) == ("live", None)
-    assert live["hours"] == [{"clock": "2026-12-04T08:00:00Z", "state": "running"}]
+    assert live["hours"] == [
+        {"clock": "2026-12-04T08:00:00Z", "state": "running", "run_kind": "live"}
+    ]
     # The live set reaches the last whole hour now, 12:00, so hours with no row still show.
     assert live["last_clock"] == "2026-12-04T12:00:00Z"
     replay_hour = "/api/sources/live/hours/2026-12-04T08:00:00Z?label=trial"
