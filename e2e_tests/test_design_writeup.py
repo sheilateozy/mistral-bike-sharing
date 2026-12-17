@@ -77,8 +77,8 @@ def test_a_section_link_opened_directly_lands_on_its_heading(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     """A section link pasted into a new tab opens at that section, below every diagram."""
-    page.goto(f"{base_url}/{PAGE}#why-the-agent-chooses-the-move-itself")
-    target = page.get_by_role("heading", level=2, name="Why the agent chooses the move itself")
+    page.goto(f"{base_url}/{PAGE}#why-the-agent-chooses-the-bike-move-itself")
+    target = page.get_by_role("heading", level=2, name="Why the agent chooses the bike move itself")
     expect(target).to_be_in_viewport()
     page.wait_for_load_state("networkidle")
     expect(target).to_be_in_viewport()
@@ -122,11 +122,11 @@ def test_a_link_to_a_section_scrolls_to_its_heading(
 ) -> None:
     """Headings carry GitHub-style anchors, and a link to one lands on it."""
     page.goto(f"{base_url}/{PAGE}")
-    target = page.get_by_role("heading", level=2, name="Why the agent chooses the move itself")
-    expect(target).to_have_attribute("id", "why-the-agent-chooses-the-move-itself")
+    target = page.get_by_role("heading", level=2, name="Why the agent chooses the bike move itself")
+    expect(target).to_have_attribute("id", "why-the-agent-chooses-the-bike-move-itself")
     expect(target).not_to_be_in_viewport()
     page.get_by_role("article").get_by_role(
-        "link", name="Why the agent chooses the move itself"
+        "link", name="Why the agent chooses the bike move itself"
     ).first.click()
     expect(target).to_be_in_viewport()
 
@@ -167,8 +167,8 @@ def test_each_design_test_sits_in_the_write_up_beside_its_choice(
     expect(views.get_by_role("link", name="Why this design")).to_have_count(0)
     covariates = article.get_by_role("figure", name="Timestral with or without covariates")
     expect(covariates).to_contain_text("Final designUse covariates")
-    proposal = article.get_by_role("figure", name="Agent with or without a proposed move")
-    expect(proposal).to_contain_text("Final designThe agent chooses the move")
+    proposal = article.get_by_role("figure", name="Agent with or without a proposed bike move")
+    expect(proposal).to_contain_text("Final designThe agent chooses the bike move")
     # The rule set before the runs wasn't met, and the figure says so beside the numbers.
     expect(proposal).to_contain_text("73 riders saved against 66")
     expect(proposal).to_contain_text("this isn't proof that it is better")
@@ -178,5 +178,5 @@ def test_each_design_test_sits_in_the_write_up_beside_its_choice(
         while (node && !/^H[23]$/.test(node.tagName)) node = node.previousElementSibling;
         return node?.id;
     }"""
-    assert covariates.evaluate(heading_before) == "the-covariates"
-    assert proposal.evaluate(heading_before) == "why-the-agent-chooses-the-move-itself"
+    assert covariates.evaluate(heading_before) == "timestrals-covariates"
+    assert proposal.evaluate(heading_before) == "why-the-agent-chooses-the-bike-move-itself"

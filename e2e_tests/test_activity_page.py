@@ -1655,14 +1655,16 @@ def test_the_agent_chooses_each_move_a_failed_run_has_none_and_a_late_one_is_bei
 
     # The Design tab: the agent with or without a proposed move, from proposal.json.
     page.get_by_role("link", name="Design", exact=True).click()
-    section = page.get_by_role("figure", name="Agent with or without a proposed move")
+    section = page.get_by_role("figure", name="Agent with or without a proposed bike move")
     expect(
         section.get_by_text(
-            re.compile(r"^Choosing the move itself, the agent saves about\s*70%\s*more riders$")
+            re.compile(
+                r"^Choosing the bike move itself, the agent saves about\s*70%\s*more riders$"
+            )
         )
     ).to_be_visible()
     expect(section.get_by_role("definition")).to_have_text(
         [re.compile(r"^95 of 289 riders saved$"), re.compile(r"^161 of 289 riders saved$")]
     )
     expect(section).to_contain_text("Given a proposed move, the agent kept it 110 of 110 times.")
-    expect(section).to_contain_text("Final designThe agent chooses the move")
+    expect(section).to_contain_text("Final designThe agent chooses the bike move")

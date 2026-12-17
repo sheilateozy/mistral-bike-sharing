@@ -10,7 +10,7 @@ It also flags anything abnormal the operator should act on, such as a broken sta
 This tab explains the design, with the tests behind its main choices. The other tabs show
 it working:
 
-- [_Agent runs_](?page=hours): each hour's moves on a map, with the agent's full trace behind
+- [_Agent runs_](?page=hours): each hour's bike moves on a map, with the agent's full trace behind
   every card.
 - [_Evaluation scores_](?page=scores): how good the forecasts and decisions are.
 
@@ -26,13 +26,13 @@ stricter on 1 January 2027. Fines came to €685,000 in 2025
 ([Agemob, April 2026](https://agemob.fr/wp-content/uploads/2026/05/16-04-2026-Comites-des-usagers.zip)).
 
 > So this agent is scored on what matters most to the business: **riders saved**. A rider
-> is saved when a move gives them a bike or a free dock that they would not have found
+> is saved when a bike move gives them a bike or a free dock that they would not have found
 > otherwise.
 
 ## Focusing on 10 of Vélib's 1,525 stations
 
 The agent covers 10 stations, to keep it affordable for this take-home. I
-picked the stations where a move can help most. The data history comes from a public archive of
+picked the stations where a bike move can help most. The data history comes from a public archive of
 Vélib's live feed on
 [Hugging Face](https://huggingface.co/datasets/angelosaadeh/velib), which starts on 27
 October 2026, and from my own collector after that.
@@ -75,6 +75,8 @@ Timestral forecasts 3 things for each station, for each of the next 3 hours:
 - **Pick-ups:** how many bikes riders take in the hour.
 - **Returns:** how many bikes riders bring back in the hour.
 
+Each forecast is a range of likely values, not a single number.
+
 #### Where pick-ups and returns come from
 
 Vélib' publishes no trips. Its feed only says
@@ -103,31 +105,18 @@ pick-ups or returns unknown.
 Trips are the pick-ups and returns: the bikes riders take, and the bikes they bring back.
 Trips do 2 jobs that the bike count can't do.
 
-1\) Trips size a move. The bike count says which way a station is heading and when it
+1\) Trips size a bike move. The bike count says which way a station is heading and when it
 gets there. But the count can't go below 0, or above the station's number of docks. So once
 a station is empty, it shows 0 whether 2 riders or 20 wanted a bike. Pick-ups and returns
 say how many riders are coming, so the agent knows how many bikes to add or take away.
 
-2\) Trips spot an abnormal station. A broken station's bike count just stands still,
-and that looks normal. But its trips drop to 0, and that doesn't. This is explained below
-under [Stations with abnormal trips](#stations-with-abnormal-trips).
+2\) Trips spot an abnormal station. When a station breaks, its bike count often just stands
+still. A count that stands still usually stays inside the forecast's range, so a check on
+the bike count misses it. But the station's trips drop below their range, so a check on
+trips catches it. This is explained below under
+[Stations with abnormal trips](#stations-with-abnormal-trips).
 
-Compared with the station's usual pattern, Timestral's trip forecasts miss by 11 to 12% less.
-
-#### What Timestral gives back
-
-Each series for each of the next 3 hours, at 21 levels from
-1% to 99%. The value at 90% means "a 90% chance the real number is at or below this". So the
-forecast is a range, not a single number, and code can work out how many riders a station
-would turn away.
-
-Timestral is called twice:
-
-- **Pick-ups and returns** go in 1 call, as 2 parts of 1 series, so the model sees them
-  move together.
-- **Bikes** go in the other.
-
-### The covariates
+### Timestral's covariates
 
 These are the other series Timestral reads beside each station's own.
 A _known_ covariate has values for the hours being forecast too. A _past_ one stops at the
@@ -171,7 +160,7 @@ A station gets a run when that adds up to at least 1
 rider. The list puts the most riders first, and has no fixed length: a quiet hour can have
 no runs, and a busy one can have more than 5.
 
-To pick that threshold, a fixed calculation's moves stood in for the agent's on 5 to 11
+To pick that threshold, a fixed calculation's bike moves stood in for the agent's on 5 to 11
 December, at the 10 stations:
 
 | Which stations get a run                            | Runs in the week | Riders saved |
@@ -182,7 +171,7 @@ December, at the 10 stations:
 
 So the rule keeps 93% of the riders saved with about a sixth of the runs. In 67 of the
 week's 168 hours, no station reached 1 rider. These riders saved come from the
-calculation's moves, not the agent's. And the rule was chosen on the same days, so this
+calculation's bike moves, not the agent's. And the rule was chosen on the same days, so this
 isn't a test of it. The setting is `min_turned_away` in
 `src/velib/agent/job/setup/day_settings.toml`.
 
@@ -204,19 +193,19 @@ On 6 stations known to have been broken, the bike
 count's range caught none, and the trips' range caught all 6. The levels were chosen to
 fire about once a day across the 10 stations: 26 first firings in 22 development days.
 
-## Why the agent chooses the move itself
+## Why the agent chooses the bike move itself
 
-My first design had a calculation propose each move, and the agent keep or change it. I
-tested that against an agent that chooses the move itself, from the forecast,
+My first design had a calculation propose each bike move, and the agent keep or change it. I
+tested that against an agent that chooses the bike move itself, from the forecast,
 the database and the web.
 
-To score a move, I replay the real day and count the riders who would have found a bike
+To score a bike move, I replay the real day and count the riders who would have found a bike
 or a free dock because of it. Part of that is an estimate: nobody records a rider who
 came to an empty station and found no bike, or to a full one and found no dock. So for the
 minutes a station was empty or full, I assume riders came at the station's usual rate.
 
 On 8 and 10 December, at the 10 stations, each agent ran once on Mistral Large 4. With no
-moves at all, an estimated 289 riders would have been turned away.
+bike moves at all, an estimated 289 riders would have been turned away.
 
 [[test:proposal]]
 
@@ -224,7 +213,7 @@ The agent given a proposal kept it every time, so the proposal didn't add a seco
 opinion: the agent just followed it.
 
 This is a small test: 2 development days, and 1 run of each agent. If hidden riders are half
-the estimate, the proposed move does slightly better: 73 riders saved, against 66
+the estimate, the proposed bike move does slightly better: 73 riders saved, against 66
 choosing alone. It doesn't show that the agent beats a simple rule. The test is in
 `src/velib/evals/experiments/proposal/`.
 
@@ -236,7 +225,7 @@ and its own answers from the last 6 hours.
 
 It decides 2 things:
 
-- **A move:** add or remove bikes, how many, by when, and why. 0 bikes means no move.
+- **A bike move:** add or remove bikes, how many, by when, and why. 0 bikes means no bike move.
 - **Reports:** only what the operator should act on, such as a broken station or blocked
   access. If abnormal trips brought the agent to the station, its first report says why:
   abnormal demand, nothing out of the ordinary, or no explanation found.
@@ -259,7 +248,7 @@ backs, so each fact can be traced on the [_Agent runs_](?page=hours) tab.
 #### Code checks the answer before it's saved
 
 - Every label must exist in that run.
-- A move of more than 0 bikes needs a direction and a time.
+- A bike move of more than 0 bikes needs a direction and a time.
 - The bikes must fit: no more than the station has when taking bikes away, and no more than
   its free docks when adding.
 - Every reason must be filled in.
@@ -275,7 +264,7 @@ Each run starts knowing nothing. So it leaves a note of at most
 #### When a run fails
 
 Mistral's client retries network and server errors. If the run still
-fails, the station gets no move, and the dashboard says so. The other stations carry on.
+fails, the station gets no bike move, and the dashboard says so. The other stations carry on.
 `src/velib/agent/review/`.
 
 ## How it's checked
@@ -297,11 +286,11 @@ average for that hour on the same kind of day. On the 22 development days (20 No
 returns, 1 to 3 hours ahead. Its range is honest: the real number falls inside the 90% range
 89 to 90% of the time.
 
-#### Do the moves save riders?
+#### Do the bike moves save riders?
 
-Each move is replayed against the real day, and compared
-with no move at all. Part of the count is an estimate, as
-[Why the agent chooses the move itself](#why-the-agent-chooses-the-move-itself) explains.
+Each bike move is replayed against the real day, and compared
+with no bike move at all. Part of the count is an estimate, as
+[Why the agent chooses the bike move itself](#why-the-agent-chooses-the-bike-move-itself) explains.
 `<riders saved on the development days: to come>`
 
 #### Is the agent's reasoning sound?
@@ -315,11 +304,11 @@ the agent found. `<results: to come>`
 
 Each test sits beside the choice it settled.
 
-| Choice                                                  | Test                                     | Result                                                                            |
-| ------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------- |
-| Covariates in the forecast                              | With and without, 525 past hours         | Pick-ups and returns about 2% more accurate; no gain on bikes                     |
-| The agent chooses the move, with no calculated proposal | Both ways, 8 and 10 December, 1 run each | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate |
-| `<more to come>`                                        |                                          |                                                                                   |
+| Choice                                                       | Test                                     | Result                                                                            |
+| ------------------------------------------------------------ | ---------------------------------------- | --------------------------------------------------------------------------------- |
+| Covariates in the forecast                                   | With and without, 525 past hours         | Pick-ups and returns about 2% more accurate; no gain on bikes                     |
+| The agent chooses the bike move, with no calculated proposal | Both ways, 8 and 10 December, 1 run each | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate |
+| `<more to come>`                                             |                                          |                                                                                   |
 
 ## System design
 
@@ -357,7 +346,7 @@ last scores at 01:25.
 3. **Soon after.** The agent job sees the forecast, works out the 2 lists, runs the agent
    for each listed station, and saves every answer. Then it writes the hour's scores and
    runs the judges, with 3 minutes for that step.
-4. **35 past.** Any agent run still going is stopped. Its station gets no move, and the
+4. **35 past.** Any agent run still going is stopped. Its station gets no bike move, and the
    dashboard shows the run failed.
 
 ### When something goes wrong
@@ -368,7 +357,7 @@ last scores at 01:25.
 | A retry finds the hour already done                             | The forecast does nothing. The agent replaces that hour's answers. So an hour never has 2 sets of answers.                                    |
 | The hour's rows aren't in by 20 past                            | The forecast is saved as missed. If only some stations are late, it forecasts the rest.                                                       |
 | The forecast isn't in by 25 past                                | The agent's hour is saved as missed.                                                                                                          |
-| An agent run fails or hits its limit                            | The other runs carry on. If it still fails after its retries, that station gets no move, and the dashboard shows the run failed.              |
+| An agent run fails or hits its limit                            | The other runs carry on. If it still fails after its retries, that station gets no bike move, and the dashboard shows the run failed.         |
 | Anything still running at 36 past (forecast) or 40 past (agent) | Kubernetes stops it.                                                                                                                          |
 | A missed hour                                                   | It stays missed, and is never filled in later. The dashboard shows it.                                                                        |
 
