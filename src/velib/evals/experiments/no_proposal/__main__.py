@@ -13,7 +13,7 @@ result says how the two setups compare on Claude, not on Mistral Large.
 
 import argparse
 import asyncio
-import contextlib
+import dataclasses
 import datetime
 import itertools
 import json
@@ -22,23 +22,14 @@ import statistics
 from collections.abc import Sequence
 from typing import Any, Final
 
-import anthropic
 import structlog
 
-from velib import db
-from velib.agent.job import login
-from velib.agent.job.__main__ import LLM_SCHEMAS
 from velib.agent.job.run import Sessions, Tools
-from velib.agent.review import model, search, sql
-from velib.agent.review.config import get_review_settings
+from velib.agent.review import model
 from velib.agent.review.station.task import StationTask
-from velib.config import DatabaseSettings
-from velib.evals.experiments import cases
+from velib.evals.experiments import cases, one_hour
 from velib.evals.experiments.cases import Case, CaseScore
-from velib.evals.experiments.claude_model import CALL_SECONDS, ClaudeChatModel
 from velib.evals.experiments.no_proposal.task import NoProposalTask
-from velib.evals.judges.claude import OPUS
-from velib.evals.judges.config import get_judge_settings
 from velib.logs import configure_logging
 
 log = structlog.get_logger()
@@ -121,36 +112,13 @@ async def _run_all(sessions: Sessions, tools: dict[str, Tools], repeats: int, at
 
 async def _main(arguments: argparse.Namespace) -> None:
     """Run what isn't run yet, score every pass, and save the comparison."""
-    async with contextlib.AsyncExitStack() as cleanup:
-        engine = db.make_engine(DatabaseSettings().database_url)
-        cleanup.push_async_callback(engine.dispose)
-        sessions = db.make_session_factory(engine)
-        await cases.check_throwaway(sessions)
+    async with one_hour.open_sessions() as sessions:
         if not arguments.score_only:
-            settings = get_review_settings()
-            query_engine = sql.make_query_engine(settings.llm_database_url.get_secret_value())
-            cleanup.push_async_callback(query_engine.dispose)
-            await login.check_query_login(query_engine)
-            exa = search.make_exa_client(settings.exa_api_key)
-            cleanup.push_async_callback(exa.aclose)
-            chat: model.ChatModel
-            if arguments.model == OPUS:
-                key = get_judge_settings().anthropic_api_key.get_secret_value()
-                claude = anthropic.AsyncAnthropic(api_key=key, timeout=CALL_SECONDS, max_retries=2)
-                cleanup.push_async_callback(claude.close)
-                chat = ClaudeChatModel(claude)
-            else:
-                chat = model.MistralChatModel(model.make_mistral_client(settings.mistral_api_key))
-            tools = {
-                agent: Tools(
-                    model=chat,
-                    queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
-                    search_for=lambda at: search.ExaSearch(exa, at),
-                    task=task,
-                )
-                for agent, task in AGENTS.items()
-            }
-            await _run_all(sessions, tools, arguments.repeats, arguments.at_once)
+            async with one_hour.open_tools(arguments.model) as tools:
+                each = {
+                    agent: dataclasses.replace(tools, task=task) for agent, task in AGENTS.items()
+                }
+                await _run_all(sessions, each, arguments.repeats, arguments.at_once)
         scores = {
             agent: [
                 [
@@ -170,7 +138,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     """The command line: see the module's docstring."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--out", required=True, type=pathlib.Path, help="the JSON file to write")
-    parser.add_argument("--model", choices=(model.MODEL, OPUS), default=model.MODEL)
+    parser.add_argument("--model", choices=one_hour.MODELS, default=model.MODEL)
     parser.add_argument("--repeats", type=int, default=3, help="passes of each agent on each case")
     parser.add_argument("--at-once", type=int, default=8, help="how many passes run side by side")
     parser.add_argument("--score-only", action="store_true", help="run nothing; score what's saved")

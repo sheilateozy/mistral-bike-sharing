@@ -19,11 +19,16 @@ Each experiment has its own folder:
 | Folder | Question |
 |---|---|
 | `no_proposal/` | Does the agent do better starting from the calculation's proposed move, or choosing alone? |
+| `matched_pairs/` | Does the agent change the move when an event matters, and keep it when it doesn't? One fact on made-up pages differs. |
+| `report_cases/` | Does the agent report what the operator must act on, and nothing else? One fault is planted. |
 
-Two files are shared by all of them:
+Four files are shared by them:
 
 - `cases.py` runs a version of the agent on one station's whole day, then counts the riders
   its moves saved.
+- `one_hour.py` asks the agent about one station at one hour, and reads back its answer. It
+  also opens the database, the model and the web search.
+- `made_up_pages.py` puts made-up web pages before a search's real results.
 - `claude_model.py` puts Claude in the agent's place. The agent itself runs on Mistral Large,
   and so does an experiment unless it's told otherwise.
 
