@@ -234,8 +234,9 @@ the bike move itself?
 
 I evaluate the agent in 2 ways:
 
-- **A. Online evals:** checks that run on every agent run, and on every Timestral forecast.
-- **B. Offline evals:** curated test sets, to check whether each agent design choice earns its place.
+- **A. Online evals:** scores every agent run and every Timestral forecast.
+- **B. Offline evals:** curated test sets to determine whether every agent design choice earns
+  its place.
 
 ### A. Online evals
 
