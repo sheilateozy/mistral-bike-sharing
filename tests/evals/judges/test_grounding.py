@@ -314,7 +314,11 @@ async def test_a_list_with_a_text_not_in_the_reason_is_asked_once_more() -> None
 
     found = await grounding.ground(_run(), fake)
 
-    assert [MOVE in request.user for request in fake.asked(Claims)].count(True) == 2
+    asked = [request.user for request in fake.asked(Claims) if MOVE in request.user]
+    assert len(asked) == 2
+    # The second try is told which text was wrong; the first has nothing to be told.
+    assert "12 pick-ups in the past hour" not in asked[0]
+    assert "12 pick-ups in the past hour" in asked[1]
     assert found.value == 1
 
 
@@ -436,6 +440,7 @@ WORDING = {
     # The same words, with step 2 moved from Haiku to Sonnet.
     "grounding-2026-12-17.8": "a15093940df95bd0ca4cdc53a1b098bd5cb2c66ae462ba2adeeadacb27d8032c",
     "grounding-2026-12-17.9": "2046e8d7bc9a147fe701b8a426ea0549d6e8dc0947dc0e297df24c1b0a72f54d",
+    "grounding-2026-12-17.10": "6b418144eb0bfaa02723f4bade49c05e61ed71ed4b8ca533aa251b37ae5de806",
 }
 
 

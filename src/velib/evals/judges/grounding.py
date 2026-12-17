@@ -2,7 +2,7 @@
 
 Two steps. Step 1, on Claude Haiku 5.5, reads one reason (the move's, and each
 report's) and lists its claims of fact, each copied word for word; a list with a text
-not in the reason is asked for once more. Code then gives each claim its labels: the
+not in the reason is asked for once more, and told which text that is. Code then gives each claim its labels: the
 next citation bracket in the claim's own sentence, or the one before it in that
 sentence if none follows. Step 2, on Claude Sonnet 5.5, checks each claim that has
 labels, alone: it gets the claim, its whole reason (to read it, never as proof), the station's name, the run's
@@ -18,6 +18,7 @@ not judged.
 import asyncio
 import dataclasses
 import datetime
+import json
 import re
 import zoneinfo
 from collections.abc import Coroutine, Sequence
@@ -29,7 +30,7 @@ from velib.agent.review import checks
 from velib.evals.judges import claude
 from velib.evals.judges.saved_runs import SavedRun, label_contents
 
-PROMPT_VERSION: Final = "grounding-2026-12-17.9"
+PROMPT_VERSION: Final = "grounding-2026-12-17.10"
 LIST_MODEL: Final = claude.HAIKU
 # Gives the verdicts, so it is the row's `judged_by`.
 CHECK_MODEL: Final = claude.SONNET
@@ -77,11 +78,15 @@ drain". These are the agent's reasoning, which another check judges;
 rush hour", when nothing more is said about them;
 - words that only link facts.
 
-Give each claim as text copied word for word from the reason, without any bracket: the \
-same words, numbers and punctuation. Copy enough words for the claim to say something \
-complete, a subject and what is said about it: "a market 80 m away", not "80 m away" \
-alone, and not a market's name with nothing said about it. When one sentence holds \
-several facts, give one claim for each. Give them in the order they come. If the reason holds no claim, give an \
+Give each claim as one unbroken piece of the reason, copied word for word, without any \
+bracket: the same words, numbers and punctuation, from its first word to its last. Never \
+skip words in the middle, join two pieces, or add a word to make a claim read well on its \
+own: the next reader gets the whole reason too. Copy enough words for the claim to say \
+something complete, a subject and what is said about it: "a market 80 m away", not "80 m \
+away" alone, and not a market's name with nothing said about it. When one sentence holds \
+several facts, give one claim for each if each is a piece of its own. When two facts share \
+words, keep them in one claim: from "the station was full at 14:30 and 14:45", give all of \
+it as one claim, never "the station was full at 14:45". Give them in the order they come. If the reason holds no claim, give an \
 empty list."""
 
 CHECK_INSTRUCTIONS: Final = f"""\
@@ -215,9 +220,10 @@ async def _claims(reason: str, asker: claude.Asker) -> claude.Reply[Claims]:
 
 def _list_problem(reason: str, listed: Claims) -> str | None:
     """What is wrong with step 1's list for `reason`, in one sentence; None if nothing."""
-    if any(not text or text not in reason for text in listed.claims):
-        return "a claim's text is not in the reason word for word"
-    return None
+    wrong = [text for text in listed.claims if not text or text not in reason]
+    if not wrong:
+        return None
+    return f"a claim's text is not in the reason word for word: {json.dumps(wrong, ensure_ascii=False)}"
 
 
 async def _check(
