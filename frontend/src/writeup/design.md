@@ -259,17 +259,9 @@ found no bike, or to a full one and found no dock. So for the minutes a station 
 full, I assume riders came at the station's usual rate. It's the same hidden-rider problem as
 in [Where pick-ups and returns come from](#where-pick-ups-and-returns-come-from).
 
-#### Are the agent's claims grounded?
+\1This is graded by an LLM judge on Claude, a different model family from the Mistral agent,\nso that the judge doesn't share the agent's biases. This judge checks each claim the agent\nmakes in its free-text reason field against the source it cites.
 
-Every agent run is read by 2 LLM judges on Claude, a different model family from the agent,
-so that the judges don't share the agent's biases.
-
-_Groundedness_, the first judge, checks each claim against the source it cites.
-
-#### Is the agent's reasoning sound?
-
-_Agent judgement_, the second judge, reads the whole trace, and asks whether each decision
-follows from what the agent found.
+\1This is another Claude LLM judge. It reads the whole agent trace to determine whether each\nagent decision follows from what the agent found.
 
 ### B. Offline evals
 
