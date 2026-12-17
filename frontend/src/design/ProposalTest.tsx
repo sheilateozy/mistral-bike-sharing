@@ -1,16 +1,15 @@
 /**
- * The proposal test: the agent given a calculated move to keep or change, against the
- * agent choosing the move itself, on the same days and stations. Its figures are in
+ * The proposal test: the agent given a calculated bike move to keep or change, against the
+ * agent choosing the bike move itself, on the same days and stations. Its figures are in
  * proposal.json, written by the experiment command.
  */
-import { dayName } from "../lib/time.ts";
 import { FinalDesign } from "./FinalDesign.tsx";
 import found from "./proposal.json";
 import { TestFigure } from "./TestFigure.tsx";
 
 const WAYS = [
-  { key: "with_proposal", name: "Given a proposed move" },
-  { key: "choosing_alone", name: "Choosing the move itself" },
+  { key: "choosing_alone", name: "Agent chooses the bike move itself" },
+  { key: "with_proposal", name: "Agent given a proposed bike move, asked to keep or change it" },
 ] as const;
 
 /** The proposal test's result, as a figure in the write-up beside the choice it settled. */
@@ -19,13 +18,12 @@ export function ProposalTest() {
   const given = found.with_proposal;
   const alone = found.choosing_alone;
   const more = Math.round(((alone.saved - given.saved) / given.saved) * 100);
-  const days = found.days.map((day) => dayName(day).split(" ").slice(1).join(" ")).join(" and ");
   return (
-    <TestFigure name="Agent with or without a proposed move">
-      <p className="top lead wide breaks">
-        <span>Choosing the move itself, the agent saves about</span>
+    <TestFigure name="Agent with or without a proposed bike move">
+      <p className="top lead wide flow">
+        <span>The agent saves</span>
         <b>{more}%</b>
-        <span>more riders</span>
+        <span>more riders when it chooses the bike move itself</span>
       </p>
       <dl className="saved-of">
         {WAYS.map(({ key, name }) => {
@@ -37,27 +35,17 @@ export function ProposalTest() {
                 <span className="of" aria-hidden="true">
                   <i style={{ width: `${(saved / total) * 100}%` }} />
                 </span>
-                <b>{Math.round(saved)}</b>
-                <span className="visually-hidden"> of {Math.round(total)} riders saved</span>
+                <span className="count">
+                  <b>{Math.round(saved)}</b>
+                  <span className="visually-hidden"> of {Math.round(total)}</span> riders saved
+                </span>
               </dd>
             </div>
           );
         })}
       </dl>
-      <p className="saved-of-key">
-        Each bar is the {Math.round(total)} riders turned away when no bikes are moved; the filled
-        part is the riders saved.
-      </p>
-      <p className="design-say">
-        Given a proposed move, the agent kept it {given.kept} of {given.runs} times.
-      </p>
-      <p className="design-scope">
-        {`Run on ${found.days.length} development days (${days}), at ${found.stations} stations, 1 run each.`}{" "}
-        At half the estimate of hidden riders, the proposed move does slightly better:{" "}
-        {Math.round(given.saved_at_half)} riders saved against {Math.round(alone.saved_at_half)}.
-      </p>
-      <p className="design-scope">{found.verdict}</p>
-      <FinalDesign>The agent chooses the move</FinalDesign>
+      <p className="design-scope runs">{`Over ${given.runs} agent runs`}</p>
+      <FinalDesign>The agent chooses the bike move itself</FinalDesign>
     </TestFigure>
   );
 }

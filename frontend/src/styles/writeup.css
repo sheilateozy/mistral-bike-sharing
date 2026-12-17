@@ -18,17 +18,35 @@
   letter-spacing: -0.015em;
 }
 
+/* Each top-level section starts below a rule, so the sections read as the page's main parts. */
 .writeup h2 {
   margin: 72px 0 18px;
+  padding-top: 40px;
+  border-top: 1px solid var(--line);
   font: 500 32px / 1.2 var(--serif);
   letter-spacing: -0.01em;
   scroll-margin-top: 24px;
 }
 
-.writeup h3 {
-  margin: 44px 0 12px;
-  font: 500 22px / 1.3 var(--serif);
+/* Subsection titles are underlined, so they read as titles and not as bold text. */
+.writeup h3,
+.writeup h4 {
+  text-decoration: underline;
+  text-decoration-color: var(--s-code);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 7px;
   scroll-margin-top: 24px;
+}
+
+.writeup h3 {
+  margin: 52px 0 18px;
+  font: 500 26px / 1.3 var(--serif);
+}
+
+.writeup h4 {
+  margin: 36px 0 14px;
+  font: 600 18px / 1.4 var(--sans);
+  color: var(--ink);
 }
 
 .writeup p,
@@ -112,6 +130,51 @@
   color: var(--s-agent);
 }
 
+/* A side note, such as a design tested and dropped: set apart from the main line of the
+   text by a dotted frame, in the body's own size. */
+.writeup .side-box {
+  margin: 36px 0 44px;
+  padding: 4px 30px 10px;
+  border: 2px dotted var(--ink-faint);
+  border-radius: var(--radius);
+}
+
+.writeup .side-box h4 {
+  margin-top: 26px;
+}
+
+/* On a phone the frame keeps a narrow margin, and a long headline wraps inside it. */
+@media (max-width: 600px) {
+  .writeup .side-box {
+    padding: 2px 16px 8px;
+  }
+
+  .writeup .side-box .top span {
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .writeup .side-box .final-design {
+    flex-wrap: wrap;
+  }
+}
+
+/* A list inside a list item is detail to glance through: smaller, quieter, in 2 columns. */
+.writeup li ul {
+  columns: 2;
+  column-gap: 32px;
+  margin: 4px 0 14px;
+  padding-left: 18px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.writeup li li {
+  margin: 0 0 4px;
+  break-inside: avoid;
+}
+
 /* Diagrams run a little wider than the text, on their own ground. */
 .writeup .diagram {
   display: block;
@@ -155,18 +218,94 @@
 
 /* A design test's result, set in the text: named in the heading face, between hairlines. */
 .writeup .test-figure {
-  margin: 36px 0 40px;
-  padding: 28px 0 32px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-
-.writeup .test-figure figcaption {
-  margin-bottom: 18px;
-  font: 500 21px / 1.3 var(--serif);
-  color: var(--ink-soft);
+  margin: 28px 0 36px;
 }
 
 .writeup .test-figure p {
   margin: 0 0 12px;
+}
+
+/* The contents: a narrow tab on the left edge, its word turned on its side so it stays
+   clear of the text, and a panel that slides in over the page. */
+.contents-button {
+  position: fixed;
+  top: 140px;
+  left: 0;
+  z-index: 30;
+  padding: 16px 8px;
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: var(--radius) 0 0 var(--radius);
+  background: var(--raise);
+  color: var(--ink);
+  font: 500 14px var(--sans);
+  letter-spacing: 0.02em;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  cursor: pointer;
+}
+
+.contents-button:hover,
+.contents-button[aria-expanded="true"] {
+  background: var(--raise-2);
+}
+
+/* Open, the tab sits on the panel's edge, so it never covers a line of the contents. */
+.contents-button[aria-expanded="true"] {
+  left: min(340px, 86vw);
+}
+
+.contents-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  border: 0;
+  background: rgb(10 16 32 / 0.5);
+  cursor: default;
+}
+
+.contents {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 25;
+  width: min(340px, 86vw);
+  padding: 56px 28px 32px;
+  overflow-y: auto;
+  background: var(--raise);
+  border-right: 1px solid var(--line);
+}
+
+.contents[hidden] {
+  display: none;
+}
+
+.contents ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contents li {
+  margin: 0 0 10px;
+}
+
+.contents li.step {
+  margin-left: 18px;
+}
+
+.contents a {
+  color: var(--ink);
+  font: 500 17px / 1.35 var(--serif);
+  text-decoration: none;
+}
+
+.contents li.step a {
+  color: var(--ink-soft);
+  font: 400 15px / 1.4 var(--sans);
+}
+
+.contents a:hover {
+  color: var(--s-code);
 }

@@ -7,9 +7,9 @@ import { FinalDesign } from "./FinalDesign.tsx";
 import { TestFigure } from "./TestFigure.tsx";
 
 const SERIES = [
-  { key: "pickups", name: "Pick-ups" },
-  { key: "returns", name: "Returns" },
-  { key: "bikes", name: "Bikes docked" },
+  { key: "pickups", name: "Pick-up forecasts" },
+  { key: "returns", name: "Return forecasts" },
+  { key: "bikes", name: "Bike count forecasts" },
 ] as const;
 
 /**

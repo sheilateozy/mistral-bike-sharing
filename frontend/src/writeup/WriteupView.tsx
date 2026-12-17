@@ -5,8 +5,10 @@ import { ViewLinks } from "../common/TopBar.tsx";
 import { CovariatesTest } from "../design/CovariatesTest.tsx";
 import { ProposalTest } from "../design/ProposalTest.tsx";
 import { setView, type View, viewHref } from "../lib/url.ts";
+import { Contents } from "./Contents.tsx";
 import cloud from "./cloud.svg";
 import text from "./design.md?raw";
+import { contentsOf } from "./headings.ts";
 import howItWorks from "./how-it-works.svg";
 import oneHour from "./one-hour.svg";
 import { slug } from "./slug.ts";
@@ -17,7 +19,7 @@ import { slug } from "./slug.ts";
  */
 const DIAGRAMS: Record<string, { src: string; width: number; height: number }> = {
   "cloud.svg": { src: cloud, width: 880, height: 640 },
-  "how-it-works.svg": { src: howItWorks, width: 900, height: 554 },
+  "how-it-works.svg": { src: howItWorks, width: 900, height: 580 },
   "one-hour.svg": { src: oneHour, width: 880, height: 420 },
 };
 
@@ -29,8 +31,17 @@ const TESTS: Record<string, () => React.JSX.Element> = {
 
 const TEST_LINE = /^\[\[test:([a-z]+)\]\]$/m;
 
-/** The write-up cut at each test line: Markdown, then a test's name, then Markdown, and so on. */
-const PARTS = text.split(TEST_LINE);
+/** A side note: the lines between `[[aside]]` and `[[/aside]]` go in a box of their own. */
+const ASIDE_LINES = /^\[\[aside\]\]$([\s\S]*?)^\[\[\/aside\]\]$/m;
+
+/**
+ * The write-up cut at each side note: the main text, then a side note's text, then the main
+ * text, and so on. Each piece is cut again at its test lines when it's drawn.
+ */
+const PIECES = text.split(ASIDE_LINES);
+
+/** The sections and steps the contents list. */
+const ENTRIES = contentsOf(text);
 
 /** The change of view a `?page=...` link in the write-up asks for. */
 function tabChanges(href: string): Partial<View> {
@@ -74,7 +85,12 @@ const COMPONENTS: Components = {
   a: Link,
   h2: ({ children }) => <h2 id={slug(children)}>{children}</h2>,
   h3: ({ children }) => <h3 id={slug(children)}>{children}</h3>,
-  blockquote: ({ children }) => <aside className="callout">{children}</aside>,
+  h4: ({ children }) => <h4 id={slug(children)}>{children}</h4>,
+  blockquote: ({ children }) => (
+    <aside className="callout" aria-label="Key metric">
+      {children}
+    </aside>
+  ),
   img: ({ src = "", alt = "" }) => (
     <img
       className="diagram"
@@ -102,6 +118,23 @@ function sectionId(hash: string): string {
   }
 }
 
+/** Markdown, with each `[[test:<name>]]` line drawn as that design test's figure. */
+function Piece({ text: piece }: { text: string }) {
+  return piece.split(TEST_LINE).map((part, i) => {
+    if (i % 2 === 0) {
+      return (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts are fixed at build time and never reorder
+        <ReactMarkdown key={i} remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+          {part}
+        </ReactMarkdown>
+      );
+    }
+    const Test = TESTS[part];
+    if (!Test) throw new Error(`The write-up names a test this page doesn't have: ${part}`);
+    return <Test key={part} />;
+  });
+}
+
 /** The Design tab: the system's write-up, with its design tests, the same for every day. */
 export function WriteupView() {
   // The browser looks for a link's #section before the text is drawn, so it finds nothing;
@@ -115,20 +148,19 @@ export function WriteupView() {
       <div className="topline">
         <ViewLinks page="about" />
       </div>
+      <Contents entries={ENTRIES} />
       <article className="writeup">
-        {PARTS.map((part, i) => {
-          if (i % 2 === 0) {
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the parts are fixed at build time and never reorder
-              <ReactMarkdown key={i} remarkPlugins={[remarkGfm]} components={COMPONENTS}>
-                {part}
-              </ReactMarkdown>
-            );
-          }
-          const Test = TESTS[part];
-          if (!Test) throw new Error(`The write-up names a test this page doesn't have: ${part}`);
-          return <Test key={part} />;
-        })}
+        {PIECES.map((piece, i) =>
+          i % 2 === 0 ? (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the pieces are fixed at build time and never reorder
+            <Piece key={i} text={piece} />
+          ) : (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the pieces are fixed at build time and never reorder
+            <aside key={i} className="side-box" aria-label="Side note">
+              <Piece text={piece} />
+            </aside>
+          ),
+        )}
       </article>
     </main>
   );
