@@ -321,7 +321,7 @@ export interface Verdict {
   reasons: string;
 }
 
-/** What a judged run decided: its move, and the titles of its reports. */
+/** What a judged run decided: its move, and the kinds of its reports. */
 export interface Decided {
   move: Move;
   reported: string[];

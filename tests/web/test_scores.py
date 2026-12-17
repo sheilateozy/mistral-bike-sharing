@@ -513,19 +513,19 @@ async def test_a_judged_run_says_what_it_decided(
     scores = _scores(client)
     decided = {s["agent_run_id"]: s["decided"] for s in scores["sound"]}
     add = {"direction": "add_bikes", "by_when": "now"}
-    # A added 4 bikes and filed a faulty-bikes report, which the page names by its title.
+    # A added 4 bikes and filed a faulty-bikes report, named as the judge names it: by its kind.
     assert decided[str(scene.RUN_A)] == {
         "move": add | {"bikes_needed": 4},
-        "reported": ["Faulty bikes"],
+        "reported": ["faulty_bikes"],
     }
     assert decided[str(scene.RUN_E)] == {
         "move": add | {"bikes_needed": 3},
-        "reported": ["Abnormal trips: Nothing found"],
+        "reported": ["ordinary"],
     }
     # G moved no bikes; it filed a station fault.
     assert decided[str(scene.RUN_G)] == {
         "move": {"direction": None, "bikes_needed": 0, "by_when": None},
-        "reported": ["Station fault"],
+        "reported": ["station_fault"],
     }
     # A run with no decision, as when its hour ran again, counts in no figure.
     assert str(scene.RUN_A_LATER) not in decided
