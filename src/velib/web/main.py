@@ -19,7 +19,8 @@ import pydantic
 import sqlalchemy.exc
 import starlette.types
 
-from velib.web import schemas, shown
+from velib.shared.run_sets import is_past
+from velib.web import schemas
 from velib.web import scores as scores_read
 from velib.web.activity import reading
 from velib.web.config import WebSettings, get_settings
@@ -163,7 +164,7 @@ def _check_labels(name: schemas.SourceName, labels: list[str]) -> None:
     The live tab is one set, the week, so it is never asked by label; development never
     names a past set, which the live tab shows.
     """
-    fits = not labels if name == "live" else bool(labels) and not any(map(shown.is_past, labels))
+    fits = not labels if name == "live" else bool(labels) and not any(map(is_past, labels))
     if not fits:
         raise fastapi.HTTPException(fastapi.status.HTTP_404_NOT_FOUND, "No such run set here.")
 

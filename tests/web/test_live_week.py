@@ -106,6 +106,35 @@ def test_the_live_set_holds_the_past_hours_and_the_live_hour_wins_a_clock_run_bo
     assert live["prompt_versions"] == ["station-test.1"]
 
 
+async def test_two_past_sets_on_one_clock_show_the_lowest_label_in_overview_and_hour_alike(
+    week: fastapi.testclient.TestClient, session_factory: SessionFactory
+) -> None:
+    """A second past set, labelled lower, also has 06:00, missed. Both views pick it."""
+    await save(
+        session_factory,
+        AgentHour,
+        [
+            scene._hour(
+                uuid.UUID(int=504),
+                SIX,
+                label="past-2026-12-03-again",
+                status="missed",
+                why="No forecast.",
+                forecast_run_id=None,
+                finished_at=None,
+            )
+        ],
+    )
+    (live,) = _get(week, "/api/sources/live/overview")["run_sets"]
+    six = next(mark for mark in live["hours"] if mark["clock"] == "2026-12-04T06:00:00Z")
+    hour = _get(week, "/api/sources/live/hours/2026-12-04T06:00:00Z")
+    assert (six["state"], hour["state"], hour["label"]) == (
+        "missed",
+        "missed",
+        "past-2026-12-03-again",
+    )
+
+
 def test_development_neither_lists_nor_opens_a_past_set(
     week: fastapi.testclient.TestClient,
 ) -> None:

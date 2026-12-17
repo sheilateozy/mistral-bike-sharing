@@ -203,7 +203,7 @@ async def score_run_set(
     `with_live` joins the live set's finished hours on the set's own Paris days into one
     replay of each day: both sets' moves play in one world, and where both decided at the
     same station and clock, the live decision is the one played. `hours_run` counts both.
-    It is for a replay set of the live week's earlier hours, so its day scores whole.
+    The writer sets it for a past set alone (`velib.shared.run_sets`), so its day scores whole.
 
     The rows are the whole-day replay's hour rows (as `day_hours.csv`), for every
     station of every Paris day the set has a clock on. Every finished hour of the set

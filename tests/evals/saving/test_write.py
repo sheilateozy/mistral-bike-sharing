@@ -616,88 +616,135 @@ def _day_saves(written: list[EvalRow]) -> tuple[float | None, int]:
     return day.value, day.details["hours"]
 
 
-async def test_with_live_the_day_is_one_world_not_two_halves_added_up(
-    session_factory: SessionFactory,
+# A past set: the live week's day, run afterwards up to where the live job started.
+PAST_SET = RunSet(tables.RunKind.REPLAY, "past-2026-12-02")
+
+
+async def _past_and_live_day(
+    session_factory: SessionFactory, *, past_at: datetime.datetime = T, live_bikes: int = 3
 ) -> None:
-    """The past set removes 3 at T; the live set removes 3 at T+1h. Apart, each saves the 2
-    riders the 4 returns at T+1h would turn away. Together, the past move lands first and
-    the live one, an hour later, is never made (`GAP_HOURS`): 2 in all, not 4."""
+    """GAP_STATION's day, with a move of the past set at `past_at` (remove 3 now) and a
+    live move at T+1h (remove `live_bikes` now)."""
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     await _save_hours(session_factory, list(_gap_hours().values()))
-    await _save_move(session_factory, RUN_SET, T, bikes=3)
-    await _save_move(session_factory, LIVE_SET, T + HOUR, bikes=3)
+    await _save_move(session_factory, PAST_SET, past_at, bikes=3)
+    await _save_move(session_factory, LIVE_SET, T + HOUR, bikes=live_bikes)
 
-    past_alone = _day_saves(await write_scores(session_factory, RUN_SET, []))
+
+def _day_rows(
+    stored: list[Eval],
+) -> dict[tuple[str, str | None], tuple[decimal.Decimal | None, int]]:
+    """Each set's stored day_saves row: riders saved and hours run."""
+    found: dict[tuple[str, str | None], tuple[decimal.Decimal | None, int]] = {}
+    for row in stored:
+        if row.metric == "day_saves":
+            assert row.details is not None
+            found[row.run_kind, row.label] = (row.value, row.details["hours"])
+    return found
+
+
+async def test_a_past_set_s_day_is_one_world_with_the_live_hours_not_two_halves_added_up(
+    session_factory: SessionFactory,
+) -> None:
+    """The past set removes 3 at T; the live set removes 3 at T+1h. Alone, each saves the 2
+    riders the 4 returns at T+1h would turn away. In one world, the past move lands first
+    and the live one, an hour later, is never made (`GAP_HOURS`): 2 in all, not 4. This is
+    the write `velib.evals.days` makes after a past day's last hour."""
+    await _past_and_live_day(session_factory)
+
     live_alone = _day_saves(await write_scores(session_factory, LIVE_SET, []))
-    joint = await write_scores(session_factory, RUN_SET, [], with_live=True)
+    joint = await write_scores(session_factory, PAST_SET, [])
 
-    assert (past_alone, live_alone) == ((2, 1), (2, 1))
+    assert live_alone == (2, 1)
     assert _day_saves(joint) == (2, 2)
-    assert {(row.run_kind, row.label) for row in joint} == {("replay", RUN_SET.label)}
-    stored = await _stored(session_factory)
-    # The live rows written above are the live set's own, untouched by the joint write.
-    assert [r.value for r in stored if r.metric == "day_saves" and r.run_kind == "live"] == [2]
-    assert [r.value for r in stored if r.metric == "day_saves" and r.label == RUN_SET.label] == [2]
+    assert {(row.run_kind, row.label) for row in joint} == {("replay", PAST_SET.label)}
+    # The live set's own rows stay its own.
+    assert _day_rows(await _stored(session_factory))["live", None] == (2, 1)
 
 
-async def test_with_live_a_live_decision_wins_the_same_station_and_clock(
+async def test_another_replay_set_on_a_day_with_live_hours_is_scored_alone(
+    session_factory: SessionFactory,
+) -> None:
+    """A development set is never joined with the live hours, even on a day they share:
+    joined, it would count the live hour too."""
+    await _past_and_live_day(session_factory)
+    await _save_move(session_factory, RUN_SET, T, bikes=3)
+
+    assert _day_saves(await write_scores(session_factory, RUN_SET, [])) == (2, 1)
+
+
+async def test_a_live_decision_wins_the_past_set_s_station_and_clock(
     session_factory: SessionFactory,
 ) -> None:
     """Both sets ran T+1h: the past set removed 3, the live set moved nothing. The live
     decision is the one played, so the day saves nothing."""
-    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
-    await _save_hours(session_factory, list(_gap_hours().values()))
-    await _save_move(session_factory, RUN_SET, T + HOUR, bikes=3)
-    await _save_move(session_factory, LIVE_SET, T + HOUR, bikes=0)
+    await _past_and_live_day(session_factory, past_at=T + HOUR, live_bikes=0)
 
-    assert _day_saves(await write_scores(session_factory, RUN_SET, [])) == (2, 1)
-    assert _day_saves(await write_scores(session_factory, RUN_SET, [], with_live=True)) == (0, 1)
+    assert _day_saves(await write_scores(session_factory, PAST_SET, [])) == (0, 1)
 
 
-async def test_with_live_joins_only_the_live_hours_of_the_set_s_own_days(
+async def test_a_past_set_joins_only_the_live_hours_of_its_own_days(
     session_factory: SessionFactory,
 ) -> None:
     """A live hour the next day is not part of the past set's day."""
     await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
     await _save_hours(session_factory, list(_gap_hours().values()))
-    await _save_move(session_factory, RUN_SET, T, bikes=3)
+    await _save_move(session_factory, PAST_SET, T, bikes=3)
     await _save_move(session_factory, LIVE_SET, T + 24 * HOUR, bikes=3)
 
-    joint = await write_scores(session_factory, RUN_SET, [], with_live=True)
+    joint = await write_scores(session_factory, PAST_SET, [])
 
     assert _day_saves(joint) == (2, 1)
     assert {row.paris_day for row in joint if row.metric == "day_saves"} == {DAY}
 
 
-async def test_the_command_scores_a_label_with_the_live_hours_joined_in(
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(["--write-scores", "--label", "past-2026-12-02"], id="one label"),
+        pytest.param(["--write-scores"], id="every set"),
+    ],
+)
+async def test_every_command_write_of_a_past_set_gives_the_joint_rows(
+    session_factory: SessionFactory,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    command: list[str],
+) -> None:
+    await _past_and_live_day(session_factory)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(evals_command, "development_stations", lambda: [GAP_STATION])
+
+    await asyncio.to_thread(evals_command.main, command)
+
+    assert _day_rows(await _stored(session_factory))["replay", PAST_SET.label] == (2, 2)
+
+
+async def test_the_hourly_live_write_scores_the_live_set_alone_beside_a_past_set(
     session_factory: SessionFactory,
     database_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
-    await _save_hours(session_factory, list(_gap_hours().values()))
-    await _save_move(session_factory, RUN_SET, T, bikes=3)
-    await _save_move(session_factory, LIVE_SET, T + HOUR, bikes=3)
+    await _past_and_live_day(session_factory)
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setattr(evals_command, "development_stations", lambda: [GAP_STATION])
+    monkeypatch.setattr(evals_command.judges, "judge_set", _judged_nothing)
 
-    command = ["--write-scores", "--label", str(RUN_SET.label), "--with-live"]
-    await asyncio.to_thread(evals_command.main, command)
+    await asyncio.to_thread(evals_command.main, ["--write-scores", "--live"])
 
     stored = await _stored(session_factory)
-    assert {(row.run_kind, row.label) for row in stored} == {("replay", RUN_SET.label)}
-    (day,) = [row for row in stored if row.metric == "day_saves"]
-    assert day.details is not None
-    assert (day.value, day.details["hours"]) == (2, 2)
+    assert {row.run_kind for row in stored} == {"live"}
+    assert _day_rows(stored) == {("live", None): (2, 1)}
+
+
+async def _judged_nothing(*_args: object, **_kwargs: object) -> int:
+    """The judges, standing in: nothing to judge, no client made."""
+    return 0
 
 
 @pytest.mark.parametrize(
     "arguments",
     [
-        ["--write-scores", "--with-live"],
-        ["--write-scores", "--live", "--with-live"],
-        ["--label", "x", "--with-live", "--out", "/nowhere"],
-        ["--judge", "--label", "x", "--with-live"],
         ["--label", "x", "--out", "/nowhere", "--live"],
         ["--write-scores", "--live", "--label", "x"],
         ["--write-scores", "--judge", "--label", "x"],

@@ -449,10 +449,8 @@ async def test_the_live_write_scores_first_then_judges_what_is_left(
     order: list[str] = []
     written = evals_command.write.write_scores
 
-    async def write_scores(*args: Any, with_live: bool) -> Any:
+    async def write_scores(*args: Any) -> Any:
         order.append("scores")
-        # The live write never joins the live hours into anything.
-        assert not with_live
         return await written(*args)
 
     async def judge_set(*_args: Any, **asked: Any) -> int:

@@ -132,14 +132,14 @@ async def overview(
     }
 
     if source == "live":
-        # The week's hours in clock order, past and live; a clock run both ways shows live.
-        by_clock = {
-            row.clock: row
-            for row in sorted(
-                (row for set_rows in by_label.values() for row in set_rows),
-                key=lambda row: row.run_kind == RunKind.LIVE,
-            )
-        }
+        # The week's hours in clock order, past and live; a clock run both ways shows live,
+        # and two past sets on one clock show the lowest label, as `_week_hour` does.
+        by_clock: dict[datetime.datetime, Any] = {}
+        for row in sorted(
+            (row for set_rows in by_label.values() for row in set_rows),
+            key=lambda row: (row.run_kind != RunKind.LIVE, row.label or ""),
+        ):
+            by_clock.setdefault(row.clock, row)
         week_rows = [by_clock[clock] for clock in sorted(by_clock)]
         week_tally = _Tally(
             sum(tally.station_runs for tally in tallies.values()),
