@@ -272,6 +272,9 @@ agent decision follows from what the agent found.
 
 ### B. Offline evals
 
+I use k = 3 trials to control for noise, because the agent can answer differently each time.
+This means that for each eval case, I run the agent 3 times.
+
 #### Does the web search tool impact the agent's decisions, and does the agent act on web findings correctly?
 
 I took 5 real stations at real hours, and made up web pages about an event near each. Each
