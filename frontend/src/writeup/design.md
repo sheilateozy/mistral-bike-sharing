@@ -174,11 +174,16 @@ It decides 2 things:
 
 The agent has 3 tools:
 
-- `query_data` runs 1 read-only SQL query, which the agent writes itself, on 9 views of the
-  bike-share database.
-- `web_search` searches the web, through Exa.
+- `query_data` runs a read-only SQL query on the curated bike-share database. The agent
+  writes the query itself, so it can pull any data and run any calculation it needs. I
+  didn't limit it to a few preset calculations, because the database holds many kinds of
+  data (bikes and free docks, recent trips, truck moves, nearby stations, weather,
+  holidays), and no preset list could cover every question a station raises.
+- `web_search` searches the web, through Exa. I chose Exa because it takes a cutoff date:
+  it returns only pages published before that date. That makes it useful for eval cases on
+  past dates.
 - `submit_decision`: the agent ends by calling it, with its decision in a predetermined,
-  structured format and a free-text reason field where it cites every claim it makes.
+  structured format and a free-text reason field, where it must cite every claim it makes.
 
 #### Citations
 
