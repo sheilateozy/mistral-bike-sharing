@@ -114,7 +114,7 @@ say how many riders are coming, so the agent knows how many bikes to add or take
 still, and a count that stands still stays inside the forecast's range. Its trips drop below
 their range instead. I checked this on 6 stations that were shut or stopped working
 normally in November: checking the bike count missed every one, and checking trips caught
-them. More on this under [Stations that are abnormal](#stations-that-are-abnormal).
+them.
 
 #### Timestral's covariates
 
@@ -138,38 +138,35 @@ series.
 
 The agent runs on a station when either is true:
 
-1. Riders would be turned away there in the next 3 hours.
-2. The station is abnormal.
+- **A:** riders would be turned away there in the next 3 hours.
+- **B:** the station is abnormal.
 
-#### Stations where riders would be turned away
+#### A. Stations where riders would be turned away
 
-For each station, code takes the bike count there now and plays the next 3 hours forward
-with no bikes moved, using Timestral's pick-up and return forecasts. That gives the number of riders who would be
+For each station, code takes the bike count there now and plays the next 3 hours forward, using Timestral's pick-up and return forecasts. That gives the number of riders who would be
 turned away. A rider is turned away when they come for a bike and the station is empty, or
 come to return one and it's full.
 
-The agent runs on every station where at least 1 rider is expected to be turned away. The
-stations are ranked by how many, so the most urgent come first.
+The agent runs on every station where at least 1 rider is expected to be turned away. Stations where more riders would be
+turned away come first in the list, because they're the most urgent.
 
 Quiet hours, especially at night, can have no agent runs at all.
 
-#### Stations that are abnormal
+#### B. Stations that are abnormal
 
 These are stations whose trips have just done something
-Timestral didn't expect. Code takes the forecast made 3 hours ago, and compares its range
-for those 3 hours with the real trips:
+Timestral didn't expect. Code takes Timestral's trip forecasts from 3 hours ago, and compares
+their range with the real trips in those 3 hours. That gives 2 possibilities:
 
-- **Gone quiet:** real pick-ups and returns are at or below the 5% level. A station that
+- **Gone quiet:** real pick-ups and returns are at or below the low end of
+  Timestral's range, its 5% level, which real trips should rarely reach. A station that
   should be busy has almost nobody using it.
-- **Surge:** real pick-ups are above the 95% level. Many more riders than usual took bikes.
-
-Why trips, and not the bike count? If a station breaks, its count just stands still, at say
-8 bikes. That looks normal, because 8 is still inside the forecast's range. But its trips
-drop to zero, which is below the range.
+- **Surge:** real pick-ups are above the high end of Timestral's range, its 95% level,
+  which they should rarely pass. Many more riders than usual took bikes.
 
 ### Step 3: The agent runs
 
-Each run of the agent looks at 1 station for 1 hour. It starts with a brief from code: the
+Each run of the agent looks at 1 station for 1 hour. The agent is given this context: the
 bikes and free docks now, the forecast, the station's usual hour, the weather, the calendar,
 and its own answers from the last 6 hours.
 
