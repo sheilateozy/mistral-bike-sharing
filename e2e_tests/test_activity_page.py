@@ -1627,6 +1627,7 @@ def test_on_a_phone_the_cards_are_a_list_under_the_map_and_no_view_scrolls_sidew
 ) -> None:
     page.set_viewport_size({"width": 390, "height": 844})
     _open_hour(page, base_url)
+    expect(page.get_by_role("button", name=re.compile("^View trace of ")).first).to_be_visible()
     tops, ends = page.evaluate(
         """() => {
             const map = document.querySelector(".mapstage svg.map").getBoundingClientRect();
