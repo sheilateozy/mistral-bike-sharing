@@ -232,13 +232,20 @@ the bike move itself?
 
 ## Evaluation design
 
-Each question has its own section on the [_Evaluation scores_](?page=scores) tab, with the numbers
+I evaluate the agent in 2 ways:
+
+- **A:** checks that run on every agent run, and on every forecast.
+- **B:** small curated test sets, to check whether each agent design choice earns its place.
+
+### A. Checks on every agent run
+
+Each check has its own section on the [_Evaluation scores_](?page=scores) tab, with the numbers
 for every day the agent has run.
 
-Before the take-home week, the agent was run on
-development days, 5 to 11 December 2026. Because every run starts fresh, all the hours
-of a day ran independently, at the same time. Every setting and instruction was worked out on
-days that include them, so they are not a test set.
+Before the take-home week, the agent was run on development days, 5 to 11 December 2026.
+Because every run starts fresh, all the hours of a day ran independently, at the same time.
+Every setting and instruction was worked out on days that include them, so they are not a
+test set.
 
 #### Is the forecast accurate?
 
@@ -263,6 +270,8 @@ Every run is read by 2 judges on Claude, a different model family from the
 agent. _Groundedness_ checks each claim against the source it cites.
 _Agent judgement_ reads the whole trace, and asks whether each decision follows from what
 the agent found. `<results: to come>`
+
+### B. Curated test sets for each design choice
 
 #### Does it act on news that matters, and only that?
 
