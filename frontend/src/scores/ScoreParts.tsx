@@ -171,10 +171,10 @@ export function RidersPart({ saves, week }: { saves: Saves; week: WeekDay[] }) {
       question={
         <>
           How many more riders get a bike (<span className="nowrap">pick-ups</span>) or a free dock
-          (returns) because of the recommended bike moves?
+          (returns) because of the agent’s proposed bike moves?
         </>
       }
-      how={<p>We simulate the real day as if the operator had made the recommended bike moves.</p>}
+      how={<p>We simulate the real day as if the operator had made the bike moves.</p>}
     >
       <Top figure={riders(saves.agent)} words="riders saved by the agent’s bike moves this week" />
       <WeekBars days={saves.days} week={week} />
