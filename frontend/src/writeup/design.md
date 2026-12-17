@@ -187,12 +187,12 @@ The agent has 3 tools:
   holidays; past weather). No predetermined tools could cover every analysis that might
   help the agent.
 
-  The runs show the agent using this freedom. In 226 runs on the development days, on
-  Mistral Large 4, it wrote 1,078 queries. 2 in 3 joined tables, and between them they read
-  every table. Most pull rows for the agent to read, though: few work out sums or averages.
-- `web_search` searches the web, through Exa. I chose Exa because it takes a cutoff date and
-  returns only pages published before that date. That makes it useful for eval cases on
-  past dates.
+  The runs show the agent using this freedom. Across the development runs, it wrote 1,078 queries.
+  2 in 3 queries joined tables, and between them they read
+  every table.
+- `web_search` lets the agent search the web through Exa. I chose Exa because it takes a
+  cutoff date and returns only pages published before that date. That makes it possible to
+  evaluate the agent on past dates without it seeing what happened after.
 - `submit_decision`: the agent ends by calling this, with its decision and a free-text reason field, where it must cite every claim it makes.
 
 #### Citations
