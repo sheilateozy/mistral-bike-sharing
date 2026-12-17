@@ -3,6 +3,9 @@
 Most pages reach us with no publication date, and some are rewritten every day, such as
 a metro status page. A replay of a past hour must not read one written after that hour,
 and the page's own text is often the only sign that it was.
+
+Not read: a date with no year, a date with no such word before it, "Published", and times
+such as "2 hours ago". A page that says only one of these is kept.
 """
 
 import datetime
@@ -36,12 +39,21 @@ _DATES: Final = (
     rf"(?P<month>{_WORD})\.?\s+(?P<day>\d{{1,2}}){_ORDINAL},?\s+(?P<year>20\d\d)",
 )
 # The words that make a date the day of writing. "Updated" and its like count only where
-# they speak of the page: at the start of a line, after a sign, with a capital, or after a
-# word such as "page" or "last". After any other word they speak of that: "trafic modifié
-# le 20 décembre".
-_PAGE_WORD: Final = r"page|article|fiche|contenu|content|informations?|données|derni[eè]re|last"
+# they speak of the page: at the start of a line, after a sign, or after a word such as
+# "page" or "last". After any other word they speak of that: "trafic modifié le 20 décembre",
+# in capitals too. Pages also run their header on in one line, where a capital starts each
+# new part: "Par Léa Martin Publié le", "Publié le 7 décembre 2026 Mis à jour le". So a
+# capital counts after the author's name, or after a year, a short date or a time.
+_PAGE_WORD: Final = (
+    r"page|article|fiche|contenu|content|informations?|données|guide|publication"
+    r"|derni[eè]re|last"
+)
+_NAME: Final = r"[^\W\d_][\w'\u2019.\-]{0,20}"
+_AUTHOR: Final = rf"\b(?-i:Par|By)\s+(?:{_NAME}\s+){{1,6}}"
+_AFTER_A_DAY: Final = r"(?:(?<=\b20\d\d\s)|(?<=[/.]\d\d\s)|(?<=\d[h:]\d\d\s)|(?<=\dh\s))"
 _OF_THE_PAGE: Final = (
-    rf"(?:^[^\S\n]{{0,9}}|[^\w\s'\u2019]\s{{0,9}}|\b(?:{_PAGE_WORD})\s+|\b(?-i:(?=[A-Z])))"
+    rf"(?:^[^\S\n]{{0,9}}|[^\w\s'\u2019]\s{{0,9}}|\b(?:{_PAGE_WORD})\s+"
+    rf"|(?:{_AUTHOR}|{_AFTER_A_DAY})(?-i:(?=[A-Z])))"
 )
 _UPDATED: Final = r"(?:mise?s?\s+à\s+jour|m[àa]j|modification|modifiée?|actualisée?|publiée?|updated?|modified|posted)"
 _STAMP: Final = (

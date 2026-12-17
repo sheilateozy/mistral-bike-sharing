@@ -416,7 +416,16 @@ WRITTEN_LATER = (
     "Page mise à jour le 18 décembre 2026",
     "Informations mises à jour le vendredi 18 décembre 2026",
     "Mise à jour du 18 décembre 2026.",
-    "Par Arthur Martin Publié le 18 déc. 2026 à 8h55",  # a new part of the page, run on
+    # Run on after the author's name, or after the day or time the page came out.
+    "Par Arthur Martin Publié le 18 déc. 2026 à 8h55",
+    "Les bars ouverts. Par La rédaction NiteMap Publié le mardi 18 décembre 2026",
+    "By Mary Smith Updated December 18, 2026",
+    "Publié le 7 décembre 2026 Mis à jour le 18 décembre 2026",
+    "Publié le 07/12/2026 à 08h30 Mis à jour le 18/12/2026",
+    "Publié le 07/12/26 Modifié le 18/12/26",
+    "Publié à 9h Mis à jour le 18/12/2026",
+    "Guide Mis à jour le 18 décembre 2026",
+    "Informations de publication Mis à jour le 18/12/2026",
     "This page was last updated on 18 December 2026",
     "Ligne 4 fermée aujourd'hui, jeudi 18 décembre 2026",
 )
@@ -440,6 +449,17 @@ WRITTEN_BEFORE = (
     "Travaux de mise à jour le 20 décembre 2026",
     "Programme publié : le 20 décembre 2026, concert",
     "Timetable updated on 20 December 2026 for the works",
+    # So it does in capitals, whole or first letter: a headline, or a sign at the station.
+    "TRAFIC MODIFIÉ LE 20 DÉCEMBRE 2026",
+    "Trafic RER B Modifié Le 20 Décembre 2026",
+    "Ligne 4 Modifiée le 20 décembre 2026",
+    "TRAFIC INTERROMPU PAR TRAVAUX MODIFIÉ LE 20 DÉCEMBRE 2026",
+    "PROCHAINE MISE À JOUR : 20 DÉCEMBRE 2026",
+    "Next Update: December 20, 2026",
+    "Line 4 Service Modified December 20, 2026",
+    "Timetable Updated on 20 December 2026",
+    "Horaires 2026 modifiés le 20 décembre 2026 et programme 2026 modifié le 20 décembre 2026",
+    "Mis à jour : concert 20 décembre 2026",  # one other word between them
     "Mise à jour le 31/02/2027",  # not a day
 )
 
