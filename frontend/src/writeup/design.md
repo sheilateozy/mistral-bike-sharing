@@ -285,7 +285,7 @@ These runs used Claude Opus 5.5, not Mistral Large 4, the agent's own model: 3 r
 version. 5 scenes are a spot check, not a rate. The test is in
 `src/velib/evals/experiments/matched_pairs/`.
 
-#### Does it file the right reports?
+#### Does the agent file worthwhile reports?
 
 I took 5 hours, each with a known right answer. 3 are real as they are. 1 has a real surge,
 with a made-up concert page to explain it. In 1, I planted a fault: the station's count
