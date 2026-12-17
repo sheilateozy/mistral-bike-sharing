@@ -296,10 +296,6 @@ shouldn't. Each answer is compared with the agent's bike move when there's no ev
 
 #### Does the agent file worthwhile reports?
 
-I took real data from 5 station hours, and fixed the right answer for each before any run. I
-planted a fault in 1 of them. I searched the development days for a real broken station, and
-found none, so a planted fault is the only way to test the broken-station report.
-
 | Case                        | What the agent sees                                                                                                      | Correct report to file                               |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
 | Frozen station              | The station's count doesn't move for 4 hours. I planted this fault.                                                      | A broken-station report, and no bikes sent there     |
