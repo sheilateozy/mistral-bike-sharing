@@ -352,13 +352,6 @@ def test_every_login_terraform_makes_gets_a_connection_cap() -> None:
     assert block is not None
     logins = set(re.findall(r"^\s*(\w+)\s*=", block.group(1), re.MULTILINE))
     assert set(module.LIMITS) == logins
-    # The read-back lists the same logins, so a missing cap shows as a mismatch.
-    listed = re.search(
-        r"WHERE rolname IN \(([^)]*)\)",
-        (REPO / "scripts/logins/limit_login_connections.py").read_text(),
-    )
-    assert listed is not None
-    assert set(re.findall(r"'(\w+)'", listed.group(1))) == logins
 
 
 def test_terraform_makes_only_the_logins_in_use() -> None:

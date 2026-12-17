@@ -22,32 +22,49 @@ has to live in the code that uses the logins.
 
 import os
 import sys
+from collections.abc import Mapping
 
 import sqlalchemy
 
 # Small next to the database's limit, and enough for one agent process each. The
 # activity page (web) runs at most 2 copies of 4 connections each (src/velib/web/databases.py).
 LIMITS = {"agent": 10, "llm_station": 5, "web": 8}
+PG_ROLES = sqlalchemy.table(
+    "pg_roles",
+    sqlalchemy.column("rolname", sqlalchemy.String),
+    sqlalchemy.column("rolconnlimit", sqlalchemy.Integer),
+    schema="pg_catalog",
+)
+
+
+def set_limits(connection: sqlalchemy.Connection, limits: Mapping[str, int]) -> dict[str, int]:
+    """Set each login's limit; return the limits the database now holds for those logins."""
+    connection.execute(
+        sqlalchemy.select(
+            sqlalchemy.func.set_config("lock_timeout", "5s", True)
+        )  # this transaction only
+    )
+    quote = connection.dialect.identifier_preparer.quote
+    for login, limit in limits.items():
+        connection.execute(
+            sqlalchemy.text(f"ALTER ROLE {quote(login)} CONNECTION LIMIT {limit:d}")  # noqa: SQL001 - SQLAlchemy has no ALTER ROLE, and it takes no bound values
+        )
+    held = connection.execute(
+        sqlalchemy.select(PG_ROLES.c.rolname, PG_ROLES.c.rolconnlimit)
+        .where(PG_ROLES.c.rolname.in_(limits))
+        .order_by(PG_ROLES.c.rolname)
+    )
+    return {row.rolname: row.rolconnlimit for row in held}
 
 
 def main() -> int:
     """Set every limit in one transaction and print what the database now holds."""
     engine = sqlalchemy.create_engine(os.environ["DATABASE_URL"])
     with engine.begin() as connection:
-        connection.execute(sqlalchemy.text("SET LOCAL lock_timeout = '5s'"))
-        for login, limit in LIMITS.items():
-            # Role names cannot be bound as parameters; both come from LIMITS above.
-            connection.execute(sqlalchemy.text(f'ALTER ROLE "{login}" CONNECTION LIMIT {limit:d}'))
-        held = connection.execute(
-            sqlalchemy.text(
-                "SELECT rolname, rolconnlimit FROM pg_roles"
-                " WHERE rolname IN ('agent', 'llm_station', 'web')"
-                " ORDER BY 1"
-            )
-        ).all()
-    for login, limit in held:
+        held = set_limits(connection, LIMITS)
+    for login, limit in held.items():
         sys.stdout.write(f"{login}: at most {limit} connections\n")
-    return 0 if {row[0]: row[1] for row in held} == LIMITS else 1
+    return 0 if held == LIMITS else 1
 
 
 if __name__ == "__main__":

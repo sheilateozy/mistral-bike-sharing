@@ -321,11 +321,9 @@ async def test_the_job_starts_only_on_a_query_login_that_reads_exactly_the_allow
         await engine.dispose()
 
 
-def _check_logins() -> types.ModuleType:
-    """scripts/logins/check_logins.py, which is a script, not a package module."""
-    spec = importlib.util.spec_from_file_location(
-        "check_logins", REPO / "scripts/logins/check_logins.py"
-    )
+def _login_script(name: str) -> types.ModuleType:
+    """A file of scripts/logins, which holds scripts, not package modules."""
+    spec = importlib.util.spec_from_file_location(name, REPO / f"scripts/logins/{name}.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -339,17 +337,14 @@ def _check_logins() -> types.ModuleType:
 def test_check_logins_passes_the_station_login_and_fails_one_that_reads_more(
     migrator: sqlalchemy.Engine, group: str, *, station_like: bool
 ) -> None:
-    check_logins = _check_logins()
+    check_logins = _login_script("check_logins")
     if group in ONE_WRONG_RIGHT:
         group = _group_like_the_station_role_but(migrator, group)
     url = sqlalchemy.make_url(make_login(migrator, "llm_station", group))
-    with psycopg.connect(
-        url.set(drivername="postgresql").render_as_string(hide_password=False)
-    ) as login:
+    engine = check_logins.login_engine(url)
+    with engine.connect() as login:
         check_logins.set_defaults(login)
-    with psycopg.connect(
-        url.set(drivername="postgresql").render_as_string(hide_password=False)
-    ) as login:
+    with engine.connect() as login:
         results = dict(check_logins.asof_checks(login, "llm_station", STATION_ROLE))
 
     # This database has no reading in the last day, so that one check can't pass here.
@@ -383,7 +378,7 @@ RETIRED_CASES = {
 def test_check_logins_passes_a_retired_login_only_with_no_role_and_no_privilege(
     migrator: sqlalchemy.Engine, case: str, *, passes: bool
 ) -> None:
-    check_logins = _check_logins()
+    check_logins = _login_script("check_logins")
     retired = f"test_retired_{case}"
     setup = RETIRED_CASES[case][0]
     with migrator.begin() as connection:
@@ -400,9 +395,7 @@ def test_check_logins_passes_a_retired_login_only_with_no_role_and_no_privilege(
     # Asked as a login like `agent`, the one check_logins already connects as.
     url = sqlalchemy.make_url(make_login(migrator, "test_retired_checker", "agent_rw"))
     try:
-        with psycopg.connect(
-            url.set(drivername="postgresql").render_as_string(hide_password=False)
-        ) as checker:
+        with check_logins.login_engine(url).connect() as checker:
             results = check_logins.retired_login_checks(checker, (retired,))
     finally:
         with migrator.begin() as connection:
@@ -417,8 +410,48 @@ def test_check_logins_passes_a_retired_login_only_with_no_role_and_no_privilege(
     assert all(ok for _, ok in results) == passes, results
 
 
+def test_check_logins_proves_agent_writes_its_own_schema_only_and_keeps_no_row(
+    migrator: sqlalchemy.Engine,
+) -> None:
+    check_logins = _login_script("check_logins")
+    url = sqlalchemy.make_url(make_login(migrator, "test_like_agent", "agent_rw"))
+    runs = sqlalchemy.select(sqlalchemy.func.count()).select_from(ForecastRun)
+    with migrator.connect() as connection:
+        before = connection.scalar(runs)
+    with check_logins.login_engine(url).connect() as login:
+        results = check_logins.agent_checks(login)
+    with migrator.connect() as connection:
+        assert connection.scalar(runs) == before
+    assert len(results) == 5
+    assert all(ok for _, ok in results), results
+
+
+def test_check_logins_fails_an_agent_login_that_may_write_a_collected_table(
+    migrator: sqlalchemy.Engine,
+) -> None:
+    check_logins = _login_script("check_logins")
+    url = sqlalchemy.make_url(make_login(migrator, "test_wide_agent", "agent_rw"))
+    with migrator.begin() as connection:
+        connection.execute(sqlalchemy.text("GRANT INSERT ON public.stations TO test_wide_agent"))
+    # Whatever a permitted INSERT then meets, such as a missing value, is no refusal.
+    with (
+        check_logins.login_engine(url).connect() as login,
+        pytest.raises(sqlalchemy.exc.IntegrityError),
+    ):
+        check_logins.agent_checks(login)
+
+
+def test_the_connection_caps_are_set_and_read_back(migrator: sqlalchemy.Engine) -> None:
+    script = _login_script("limit_login_connections")
+    make_login(migrator, "test_capped_one", "agent_rw")
+    make_login(migrator, "test_capped_two", "agent_rw")
+    with migrator.begin() as connection:
+        held = script.set_limits(connection, {"test_capped_one": 3, "test_capped_two": 7})
+    assert held == {"test_capped_one": 3, "test_capped_two": 7}
+
+
 def test_check_logins_checks_the_two_retired_logins_by_default() -> None:
-    assert _check_logins().RETIRED_LOGINS == ("llm", "llm_replay")
+    assert _login_script("check_logins").RETIRED_LOGINS == ("llm", "llm_replay")
 
 
 def _tool_text_examples() -> list[str]:
