@@ -43,7 +43,7 @@ bikes to being empty, or from having free docks to being full. Then I kept the 5
 
 ## How it works
 
-**Timestral**, Mistral's time-series model, forecasts three things at each station for the
+**Timestral**, Mistral's time-series model, forecasts 3 things at each station for the
 next 3 hours: its bikes, pick-ups and returns. From that forecast, **code** picks the stations
 where riders would be turned away in that time if no bikes moved, and any whose trips look
 abnormal.
@@ -55,7 +55,7 @@ hour ago. The agent then decides: add bikes, take some away, or leave the statio
 and by when.
 
 The forecast tells the agent, hour by hour, how likely the station is to run out, how many
-riders are coming, and how sure Timestral is. The live data comes from two places: the web,
+riders are coming, and how sure Timestral is. The live data comes from 2 places: the web,
 and a curated bike-share database updated every hour.
 
 Every fact the agent states cites the look-up it came from.
@@ -65,35 +65,11 @@ Every fact the agent states cites the look-up it came from.
 | The web                                           | Concerts and matches, strikes and marches, metro closures, closed streets           |
 | A curated bike-share database, updated every hour | Bikes and free docks, recent trips, truck moves, nearby stations, weather, holidays |
 
-![Data flows from the Vélib' and weather feeds through the collector into the database. Each hour Timestral forecasts, code lists the stations where riders would be turned away if no bikes moved, or whose trips look abnormal, the agent decides a move for each one, and the decisions are scored and shown on the activity dashboard.](how-it-works.svg)
+![Data flows from the Vélib' and weather feeds through the collector into the database. Each hour Timestral forecasts, code lists the stations where riders would be turned away if no bikes moved, or whose trips look abnormal, riskiest first, the agent decides a move for each one, and the decisions are scored and shown on the activity dashboard.](how-it-works.svg)
 
-1. **The collector** runs all the time. Every minute it reads Vélib's open data feed (bikes
-   and free docks at each station) and the weather from Open-Meteo. It keeps every raw
-   file, and builds 15-minute and hourly tables in Postgres. `src/velib/collector/`. The
-   history from before the collector started, back to 27 October 2026, was loaded once from a
-   public archive of the same feed on Hugging Face, by `src/velib/backfill/`.
-2. **The forecast** starts at 8 past every hour. Timestral forecasts the 10 stations' bikes,
-   pick-ups and returns for the next 3 hours, as a range. `src/velib/forecast/`.
-3. **Code** turns the forecast into two lists, with no LLM. One holds every station where
-   riders would be turned away in the next 3 hours if no bikes moved. The other holds every station whose trips look
-   abnormal. `src/velib/agent/job/choosing/`.
-4. **The agent** runs once for each station on either list, all at the same time, and
-   decides its move. `src/velib/agent/review/`.
-5. **The scores** are written once the hour is done. `src/velib/evals/`.
-6. **The activity dashboard**, which you're reading, shows all of it, read-only. `src/velib/web/` and `frontend/`.
+## The forecast: 3 series for each station
 
-[`src/velib/README.md`](src/velib/README.md) maps every folder.
-
-|              | Timestral                                                                                   | Code                                                                                                                         | Mistral Large 4                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Its job      | Forecasts bikes, pick-ups and returns, each as a range                                      | Picks the stations where riders would be turned away, or with abnormal trips, busiest first                                  | Decides each move, and reports anything the operator should act on, with its sources                    |
-| Why this one | It's built for forecasting, and gives 21 levels for each hour, so it's clear how sure it is | Reading a forecast's range against a station's docks is arithmetic, so it needs no LLM, and gives the same answer every time | It can read the news and query the data, to find what the forecast can't know, and explain its decision |
-
-The rest of this tab follows one hour through those steps.
-
-## The forecast: three series for each station
-
-Timestral forecasts three things for each station, for each of the next 3 hours:
+Timestral forecasts 3 things for each station, for each of the next 3 hours:
 
 - **Bikes:** how many bikes are docked at the end of the hour.
 - **Pick-ups:** how many bikes riders take in the hour.
@@ -102,14 +78,19 @@ Timestral forecasts three things for each station, for each of the next 3 hours:
 **Where pick-ups and returns come from.** Vélib' publishes no trips. Its feed only says
 how many bikes are at each station, about once a minute. So trips are worked out from how that
 count changes, reading by reading. A fall of 2 is 2 pick-ups, and a rise of 2 is 2 returns.
-A change of 10 or more within 5 minutes is a truck, so it's left out.
 
-An empty station shows 0 pick-ups, but that doesn't mean nobody wanted a bike. If Timestral
-saw that 0, it would learn that the hour is quiet, when it may be the busiest of the day. So
-an hour where the station was empty for a short while has its pick-ups scaled up to a full
-hour. An hour where it was empty for more than 15 minutes has them marked unknown, never 0,
-and Timestral forecasts around the gap. Returns work the same way, with a full station. At
-the 10 stations, about 13% of hours have their pick-ups or returns unknown.
+A pick-up can only happen when there's a bike to take. So when a station is empty, its
+pick-ups drop to 0, even if riders keep coming for a bike. Those riders leave no trace in
+the feed. If Timestral learned from that 0, it would think the hour was quiet, when it may
+have been the busiest of the day, and it would forecast too few pick-ups the next time.
+
+So each hour's count is fixed before Timestral sees it. If the station was empty for only a
+short while, the pick-ups it did see are scaled up to a full hour. For example, 5 pick-ups
+in the 50 minutes it had bikes count as 6. If it was empty for more than 15 minutes, there's
+too little left to scale from. So that hour's pick-ups are marked unknown, and Timestral
+forecasts around the gap. Returns work the same way: a full station has no free dock, so
+riders can't return a bike there. At the 10 stations, about 13% of hours have their
+pick-ups or returns unknown.
 
 **Why forecast trips, and not just bikes.** The bike count says which way a station is
 heading and when it gets there. But it can't size a move. The count stops at 0 and at the
@@ -120,9 +101,9 @@ station's usual pattern, Timestral's trip forecasts miss by 11 to 12% less.
 
 **What Timestral gives back.** Each series for each of the next 3 hours, at 21 levels from
 1% to 99%. The value at 90% means "a 90% chance the real number is at or below this". So the
-forecast is a range, not one number, and code can work out how many riders a station
-would turn away. Timestral is called twice. Pick-ups and returns go in one call, as two parts
-of one series, so the model sees them move together. Bikes go in the other.
+forecast is a range, not a single number, and code can work out how many riders a station
+would turn away. Timestral is called twice. Pick-ups and returns go in 1 call, as 2 parts
+of 1 series, so the model sees them move together. Bikes go in the other.
 
 ### The covariates
 
@@ -130,14 +111,14 @@ These are the other series Timestral reads beside each station's own.
 A _known_ covariate has values for the hours being forecast too. A _past_ one stops at the
 present.
 
-| Covariate                                  | Kind  | What it is                                                                                                                           | Why it's there                                                                                                                                                                               |
-| ------------------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Weekend, public holiday, school holiday    | Known | Three 0-or-1 flags for each hour                                                                                                     | Riders ride differently on these days. Timestral reads every covariate as an amount, so a day type goes in as yes-or-no flags, not as one code where Sunday would count as six times Monday. |
-| Rain, temperature, wind                    | Known | The weather forecast for the station's spot, as it was issued before each hour                                                       | Fewer people ride in the rain. Past hours hold the forecast too, never the weather measured afterwards, so the series means the same thing on both sides of the present.                     |
-| Station shut, nearby stations shut         | Known | Whether this station was out of service, and how many stations within 300 m were. The last hour's value is kept for the hours ahead. | A shut station has no trips, and its riders go to the stations around it.                                                                                                                    |
-| Pick-ups across the whole network          | Past  | All riders' pick-ups in Paris that hour                                                                                              | How busy the city is right now.                                                                                                                                                              |
-| Minutes nearby stations were empty or full | Past  | Added up over the stations within 300 m                                                                                              | When the neighbours are empty, their riders come here.                                                                                                                                       |
-| Bikes now                                  | Past  | The bike count, given to the pick-ups and returns call                                                                               | Where the day starts. A station with few bikes can't have many pick-ups.                                                                                                                     |
+| Covariate                                  | Kind  | What it is                                                                                                                           | Why it's there                                                                                                                                                                                  |
+| ------------------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Weekend, public holiday, school holiday    | Known | 3 flags for each hour, each 0 or 1                                                                                                   | Riders ride differently on these days. Timestral reads every covariate as an amount, so a day type goes in as yes-or-no flags, not as a single code where Sunday would count as 6 times Monday. |
+| Rain, temperature, wind                    | Known | The weather forecast for the station's spot, as it was issued before each hour                                                       | Fewer people ride in the rain. Past hours hold the forecast too, never the weather measured afterwards, so the series means the same thing on both sides of the present.                        |
+| Station shut, nearby stations shut         | Known | Whether this station was out of service, and how many stations within 300 m were. The last hour's value is kept for the hours ahead. | A shut station has no trips, and its riders go to the stations around it.                                                                                                                       |
+| Pick-ups across the whole network          | Past  | All riders' pick-ups in Paris that hour                                                                                              | How busy the city is right now.                                                                                                                                                                 |
+| Minutes nearby stations were empty or full | Past  | Added up over the stations within 300 m                                                                                              | When the neighbours are empty, their riders come here.                                                                                                                                          |
+| Bikes now                                  | Past  | The bike count, given to the pick-ups and returns call                                                                               | Where the day starts. A station with few bikes can't have many pick-ups.                                                                                                                        |
 
 **What the covariates add.** I made the same forecasts again with no covariates at all,
 for 525 past hours (20 November to 11 December), at all 10 stations, 1 to 3 hours ahead:
@@ -155,15 +136,15 @@ The agent runs where the forecast expects to turn someone away. An LLM run costs
 time, so it goes where riders are really at risk. Code, with no LLM, makes the list each
 hour. `src/velib/agent/job/choosing/`.
 
-**Stations where riders would be turned away.** For each of the ten stations, code takes
+**Stations where riders would be turned away.** For each of the 10 stations, code takes
 the bikes there now and plays the next 3 hours forward with no bikes moved, using
 Timestral's average pick-ups and returns for each hour. A rider who would find no bike, or
 no free dock, counts as turned away. A station gets a run when that adds up to at least 1
 rider. The list puts the most riders first, and has no fixed length: a quiet hour can have
-no runs, and a busy one can have more than five.
+no runs, and a busy one can have more than 5.
 
 To pick that threshold, a fixed calculation's moves stood in for the agent's on 5 to 11
-December, at the ten stations:
+December, at the 10 stations:
 
 | Which stations get a run                            | Runs in the week | Riders saved |
 | --------------------------------------------------- | ---------------- | ------------ |
@@ -187,9 +168,9 @@ for those 3 hours with the real trips:
 
 Why trips, and not the bike count? If a station breaks, its count just stands still, at say
 8 bikes. That looks normal, because 8 is still inside the forecast's range. But its trips
-drop to zero, which is below the range. On six stations known to have gone wrong, the bike
-count's range caught none, and the trips' range caught all six. The levels were chosen to
-fire about once a day across the ten stations: 26 first firings in 22 development days.
+drop to zero, which is below the range. On 6 stations known to have gone wrong, the bike
+count's range caught none, and the trips' range caught all 6. The levels were chosen to
+fire about once a day across the 10 stations: 26 first firings in 22 development days.
 
 ## Why the agent chooses the move itself
 
@@ -198,11 +179,11 @@ tested that against an agent that chooses the move itself, from the forecast,
 the database and the web.
 
 To score a move, I replay the real day and count the riders who would have found a bike
-or a free dock because of it. One part of that is an estimate: nobody records a rider who
+or a free dock because of it. Part of that is an estimate: nobody records a rider who
 came to an empty station and found no bike, or to a full one and found no dock. So for the
 minutes a station was empty or full, I assume riders came at the station's usual rate.
 
-On 8 and 10 December, at the ten stations, each agent ran once on Mistral Large 4. With no
+On 8 and 10 December, at the 10 stations, each agent ran once on Mistral Large 4. With no
 moves at all, an estimated 289 riders would have been turned away.
 
 [[test:proposal]]
@@ -210,22 +191,57 @@ moves at all, an estimated 289 riders would have been turned away.
 The agent given a proposal kept it every time, so the proposal didn't add a second
 opinion: the agent just followed it.
 
-This is a small test: two development days, and one run of each agent. If hidden riders are half
+This is a small test: 2 development days, and 1 run of each agent. If hidden riders are half
 the estimate, the proposed move does slightly better: 73 riders saved, against 66
 choosing alone. It doesn't show that the agent beats a simple rule. The test is in
 `src/velib/evals/experiments/proposal/`.
 
 ## The agent
 
-`<to come once the new agent is merged: what it decides (the move, and reports to the
-operator), its structured answer, its two tools, how it cites its sources, the checks on
-its answer, the note it leaves for its next run, and what happens when a run fails>`
+Each run of the agent looks at 1 station for 1 hour. It starts with a brief from code: the
+bikes and free docks now, the forecast, the station's usual hour, the weather, the calendar,
+and its own answers from the last 6 hours.
+
+It decides 2 things:
+
+- **A move:** add or remove bikes, how many, by when, and why. 0 bikes means no move.
+- **Reports:** only what the operator should act on, such as a broken station or blocked
+  access. If abnormal trips brought the agent to the station, its first report says why:
+  abnormal demand, nothing out of the ordinary, or no explanation found.
+
+To find what the forecast can't know, it has 2 tools:
+
+- `query_data` runs 1 read-only SQL query, which the agent writes itself, on 9 views of the
+  bike-share database.
+- `web_search` searches the web, through Exa.
+
+It ends by calling `submit_decision`, whose fields are fixed, so every answer has the same
+shape.
+
+**Every fact cites its source.** Each look-up gets a label: `[q1]` for a query, `[w1]` for a
+page a web search found, and `[context]` for the brief. The agent puts the label right after the fact it
+backs, so each fact can be traced on the [_Agent runs_](?page=hours) tab.
+
+**Code checks the answer before it's saved.** Every label must exist in that run. A move of
+more than 0 bikes needs a direction and a time. The bikes must fit: no more than the station
+has when taking bikes away, and no more than its free docks when adding. Every reason must
+be filled in, and a station with abnormal trips must have a report. If a check fails, the
+agent gets the problems back and submits again.
+
+**A note for the next run.** Each run starts knowing nothing. So it leaves a note of at most
+150 words for the next run at that station.
+
+**When a run fails.** Mistral's client retries network and server errors. If the run still
+fails, the station gets no move, and the dashboard says so. The other stations carry on.
+`src/velib/agent/review/`.
 
 ## How it's checked
 
 Each question has its own section on the [_Evaluation scores_](?page=scores) tab, with the numbers
 for every day the agent has run. Before the take-home week, the agent was run on
-development days, 5 to 11 December 2026. Every setting and instruction was worked out on
+development days, 5 to 11 December 2026. Each day ran on its own, from a fresh start:
+its hours in order, with no notes carried over from the day before. Only the live week runs
+as one unbroken stretch. Every setting and instruction was worked out on
 days that include them, so they are not a test set.
 
 **Is the forecast accurate?** Timestral is compared with the station's usual pattern: the
@@ -239,18 +255,18 @@ with no move at all. Part of the count is an estimate, as
 [Why the agent chooses the move itself](#why-the-agent-chooses-the-move-itself) explains.
 `<riders saved on the development days: to come>`
 
-**Is the agent's reasoning sound?** Two judges on Claude, a different model family from the
-agent, read every run. _Groundedness_ checks each claim against the source it cites.
+**Is the agent's reasoning sound?** Every run is read by 2 judges on Claude, a different model family from the
+agent. _Groundedness_ checks each claim against the source it cites.
 _Agent judgement_ reads the whole trace, and asks whether each decision follows from what
 the agent found. `<results: to come>`
 
 **Did each design choice earn its place?** Each test sits beside the choice it settled.
 
-| Choice                                                  | Test                                       | Result                                                                            |
-| ------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------- |
-| Covariates in the forecast                              | With and without, 525 past hours           | Pick-ups and returns about 2% more accurate; no gain on bikes                     |
-| The agent chooses the move, with no calculated proposal | Both ways, 8 and 10 December, one run each | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate |
-| `<more to come>`                                        |                                            |                                                                                   |
+| Choice                                                  | Test                                     | Result                                                                            |
+| ------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------- |
+| Covariates in the forecast                              | With and without, 525 past hours         | Pick-ups and returns about 2% more accurate; no gain on bikes                     |
+| The agent chooses the move, with no calculated proposal | Both ways, 8 and 10 December, 1 run each | 161 riders saved against 95; 66 against 73 if hidden riders are half the estimate |
+| `<more to come>`                                        |                                          |                                                                                   |
 
 ## System design
 
@@ -266,25 +282,24 @@ on the cluster has its folder in `deploy/`, and its image in `docker/`.
 | ---------------------- | ------------------------------------------ | ----------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
 | Collector              | Kubernetes Deployment, 2 copies in 2 zones | All the time      | Autopilot's default nodes, 0.25 CPU each                                                                                    | `deploy/base/`            |
 | Forecast               | Kubernetes CronJob                         | 8 past every hour | Its own e2-standard-4 node, 3 CPUs and 8 GiB for the pod. Timestral's weights are in the image, so it never downloads them. | `deploy/forecast-hourly/` |
-| Agent, then its scores | Kubernetes CronJob                         | 8 past every hour | The forecast's node, 0.15 CPU. Up to 10 agent runs at once, as async tasks in one container.                                | `deploy/agent-job/`       |
+| Agent, then its scores | Kubernetes CronJob                         | 8 past every hour | The forecast's node, 0.15 CPU. Up to 10 agent runs at once, as async tasks in 1 container.                                  | `deploy/agent-job/`       |
 | Activity dashboard     | Cloud Run, 1 to 2 copies                   | All the time      | 1 CPU                                                                                                                       | `infra/web.tf`            |
 | Database               | Cloud SQL, Postgres 17                     | All the time      | 1 CPU, 3.75 GB, a standby in a second zone                                                                                  | `infra/database.tf`       |
 
-The forecast and the agent are two jobs, not one, because they need different machines:
+The forecast and the agent are 2 jobs, not 1, because they need different machines:
 Timestral needs a 1.2 GB image and several CPUs, and the agent needs little. Neither calls
 the other. Each takes the hour as its only input and waits in the database for what it
-needs. The schedules cover the take-home week, 12 to 18 December 2026, Paris time. Two
-one-off jobs end it: one stops the collectors at 01:15 on 19 December, and one writes the
+needs. The schedules cover the take-home week, 12 to 18 December 2026, Paris time. It ends with 2 one-off jobs: one stops the collectors at 01:15 on 19 December, and one writes the
 last scores at 01:25.
 
-### One hour, minute by minute
+### An hour, minute by minute
 
-![One hour on a timeline. At 7.5 minutes past, the collector finishes the hour's rows. At 8 past, the forecast and agent jobs start. The forecast waits for the rows until 20 past, and stops itself at 35 past. The agent waits for the forecast until 25 past; its runs are stopped at 35 past, and the job is stopped at 40 past.](one-hour.svg)
+![An hour on a timeline. At 7.5 minutes past, the collector finishes the hour's rows. At 8 past, the forecast and agent jobs start. The forecast waits for the rows until 20 past, and stops itself at 35 past. The agent waits for the forecast until 25 past; its runs are stopped at 35 past, and the job is stopped at 40 past.](one-hour.svg)
 
 1. **7.5 past.** The collector finishes the rows of the hour that has just ended.
 2. **8 past.** Both jobs start. The forecast checks every 15 seconds for the hour's rows,
-   then forecasts and saves in one transaction, so nobody ever reads half an hour.
-3. **Soon after.** The agent job sees the forecast, works out the two lists, runs the agent
+   then forecasts and saves in 1 transaction, so nobody ever reads half an hour.
+3. **Soon after.** The agent job sees the forecast, works out the 2 lists, runs the agent
    for each listed station, and saves every answer. Then it writes the hour's scores and
    runs the judges, with 3 minutes for that step.
 4. **35 past.** Any agent run still going is stopped. Its station gets no move, and the
@@ -295,17 +310,17 @@ last scores at 01:25.
 | What happens                                                    | What the system does                                                                                                                          |
 | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | A container crashes, or its machine dies                        | Kubernetes starts a new pod that redoes the hour from the start, up to 2 more times. A pod moved off its machine by GKE doesn't use up a try. |
-| A retry finds the hour already done                             | The forecast does nothing. The agent replaces that hour's answers. So an hour never has two sets of answers.                                  |
+| A retry finds the hour already done                             | The forecast does nothing. The agent replaces that hour's answers. So an hour never has 2 sets of answers.                                    |
 | The hour's rows aren't in by 20 past                            | The forecast is saved as missed. If only some stations are late, it forecasts the rest.                                                       |
 | The forecast isn't in by 25 past                                | The agent's hour is saved as missed.                                                                                                          |
-| One agent run fails or hits its limit                           | The other runs carry on. If it still fails after its retries, that station gets no move, and the dashboard shows the run failed.              |
+| An agent run fails or hits its limit                            | The other runs carry on. If it still fails after its retries, that station gets no move, and the dashboard shows the run failed.              |
 | Anything still running at 36 past (forecast) or 40 past (agent) | Kubernetes stops it.                                                                                                                          |
 | A missed hour                                                   | It stays missed, and is never filled in later. The dashboard shows it.                                                                        |
 
-Seven alerts send an email. Five watch the collector: no station feed for about 10 minutes,
-and no new 15-minute, trip, hourly or weather rows for longer than they take to come. Two
-watch the forecast: a missed hour, and a failed Job. `infra/alerts.tf` and
-`infra/forecast_alerts.tf`.
+There are 10 alerts, and each sends an email. Of these, 5 watch the collector: no station feed for about 10 minutes,
+and no new 15-minute, trip, hourly or weather rows for longer than they take to come. 2 watch the forecast: a missed hour, and a failed Job. The last 3 watch the agent: a missed
+hour or a failed save, a failed Job, and a failed agent run. `infra/alerts.tf`,
+`infra/forecast_alerts.tf` and `infra/agent_alerts.tf`.
 
 ### Who can read what
 
@@ -319,7 +334,7 @@ program needs.
 | `llm_station`                   | The agent's own SQL queries            | 9 views, each cut at the hour being decided | Nothing                                                                           |
 | `web`                           | The activity dashboard                 | The 8 tables the dashboard shows            | Nothing. Every connection is read-only, with a 10-second limit per query.         |
 
-The agent writes its own SQL, so its access is locked down three ways:
+The agent writes its own SQL, so its access is locked down 3 ways:
 
 - **The login.** `llm_station` can read 9 views and nothing else. Each view shows only rows
   from before the hour being decided, so the agent can't see the future, even on a past day.
@@ -339,7 +354,8 @@ Other safeguards:
 - **The network.** The database has no public address. The cluster's nodes have none
   either, and reach the internet only through Cloud NAT. The cluster's control plane is
   reached only through its DNS endpoint, with an IAM check.
-- **The dashboard.** It is private until a setting, `web_public`, is turned on. Search engines
+- **The dashboard.** It's public for the review. The code keeps it private unless a setting,
+  `web_public`, is turned on. Search engines
   are told not to index it.
 
 ### How a release happens
@@ -358,9 +374,10 @@ A fresh setup goes in this order:
 3. **Logins:** a second Terraform apply makes the `agent`, `llm_station` and `web` logins.
    `scripts/logins/check_logins.sh` then checks what each can and can't do.
 4. **Forecast:** `scripts/release/forecast_hourly.sh`.
-5. **Agent:** `scripts/logins/agent_job_secrets.sh` makes its keys. There's no release
-   script for the agent's CronJob yet: it's applied with `kubectl apply -k`, in the order
-   [`deploy/agent-job/cronjob.yaml`](deploy/agent-job/cronjob.yaml) gives.
+5. **Agent:** `scripts/logins/agent_job_secrets.sh` makes its keys. Then
+   `scripts/release/agent_job.sh` puts its CronJob on the cluster, after
+   `scripts/release/deploy.sh --skip-collector` on the same commit. It always leaves the job
+   paused.
 6. **Dashboard:** `scripts/release/web_image.sh`, then a Terraform apply.
 
 The step-by-step guides are in [`deploy/forecast-hourly/README.md`](deploy/forecast-hourly/README.md),
@@ -382,7 +399,7 @@ uvx pre-commit run --all-files                 # the commit checks: lint, types,
 To run the dashboard on your own machine, see [`src/velib/web/README.md`](src/velib/web/README.md).
 
 To deploy to your own Google Cloud project, first create a bucket for Terraform's state,
-then copy the two example files and fill them in:
+then copy the 2 example files and fill them in:
 
 ```bash
 gcloud storage buckets create gs://<project>-tfstate --location=europe-west9 \

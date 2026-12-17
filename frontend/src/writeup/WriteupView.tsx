@@ -1,4 +1,4 @@
-import type { ComponentProps, MouseEvent } from "react";
+import { type ComponentProps, type MouseEvent, useEffect } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ViewLinks } from "../common/TopBar.tsx";
@@ -11,11 +11,14 @@ import howItWorks from "./how-it-works.svg";
 import oneHour from "./one-hour.svg";
 import { slug } from "./slug.ts";
 
-/** The diagrams the write-up names by file, as the addresses Vite gives them. */
-const DIAGRAMS: Record<string, string> = {
-  "cloud.svg": cloud,
-  "how-it-works.svg": howItWorks,
-  "one-hour.svg": oneHour,
+/**
+ * The diagrams the write-up names by file: the address Vite gives each, and its viewBox
+ * size, so the page keeps its space before it loads and nothing below it moves.
+ */
+const DIAGRAMS: Record<string, { src: string; width: number; height: number }> = {
+  "cloud.svg": { src: cloud, width: 880, height: 640 },
+  "how-it-works.svg": { src: howItWorks, width: 900, height: 554 },
+  "one-hour.svg": { src: oneHour, width: 880, height: 420 },
 };
 
 /** The design tests a line `[[test:<name>]]` in the write-up puts in its place. */
@@ -73,7 +76,14 @@ const COMPONENTS: Components = {
   h3: ({ children }) => <h3 id={slug(children)}>{children}</h3>,
   blockquote: ({ children }) => <aside className="callout">{children}</aside>,
   img: ({ src = "", alt = "" }) => (
-    <img className="diagram" src={DIAGRAMS[src] ?? src} alt={alt} loading="lazy" />
+    <img
+      className="diagram"
+      src={DIAGRAMS[src]?.src ?? src}
+      width={DIAGRAMS[src]?.width}
+      height={DIAGRAMS[src]?.height}
+      alt={alt}
+      loading="lazy"
+    />
   ),
   table: ({ children }) => (
     <div className="table-scroll">
@@ -82,8 +92,24 @@ const COMPONENTS: Components = {
   ),
 };
 
+/** The heading id a link's #section names; a broken %-escape is read as typed, never thrown. */
+function sectionId(hash: string): string {
+  const raw = hash.slice(1);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /** The Design tab: the system's write-up, with its design tests, the same for every day. */
 export function WriteupView() {
+  // The browser looks for a link's #section before the text is drawn, so it finds nothing;
+  // once the text is in, go there.
+  useEffect(() => {
+    const id = sectionId(window.location.hash);
+    if (id) document.getElementById(id)?.scrollIntoView();
+  }, []);
   return (
     <main className="scores-main">
       <div className="topline">

@@ -13,13 +13,6 @@ const WAYS = [
   { key: "choosing_alone", name: "Choosing the move itself" },
 ] as const;
 
-const WORDS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-
-/** "two", or the figure itself past ten. */
-function inWords(n: number): string {
-  return WORDS[n] ?? String(n);
-}
-
 /** The proposal test's result, as a figure in the write-up beside the choice it settled. */
 export function ProposalTest() {
   const total = found.turned_away_with_no_moves;
@@ -59,13 +52,11 @@ export function ProposalTest() {
         Given a proposed move, the agent kept it {given.kept} of {given.runs} times.
       </p>
       <p className="design-scope">
-        {`${inWords(found.days.length)} development days (${days}), ${inWords(found.stations)} stations, one run each.`.replace(
-          /^./,
-          (c) => c.toUpperCase(),
-        )}{" "}
+        {`Run on ${found.days.length} development days (${days}), at ${found.stations} stations, 1 run each.`}{" "}
         At half the estimate of hidden riders, the proposed move does slightly better:{" "}
         {Math.round(given.saved_at_half)} riders saved against {Math.round(alone.saved_at_half)}.
       </p>
+      <p className="design-scope">{found.verdict}</p>
       <FinalDesign>The agent chooses the move</FinalDesign>
     </TestFigure>
   );
