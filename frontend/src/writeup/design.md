@@ -100,6 +100,7 @@ pick-ups or returns unknown.
 
 #### Why forecast trips, and not just bikes
 
+Trips are the pick-ups and returns: the bikes riders take, and the bikes they bring back.
 Trips do 2 jobs that the bike count can't do.
 
 First, trips size a move. The bike count says which way a station is heading and when it
