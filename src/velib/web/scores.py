@@ -253,7 +253,7 @@ def grounded(rows: list[_Row]) -> schemas.Grounded | None:
 
 
 def _forecast(row: _Row) -> schemas.ForecastAccuracy:
-    """The forecast_accuracy row: more_accurate for each series, 1 to 3 hours ahead."""
+    """The forecast_accuracy row: more_accurate for each series and step, and the ranges."""
     details = _mapping(row.details)
     first, last = details.get("first_day"), details.get("last_day")
     return schemas.ForecastAccuracy(
@@ -270,7 +270,22 @@ def _forecast(row: _Row) -> schemas.ForecastAccuracy:
             )
             for series in SERIES
         ],
+        ranges=None if details.get("ranges") is None else _ranges(_mapping(details["ranges"])),
     )
+
+
+def _ranges(saved: Mapping[str, Any]) -> list[schemas.SeriesRanges]:
+    """Each series' forecasts from the row's short lists: station, clock, real number, levels."""
+    return [
+        schemas.SeriesRanges(
+            series=series,
+            hours=[
+                schemas.RangedForecast(station_id=station_id, clock=clock, real=real, levels=levels)
+                for station_id, clock, real, *levels in _list(saved[series])
+            ],
+        )
+        for series in SERIES
+    ]
 
 
 async def _decided(session: Session, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, schemas.Decided]:

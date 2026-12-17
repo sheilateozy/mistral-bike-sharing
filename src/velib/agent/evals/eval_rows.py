@@ -78,7 +78,8 @@ def forecast_accuracy(
     For each series and step: both average misses, and `more_accurate`, the baseline's
     average miss minus Timestral's divided by the baseline's, as a percentage (None with
     no case). No range (spec, "Accuracy"). `days` is the number of days with any
-    forecast scored; `first_day` and `last_day` the Paris days asked for.
+    forecast scored; `first_day` and `last_day` the Paris days asked for. `ranges` is
+    every forecast made 1 hour ahead (`forecast_scores.ranges`).
     """
     cells = {series: accuracy[series] for series in _SERIES}
     details: dict[str, Any] = {
@@ -97,6 +98,7 @@ def forecast_accuracy(
     )
     details["first_day"] = first_day.isoformat()
     details["last_day"] = last_day.isoformat()
+    details["ranges"] = accuracy["ranges"]
     return EvalRow("forecast_accuracy", run_set.run_kind, run_set.label, None, details)
 
 

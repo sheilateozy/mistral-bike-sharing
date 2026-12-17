@@ -385,11 +385,29 @@ export interface AccuracyRow {
   more_accurate: (number | null)[];
 }
 
+/**
+ * One station's forecast made at `clock` for the next hour, and the real number after it.
+ * `levels` are the ends of its 90%, 50% and 10% ranges, from the lowest to the highest.
+ */
+export interface RangedForecast {
+  station_id: number;
+  clock: string;
+  real: number;
+  levels: [number, number, number, number, number, number];
+}
+
+/** One series' forecasts made 1 hour ahead, from the lowest to the highest. */
+export interface SeriesRanges {
+  series: "bikes" | "pickups" | "returns";
+  hours: RangedForecast[];
+}
+
 export interface ForecastAccuracy {
   days: number;
   first_day: string | null;
   last_day: string | null;
   rows: AccuracyRow[];
+  ranges: SeriesRanges[] | null;
 }
 
 /** Everything the Scores view shows; a part is null until its rows exist. */
