@@ -123,6 +123,9 @@ def test_each_design_test_sits_in_the_write_up_beside_its_choice(
     expect(covariates).to_contain_text("Final designUse covariates")
     proposal = article.get_by_role("figure", name="Agent with or without a proposed move")
     expect(proposal).to_contain_text("Final designThe agent chooses the move")
+    # The rule set before the runs wasn't met, and the figure says so beside the numbers.
+    expect(proposal).to_contain_text("73 riders saved against 66")
+    expect(proposal).to_contain_text("this isn't proof that it is better")
     # Each sits in the section of the text that makes its choice.
     heading_before = """figure => {
         let node = figure.previousElementSibling;

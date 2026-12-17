@@ -12,5 +12,7 @@
     "runs": 110,
     "saved": 160.7,
     "saved_at_half": 66.0
-  }
+  },
+  "met_the_rule": false,
+  "verdict": "Choosing alone didn't save more riders at both estimates, as the rule set before the runs asks, so this isn't proof that it is better."
 }

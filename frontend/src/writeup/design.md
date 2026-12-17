@@ -198,9 +198,42 @@ choosing alone. It doesn't show that the agent beats a simple rule. The test is 
 
 ## The agent
 
-`<to come once the new agent is merged: what it decides (the move, and reports to the
-operator), its structured answer, its 2 tools, how it cites its sources, the checks on
-its answer, the note it leaves for its next run, and what happens when a run fails>`
+Each run of the agent looks at 1 station for 1 hour. It starts with a brief from code: the
+bikes and free docks now, the forecast, the station's usual hour, the weather, the calendar,
+and its own answers from the last 6 hours.
+
+It decides 2 things:
+
+- **A move:** add or remove bikes, how many, by when, and why. 0 bikes means no move.
+- **Reports:** only what the operator should act on, such as a broken station or blocked
+  access. If abnormal trips brought the agent to the station, its first report says why:
+  abnormal demand, nothing out of the ordinary, or no explanation found.
+
+To find what the forecast can't know, it has 2 tools:
+
+- `query_data` runs 1 read-only SQL query, which the agent writes itself, on 9 views of the
+  bike-share database.
+- `web_search` searches the web, through Exa.
+
+It ends by calling `submit_decision`, whose fields are fixed, so every answer has the same
+shape.
+
+**Every fact cites its source.** Each look-up gets a label: `[q1]` for a query, `[w1]` for a
+web search, and `[context]` for the brief. The agent puts the label right after the fact it
+backs, so each fact can be traced on the [_Agent runs_](?page=hours) tab.
+
+**Code checks the answer before it's saved.** Every label must exist in that run. A move of
+more than 0 bikes needs a direction and a time. The bikes must fit: no more than the station
+has when taking bikes away, and no more than its free docks when adding. Every reason must
+be filled in, and a station with abnormal trips must have a report. If a check fails, the
+agent gets the problems back and submits again.
+
+**A note for the next run.** Each run starts knowing nothing. So it leaves a note of at most
+150 words for the next run at that station.
+
+**When a run fails.** Mistral's client retries network and server errors. If the run still
+fails, the station gets no move, and the dashboard says so. The other stations carry on.
+`src/velib/agent/review/`.
 
 ## How it's checked
 
@@ -282,10 +315,10 @@ last scores at 01:25.
 | Anything still running at 36 past (forecast) or 40 past (agent) | Kubernetes stops it.                                                                                                                          |
 | A missed hour                                                   | It stays missed, and is never filled in later. The dashboard shows it.                                                                        |
 
-There are 7 alerts, and each sends an email. Of these, 5 watch the collector: no station feed for about 10 minutes,
-and no new 15-minute, trip, hourly or weather rows for longer than they take to come. The other 2
-watch the forecast: a missed hour, and a failed Job. `infra/alerts.tf` and
-`infra/forecast_alerts.tf`.
+There are 10 alerts, and each sends an email. Of these, 5 watch the collector: no station feed for about 10 minutes,
+and no new 15-minute, trip, hourly or weather rows for longer than they take to come. 2 watch the forecast: a missed hour, and a failed Job. The last 3 watch the agent: a missed
+hour or a failed save, a failed Job, and a failed agent run. `infra/alerts.tf`,
+`infra/forecast_alerts.tf` and `infra/agent_alerts.tf`.
 
 ### Who can read what
 
@@ -319,7 +352,8 @@ Other safeguards:
 - **The network.** The database has no public address. The cluster's nodes have none
   either, and reach the internet only through Cloud NAT. The cluster's control plane is
   reached only through its DNS endpoint, with an IAM check.
-- **The dashboard.** It is private until a setting, `web_public`, is turned on. Search engines
+- **The dashboard.** It's public for the review. The code keeps it private unless a setting,
+  `web_public`, is turned on. Search engines
   are told not to index it.
 
 ### How a release happens
@@ -338,9 +372,10 @@ A fresh setup goes in this order:
 3. **Logins:** a second Terraform apply makes the `agent`, `llm_station` and `web` logins.
    `scripts/logins/check_logins.sh` then checks what each can and can't do.
 4. **Forecast:** `scripts/release/forecast_hourly.sh`.
-5. **Agent:** `scripts/logins/agent_job_secrets.sh` makes its keys. There's no release
-   script for the agent's CronJob yet: it's applied with `kubectl apply -k`, in the order
-   [`deploy/agent-job/cronjob.yaml`](deploy/agent-job/cronjob.yaml) gives.
+5. **Agent:** `scripts/logins/agent_job_secrets.sh` makes its keys. Then
+   `scripts/release/agent_job.sh` puts its CronJob on the cluster, after
+   `scripts/release/deploy.sh --skip-collector` on the same commit. It always leaves the job
+   paused.
 6. **Dashboard:** `scripts/release/web_image.sh`, then a Terraform apply.
 
 The step-by-step guides are in [`deploy/forecast-hourly/README.md`](deploy/forecast-hourly/README.md),

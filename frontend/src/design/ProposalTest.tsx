@@ -56,6 +56,7 @@ export function ProposalTest() {
         At half the estimate of hidden riders, the proposed move does slightly better:{" "}
         {Math.round(given.saved_at_half)} riders saved against {Math.round(alone.saved_at_half)}.
       </p>
+      <p className="design-scope">{found.verdict}</p>
       <FinalDesign>The agent chooses the move</FinalDesign>
     </TestFigure>
   );
