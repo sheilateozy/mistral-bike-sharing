@@ -118,6 +118,7 @@ def test_a_scene_with_no_room_for_a_right_answer_is_not_counted(
     race = [run for run in result["runs"] if run["scene"] == "Crowd leaving a race"]
     assert [run["right"] for run in race if run["version"] == "matters"] == [right] * 3
     assert result["totals"]["matters"]["of"] == (15 if right else 12)
+    assert result["totals"]["does_not_matter"]["of"] == 15
 
 
 def test_a_blocked_street_is_graded_whatever_the_usual_move_is() -> None:
