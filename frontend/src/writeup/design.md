@@ -103,12 +103,12 @@ pick-ups or returns unknown.
 Trips are the pick-ups and returns: the bikes riders take, and the bikes they bring back.
 Trips do 2 jobs that the bike count can't do.
 
-First, trips size a move. The bike count says which way a station is heading and when it
+1\) Trips size a move. The bike count says which way a station is heading and when it
 gets there. But the count can't go below 0, or above the station's number of docks. So once
 a station is empty, it shows 0 whether 2 riders or 20 wanted a bike. Pick-ups and returns
 say how many riders are coming, so the agent knows how many bikes to add or take away.
 
-Second, trips spot an abnormal station. A broken station's bike count just stands still,
+2\) Trips spot an abnormal station. A broken station's bike count just stands still,
 and that looks normal. But its trips drop to 0, and that doesn't. This is explained below
 under [Stations with abnormal trips](#stations-with-abnormal-trips).
 
