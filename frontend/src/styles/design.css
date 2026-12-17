@@ -101,7 +101,7 @@
 /* The choice a test settled. It closes every section, in the same strip each time: one shade above
    the page, with a dashed edge that marks it as the conclusion. */
 /* The gap above the results and the gap above the decision are the same, 28px;
-   it also overrides the 12px top margin every paragraph in a figure gets. */
+   this rule wins over the no-top-margin rule every paragraph in a figure gets. */
 .writeup .test-figure .metric-result .final-design {
   display: flex;
   align-items: baseline;
