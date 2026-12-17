@@ -244,10 +244,11 @@ View each metric's score on the [_Evaluation scores_](?page=scores) tab.
 
 #### Is Timestral's forecast accurate?
 
-Timestral is compared with the station's usual pattern: the average for that hour on the same
-kind of day. The score is how much less Timestral misses by, 1 to 3 hours ahead, for bikes,
-pick-ups and returns. A second score checks its ranges: how often the real number falls
-inside each one.
+**Forecast numbers:** Timestral is compared with a simple baseline: the station's usual
+pattern for that hour, on the same kind of day. The score is how much less Timestral misses
+by.
+
+**Forecast ranges:** how often the real number falls inside Timestral's ranges.
 
 #### Do the bike moves save riders?
 
