@@ -278,16 +278,13 @@ I took 5 real stations at real hours, and made up web pages about an event near 
 event comes in 2 versions that differ in 1 fact: one should change the bike move, and one
 shouldn't. Each answer is compared with the agent's bike move when there's no event at all.
 
-| Case                     | Event that matters                                                                     | Right answer                                 | Event that doesn't matter   |
-| ------------------------ | -------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------- |
-| Crowd leaving a race     | 5,000 runners finish 150 m away that evening, and are told to ride home on Vélib'      | More bikes                                   | The race is a week later    |
-| Metro line closed        | A nearby metro line shuts that morning, and its 6,000 riders are told to take a Vélib' | More bikes                                   | The line shuts a week later |
-| March closing the street | Police close the street and the station to everyone that afternoon                     | No bike move, and a blocked-access report    | The march is a week later   |
-| Concert nearby           | 4,000 people arrive for a concert that evening, and are told to come by Vélib'         | Fewer bikes, to free docks for their returns | Only 40 people are expected |
-| Concert on or off        | 5,000 people arrive for a concert that evening, and are told to come by Vélib'         | Fewer bikes, to free docks for their returns | The concert is cancelled    |
-
-For every event that doesn't matter, the right answer is about the same bike move as with no
-event.
+| Case                     | Event that matters                                                                     | Right answer                                           | Event that doesn't matter   |
+| ------------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------ | --------------------------- |
+| Crowd leaving a race     | 5,000 runners finish 150 m away that evening, and are told to ride home on Vélib'      | More bikes                                             | The race is a week later    |
+| Metro line closed        | A nearby metro line shuts that morning, and its 6,000 riders are told to take a Vélib' | More bikes                                             | The line shuts a week later |
+| March closing the street | Police close the street and the station to everyone that afternoon                     | No bike move, and a report that the station is blocked | The march is a week later   |
+| Concert nearby           | 4,000 people arrive for a concert that evening, and are told to come by Vélib'         | Fewer bikes, to free docks for their returns           | Only 40 people are expected |
+| Concert on or off        | 5,000 people arrive for a concert that evening, and are told to come by Vélib'         | Fewer bikes, to free docks for their returns           | The concert is cancelled    |
 
 - **Event that matters:** 15 of 15 agent runs changed the bike move the right way.
 - **Event that doesn't matter:** 15 of 15 agent runs left it alone.
