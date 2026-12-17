@@ -25,6 +25,10 @@ retries have ended, a live hour is never run again as live, so no clock's decisi
 are replaced after its last write.
 
 A replay set can be run again on purpose; its rows then follow the new decisions.
+
+A past set, a replay of the live week's hours before the live job started, is written
+with the live hours of its days joined in (`with_live`), so its day rows are the whole
+day's joint score: the activity page reads them in place of the live set's that day.
 """
 
 import dataclasses
@@ -44,15 +48,30 @@ from velib.shared.models import StationHour
 
 
 async def write_scores(
-    session_factory: SessionFactory, run_set: RunSet, stations: Sequence[int]
+    session_factory: SessionFactory,
+    run_set: RunSet,
+    stations: Sequence[int],
+    *,
+    with_live: bool = False,
 ) -> list[EvalRow]:
     """Score `run_set` on `stations`, write the rows, and give them.
 
     The running totals of each day so far; then, for each day whose last hour is built,
     its whole-day row, and one row for the set's finished days together.
+
+    `with_live` (a replay set only) scores each of the set's days with the live set's
+    hours on that day joined in, as one replay (`score.score_run_set`), and writes the
+    rows under the replay set. The forecast accuracy stays the set's own clocks'.
     """
+    if with_live and run_set.run_kind != tables.RunKind.REPLAY:
+        # Joining the live set into itself would only count its hours twice.
+        raise ValueError("with_live joins the live hours into a replay set only")
     scores = await score.score_run_set(
-        session_factory, run_kind=run_set.run_kind, label=run_set.label, stations=stations
+        session_factory,
+        run_kind=run_set.run_kind,
+        label=run_set.label,
+        stations=stations,
+        with_live=with_live,
     )
     rows = eval_rows.day_saves_so_far(scores.hours, run_set)
     days = eval_rows.day_saves(scores.days, run_set, scores.hours_run)

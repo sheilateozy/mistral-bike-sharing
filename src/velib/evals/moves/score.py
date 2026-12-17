@@ -196,8 +196,14 @@ async def score_run_set(
     run_kind: str,
     label: str | None,
     stations: Sequence[int],
+    with_live: bool = False,
 ) -> RunSetScores:
     """Replay the days of one run set (live has no label); give its hour rows and whole days.
+
+    `with_live` joins the live set's finished hours on the set's own Paris days into one
+    replay of each day: both sets' moves play in one world, and where both decided at the
+    same station and clock, the live decision is the one played. `hours_run` counts both.
+    It is for a replay set of the live week's earlier hours, so its day scores whole.
 
     The rows are the whole-day replay's hour rows (as `day_hours.csv`), for every
     station of every Paris day the set has a clock on. Every finished hour of the set
@@ -223,14 +229,29 @@ async def score_run_set(
         )
         if not hours:
             return NO_SCORES
-        hour_ids = [hour.hour_id for hour in hours]
-        decided = await _decided(session, hour_ids)
+        days = sorted({_paris_day(hour.clock) for hour in hours})
+        if with_live:
+            live = await session.scalars(
+                sqlalchemy.select(tables.AgentHour).where(
+                    tables.AgentHour.run_kind == tables.RunKind.LIVE,
+                    tables.AgentHour.label.is_(None),
+                    tables.AgentHour.status == tables.HourStatus.OK,
+                )
+            )
+            # Only the set's own days are replayed, so other days' live decisions would
+            # never play: leaving them out keeps the read to those days.
+            live_hours = [hour for hour in live if _paris_day(hour.clock) in days]
+        else:
+            live_hours = []
+        decided = _live_wins(
+            await _decided(session, [hour.hour_id for hour in hours]),
+            await _decided(session, [hour.hour_id for hour in live_hours]),
+        )
         newest = await session.scalar(sqlalchemy.select(sqlalchemy.func.max(StationHour.ts)))
     if newest is None:
         return NO_SCORES
     stations = sorted({*stations, *(one.station_id for one in decided)})
-    clocks = sorted({hour.clock for hour in hours})
-    days = sorted({_paris_day(clock) for clock in clocks})
+    clocks = sorted({hour.clock for hour in [*hours, *live_hours]})
     async with session_factory() as session:
         world = await _read_world(session, stations, days)
     day_rows, rows = await asyncio.to_thread(
@@ -248,6 +269,15 @@ async def score_run_set(
         ],
         hours_run=dict(hours_run),
     )
+
+
+def _live_wins(replayed: Sequence[Decided], live: Sequence[Decided]) -> list[Decided]:
+    """The replay's decisions and the live ones together; live wins a station and clock."""
+    taken = {(one.station_id, one.clock) for one in live}
+    return [
+        *(one for one in replayed if (one.station_id, one.clock) not in taken),
+        *live,
+    ]
 
 
 def _unfit(station_id: int, end: datetime.datetime, world: World) -> bool:

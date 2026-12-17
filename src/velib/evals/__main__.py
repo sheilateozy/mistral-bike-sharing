@@ -16,6 +16,11 @@ row: the last write after the live week (deploy/agent-job/final-scores.yaml).
 
 `--write-scores --label L` writes the score rows of that one replay label, and touches
 no other set's: a development day on the live database must not rewrite the live rows.
+Add `--with-live` for a past set, a replay of the live week's hours before the live job
+started (labels `past-2026-12-12` and on): each of its Paris days is replayed once with
+the live hours of that day joined in, both sets' moves in one world (a live decision
+wins a station and clock), and the rows are written under the label alone. Its day
+rows are then the whole day's joint score, which the activity page's live week reads.
 
 Or judge a replay label's runs, grounded and sound, and write their rows: `--judge
 --label L`, or the live runs with `--judge --live`. Runs already judged are skipped;
@@ -89,6 +94,7 @@ async def _write_main(
     label: str | None = None,
     seconds: float = WRITER_SECONDS,
     all_runs: bool = False,
+    with_live: bool = False,
 ) -> None:
     """Score every run set (or the live one, or one replay label) and write its rows.
 
@@ -107,7 +113,9 @@ async def _write_main(
         else:
             run_sets = await write.run_sets(sessions)
         for run_set in run_sets:
-            rows = await write.write_scores(sessions, run_set, development_stations())
+            rows = await write.write_scores(
+                sessions, run_set, development_stations(), with_live=with_live
+            )
             log.info(
                 "eval_scores_written",
                 run_kind=run_set.run_kind,
@@ -179,6 +187,8 @@ def _check(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> No
     hourly = arguments.write_scores and arguments.live
     if (arguments.seconds is not None or arguments.all_runs) and not hourly:
         parser.error("--seconds and --all-runs go with --write-scores --live only")
+    if arguments.with_live and not (arguments.write_scores and arguments.label is not None):
+        parser.error("--with-live goes with --write-scores --label only")
     if arguments.seconds is not None and arguments.seconds <= JUDGE_MARGIN_SECONDS:
         parser.error(f"--seconds must be more than {JUDGE_MARGIN_SECONDS}")
 
@@ -221,6 +231,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="with --live: judge every live run still without a row, not only the last 24 hours",
     )
     parser.add_argument(
+        "--with-live",
+        action="store_true",
+        help=(
+            "with --write-scores --label: score the label's days with the live hours of "
+            "those days joined in, as one replay; the rows are the label's"
+        ),
+    )
+    parser.add_argument(
         "--judge",
         action="store_true",
         help="with --label or --live: judge the set's runs, grounded and sound",
@@ -239,6 +257,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 label=arguments.label,
                 seconds=arguments.seconds or WRITER_SECONDS,
                 all_runs=arguments.all_runs,
+                with_live=arguments.with_live,
             )
         )
         return

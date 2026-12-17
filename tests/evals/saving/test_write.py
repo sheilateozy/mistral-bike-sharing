@@ -564,9 +564,140 @@ async def test_the_pods_last_step_writes_the_live_running_totals_and_logs_it(
     assert len(stored) == 24
 
 
+LIVE_SET = RunSet(tables.RunKind.LIVE, None)
+
+
+async def _save_move(
+    session_factory: SessionFactory,
+    run_set: RunSet,
+    clock: datetime.datetime,
+    *,
+    bikes: int,
+) -> None:
+    """One hour of `run_set` at `clock`, where the agent at GAP_STATION removes `bikes` now."""
+    hour_id, run_id = uuid.uuid4(), uuid.uuid4()
+    await save(
+        session_factory,
+        tables.AgentRun,
+        [
+            agent_run(
+                agent_run_id=run_id,
+                task="station",
+                clock=clock,
+                station_id=GAP_STATION,
+                run_kind=run_set.run_kind,
+                label=run_set.label,
+            )
+        ],
+    )
+    hour = {"hour_id": hour_id, "clock": clock, "run_kind": run_set.run_kind}
+    await save(session_factory, tables.AgentHour, [_hour(hour | {"label": run_set.label})])
+    await save(
+        session_factory,
+        tables.StationDecision,
+        [
+            _decision(
+                hour_id,
+                GAP_STATION,
+                clock=clock,
+                agent_run_id=run_id,
+                direction="remove_bikes" if bikes else None,
+                bikes_needed=bikes,
+                deadline_ts=clock if bikes else None,
+            )
+        ],
+    )
+
+
+def _day_saves(written: list[EvalRow]) -> tuple[float | None, int]:
+    """The written day_saves row's riders saved and hours run."""
+    (day,) = [row for row in written if row.metric == "day_saves"]
+    assert day.details is not None
+    return day.value, day.details["hours"]
+
+
+async def test_with_live_the_day_is_one_world_not_two_halves_added_up(
+    session_factory: SessionFactory,
+) -> None:
+    """The past set removes 3 at T; the live set removes 3 at T+1h. Apart, each saves the 2
+    riders the 4 returns at T+1h would turn away. Together, the past move lands first and
+    the live one, an hour later, is never made (`GAP_HOURS`): 2 in all, not 4."""
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    await _save_hours(session_factory, list(_gap_hours().values()))
+    await _save_move(session_factory, RUN_SET, T, bikes=3)
+    await _save_move(session_factory, LIVE_SET, T + HOUR, bikes=3)
+
+    past_alone = _day_saves(await write_scores(session_factory, RUN_SET, []))
+    live_alone = _day_saves(await write_scores(session_factory, LIVE_SET, []))
+    joint = await write_scores(session_factory, RUN_SET, [], with_live=True)
+
+    assert (past_alone, live_alone) == ((2, 1), (2, 1))
+    assert _day_saves(joint) == (2, 2)
+    assert {(row.run_kind, row.label) for row in joint} == {("replay", RUN_SET.label)}
+    stored = await _stored(session_factory)
+    # The live rows written above are the live set's own, untouched by the joint write.
+    assert [r.value for r in stored if r.metric == "day_saves" and r.run_kind == "live"] == [2]
+    assert [r.value for r in stored if r.metric == "day_saves" and r.label == RUN_SET.label] == [2]
+
+
+async def test_with_live_a_live_decision_wins_the_same_station_and_clock(
+    session_factory: SessionFactory,
+) -> None:
+    """Both sets ran T+1h: the past set removed 3, the live set moved nothing. The live
+    decision is the one played, so the day saves nothing."""
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    await _save_hours(session_factory, list(_gap_hours().values()))
+    await _save_move(session_factory, RUN_SET, T + HOUR, bikes=3)
+    await _save_move(session_factory, LIVE_SET, T + HOUR, bikes=0)
+
+    assert _day_saves(await write_scores(session_factory, RUN_SET, [])) == (2, 1)
+    assert _day_saves(await write_scores(session_factory, RUN_SET, [], with_live=True)) == (0, 1)
+
+
+async def test_with_live_joins_only_the_live_hours_of_the_set_s_own_days(
+    session_factory: SessionFactory,
+) -> None:
+    """A live hour the next day is not part of the past set's day."""
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    await _save_hours(session_factory, list(_gap_hours().values()))
+    await _save_move(session_factory, RUN_SET, T, bikes=3)
+    await _save_move(session_factory, LIVE_SET, T + 24 * HOUR, bikes=3)
+
+    joint = await write_scores(session_factory, RUN_SET, [], with_live=True)
+
+    assert _day_saves(joint) == (2, 1)
+    assert {row.paris_day for row in joint if row.metric == "day_saves"} == {DAY}
+
+
+async def test_the_command_scores_a_label_with_the_live_hours_joined_in(
+    session_factory: SessionFactory,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await save_calendar(session_factory, datetime.date(2026, 11, 28), 10)
+    await _save_hours(session_factory, list(_gap_hours().values()))
+    await _save_move(session_factory, RUN_SET, T, bikes=3)
+    await _save_move(session_factory, LIVE_SET, T + HOUR, bikes=3)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setattr(evals_command, "development_stations", lambda: [GAP_STATION])
+
+    command = ["--write-scores", "--label", str(RUN_SET.label), "--with-live"]
+    await asyncio.to_thread(evals_command.main, command)
+
+    stored = await _stored(session_factory)
+    assert {(row.run_kind, row.label) for row in stored} == {("replay", RUN_SET.label)}
+    (day,) = [row for row in stored if row.metric == "day_saves"]
+    assert day.details is not None
+    assert (day.value, day.details["hours"]) == (2, 2)
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
+        ["--write-scores", "--with-live"],
+        ["--write-scores", "--live", "--with-live"],
+        ["--label", "x", "--with-live", "--out", "/nowhere"],
+        ["--judge", "--label", "x", "--with-live"],
         ["--label", "x", "--out", "/nowhere", "--live"],
         ["--write-scores", "--live", "--label", "x"],
         ["--write-scores", "--judge", "--label", "x"],
