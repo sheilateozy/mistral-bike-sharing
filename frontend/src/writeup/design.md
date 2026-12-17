@@ -234,8 +234,8 @@ the bike move itself?
 
 I evaluate the agent in 2 ways:
 
-- **A:** checks that run on every agent run, and on every forecast.
-- **B:** small curated test sets, to check whether each agent design choice earns its place.
+- **A:** checks that run on every agent run, and on every Timestral forecast.
+- **B:** curated test sets, to check whether each agent design choice earns its place.
 
 ### A. Checks on every agent run
 
@@ -247,7 +247,7 @@ Because every run starts fresh, all the hours of a day ran independently, at the
 Every setting and instruction was worked out on days that include them, so they are not a
 test set.
 
-#### Is the forecast accurate?
+#### Is Timestral's forecast accurate?
 
 Timestral is compared with the station's usual pattern: the
 average for that hour on the same kind of day. On the 22 development days (20 November to
