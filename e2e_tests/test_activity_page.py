@@ -430,7 +430,15 @@ def test_nothing_mentions_a_proposed_move_the_agent_chooses_its_own(
     run = next(s for s in hour["stations"] if s["decision"] and s["decision"]["agent_run_id"])
     _open_hour(page, base_url)
     card = page.get_by_role("article", name=names[run["station_id"]], exact=True)
-    expect(card).not_to_contain_text(re.compile("propos|Changed|Kept", re.IGNORECASE))
+    # The page's own words, leaving out the agent's reasoning (an old run's may say "Kept").
+    own = card.evaluate(
+        """card => {
+            const copy = card.cloneNode(true);
+            copy.querySelectorAll(".reason, .report-reason").forEach(p => p.remove());
+            return copy.textContent;
+        }"""
+    )
+    assert not re.search("propos|Changed|Kept", own, re.IGNORECASE), own
     card.get_by_role("button", name=re.compile("^View trace of ")).click()
     panel = page.get_by_role("dialog")
     steps = panel.get_by_role("navigation", name="Steps of the run")
