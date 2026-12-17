@@ -60,6 +60,7 @@ export function App() {
   const offered = sources.data.sources;
   const source =
     offered.find((s) => s.name === view.source) ??
+    offered.find((s) => s.name === "live" && s.state === "ready") ??
     offered.find((s) => s.state === "ready") ??
     offered[0];
 
