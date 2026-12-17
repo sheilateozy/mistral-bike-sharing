@@ -3,13 +3,13 @@ import { defaultSet } from "./common/runSets.ts";
 import { Failure, Loading } from "./common/States.tsx";
 import { DevControls } from "./common/TopBar.tsx";
 import { daysOfSet, runDays, type Steps, stepsFrom, type WeekDay, weekOf } from "./common/week.ts";
-import { DesignView } from "./design/DesignView.tsx";
 import { HourView } from "./hour/HourView.tsx";
 import { getOverview, getSources, type RunSet, type Source } from "./lib/api.ts";
 import { dateInParis } from "./lib/time.ts";
 import { useView, type View } from "./lib/url.ts";
 import { ScoresView } from "./scores/ScoresView.tsx";
 import { TracePanel } from "./trace/TracePanel.tsx";
+import { WriteupView } from "./writeup/WriteupView.tsx";
 
 /**
  * What the page shows: the run set the view names (a link to an older set or a built
@@ -46,10 +46,11 @@ export function App() {
   const view = useView();
   const sources = useQuery({ queryKey: ["sources"], queryFn: getSources });
 
-  if (view.page === "design") {
+  // "design" was the tests' own tab; they now sit in the write-up, so old links land there.
+  if (view.page === "about" || view.page === "design") {
     return (
       <div className="page">
-        <DesignView />
+        <WriteupView />
       </div>
     );
   }
