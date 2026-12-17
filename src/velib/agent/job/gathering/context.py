@@ -40,12 +40,6 @@ def paris_start(hour_end: datetime.datetime) -> str:
     return (hour_end - HOUR).astimezone(PARIS).strftime("%H:%M")
 
 
-def paris_moment(moment: datetime.datetime) -> str:
-    """A moment as Paris time with its day, such as "Mon 1 Dec 14:00"."""
-    local = moment.astimezone(PARIS)
-    return f"{local:%a} {local.day} {local:%b %H:%M}"
-
-
 def arrondissement(station_code: str) -> int | None:
     """The arrondissement a station's code starts with; None when it names none, as a suburb's."""
     found = _CODE.fullmatch(station_code)
@@ -129,7 +123,6 @@ def station_facts(
     calendar: Calendar,
     hours_since_last_trip: int | None,
     weather: Sequence[inputs.WeatherStep],
-    earlier: Sequence[facts.EarlierAnswer],
     anomaly: facts.AnomalyFacts | None,
 ) -> facts.StationFacts:
     """Everything one station's run is told at the start.
@@ -196,7 +189,6 @@ def station_facts(
             )
             for hour in weather
         ],
-        earlier=list(earlier),
         anomaly=anomaly,
         by_when_choices=by_when_choices(clock),
     )

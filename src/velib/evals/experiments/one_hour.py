@@ -42,7 +42,7 @@ MODELS: Final = (model.MODEL, OPUS)
 
 @dataclasses.dataclass(frozen=True)
 class Question:
-    """One station at one hour, under a label of its own, so no run reads another's note."""
+    """One station at one hour, under a label of its own, so one hour can be asked many times."""
 
     label: str
     station_id: int

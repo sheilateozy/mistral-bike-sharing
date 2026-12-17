@@ -4,7 +4,7 @@ Run one read-only SQL query (a single SELECT) on the tables described below. The
 
 - Write each table's name alone, with no schema in front.
 - All times are in UTC, and a row is named by its END. An hourly row with `ts = 2026-12-12 14:00+00` is the hour from 13:00 to 14:00 UTC, which is 14:00 to 15:00 in Paris. A 15-minute row with that `ts` is 13:45 to 14:00 UTC.
-- Every time in a result comes with its Paris time beside it, such as `2026-12-12 14:00 UTC = 15:00 on Sat 12 Dec in Paris`. For `ts`, that is when the row ENDS. `paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief.
+- Every UTC time in a result comes with its Paris time beside it, such as `2026-12-12 14:00 UTC = 15:00 on Sat 12 Dec in Paris`. For `ts`, that is when the row ENDS. `paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief.
 - A missing row or a NULL means "not known", never zero.
 - `station_id` is the same id in every table. No table has a column named `id`.
 - When you join, put the table's alias in front of every column. Join with `USING (station_id, ts)` only when both sides have both columns; otherwise use ON.

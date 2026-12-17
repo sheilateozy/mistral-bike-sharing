@@ -128,7 +128,6 @@ async def test_the_run_is_sent_whole_and_in_the_order_it_happened() -> None:
         "column nope does not exist",
         ANSWER["move"]["reason"],
         ANSWER["reports"][0]["reason"],
-        ANSWER["note_for_next_run"],
     ]
     places = [sent.index(part) for part in in_order]
     assert places == sorted(places)

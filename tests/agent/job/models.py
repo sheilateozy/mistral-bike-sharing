@@ -16,9 +16,6 @@ from velib.agent.review import model
 # The move the scripted agent chooses at every station.
 MOVE = {"direction": "remove_bikes", "bikes_needed": 1, "by_when": "now"}
 NO_MOVE = {"direction": None, "bikes_needed": 0, "by_when": None}
-NOTE = "No strike today [context]; market here until 13:30 [w1]."
-# The note as saved: its labels taken out.
-SAVED_NOTE = "No strike today; market here until 13:30."
 
 
 class StationModels:
@@ -77,6 +74,5 @@ class StationModels:
         answer = {
             "move": self._move | {"reason": self._move_reason},
             "reports": reports,
-            "note_for_next_run": NOTE,
         }
         return says(call("submit_decision", "c1", **answer))

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { moveText } from "../common/moves.ts";
 import type { Passage, ToolStep, Trace } from "../lib/api.ts";
 import { setView } from "../lib/url.ts";
-import { AnswerParts, NextNote } from "./AnswerParts.tsx";
+import { AnswerParts } from "./AnswerParts.tsx";
 import { CallDetail } from "./CallDetail.tsx";
 import { callsOf } from "./steps.ts";
 
@@ -25,7 +25,7 @@ function citedCalls(
 
 /**
  * The run's decision: the move, the reason and reports with live citations, one folded
- * box per cited tool call, then the note it left for the next run. A citation opens
+ * box per cited tool call. A citation opens
  * its box and scrolls to it.
  */
 export function Decision({
@@ -148,7 +148,6 @@ export function Decision({
           })}
         </section>
       )}
-      <NextNote note={trace.note_for_next_run} runId={runId} onCite={onCite} />
     </>
   );
 }

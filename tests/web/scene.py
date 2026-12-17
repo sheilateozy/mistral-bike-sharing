@@ -79,14 +79,8 @@ SETTINGS_A: Final = {
         }
     ],
 }
-NOTE_A: Final = "Check the march again at 11:00 [q1]."
-# The note run A was given, as the agent's brief writes it into the context.
-# It runs over two lines, and the brief's next section follows it.
-GIVEN_NOTE_A: Final = "Station looked healthy.\nA march was planned for 14:00 [w2]."
 CONTEXT_A: Final = (
-    "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026.\n\n"
-    f"## Earlier answers for this station\n\nYour note from Fri 4 Dec 08:00: {GIVEN_NOTE_A}"
-    "\n\n## The station\n\n35 docks."
+    "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026.\n\n## The station\n\n35 docks."
 )
 SYSTEM_PROMPT: Final = "You advise the operator of the bike-share network about one station."
 CONTEXT: Final = "# Context\n\nIt is 09:00 in Paris on Friday 4 December 2026."
@@ -187,7 +181,6 @@ def _decision(station_id: int, run_id: uuid.UUID | None, **changed: object) -> d
         "deadline_ts": CLOCK,
         "reason": "Add 4 bikes [context].",
         "reports": [],
-        "note_for_next_run": None,
         "saved_at": CLOCK + datetime.timedelta(minutes=10),
     } | changed
 
@@ -243,7 +236,6 @@ SEARCH_RESULT: Final = {
 REFUSED: Final = {"error": "[q4] is not a result of this run."}
 # Run A's answer: add 4 bikes now.
 ANSWER: Final = {
-    "note_for_next_run": NOTE_A,
     "move": {
         "direction": "add_bikes",
         "bikes_needed": 4,
@@ -441,7 +433,6 @@ async def build(session_factory: SessionFactory) -> None:
                 RUN_A,
                 reason=REASON_A,
                 reports=ANSWER["reports"],
-                note_for_next_run=NOTE_A,
             ),
             _decision(
                 B,

@@ -86,7 +86,6 @@ async def test_a_whole_run_goes_through_with_claudes_own_blocks_sent_back_unchan
     answer = {
         "move": NO_MOVE | {"reason": "Nearly full [context]."},
         "reports": [],
-        "note_for_next_run": None,
     }
     model, messages = model_of(
         reply("tool_use", *first),

@@ -11,8 +11,6 @@ from typing import Final
 
 from velib.agent.review.station.facts import (
     AnomalyFacts,
-    Direction,
-    EarlierAnswer,
     StationFacts,
     StationState,
     WeatherHour,
@@ -21,7 +19,6 @@ from velib.agent.review.station.facts import (
 _PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 # Until this Paris hour, the brief says which night it is.
 _NIGHT_ENDS: Final = 6
-_DIRECTION_WORDS: Final[dict[Direction, str]] = {"add_bikes": "add", "remove_bikes": "remove"}
 _ANOMALY_WORDS = {
     "quiet": "It went quiet: over the last 3 hours, its real trips (pick-ups plus returns) fell "
     "to or below the bottom of Timestral's range.",
@@ -55,15 +52,6 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
     """A Markdown table."""
     lines = [header, ["---"] * len(header), *rows]
     return "\n".join("| " + " | ".join(line) + " |" for line in lines)
-
-
-def move_words(direction: Direction | None, bikes_needed: int, by_when: str | None) -> str:
-    """A move in words: "remove 6 bikes by 15:00", "add 2 bikes now" or "no move"."""
-    if bikes_needed == 0 or direction is None:
-        return "no move"
-    when = "now" if by_when == "now" else f"by {by_when}"
-    bikes = "bike" if bikes_needed == 1 else "bikes"
-    return f"{_DIRECTION_WORDS[direction]} {bikes_needed} {bikes} {when}"
 
 
 def _steps(facts: StationFacts) -> str:
@@ -169,45 +157,6 @@ def _weather(weather: Sequence[WeatherHour]) -> str:
     return f"## The weather\n\nThe forecast for the next 3 hours.\n\n{table}"
 
 
-def _earlier(earlier: Sequence[EarlierAnswer]) -> str:
-    """Every answer saved for the station in the last 6 hours, oldest first, without notes."""
-    heading = "## Your earlier answers for this station\n\n"
-    if not earlier:
-        return heading + "None in the last 6 hours."
-    blocks = []
-    for answer in earlier:
-        move = move_words(answer.direction, answer.bikes_needed, answer.by_when)
-        lines = [
-            f"### {answer.paris_time}",
-            "",
-            f"- Move: {move}.",
-            f"- Reason: {answer.reason}",
-        ]
-        lines += [f"- Report: {report.kind}: {report.reason}" for report in answer.reports]
-        blocks.append("\n".join(lines))
-    return (
-        heading + "What you advised the operator here in the last 6 hours, oldest first. You "
-        "can't see what the operator did with it.\n\n" + "\n\n".join(blocks)
-    )
-
-
-def _note(facts: StationFacts) -> str | None:
-    """The newest answer's note, headed by its run's Paris time; None if it left none.
-
-    The time is the clock of the run that wrote it. Each run rewrites the note from the one
-    before, so an older note is never shown. A note from an earlier Paris day gives that day.
-    """
-    if not facts.earlier or not facts.earlier[-1].note_for_next_run:
-        return None
-    newest = facts.earlier[-1]
-    day, clock = newest.paris_time.rsplit(" ", 1)
-    now = facts.clock.astimezone(_PARIS)
-    when = clock if day == f"{now:%a} {now.day} {now:%b}" else f"{clock} on {day}"
-    return (
-        f"## Your note to yourself from your previous run, at {when}\n\n{newest.note_for_next_run}"
-    )
-
-
 def _anomaly(anomaly: AnomalyFacts) -> str:
     """The anomaly, and each of the 3 hours that just ended."""
     table = _table(
@@ -309,8 +258,4 @@ def render_brief(facts: StationFacts) -> str:
     ]
     if facts.anomaly is not None:
         sections.append(_anomaly(facts.anomaly))
-    sections.append(_earlier(facts.earlier))
-    note = _note(facts)
-    if note is not None:
-        sections.append(note)  # always the last section
     return "\n\n".join(sections) + "\n"

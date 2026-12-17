@@ -13,7 +13,6 @@ from velib.web.judging import kinds
 from velib.web.schemas import (
     Citation,
     CodeNote,
-    GivenNote,
     ModelTurn,
     Move,
     Passage,
@@ -118,22 +117,6 @@ def _arguments(raw: Any) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {"unparsed": raw}
 
 
-# How the agent's brief hands a run the note its station's previous run left. The note
-# may run over several lines: it ends where the brief's next "## " section starts.
-_GIVEN_NOTE: Final = re.compile(
-    r"^Your note from (?P<written>[^\n]*?\d{1,2}:\d{2}): (?P<text>.+?)(?=\n+## |\Z)",
-    re.MULTILINE | re.DOTALL,
-)
-
-
-def given_note(context: str) -> GivenNote | None:
-    """The note the run was given, lifted from its context as the brief writes it."""
-    match = _GIVEN_NOTE.search(context)
-    if match is None:
-        return None
-    return GivenNote(written=match["written"].strip(), text=match["text"].strip())
-
-
 def _one_of[T](kind: Callable[[str], T], value: Any) -> T | None:
     """`value` as `kind`, or None when the agent sent something else."""
     try:
@@ -163,7 +146,6 @@ def answer(arguments: Mapping[str, Any], labels: Mapping[str, int]) -> Submitted
             for item in (reports if isinstance(reports, list) else [])
             if isinstance(item, Mapping)
         ],
-        note_for_next_run=passages(_text(arguments.get("note_for_next_run")), labels),
     )
 
 

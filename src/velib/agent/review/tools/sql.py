@@ -319,7 +319,10 @@ def _moment(value: datetime.datetime) -> str:
     """
     if value.tzinfo is None:
         return value.isoformat()
-    utc, paris = value.astimezone(datetime.UTC), value.astimezone(_PARIS)
+    try:
+        utc, paris = value.astimezone(datetime.UTC), value.astimezone(_PARIS)
+    except OverflowError:  # the last hour of the year 9999, which only a query can make up
+        return value.isoformat()
     clock = "%H:%M:%S.%f" if utc.microsecond else "%H:%M:%S" if utc.second else "%H:%M"
     return f"{utc:%Y-%m-%d {clock}} UTC = {paris:{clock}} on {paris:%a} {paris.day} {paris:%b} in Paris"
 

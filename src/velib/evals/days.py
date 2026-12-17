@@ -1,17 +1,17 @@
-"""Command: run past days at the same time, each in order. `python -m velib.evals.days --label PREFIX DAY [DAY ...]`.
+"""Command: run past days, many hours at the same time. `python -m velib.evals.days --label PREFIX DAY [DAY ...]`.
 
-Each Paris day is a replay set of its own, PREFIX-DAY. Its 24 hours run one after the
-other, so each run reads the notes of the hours before it; nothing carries over from the
-day before. As soon as a day's last hour is done, its runs are judged and its score rows
-written, whatever the other days are doing.
+Each Paris day is a replay set of its own, PREFIX-DAY. No run is shown what another one
+answered, so the hours of all the days run side by side, `HOURS_AT_ONCE` at a time. As soon
+as a day's last hour is done, its runs are judged and its score rows written, whatever the
+other days are doing.
 
 One process runs them all, on one query runner: the login of the agent's own queries may
 hold only 5 connections, and the runner's cap on queries at once keeps all the days
 together under it, and the database free for the collector.
 
 Run again with the same label, it carries on: an hour that finished keeps its answers, and
-a run that has its judges' rows isn't judged again. A day whose job breaks stops there,
-unscored; the others go on, and the command exits 1.
+a run that has its judges' rows isn't judged again. When an hour breaks, its day stops
+there, unscored; the other days go on, and the command exits 1.
 
 It spends API credit: Mistral and Exa for the runs, Claude for the judges.
 """
@@ -34,6 +34,9 @@ from velib.evals.moves.score import HOUR, day_hour_ends
 from velib.evals.saving import write
 from velib.shared.logs import configure_logging
 
+# Hours run at once, about 1.4 runs each: about the most runs at once that Mistral has been
+# seen to answer without refusing one (24, on 17 December 2026).
+HOURS_AT_ONCE: Final = 16
 # Days judged at once. Each judges 3 runs at a time, so this keeps the calls to Claude near
 # its rate limit, not far over it, when the days end together.
 DAYS_JUDGED_AT_ONCE: Final = 3
@@ -46,32 +49,46 @@ def _now() -> datetime.datetime:
 
 async def run_days(days: Sequence[datetime.date], prefix: str, opened: Opened) -> list[str]:
     """Run, judge and score each of `days` on its own label; give the labels that broke."""
-    judging = asyncio.Semaphore(DAYS_JUDGED_AT_ONCE)
+    running, judging = asyncio.Semaphore(HOURS_AT_ONCE), asyncio.Semaphore(DAYS_JUDGED_AT_ONCE)
     labels = [f"{prefix}-{day.isoformat()}" for day in days]
     ended = await asyncio.gather(
-        *(_run_day(day, label, opened, judging) for day, label in zip(days, labels, strict=True))
+        *(
+            _run_day(day, label, opened, running, judging)
+            for day, label in zip(days, labels, strict=True)
+        )
     )
     return [label for label, whole in zip(labels, ended, strict=True) if not whole]
 
 
 async def _run_day(
-    day: datetime.date, label: str, opened: Opened, judging: asyncio.Semaphore
+    day: datetime.date,
+    label: str,
+    opened: Opened,
+    running: asyncio.Semaphore,
+    judging: asyncio.Semaphore,
 ) -> bool:
-    """One day: its hours in order, then its judges and scores. False, logged, if it broke."""
+    """One day: its hours, then its judges and scores. False, logged, if it broke."""
     run_set = RunSet(tables.RunKind.REPLAY, label)
+
+    async def hour(clock: datetime.datetime) -> None:
+        async with running:
+            await run_hour(
+                clock,
+                stations=opened.stations,
+                sessions=opened.sessions,
+                tools=opened.tools,
+                run_set=run_set,
+                now=_now,
+                wait=False,
+            )
+
     try:
         done = await _finished(opened.sessions, label)
-        for end in day_hour_ends(day):
-            if end - HOUR not in done:
-                await run_hour(
-                    end - HOUR,
-                    stations=opened.stations,
-                    sessions=opened.sessions,
-                    tools=opened.tools,
-                    run_set=run_set,
-                    now=_now,
-                    wait=False,
-                )
+        # An hour that breaks stops the day's others: the day can't be scored without it.
+        async with asyncio.TaskGroup() as group:
+            for clock in (end - HOUR for end in day_hour_ends(day)):
+                if clock not in done:
+                    group.create_task(hour(clock))
         # Judged first, so a day with a score is a whole one.
         async with judging:
             await judges.judge_set(
@@ -80,7 +97,9 @@ async def _run_day(
             # Here too: scoring reads a lot, and the other days' hours need the connections.
             await write.write_scores(opened.sessions, run_set, opened.stations)
     except Exception as error:  # noqa: BLE001 - one day's failure must not stop the others; its text can hold the database's address
-        log_failure("day_failed", error, label=label)
+        # A task group wraps what broke an hour; the first is what to look at.
+        cause = error.exceptions[0] if isinstance(error, ExceptionGroup) else error
+        log_failure("day_failed", cause, label=label)
         return False
     return True
 

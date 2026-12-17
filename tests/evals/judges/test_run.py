@@ -152,7 +152,6 @@ async def _saved_run(
         "deadline_ts": None,
         "reason": move["reason"] if agent else None,
         "reports": ANSWER["reports"] if agent else [],
-        "note_for_next_run": ANSWER["note_for_next_run"] if agent else None,
         "saved_at": finished_at,
     } | decided
     await save(session_factory, tables.StationDecision, [decision])

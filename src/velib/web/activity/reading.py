@@ -439,10 +439,6 @@ async def run(session: Session, agent_run_id: uuid.UUID, kind: RunKind) -> schem
             if saved
             else None
         ),
-        note_for_next_run=trace.passages(
-            saved.note_for_next_run if saved else None, trace.label_index(calls)
-        ),
-        given_note=trace.given_note(opening(1)),
         previous_run=previous_run,
         previous_run_clock=previous_clock,
         next_run=next_run,

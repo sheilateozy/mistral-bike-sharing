@@ -10,7 +10,7 @@ import re
 import pytest
 
 import velib
-from tests.agent.review.station.factories import EARLIER, QUIET, anomaly_facts, station_facts
+from tests.agent.review.station.factories import QUIET, anomaly_facts, station_facts
 from velib.agent.review.station import prompt as prompt_module
 from velib.agent.review.station.prompt import LOOKUP_TOOLS
 from velib.agent.review.station.task import (
@@ -68,8 +68,6 @@ def test_the_prompt_gives_every_instruction_and_the_anomaly_one_only_when_it_fir
         "When the forecast is wide",
         "When to add a report",
         "A report and the move",
-        "The earlier answers",
-        "The note for the next run",
         "How to write a reason",
     ):
         assert topic in NEED.system_prompt
@@ -110,11 +108,8 @@ def test_the_instructions_carry_the_rules_learned_from_the_first_traces() -> Non
     # Reports only when the operator should act; most runs have none.
     assert 'If the honest ending is "no action needed", it isn\'t a report' in prompt
     assert "Most runs have nothing to report" in prompt
-    # The note is trusted until the time it gives, so the next run doesn't search again.
-    assert "Take each fact in it as true until the time it gives, and don't look it up" in prompt
-    # The agent can't see what the operator did.
-    assert "never say whether it was carried out" in prompt
-    assert "never subtract bikes you advised before" in prompt
+    # The size comes from this hour alone.
+    assert "Work out the number from the bikes there now and the riders forecast." in prompt
     # What already happened is in the forecast; a past surge is not enough.
     assert "a surge in the last hour, is not enough" in prompt
     # Reasons for the operator, short, without the old quotable line.
@@ -281,23 +276,6 @@ def test_unknown_state_and_missing_weather_are_said_plainly() -> None:
     assert "No weather forecast is available for these hours." in task.brief
 
 
-def test_the_brief_gives_each_earlier_answer_with_its_time_move_reason_and_reports() -> None:
-    brief = NEED.brief
-    assert "Tue 1 Dec 12:00" in brief
-    assert (
-        "## Your earlier answers for this station\n\nWhat you advised the operator here in "
-        in brief
-    )
-    assert "- Move: remove 4 bikes by 13:00.\n" in brief
-    assert "A market fills the square on Tuesdays." in brief
-    assert "- Report: station_fault: Its count has not moved since 09:00." in brief
-    assert brief.endswith(
-        "## Your note to yourself from your previous run, at 12:00\n\n"
-        "No transport strike today. Market until 13:30.\n"
-    )
-    assert "None in the last 6 hours." in StationTask(station_facts(earlier=[])).brief
-
-
 def test_the_anomaly_facts_appear_only_when_an_anomaly_fired() -> None:
     assert "## The anomaly" not in NEED.brief
     brief = ANOMALY_ONLY.brief
@@ -333,33 +311,8 @@ def test_every_sql_example_the_agent_reads_passes_its_own_query_checks() -> None
         statement.prepare(example, datetime.datetime(2026, 12, 4, 8, tzinfo=datetime.UTC))
 
 
-def test_only_the_newest_earlier_note_is_shown_with_its_time() -> None:
-    older = EARLIER.model_copy(update={"note_for_next_run": "Older note, gone stale."})
-    newer = EARLIER.model_copy(
-        update={"paris_time": "Tue 1 Dec 13:00", "note_for_next_run": "Strike ends at 15:00."}
-    )
-    brief = StationTask(station_facts(earlier=[older, newer])).brief
-    assert brief.endswith(
-        "## Your note to yourself from your previous run, at 13:00\n\nStrike ends at 15:00.\n"
-    )
-    assert "Older note" not in brief
-    # A newest answer that left no note shows none, not an older one.
-    silent = newer.model_copy(update={"note_for_next_run": None})
-    brief = StationTask(station_facts(earlier=[older, silent])).brief
-    assert "## Your note to yourself" not in brief
-    assert "Older note" not in brief
-
-
-def test_the_note_and_reason_instructions_follow_the_spec() -> None:
+def test_the_reason_instructions_follow_the_spec() -> None:
     prompt = NEED.system_prompt
-    note_row = prompt[prompt.index("## The note for the next run") : prompt.index("# How to cite")]
-    # Why there is a note is said once, in "Your job", before the note is first named.
-    assert "you start each run knowing nothing" in prompt[: prompt.index("# What to do")]
-    assert "Only the newest note is shown" in note_row
-    assert "until when it holds" in note_row
-    assert "a mistake here is repeated every hour" in note_row
-    assert "copy forward what still holds" in note_row
-    assert "operator" not in note_row
     for said in (
         "reads your reason right next to the move",
         "Don't restate the move",
@@ -373,15 +326,6 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     ) in " ".join(prompt.split())
     flat = " ".join(prompt.split())
     assert "Aim for about" not in flat
-    assert (
-        "**The earlier answers.** The context shows what you advised here in the last 6 hours. "
-        "You can't see what the operator did with it, so never say whether it was carried out. The bikes now in the context is the real count: "
-        "work from it, and never subtract bikes you advised before."
-    ) in flat
-    assert (
-        "Leave out what the context gives afresh every run: the bikes, the forecast, the weather "
-        "and your earlier advice."
-    ) in flat
     # The default no longer asks for the checks in the reason.
     assert "Say in the reason what you checked" not in prompt
     assert "In your reason, say what is happening at the station that calls for the move." in flat
@@ -437,9 +381,8 @@ FACTS_IN_A_REASON = (
     '**Facts in a reason.** Say "all", "every", "since" or "through" of some hours or some '
     "stations only when every row shows it. Before you say it of the next 3 hours, compare the two averages in "
     'each row. If not, give the count: "returns beat pick-ups in 5 of the last 7 '
-    'hours". Give every time as a Paris time. If your note '
-    "or an earlier answer gives a figure that the context gives too, use the context's. State "
-    "a distance or a crowd size, here or in the note, only when a source gives it."
+    'hours". Give every time as a Paris time. State '
+    "a distance or a crowd size only when a source gives it."
 )
 
 
@@ -478,7 +421,7 @@ AGENT_TIME_RULES = (
     "- All times are in UTC, and a row is named by its END. An hourly row with `ts = 2026-12-12 "
     "14:00+00` is the hour from 13:00 to 14:00 UTC, which is 14:00 to 15:00 in Paris. A "
     "15-minute row with that `ts` is 13:45 to 14:00 UTC.\n"
-    "- Every time in a result comes with its Paris time beside it, such as `2026-12-12 14:00 UTC "
+    "- Every UTC time in a result comes with its Paris time beside it, such as `2026-12-12 14:00 UTC "
     "= 15:00 on Sat 12 Dec in Paris`. For `ts`, that is when the row ENDS. `paris_hour` is the clock hour the hour STARTS in, like the Paris times in your brief.\n"
 )
 
@@ -508,22 +451,6 @@ NOTE_NO_LABELS = (
 )
 
 
-@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
-def test_the_note_holds_no_labels_and_nothing_asks_for_them(task: StationTask) -> None:
-    flat = _flat(task.system_prompt)
-    row = flat[flat.index("## The note for the next run") : flat.index("# How to cite")]
-    assert row.strip().endswith(NOTE_NO_LABELS)
-    cite = flat[flat.index("# How to cite") : flat.index("# Your tools")]
-    assert "These rules are for your reasons. The note for the next run holds no labels." in cite
-    note = task.final_tool["function"]["parameters"]["properties"]["note_for_next_run"]
-    assert "No source labels" in note["description"]
-    assert "[" not in note["description"]
-    # The checks no longer speak of labels in the note.
-    checks = flat[flat.index("The checks are:") :]
-    assert "labels not counted" not in checks
-    assert "- Every label in your reasons exists in this run." in checks
-
-
 # --- The owner's restructured text: two decisions first, no trucks, no code as an actor ---
 
 
@@ -549,7 +476,6 @@ def test_the_two_decisions_come_first_under_what_to_do(task: StationTask) -> Non
         "## Decision 1: the bike move",
         "## Decision 2: reports",
         "## The reasons you write",
-        "## The note for the next run",
         "# How to cite",
         "# Your tools",
     ]
@@ -655,34 +581,6 @@ def test_nothing_the_agent_reads_names_a_hidden_table_trucks_code_cards_or_the_p
     assert "the page" not in lower
 
 
-def test_the_note_is_the_brief_s_last_section_and_absent_without_one() -> None:
-    for task in (NEED, BOTH):
-        last = task.brief.split("\n## ")[-1]
-        assert last.startswith("Your note to yourself from your previous run, at 12:00\n\n")
-    silent = EARLIER.model_copy(update={"note_for_next_run": None})
-    without = StationTask(station_facts(earlier=[silent]))
-    assert "## Your note to yourself" not in without.brief
-    assert without.brief.split("\n## ")[-1].startswith("Your earlier answers for this station")
-    anomaly_without = StationTask(anomaly_facts(anomaly_fired=True, earlier=[silent]))
-    assert "## Your note to yourself" not in anomaly_without.brief
-    order = [line for line in BOTH.brief.splitlines() if line.startswith("## ")]
-    assert order == [
-        "## The station",
-        "## The next 3 hours",
-        "## The station's state",
-        "## The weather",
-        "## The anomaly",
-        "## Your earlier answers for this station",
-        "## Your note to yourself from your previous run, at 12:00",
-    ]
-
-
-def test_a_note_from_an_earlier_paris_day_gives_its_day() -> None:
-    night = EARLIER.model_copy(update={"paris_time": "Mon 30 Nov 23:00"})
-    brief = StationTask(station_facts(earlier=[night])).brief
-    assert "## Your note to yourself from your previous run, at 23:00 on Mon 30 Nov\n\n" in brief
-
-
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
 def test_nothing_the_agent_reads_mentions_a_proposed_move(task: StationTask) -> None:
     """Code proposes no move. A word of it left in would send the agent looking for one."""
@@ -695,21 +593,6 @@ def test_nothing_the_agent_reads_mentions_a_proposed_move(task: StationTask) -> 
 def test_every_brief_gives_the_averages_even_for_an_anomaly_alone() -> None:
     for task in (NEED, ANOMALY_ONLY):
         assert "| Pick-ups high | Pick-ups average | Returns low |" in task.brief
-
-
-def test_an_earlier_move_is_told_in_words() -> None:
-    moves = [
-        {"bikes_needed": 1},
-        {"direction": "add_bikes", "bikes_needed": 2, "by_when": "now"},
-        {"direction": None, "bikes_needed": 0, "by_when": None},
-    ]
-    earlier = [EARLIER.model_copy(update=move) for move in moves]
-    brief = StationTask(station_facts(earlier=earlier)).brief
-    assert re.findall("^- Move: .*$", brief, re.MULTILINE) == [
-        "- Move: remove 1 bike by 13:00.",
-        "- Move: add 2 bikes now.",
-        "- Move: no move.",
-    ]
 
 
 def test_bikes_needed_says_the_capacity_with_this_run_s_numbers() -> None:
@@ -752,3 +635,19 @@ def test_the_checks_are_one_unbroken_list_with_the_anomaly_line_only_when_it_fir
     )
     assert "0 means no bikes move.\n" in prompt
     assert "leave both null" not in prompt
+
+
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_a_run_is_told_of_no_other_run(task: StationTask) -> None:
+    """No note to write or read, and no earlier advice: each run starts from the station now."""
+    reads = " ".join([task.system_prompt, task.brief, json.dumps(task.final_tool)]).lower()
+    gone = (" note", "next run", "earlier answer", "previous run", "you advised", "earlier advice")
+    assert [word for word in gone if word in reads] == []
+    sections = [line for line in BOTH.brief.splitlines() if line.startswith("## ")]
+    assert sections == [
+        "## The station",
+        "## The next 3 hours",
+        "## The station's state",
+        "## The weather",
+        "## The anomaly",
+    ]

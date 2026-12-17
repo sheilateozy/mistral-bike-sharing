@@ -25,9 +25,7 @@ TASK_NAME: Final = "station"
 PROMPT_VERSION: Final = prompt.PROMPT_VERSION
 SUBMIT_DECISION: Final = "submit_decision"
 # The longest reasons of an answer, in words, counted without citation labels: what the
-# agent is told. An instruction only, never refused or cut (owner, 16 Dec 2026). The note
-# has no limit (owner, 17 Dec 2026): all 25 answers refused in the stopped development
-# week were refused for a long note.
+# agent is told. An instruction only, never refused or cut (owner, 16 Dec 2026).
 MOVE_REASON_MAX_WORDS: Final = 60
 # With a report, the move's reason only says what the problem means for bikes here.
 MOVE_REASON_WITH_REPORT_MAX_WORDS: Final = 25
@@ -104,11 +102,7 @@ class StationTask:
         return self._answer_type
 
     def reasons_of(self, answer: DecisionAnswer) -> Sequence[str]:
-        """The move's reason and each report's reason: every label in them must exist.
-
-        Not the note: it holds no labels, and any that slip in are taken out when it
-        is saved, never refused.
-        """
+        """The move's reason and each report's reason: every label in them must exist."""
         return [answer.move.reason, *(report.reason for report in answer.reports)]
 
     def problems(self, answer: DecisionAnswer) -> list[str]:
@@ -147,7 +141,7 @@ class StationTask:
             "type": "array",
             "description": "One item for each thing the operator should act on. Empty when there "
             "is nothing to act on, which is the usual case. Never a heads-up that ends in no "
-            "action: that goes in note_for_next_run or nowhere.",
+            "action.",
             "items": _strict_object(
                 {
                     "kind": {
@@ -206,22 +200,13 @@ class StationTask:
             },
             description="The bikes to move at this station.",
         )
-        note = {
-            "type": ["string", "null"],
-            "description": "A note you leave for yourself: you "
-            "will read it when you next run for this station, usually an hour later. It holds "
-            "what that run needn't find out again, and that run takes it as true: each fact in "
-            "full, with its source's name, when it was checked and until when it holds, as "
-            "your instructions say. No source labels: your next run numbers its own look-ups "
-            "afresh. Null when there is nothing worth passing on.",
-        }
         return tool(
             SUBMIT_DECISION,
             "End the run with your answer for this station. Call it on its own, after you have "
             "read the results of your other calls. If a check fails you get the problems back "
             "and can submit again.",
-            {"move": move, "reports": reports, "note_for_next_run": note},
-            ["move", "reports", "note_for_next_run"],
+            {"move": move, "reports": reports},
+            ["move", "reports"],
         )
 
     def _build_answer_type(self) -> type[DecisionAnswer]:

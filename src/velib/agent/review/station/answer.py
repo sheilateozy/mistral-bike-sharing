@@ -45,11 +45,10 @@ class MoveAnswer(Arguments):
 
 
 class DecisionAnswer(Arguments):
-    """The arguments of `submit_decision`: the move, the reports, and a note for the next run."""
+    """The arguments of `submit_decision`: the move and the reports."""
 
     move: MoveAnswer
     reports: list[ReportAnswer]
-    note_for_next_run: str | None
 
 
 class Move(pydantic.BaseModel):
@@ -65,7 +64,6 @@ class Move(pydantic.BaseModel):
     by_when: str | None
     reason: str | None
     reports: list[ReportAnswer]
-    note_for_next_run: str | None
     source: Literal["agent", "failed"]
 
 
@@ -76,7 +74,6 @@ FAILED_MOVE: Final = Move(
     by_when=None,
     reason=None,
     reports=[],
-    note_for_next_run=None,
     source="failed",
 )
 
@@ -91,8 +88,6 @@ def final_move(answer: DecisionAnswer) -> Move:
         by_when=move.by_when if moves_bikes else None,
         reason=move.reason,
         reports=answer.reports,
-        # The note holds no labels; any that slipped in point at nothing in the next run.
-        note_for_next_run=strip_citations(answer.note_for_next_run or "") or None,
         source="agent",
     )
 
@@ -114,9 +109,7 @@ def deadline_of(facts: StationFacts, by_when: str | None) -> datetime.datetime |
 def strip_citations(text: str) -> str:
     """`text` with every bracket of citation labels taken out, such as [q2] or [q1, w3].
 
-    Used on a note before it is saved, and on earlier answers before a new run reads
-    them, because a label points at nothing outside its own run. Brackets that hold
-    anything else stay.
+    A label points at nothing outside its own run. Brackets that hold anything else stay.
     """
     stripped = _CITATION.sub(" ", text)
     stripped = re.sub(r"[ \t]{2,}", " ", stripped)

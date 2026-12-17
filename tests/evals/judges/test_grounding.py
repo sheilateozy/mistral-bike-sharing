@@ -25,7 +25,6 @@ CLOCK = datetime.datetime(2026, 12, 4, 8, tzinfo=datetime.UTC)
 BRIEF = "# Context\n\nThe station holds 4 bikes of 20."
 MOVE = "12 pick-ups in the last hour [q1]. A concert starts at 20:00 [w1]. Add bikes now."
 REPORT = "The station holds 4 bikes [context]."
-NOTE = "Check the concert again [w1]."
 
 
 def _call(call_id: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -80,7 +79,6 @@ ANSWER: dict[str, Any] = {
         "reason": MOVE,
     },
     "reports": [{"kind": "unusual_demand", "faulty_bikes_count": None, "reason": REPORT}],
-    "note_for_next_run": NOTE,
 }
 
 
@@ -232,11 +230,10 @@ async def test_a_run_s_value_is_its_share_of_supported_claims() -> None:
         clock=CLOCK,
         judged_by="claude-sonnet-5-5",
     )
-    # Step 1 reads the move's reason and each report's reason, one call each; never the note.
+    # Step 1 reads the move's reason and each report's reason, one call each.
     listed = fake.asked(Claims)
     assert [MOVE in request.user for request in listed] == [True, False]
     assert REPORT in listed[1].user
-    assert not any(NOTE in request.user for request in fake.requests)
     # Haiku lists the claims; Sonnet checks each one.
     assert {(r.model, r.effort) for r in listed} == {("claude-haiku-5-5", "medium")}
     assert {(r.model, r.effort) for r in fake.asked(Support)} == {("claude-sonnet-5-5", "medium")}
@@ -355,19 +352,16 @@ def test_step_2_reads_times_by_the_rules_the_agent_was_given() -> None:
         assert rule in " ".join(grounding.CHECK_INSTRUCTIONS.split())
 
 
-def test_step_2_quotes_the_agents_own_words_for_readings_and_its_earlier_note() -> None:
-    """The checker reads readings as minutes, and a lasting fact from the brief as cited, in
-    the words the agent was given, so the two can't disagree."""
+def test_step_2_quotes_the_agents_own_words_for_readings() -> None:
+    """The checker reads readings as minutes in the words the agent was given, so the two can't disagree."""
     agent = " ".join(f"{system_prompt(anomaly_facts())} {QUERY_DATA_TEXT}".split())
     checker = " ".join(grounding.CHECK_INSTRUCTIONS.split())
 
-    for quoted in (grounding.AGENT_READINGS, grounding.AGENT_NOTE):
-        assert quoted in agent
-        assert quoted in checker
+    assert grounding.AGENT_READINGS in agent
+    assert grounding.AGENT_READINGS in checker
     for rule in (
         "END of that hour",
         "showed none",
-        "the brief's current facts win",
         "through those hours",
     ):
         assert rule in checker
@@ -441,7 +435,7 @@ WORDING = {
     "grounding-2026-12-17.7": "a15093940df95bd0ca4cdc53a1b098bd5cb2c66ae462ba2adeeadacb27d8032c",
     # The same words, with step 2 moved from Haiku to Sonnet.
     "grounding-2026-12-17.8": "a15093940df95bd0ca4cdc53a1b098bd5cb2c66ae462ba2adeeadacb27d8032c",
-    "grounding-2026-12-17.9": "76246769a5e20592241d84350a55d40754138f4b19f857c6bcad2c63d4a6c1ce",
+    "grounding-2026-12-17.9": "2046e8d7bc9a147fe701b8a426ea0549d6e8dc0947dc0e297df24c1b0a72f54d",
 }
 
 

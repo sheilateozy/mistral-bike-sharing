@@ -194,7 +194,6 @@ def _saved(run: tables.AgentRun, made: tables.StationDecision, place: str) -> Sa
                 "reason": made.reason,
             },
             "reports": made.reports,
-            "note_for_next_run": made.note_for_next_run,
         },
     )
 

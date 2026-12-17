@@ -180,7 +180,7 @@ async def test_a_time_gives_the_paris_day_and_hour_winter_and_summer(
 ) -> None:
     result = await runner.run(
         "select timestamptz '2026-12-05 23:15+00', timestamptz '2026-07-01 10:00+00',"
-        " timestamp '2026-12-05 23:15'",
+        " timestamp '2026-12-05 23:15', timestamptz '9999-12-31 23:30+00'",
         as_of=AS_OF,
     )
     assert result.rows == [
@@ -188,6 +188,7 @@ async def test_a_time_gives_the_paris_day_and_hour_winter_and_summer(
             "2026-12-05 23:15 UTC = 00:15 on Sun 6 Dec in Paris",
             "2026-07-01 10:00 UTC = 12:00 on Wed 1 Jul in Paris",
             "2026-12-05T23:15:00",
+            "9999-12-31T23:30:00+00:00",
         ]
     ]
 

@@ -58,8 +58,6 @@ STALE_AFTER: Final = datetime.timedelta(minutes=36)
 # How far back a live run looks for hours whose job never ran at all (a pod that
 # never started, say), to save each one as missed.
 NEVER_RAN_LOOKBACK: Final = datetime.timedelta(days=2)
-# How far back the station's earlier answers go.
-EARLIER_ANSWERS: Final = datetime.timedelta(hours=6)
 # The fewest past hours a "usual riders" figure may rest on. With one or two, a single busy
 # hour reads as the station's habit, and the agent once added 20 bikes because of it.
 USUAL_HOURS_AT_LEAST: Final = 5
@@ -256,62 +254,6 @@ async def _close_hour(
             .where(tables.AgentHour.hour_id == hour_id)
             .values(status=status, why=why, finished_at=now(), forecast_run_id=forecast_run_id)
         )
-
-
-async def _earlier_answers(
-    session: sqlalchemy.ext.asyncio.AsyncSession,
-    station_id: int,
-    clock: datetime.datetime,
-    run_set: RunSet,
-) -> list[facts.EarlierAnswer]:
-    """The agent's own answers for this station in the last 6 hours, in this run set, oldest first.
-
-    A failed run left no answer, so it isn't there. Neither is an answer from before 17
-    December 2026 (the ones with a `decision`), whose move could be a calculation's.
-    Citation brackets are stripped, because a label points at nothing in a new run.
-    """
-    decisions, hours = tables.StationDecision, tables.AgentHour
-    found = await session.scalars(
-        sqlalchemy.select(decisions)
-        .join(hours, hours.hour_id == decisions.hour_id)
-        .where(
-            decisions.station_id == station_id,
-            decisions.source == tables.DecisionSource.AGENT,
-            decisions.decision.is_(None),
-            decisions.clock >= clock - EARLIER_ANSWERS,
-            decisions.clock < clock,
-            hours.run_kind == run_set.run_kind,
-            hours.label.is_(None) if run_set.label is None else hours.label == run_set.label,
-        )
-        .order_by(decisions.clock)
-    )
-    # The columns hold only the values their CHECKs allow; validation reads them back as such.
-    return [
-        facts.EarlierAnswer.model_validate(
-            {
-                "paris_time": context.paris_moment(row.clock),
-                "direction": row.direction,
-                "bikes_needed": row.bikes_needed,
-                "by_when": row.by_when,
-                "reason": station_answer.strip_citations(row.reason or ""),
-                "note_for_next_run": (
-                    None
-                    if row.note_for_next_run is None
-                    else station_answer.strip_citations(row.note_for_next_run)
-                ),
-                # Only the kind and the reason: a report saved under older instructions
-                # may carry other keys, which are left out.
-                "reports": [
-                    {
-                        "kind": report["kind"],
-                        "reason": station_answer.strip_citations(report.get("reason") or ""),
-                    }
-                    for report in row.reports
-                ],
-            }
-        )
-        for row in found
-    ]
 
 
 def _need_row(
@@ -511,7 +453,6 @@ async def _save_answer(
                 deadline_ts=station_answer.deadline_of(station, move.by_when),
                 reason=store.storable(move.reason),
                 reports=store.storable([report.model_dump() for report in move.reports]),
-                note_for_next_run=store.storable(move.note_for_next_run),
                 saved_at=now(),
             )
         )
@@ -693,49 +634,43 @@ def _work_out_lists(
     )
 
 
-async def _build_facts(
-    sessions: Sessions,
-    clock: datetime.datetime,
-    read: _Inputs,
-    lists: _Lists,
-    run_set: RunSet,
+def _build_facts(
+    clock: datetime.datetime, read: _Inputs, lists: _Lists
 ) -> dict[int, facts.StationFacts]:
     """Each run's context. A station with no count or no forecast at t gets none: it can't run."""
     built: dict[int, facts.StationFacts] = {}
     sent = set(lists.sent)
-    async with sessions() as session:
-        for station in lists.to_run:
-            need = lists.worked[station]
-            row = read.rows.get((station, clock))
-            if need.skipped is not None or row is None:
-                continue
-            fired = None
-            kind = lists.readings[station][0].kind if station in sent else None
-            if kind is not None and read.levels_3h is not None:
-                fired = context.anomaly_facts(
-                    kind=kind,
-                    station_id=station,
-                    clock=clock,
-                    rows=read.rows,
-                    levels_made_3h_before=read.levels_3h,
-                    usual=read.usual,
-                    calendar=read.calendar,
-                )
-            built[station] = context.station_facts(
-                clock=clock,
+    for station in lists.to_run:
+        need = lists.worked[station]
+        row = read.rows.get((station, clock))
+        if need.skipped is not None or row is None:
+            continue
+        fired = None
+        kind = lists.readings[station][0].kind if station in sent else None
+        if kind is not None and read.levels_3h is not None:
+            fired = context.anomaly_facts(
+                kind=kind,
                 station_id=station,
-                place=read.places.get(station),
-                row=row,
-                need=need,
-                on_need_list=station in lists.rank,
-                levels=read.levels,
+                clock=clock,
+                rows=read.rows,
+                levels_made_3h_before=read.levels_3h,
                 usual=read.usual,
                 calendar=read.calendar,
-                hours_since_last_trip=read.last_trip.get(station),
-                weather=read.weather.get(station, []),
-                earlier=await _earlier_answers(session, station, clock, run_set),
-                anomaly=fired,
             )
+        built[station] = context.station_facts(
+            clock=clock,
+            station_id=station,
+            place=read.places.get(station),
+            row=row,
+            need=need,
+            on_need_list=station in lists.rank,
+            levels=read.levels,
+            usual=read.usual,
+            calendar=read.calendar,
+            hours_since_last_trip=read.last_trip.get(station),
+            weather=read.weather.get(station, []),
+            anomaly=fired,
+        )
     return built
 
 
@@ -834,7 +769,7 @@ async def run_hour(
             return HourSummary(clock, tables.HourStatus.MISSED, [], [], {}, 0.0)
         read = await _read_inputs(sessions, ids, clock, run, run_set)
         lists = _work_out_lists(ids, clock, read, chosen)
-        built = await _build_facts(sessions, clock, read, lists, run_set)
+        built = _build_facts(clock, read, lists)
         await _save_lists(sessions, hour_id, clock, read, lists, built, now)
     except Exception as error:
         why = f"The job failed before the station runs ({type(error).__name__})."

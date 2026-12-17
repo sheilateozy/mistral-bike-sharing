@@ -67,7 +67,6 @@ class EitherAgent:
         answer = {
             "move": move | {"reason": "As the hours say [context]."},
             "reports": reports if "## The anomaly\n" in brief else [],
-            "note_for_next_run": None,
         }
         return says(call("submit_decision", "c1", **answer))
 

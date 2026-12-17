@@ -18,27 +18,22 @@ from velib.agent.review.station.task import StationTask
 FACTS = station_facts()
 
 
-def answer(
-    reports: list[dict[str, Any]] | None = None, note: str | None = None, **move: Any
-) -> DecisionAnswer:
+def answer(reports: list[dict[str, Any]] | None = None, **move: Any) -> DecisionAnswer:
     """An answer checked by this run's own answer model."""
     fields = {"direction": "remove_bikes", "bikes_needed": 9, "by_when": "15:00"}
     fields |= {"reason": "Nothing nearby [context]."} | move
-    return StationTask(FACTS).answer_type.model_validate(
-        {"move": fields, "reports": reports or [], "note_for_next_run": note}
-    )
+    return StationTask(FACTS).answer_type.model_validate({"move": fields, "reports": reports or []})
 
 
 def test_the_agents_own_move_is_saved_with_its_reason_and_reports() -> None:
     report = {"kind": "station_fault", "reason": "Its count is frozen [q1]."}
-    saved = final_move(answer([report], note="No strike today [w1]."))
+    saved = final_move(answer([report]))
     assert saved.model_dump() == {
         "direction": "remove_bikes",
         "bikes_needed": 9,
         "by_when": "15:00",
         "reason": "Nothing nearby [context].",
         "reports": [report],
-        "note_for_next_run": "No strike today.",
         "source": "agent",
     }
 
@@ -55,7 +50,6 @@ def test_a_failed_run_moves_no_bikes_and_says_nothing() -> None:
         "by_when": None,
         "reason": None,
         "reports": [],
-        "note_for_next_run": None,
         "source": "failed",
     }
 
@@ -100,20 +94,3 @@ def test_strip_citations_takes_out_every_label_and_tidies_the_spaces(
     written: str, stripped: str
 ) -> None:
     assert strip_citations(written) == stripped
-
-
-@pytest.mark.parametrize(
-    ("note", "saved"),
-    [
-        (
-            "No strike today [w1]; market until 13:30 [q2, context].",
-            "No strike today; market until 13:30.",
-        ),
-        ("Made up [q99].", "Made up."),
-        ("[q1]", None),  # nothing left but a label
-        ("A list [1, 2] stays.", "A list [1, 2] stays."),
-        (None, None),
-    ],
-)
-def test_the_note_is_saved_without_its_labels(note: str | None, saved: str | None) -> None:
-    assert final_move(answer(note=note)).note_for_next_run == saved

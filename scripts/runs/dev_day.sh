@@ -17,10 +17,10 @@
 # credit. It needs agent-job on the cluster but paused: the two don't fit next to the
 # forecast. FIRST_HOUR (0 to 23, Paris) picks up a day that stopped part way.
 #
-# `week` runs 5 to 11 December at the same time, in one pod (velib.evals.days). A day's
-# hours go in order, so each run reads the notes of that day's earlier hours. Each day is
-# judged and scored as soon as its last hour is done. It makes no forecast: every day's
-# must be saved first. Start it again to carry on a week that stopped part way. Its pod
+# `week` runs 5 to 11 December at the same time, in one pod (velib.evals.days). No run
+# is shown another's answer, so the hours go side by side too. Each day is judged and
+# scored as soon as its last hour is done. It makes no forecast: every day's must be
+# saved first. Start it again to carry on a week that stopped part way. Its pod
 # gets a whole CPU for the seven days, so it can't fit beside the live forecast: it runs
 # on the cluster's own machines instead, and the live forecast keeps its machine.
 #

@@ -527,9 +527,7 @@ class StationDecision(Base):
     time such as `14:00`. `deadline_ts` is the same moment in UTC, the start of that
     hour (`now` is stored as the clock). `reports` is a
     JSON list of what the agent reported, `[]` when nothing.
-    `note_for_next_run` is what the agent left for the station's next run, never
-    shown to the operator; NULL when it left none or its run failed. `saved_at` is
-    the wall-clock time the row was written.
+    `saved_at` is the wall-clock time the row was written.
 
     `decision` is NULL: only hours run before 17 December 2026 hold the agent's `keep`
     or `change` of the move code proposed then. A failed run of those hours holds that
@@ -570,7 +568,4 @@ class StationDecision(Base):
     )
     reason: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
     reports: sqlalchemy.orm.Mapped[list[dict[str, Any]]] = sqlalchemy.orm.mapped_column(_json())
-    note_for_next_run: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(
-        sqlalchemy.Text
-    )
     saved_at: sqlalchemy.orm.Mapped[datetime.datetime] = sqlalchemy.orm.mapped_column(TIMESTAMPTZ)

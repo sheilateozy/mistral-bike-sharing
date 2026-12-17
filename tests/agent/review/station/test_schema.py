@@ -31,14 +31,9 @@ def test_the_schema_has_the_verified_shape_for_a_need_list_station() -> None:
     report = reports["items"]
 
     assert (schema["required"], schema["additionalProperties"]) == (
-        ["move", "reports", "note_for_next_run"],
+        ["move", "reports"],
         False,
     )
-    note = schema["properties"]["note_for_next_run"]
-    assert note["type"] == ["string", "null"]
-    assert "that run takes it as true" in note["description"]
-    assert "words" not in note["description"]
-    assert "operator" not in note["description"]
     assert (move["type"], move["additionalProperties"]) == ("object", False)
     assert move["required"] == ["direction", "bikes_needed", "by_when", "reason"]
     props = move["properties"]
@@ -63,8 +58,7 @@ def test_every_field_has_a_description() -> None:
     schema = parameters(StationTask(anomaly_facts()))
     move = schema["properties"]["move"]["properties"]
     report = schema["properties"]["reports"]["items"]["properties"]
-    others = [schema["properties"]["reports"], schema["properties"]["note_for_next_run"]]
-    for field in [*move.values(), *report.values(), *others]:
+    for field in [*move.values(), *report.values(), schema["properties"]["reports"]]:
         assert len(field["description"]) > 20
 
 
@@ -93,9 +87,7 @@ def submitted(task: StationTask, reports: list[dict[str, Any]] | None = None, **
     """`task`'s answer model applied to one answer."""
     fields: dict[str, Any] = {"direction": None, "bikes_needed": 0, "by_when": None}
     fields |= {"reason": "Fine [context]."} | move
-    return task.answer_type.model_validate(
-        {"move": fields, "reports": reports or [], "note_for_next_run": None}
-    )
+    return task.answer_type.model_validate({"move": fields, "reports": reports or []})
 
 
 def test_a_good_answer_passes_and_keeps_its_values() -> None:
@@ -146,7 +138,7 @@ def test_a_field_left_out_of_the_move_is_refused() -> None:
     with pytest.raises(pydantic.ValidationError, match="by_when"):
         task.answer_type.model_validate(
             {"move": {"direction": None, "bikes_needed": 0,
-                      "reason": "x"}, "reports": [], "note_for_next_run": None}
+                      "reason": "x"}, "reports": []}
         )  # fmt: skip
 
 

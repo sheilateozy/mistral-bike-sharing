@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ToolStep, Trace } from "../lib/api.ts";
-import { AnswerParts, NextNote } from "./AnswerParts.tsx";
+import { AnswerParts } from "./AnswerParts.tsx";
 import { FoldText } from "./bits.tsx";
 import { callMeta, callName, labelsOf } from "./steps.ts";
 import { isRecord, text } from "./values.ts";
@@ -181,7 +181,6 @@ export function CallBody({
           reports={call.answer.reports}
           runId={trace.agent_run_id}
         />
-        <NextNote note={call.answer.note_for_next_run} runId={trace.agent_run_id} />
       </div>
     );
   }

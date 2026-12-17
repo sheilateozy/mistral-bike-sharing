@@ -21,7 +21,7 @@ CHANGE = {"decision": "change", "direction": "add_bikes", "bikes_needed": 2, "by
 
 def answer(move: dict[str, Any]) -> dict[str, Any]:
     """The arguments of `submit_decision` as this agent sends them."""
-    return {"move": move | {"reason": "x [context]."}, "reports": [], "note_for_next_run": None}
+    return {"move": move | {"reason": "x [context]."}, "reports": []}
 
 
 # --- The calculation ---

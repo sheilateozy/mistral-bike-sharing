@@ -35,7 +35,6 @@ def test_the_arrondissement_is_read_from_the_start_of_the_station_code(
 
 def test_paris_times_name_the_start_of_an_hour() -> None:
     assert context.paris_start(CLOCK + context.HOUR) == "14:00"
-    assert context.paris_moment(CLOCK) == "Tue 1 Dec 14:00"
 
 
 def test_by_when_choices_are_the_two_hours_after_now() -> None:

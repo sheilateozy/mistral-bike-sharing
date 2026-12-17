@@ -29,12 +29,15 @@ def rows_per_statement(column_count: int) -> int:
     return min(UPSERT_BATCH_ROWS, MAX_STATEMENT_PARAMETERS // column_count)
 
 
-def make_engine(database_url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:
+def make_engine(
+    database_url: str, *, wait_seconds: float = 30
+) -> sqlalchemy.ext.asyncio.AsyncEngine:
     """An async engine for a `postgresql+psycopg://` URL, with a small pool.
 
     Two connections plus two spare is plenty for one collector copy, and keeps both
     copies well under the database's connection limit. Connections are checked
     before use and replaced every 30 minutes, so a dropped proxy connection heals.
+    Work that finds all four busy waits up to `wait_seconds` for one, then fails.
     """
     return sqlalchemy.ext.asyncio.create_async_engine(
         database_url,
@@ -42,7 +45,7 @@ def make_engine(database_url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:
         max_overflow=2,
         pool_pre_ping=True,
         pool_recycle=1800,
-        pool_timeout=30,
+        pool_timeout=wait_seconds,
     )
 
 

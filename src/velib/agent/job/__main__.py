@@ -14,6 +14,7 @@ import dataclasses
 import datetime
 import sys
 from collections.abc import AsyncGenerator, Callable, Sequence
+from typing import Final
 
 import sqlalchemy.ext.asyncio
 
@@ -87,6 +88,10 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+# How long a past hour waits for a free database connection: hours run side by side share four.
+REPLAY_WAIT_SECONDS: Final = 600
+
+
 @dataclasses.dataclass(frozen=True)
 class Opened:
     """What an hour runs on: the stations, the database, and the agent's tools."""
@@ -109,7 +114,9 @@ async def open_tools(
     async with contextlib.AsyncExitStack() as cleanup:
         review_settings = get_review_settings()
         stations = await asyncio.to_thread(settings_file.development_stations)
-        engine = db.make_engine(DatabaseSettings().database_url)
+        engine = db.make_engine(
+            DatabaseSettings().database_url, wait_seconds=30 if live else REPLAY_WAIT_SECONDS
+        )
         cleanup.push_async_callback(engine.dispose)
         query_engine = sql.make_query_engine(review_settings.llm_database_url.get_secret_value())
         cleanup.push_async_callback(query_engine.dispose)

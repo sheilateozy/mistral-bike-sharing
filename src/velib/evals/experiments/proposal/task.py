@@ -7,9 +7,8 @@ days, by the riders each one saved.
 
 The texts are the real agent's own, with each passage about choosing the move replaced,
 so every other word stays the same. A passage that is no longer found raises: the two
-versions can't drift apart unseen. One line of the old context can't be made again: at
-each earlier answer it also said whether the agent had kept or changed that hour's
-proposal, and an earlier answer no longer holds the proposal.
+versions can't drift apart unseen. The old agent was also shown its own answers of the
+last 6 hours and a note it had left itself; no run is now, with a proposal or without.
 """
 
 import copy
@@ -19,7 +18,7 @@ import pydantic
 
 from velib.agent.review.station import brief, prompt
 from velib.agent.review.station.answer import DecisionAnswer, MoveAnswer
-from velib.agent.review.station.facts import StationFacts
+from velib.agent.review.station.facts import Direction, StationFacts
 from velib.agent.review.station.task import StationTask
 from velib.evals.experiments.proposal.calculation import Proposal, propose
 
@@ -50,8 +49,8 @@ _INSTRUCTIONS: Final = (
     (
         (
             "**Choosing the move.** Choose the move that should turn away the fewest riders "
-            "over the next 3 hours. 0 bikes means no move. Work out the number afresh each "
-            "run, from the bikes there now and the riders forecast. In your reason,"
+            "over the next 3 hours. 0 bikes means no move. Work out the number "
+            "from the bikes there now and the riders forecast. In your reason,"
         ),
         (
             "**The default.** Keep the proposed move. It comes from the forecast, and the "
@@ -152,9 +151,21 @@ def instructions(anomaly_fired: bool) -> str:
     return text
 
 
+_DIRECTION_WORDS: Final[dict[Direction, str]] = {"add_bikes": "add", "remove_bikes": "remove"}
+
+
+def move_words(direction: Direction | None, bikes_needed: int, by_when: str | None) -> str:
+    """A move in words: "remove 6 bikes by 15:00", "add 2 bikes now" or "no move"."""
+    if bikes_needed == 0 or direction is None:
+        return "no move"
+    when = "now" if by_when == "now" else f"by {by_when}"
+    bikes = "bike" if bikes_needed == 1 else "bikes"
+    return f"{_DIRECTION_WORDS[direction]} {bikes_needed} {bikes} {when}"
+
+
 def render_brief(facts: StationFacts, proposal: Proposal) -> str:
     """The real agent's "Context" for one run, with the proposed move before the forecast."""
-    words = brief.move_words(proposal.direction, proposal.bikes_needed, proposal.by_when)
+    words = move_words(proposal.direction, proposal.bikes_needed, proposal.by_when)
     section = f"## The proposed move\n\n{words[0].upper()}{words[1:]}.\n\n"
     text = _replace_once(brief.render_brief(facts), _NEXT_HOURS, section + _NEXT_HOURS)
     if facts.on_need_list:

@@ -5,7 +5,6 @@ from typing import Any
 import pytest
 
 from tests.agent.review.station.factories import anomaly_facts, station_facts
-from velib.agent.review.checks import answer_problems
 from velib.agent.review.station.task import StationTask
 
 
@@ -13,16 +12,13 @@ def problems(
     reports: list[dict[str, Any]] | None = None,
     *,
     anomaly: bool = False,
-    note: str | None = None,
     **move: Any,
 ) -> list[str]:
     """The task's verdict on one answer for 18 bikes in 20 docks (room: 18 out, 2 in)."""
     task = StationTask(anomaly_facts() if anomaly else station_facts())
     fields: dict[str, Any] = {"direction": None, "bikes_needed": 0, "by_when": None}
     fields |= {"reason": "Fine [context]."} | move
-    answer = task.answer_type.model_validate(
-        {"move": fields, "reports": reports or [], "note_for_next_run": note}
-    )
+    answer = task.answer_type.model_validate({"move": fields, "reports": reports or []})
     return task.problems(answer)
 
 
@@ -72,7 +68,6 @@ def test_a_removal_must_fit_the_bikes_there_are() -> None:
                 "reason": "x",
             },
             "reports": [],
-            "note_for_next_run": None,
         }
     )
     (found,) = task.problems(answer)
@@ -91,7 +86,6 @@ def test_an_anomaly_run_needs_a_report() -> None:
                 "reason": "x",
             },
             "reports": [report("ordinary")],
-            "note_for_next_run": None,
         }
     )
     # The answer model refuses an empty list first; this is the check behind it.
@@ -117,29 +111,11 @@ def _words(count: int) -> str:
 # A length is an instruction only: code refuses none (owner, 16 and 17 Dec 2026).
 
 
-def test_a_note_of_any_length_is_accepted() -> None:
-    assert problems(note=_words(1000)) == []
-    assert problems(note="") == []
-
-
 def test_no_reason_is_refused_for_its_length_with_or_without_a_report() -> None:
     long = report("other") | {"reason": _words(500)}
     assert problems(reason=_words(500)) == []
     assert problems([report("other")], reason=_words(500)) == []
     assert problems([report("other"), long], reason=_words(33)) == []
-
-
-def test_a_label_in_the_note_is_never_refused_real_or_made_up() -> None:
-    task = StationTask(station_facts())
-    answer = task.answer_type.model_validate(
-        {
-            "move": {"direction": None, "bikes_needed": 0,
-                     "by_when": None, "reason": "Fine [q1]."},
-            "reports": [],
-            "note_for_next_run": "No strike [w9]; market [q1, context] until 13:30 [q77].",
-        }
-    )  # fmt: skip
-    assert answer_problems(task, answer, result_ids={"q1"}) == []
 
 
 def test_a_number_beyond_the_capacity_is_refused_in_the_prompt_s_words() -> None:

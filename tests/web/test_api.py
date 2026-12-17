@@ -18,8 +18,6 @@ from tests.support.agent_rows import SessionFactory, utc
 from tests.web import scene
 from velib.agent.tables import AgentHour, RunKind, StationDecision
 from velib.evals.saving.table import Eval
-from velib.web import schemas
-from velib.web.activity import trace
 from velib.web.config import WebSettings, get_settings
 from velib.web.main import create_app, get_now
 from velib.web.sources import Sources
@@ -377,18 +375,6 @@ def test_a_trace_holds_every_step_in_order(client: fastapi.testclient.TestClient
     assert settings["max_turns"] == 12
     assert [t["name"] for t in settings["lookup_tools"]] == ["query_data"]
     assert settings["saved"] == scene.SETTINGS_A
-    # The note is cut into passages like a reason, its labels pointing at this run's calls.
-    assert trace["note_for_next_run"] == [
-        {
-            "text": "Check the march again at 11:00",
-            "citations": [{"label": "q1", "seq": 1}],
-            "facts": None,
-        },
-        {"text": ".", "citations": [], "facts": None},
-    ]
-    # The note the run was given is lifted out of the context as written, labels and all:
-    # they point at the earlier run's calls, so they stay plain text.
-    assert trace["given_note"] == {"written": "Fri 4 Dec 08:00", "text": scene.GIVEN_NOTE_A}
 
     kinds = [(s["kind"], s.get("number")) for s in trace["steps"]]
     assert kinds == [
@@ -453,7 +439,6 @@ def test_each_answer_the_agent_sent_reads_like_the_final_one(
         assert "decision" not in answer
         assert answer["move"] == {"direction": "add_bikes", "bikes_needed": 4, "by_when": "now"}
         assert "".join(p["text"] for p in answer["reason"]).startswith("Add 4 bikes")
-        assert answer["note_for_next_run"][0]["citations"] == [{"label": "q1", "seq": 1}]
     assert refused["answer"]["reports"] == []
     [report] = accepted["answer"]["reports"]
     assert (report["kind"]["kind"], report["heading"]) == ("faulty_bikes", "Faulty bikes")
@@ -474,16 +459,6 @@ def test_a_run_saved_without_settings_shows_the_codes_and_says_so(
     assert settings["reasoning_effort"] == "high"
     assert settings["max_turns"] == 100
     assert [t["name"] for t in settings["lookup_tools"]] == ["query_data", "web_search"]
-    assert trace["note_for_next_run"] == []
-    assert trace["given_note"] is None
-
-
-def test_the_agents_note_never_reaches_the_hour_view(
-    client: fastapi.testclient.TestClient,
-) -> None:
-    hour = client.get(f"/api/sources/development/hours/{scene.CLOCK.isoformat()}?label=trial").text
-    assert scene.NOTE_A not in hour
-    assert "note_for_next_run" not in hour
 
 
 def test_an_unknown_run_is_404(client: fastapi.testclient.TestClient) -> None:
@@ -517,26 +492,6 @@ async def test_a_slow_query_is_stopped_by_the_server(database_url: str) -> None:
     finally:
         await sources.close()
     assert timeout == "10s"
-
-
-def test_a_given_note_that_ends_the_context_is_read_whole() -> None:
-    """The brief writes its earlier answers last when no anomaly fired: the note ends it."""
-    context = (
-        "## Earlier answers for this station\n\n"
-        "Your note from Fri 4 Dec 08:00: First line.\nSecond line [w2].\n"
-    )
-    assert trace.given_note(context) == schemas.GivenNote(
-        written="Fri 4 Dec 08:00", text="First line.\nSecond line [w2]."
-    )
-
-
-def test_a_brief_that_ends_with_its_own_note_section_gives_no_note_to_lift() -> None:
-    """New briefs carry the note as their last section: the page shows them as sent."""
-    context = (
-        "## Earlier answers for this station\n\n### Fri 4 Dec 08:00\n\n- Move: add 4 bikes now\n\n"
-        "## Your note to yourself from your previous run, at 08:00\n\nFirst line [w2].\n"
-    )
-    assert trace.given_note(context) is None
 
 
 # agent.evals comes from the eval build's migration, so these tests write into the real

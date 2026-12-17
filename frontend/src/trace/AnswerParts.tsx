@@ -71,25 +71,3 @@ export function AnswerParts({
     </>
   );
 }
-
-/** What the agent left for its station's next run, as its own section. */
-export function NextNote({
-  note,
-  runId,
-  onCite,
-}: {
-  note: Passage[];
-  runId: string;
-  onCite?: (label: string) => void;
-}) {
-  if (note.length === 0) return null;
-  return (
-    <section className="next-note" aria-label="Agent note for itself in the next run">
-      <hr />
-      <h3>Agent note for itself in the next run</h3>
-      <p className="prose">
-        <Passages passages={note} runId={runId} onCite={onCite} />
-      </p>
-    </section>
-  );
-}

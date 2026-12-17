@@ -287,24 +287,12 @@ class RunSettings(pydantic.BaseModel):
 class SubmittedAnswer(pydantic.BaseModel):
     """One answer the agent sent with its final tool, accepted or refused, read like a decision.
 
-    Reasons and the note are cut into cited passages.
+    Reasons are cut into cited passages.
     """
 
     move: Move
     reason: list[Passage]
     reports: list[Report]
-    note_for_next_run: list[Passage]
-
-
-class GivenNote(pydantic.BaseModel):
-    """The note the run was given, from the station's previous run, as its context holds it.
-
-    `written` is the Paris time of the run that wrote it, as the context says it. Its labels
-    point at that earlier run's calls, so the text keeps them as written.
-    """
-
-    written: str
-    text: str
 
 
 class ToolStep(pydantic.BaseModel):
@@ -376,11 +364,6 @@ class Trace(pydantic.BaseModel):
     context: str
     steps: list[Step]
     decision: Decision | None
-    # What the agent left for the station's next run, as passages; for the engineer only,
-    # never on a card. Empty when it left none.
-    note_for_next_run: list[Passage]
-    # The note this run was given by the station's previous run, if any.
-    given_note: GivenNote | None
     # Eval results (grounding, the trace judge) will go here; not built yet.
     # The station's nearest runs before and after this one in the same run set.
     previous_run: uuid.UUID | None

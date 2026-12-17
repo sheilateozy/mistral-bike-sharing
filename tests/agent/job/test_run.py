@@ -17,8 +17,9 @@ import sqlalchemy.ext.asyncio
 import structlog
 
 from tests.agent.job import scene
-from tests.agent.job.models import SAVED_NOTE, StationModels
+from tests.agent.job.models import StationModels
 from tests.agent.review.fakes import ListedSearch, pages
+from tests.support.agent_rows import save, station_hour, utc
 from velib.agent import tables
 from velib.agent.job import run
 from velib.agent.job.choosing import needs
@@ -26,6 +27,7 @@ from velib.agent.job.setup import settings
 from velib.agent.review.station.prompt import PROMPT_VERSION
 from velib.agent.review.station.task import StationTask
 from velib.agent.review.tools import sql
+from velib.shared.models import StationHour
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
@@ -111,9 +113,7 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
     )
     assert (fills.on_need_list, fills.anomaly_fired) == (True, False)
     assert fills.reason == "It may fill [context]."
-    assert fills.note_for_next_run == SAVED_NOTE
     both = decided[scene.BOTH]
-    assert both.note_for_next_run is None
     assert (both.source, both.reason, both.on_need_list, both.anomaly_fired) == (
         "failed",
         None,
@@ -149,7 +149,6 @@ async def test_an_hour_saves_both_lists_and_every_station_s_decision(
     assert fills_settings["tools"][-1]["function"]["parameters"]["required"] == [
         "move",
         "reports",
-        "note_for_next_run",
     ]
     # The failed run's settings were made before its model call failed: the same tools it was sent.
     both_settings = runs[scene.BOTH].settings
@@ -246,104 +245,51 @@ async def test_the_judges_stop_with_the_hours_runs() -> None:
     assert [log["event"] for log in logs] == ["station_judges_stopped"]
 
 
-async def _earlier_hour(
-    session_factory: Sessions,
-    label: str,
-    source: str,
-    reason: str,
-    back: int = 1,
-    note: str | None = None,
-    reports: list[dict[str, Any]] | None = None,
-    decision: str | None = None,
-) -> None:
-    """A saved hour `back` hours before the clock, with one decision for FILLS."""
-    hour_id = uuid.uuid4()
-    async with session_factory.begin() as session:
-        session.add(
-            tables.AgentHour(
-                hour_id=hour_id,
-                clock=scene.CLOCK - back * scene.HOUR,
-                run_kind=tables.RunKind.REPLAY,
-                label=label,
-                status=tables.HourStatus.OK,
-                started_at=NOW,
-            )
-        )
-        await session.flush()
-        session.add(
-            tables.StationDecision(
-                hour_id=hour_id,
-                clock=scene.CLOCK - back * scene.HOUR,
-                station_id=scene.FILLS,
-                source=source,
-                on_need_list=True,
-                anomaly_fired=False,
-                decision=decision,
-                direction="remove_bikes",
-                bikes_needed=5,
-                by_when="now",
-                reason=reason,
-                reports=reports or [],
-                note_for_next_run=note,
-                saved_at=NOW,
-            )
-        )
-
-
-async def test_a_run_is_told_only_its_own_set_s_earlier_answers_without_citations(
+async def test_a_run_is_not_told_what_an_earlier_run_answered(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory)
-    await _earlier_hour(
+    hour_id = uuid.uuid4()
+    hour_before = {"hour_id": hour_id, "clock": scene.CLOCK - scene.HOUR}
+    await save(
         session_factory,
-        "job-test",
-        "agent",
-        "Bikes pile up [q1] by noon.",
-        note="No transport strike today [w2]; market until 13:30.",
+        tables.AgentHour,
+        [
+            hour_before
+            | {
+                "run_kind": REPLAY.run_kind,
+                "label": REPLAY.label,
+                "status": tables.HourStatus.OK,
+                "started_at": NOW,
+            }
+        ],
     )
-    await _earlier_hour(session_factory, "other-set", "agent", "From another set entirely.")
-    await _earlier_hour(session_factory, "job-test", "failed", "From a failed run.", back=2)
-    await _earlier_hour(
-        session_factory, "job-test", "agent", "A kept proposal.", back=3, decision="keep"
+    await save(
+        session_factory,
+        tables.StationDecision,
+        [
+            hour_before
+            | {
+                "station_id": scene.FILLS,
+                "source": "agent",
+                "on_need_list": True,
+                "anomaly_fired": False,
+                "direction": "remove_bikes",
+                "bikes_needed": 5,
+                "by_when": "now",
+                "reason": "Bikes pile up by noon.",
+                "reports": [],
+                "saved_at": NOW,
+            }
+        ],
     )
-    await _earlier_hour(
-        session_factory, "job-test", "agent", "Six hours back.", back=6, note="A stale note."
-    )
-    await _earlier_hour(session_factory, "job-test", "agent", "Seven hours back.", back=7)
     models = StationModels()
 
     await _hour(session_factory, engine, models)
 
     (fills_brief,) = [brief for brief in models.briefs if scene.NAMES[scene.FILLS] in brief]
-    assert "Bikes pile up by noon." in fills_brief
-    assert "[q1]" not in fills_brief
-    # The note it left comes with it, brackets stripped too.
-    assert "No transport strike today; market until 13:30." in fills_brief
-    # Only the newest answer's note is shown.
-    assert "A stale note." not in fills_brief
-    assert "another set" not in fills_brief
-    # Only the agent's own answers, from the last 6 hours.
-    assert "Six hours back." in fills_brief
-    assert "From a failed run." not in fills_brief
-    assert "A kept proposal." not in fills_brief
-    assert "Seven hours back." not in fills_brief
-
-
-async def test_an_answer_saved_with_a_kind_and_key_since_dropped_is_still_read(
-    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
-) -> None:
-    # An answer saved under older instructions keeps its kind and its count in the JSON.
-    await scene.build(session_factory)
-    old = {"kind": "faulty_bikes", "faulty_bikes_count": 2, "reason": "Two never left [q1]."}
-    await _earlier_hour(session_factory, "job-test", "agent", "Older [q1].", reports=[old])
-    models = StationModels()
-
-    summary = await _hour(session_factory, engine, models)
-
-    assert summary.runs[scene.FILLS] == "agent"
-    (fills_brief,) = [brief for brief in models.briefs if scene.NAMES[scene.FILLS] in brief]
-    assert "- Report: faulty_bikes: Two never left.\n" in fills_brief + "\n"
-    assert "2 bikes" not in fills_brief
+    assert "pile up" not in fills_brief
+    assert "earlier answers" not in fills_brief
 
 
 async def test_each_run_is_told_where_its_station_is(
@@ -364,6 +310,33 @@ async def test_each_run_is_told_where_its_station_is(
     # A suburb's code names no arrondissement: none is given, and none guessed.
     assert "Arrondissement" not in briefs[scene.BOTH]
     assert "- Latitude, longitude: 48.95300, 2.35000\n" in briefs[scene.BOTH]
+
+
+async def test_usual_riders_seen_in_four_hours_are_not_known_and_in_five_they_are(
+    session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
+) -> None:
+    await scene.build(session_factory)
+    # The scene holds one working day of these clock hours, 30 November. The 4 working days
+    # from 24 November make 5 for 14:00-15:00 in Paris, and 3 of them make 4 for 15:00-16:00.
+    seen = [(day, 14) for day in (24, 25, 26, 27)] + [(day, 15) for day in (24, 25, 26)]
+    await save(
+        session_factory,
+        StationHour,
+        [
+            station_hour(scene.FILLS, utc(11, day, hour), pickups=2, returns=2, bikes=9, docks=11)
+            for day, hour in seen
+        ],
+    )
+
+    await _hour(session_factory, engine, StationModels())
+
+    runs = {row.station_id: row for row in await _rows(session_factory, tables.AgentRun)}
+    messages = runs[scene.FILLS].messages
+    assert messages is not None
+    lines = [line.strip("| ").split(" | ") for line in messages[1]["content"].splitlines()]
+    usual = {cells[0]: cells[-2:] for cells in lines if len(cells) == 11}
+    assert usual["14:00-15:00"] == ["2.0", "2.0"]
+    assert usual["15:00-16:00"] == ["not known", "not known"]
 
 
 async def test_each_saved_run_has_one_time_per_model_reply(

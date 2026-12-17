@@ -47,7 +47,7 @@ _CALENDAR_HOURS = sqlalchemy.table(
 class UsualHour:
     """The usual riders of one station in one clock hour on one kind of day, per whole hour.
 
-    A side is None when history has no hour in which it could be seen.
+    A side is None when it was seen in no hour of history, or in too few to count on.
     """
 
     pickups: float | None

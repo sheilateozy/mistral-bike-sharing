@@ -196,14 +196,6 @@ export interface SubmittedAnswer {
   move: Move | null;
   reason: Passage[];
   reports: Report[];
-  note_for_next_run: Passage[];
-}
-
-/** The note a run was given by its station's previous run, as its context holds it. */
-export interface GivenNote {
-  /** The Paris time of the run that wrote it, as the context says it. */
-  written: string;
-  text: string;
 }
 
 /** One reply of the model. */
@@ -247,10 +239,6 @@ export interface Trace {
   context: string;
   steps: (ModelTurn | CodeNote)[];
   decision: Decision | null;
-  /** What the agent left for the station's next run, as passages; never shown on a card. */
-  note_for_next_run: Passage[];
-  /** The note this run was given by the station's previous run. */
-  given_note: GivenNote | null;
   /** The station's nearest runs before and after this one, in the same run set. */
   previous_run: string | null;
   next_run: string | null;

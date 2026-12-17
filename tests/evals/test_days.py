@@ -1,4 +1,4 @@
-"""Past days run together: each in order on its own label, then judged and scored, on one set of tools."""
+"""Past days run together: each on its own label, then judged and scored, on one set of tools."""
 
 import asyncio
 import datetime
@@ -98,33 +98,32 @@ async def test_each_day_runs_its_24_hours_on_its_own_label_then_is_judged_and_sc
     assert len(models.briefs) == ran
 
 
-async def test_the_days_go_at_the_same_time_but_each_days_hours_in_order(
+async def test_hours_of_every_day_go_side_by_side_up_to_the_cap(
     session_factory: Sessions,
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
     steps: list[tuple[str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    going: set[str] = set()
-    order: dict[str, list[datetime.datetime]] = {label: [] for label in LABELS}
-    both = asyncio.Event()
+    monkeypatch.setattr(days, "HOURS_AT_ONCE", 30)  # more than one day's 24 hours
+    going: list[str] = []
+    most: list[int] = []
+    full = asyncio.Event()
 
-    async def hour(clock: datetime.datetime, *, run_set: Any, wait: bool, **_kwargs: Any) -> None:
+    async def hour(_clock: datetime.datetime, *, run_set: Any, wait: bool, **_kwargs: Any) -> None:
         assert not wait
-        assert run_set.label not in going, "two hours of one day at once"
-        going.add(run_set.label)
-        order[run_set.label].append(clock)
-        if len(going) == len(LABELS):
-            both.set()
-        # Only comes if the other day is running too.
-        await asyncio.wait_for(both.wait(), 5)
+        going.append(run_set.label)
+        most.append(len(going))
+        if len(going) == 30:
+            assert set(going) == set(LABELS)
+            full.set()
+        # Only comes once 30 hours are running together.
+        await asyncio.wait_for(full.wait(), 5)
         going.remove(run_set.label)
 
     monkeypatch.setattr(days, "run_hour", hour)
 
     assert await days.run_days(DAYS, "try", opened(session_factory, engine, StationModels())) == []
-    for clocks in order.values():
-        assert len(clocks) == 24
-        assert clocks == sorted(clocks)
+    assert (len(most), max(most)) == (48, 30)
     assert len(steps) == 4
 
 
@@ -139,14 +138,19 @@ async def test_a_day_that_breaks_stops_there_unscored_and_the_other_goes_on(
     async def hour(_clock: datetime.datetime, *, run_set: Any, **_kwargs: Any) -> None:
         ran.append(run_set.label)
         if run_set.label == LABELS[0]:
-            raise RuntimeError("the database went away")
+            if ran.count(LABELS[0]) == 1:
+                raise RuntimeError("the database went away")
+            await asyncio.Event().wait()  # goes on until it is stopped
 
     monkeypatch.setattr(days, "run_hour", hour)
 
-    broken = await days.run_days(DAYS, "try", opened(session_factory, engine, StationModels()))
+    async with asyncio.timeout(20):
+        broken = await days.run_days(DAYS, "try", opened(session_factory, engine, StationModels()))
 
     assert broken == [LABELS[0]]
-    assert (ran.count(LABELS[0]), ran.count(LABELS[1])) == (1, 24)
+    # The broken day's other hours are stopped, so nothing more is paid for there.
+    assert ran.count(LABELS[0]) < 24
+    assert ran.count(LABELS[1]) == 24
     assert steps == [("judged", LABELS[1]), ("scored", LABELS[1])]
 
 

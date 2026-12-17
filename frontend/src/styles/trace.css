@@ -614,43 +614,6 @@ table.rows td[data-empty="true"] {
   padding: 4px 14px 14px;
 }
 
-/* What the agent left for this station's next run: for the engineer, under the answer. */
-.next-note {
-  margin: 4px 0 8px;
-  padding-left: 12px;
-  border-left: 2px solid var(--line);
-}
-
-.next-note .who {
-  color: var(--ink-faint);
-  font-size: 0.8rem;
-}
-
-/* The note the run leaves is a section of its own, level with the decision: a full
-   rule, space, and a heading in the decision's style. */
-section.next-note {
-  margin: 36px 0 0;
-  padding: 0;
-  border: 0;
-}
-
-section.next-note hr {
-  height: 1px;
-  margin: 0 0 28px;
-  border: 0;
-  background: var(--line);
-}
-
-.next-note .prose {
-  margin: 2px 0 0;
-  color: var(--ink-soft);
-}
-
-/* The note a run was given, at the end of its context: plain text, its lines kept. */
-.given-note {
-  white-space: pre-line;
-}
-
 /* The station's other runs: each arrow names the hour it goes to, "‹ 08:00". */
 .run-arrows .arrow {
   display: inline-flex;

@@ -82,7 +82,7 @@ def summary(scores: Mapping[str, Sequence[DayScore]], kept: int) -> dict[str, An
 
 
 async def _run_all(sessions: Sessions, tools: Tools) -> None:
-    """Both agents' days, side by side; within one day the hours go in order."""
+    """Both agents' days, side by side; within one day the hours go one at a time."""
 
     async def one(agent: str, day: datetime.date) -> None:
         label = label_of(agent, day)

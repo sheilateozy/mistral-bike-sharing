@@ -22,8 +22,8 @@ from velib.agent.review.checks import CONTEXT
 class SavedRun:
     """One run that ended with the agent's own answer.
 
-    `answer` has the submitted answer's fields: `move` (with its `reason`), `reports`
-    (each with its `reason`) and `note_for_next_run`.
+    `answer` has the submitted answer's fields: `move` (with its `reason`) and
+    `reports` (each with its `reason`).
     """
 
     agent_run_id: uuid.UUID
@@ -39,7 +39,7 @@ class SavedRun:
     tools: Sequence[dict[str, Any]] | None = None
 
     def reasons(self) -> list[str]:
-        """The move's reason, then each report's reason; never the note for the next run."""
+        """The move's reason, then each report's reason."""
         return [self.answer["move"]["reason"], *(r["reason"] for r in self.answer["reports"])]
 
 

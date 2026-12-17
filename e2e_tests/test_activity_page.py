@@ -489,8 +489,6 @@ def test_a_refused_answer_reads_like_the_final_one_under_its_refusal(
     expect(detail).not_to_contain_text("Code's proposal")
     for report in call["answer"]["reports"]:
         expect(detail.get_by_text(report["heading"], exact=True)).to_be_visible()
-    if call["answer"]["note_for_next_run"]:
-        expect(detail.get_by_text("Agent note for itself in the next run")).to_be_visible()
     expect(detail.get_by_text("Raw JSON")).to_have_count(0)
 
 
@@ -617,62 +615,6 @@ def test_each_step_sits_at_one_level_with_its_full_objective(
     assert view["query"].strip() == first["arguments"]["query"].strip()
 
 
-def test_the_note_for_the_next_run_comes_after_the_cited_calls(
-    page: playwright.sync_api.Page, base_url: str
-) -> None:
-    # The test set's prompt left no notes; the newest set holding one is used instead.
-    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
-    clock, trace, label = next(
-        (clock, trace, run_set["label"])
-        for run_set in overview["run_sets"]
-        for clock, _, trace in _runs(page, base_url, run_set["label"])
-        if trace["note_for_next_run"]
-        and trace["decision"]
-        and any(p["citations"] for p in trace["decision"]["reason"])
-    )
-    page.goto(
-        f"{base_url}/?source=development&label={label}&hour={clock}"
-        f"&run={trace['agent_run_id']}&step=answer"
-    )
-    detail = page.get_by_role("region", name="Step detail")
-    cited = detail.get_by_role("region", name="Cited tool calls")
-    note = detail.get_by_role("region", name="Agent note for itself in the next run")
-    expect(note).to_be_visible()
-    # A section of its own, headed like the decision.
-    expect(note.get_by_role("heading", level=3)).to_have_text(
-        "Agent note for itself in the next run"
-    )
-    below = note.bounding_box()
-    above = cited.bounding_box()
-    assert below
-    assert above
-    assert below["y"] >= above["y"] + above["height"]
-
-
-def test_the_context_shows_the_note_the_run_was_given(
-    page: playwright.sync_api.Page, base_url: str
-) -> None:
-    overview = page.request.get(f"{base_url}/api/sources/development/overview").json()
-    clock, trace, label = next(
-        (clock, trace, run_set["label"])
-        for run_set in overview["run_sets"]
-        for clock, _, trace in _runs(page, base_url, run_set["label"])
-        if trace["given_note"]
-    )
-    page.goto(
-        f"{base_url}/?source=development&label={label}&hour={clock}"
-        f"&run={trace['agent_run_id']}&step=context"
-    )
-    detail = page.get_by_role("region", name="Step detail")
-    note = trace["given_note"]
-    # It comes last, under its own heading, and no longer inside "Earlier answers".
-    last = detail.get_by_role("heading", level=2).last
-    expect(last).to_have_text(re.compile(r"^Your note to yourself from your previous run, at "))
-    expect(last).to_contain_text(note["written"].split(" ")[-1])
-    expect(detail).to_contain_text(note["text"].split("\n")[0][:60])
-    expect(detail).not_to_contain_text(f"Your note from {note['written']}")
-
-
 PARIS = zoneinfo.ZoneInfo("Europe/Paris")
 
 
@@ -792,7 +734,7 @@ def test_a_chip_sits_tight_against_the_punctuation_after_it(
     page: playwright.sync_api.Page, base_url: str
 ) -> None:
     def tight(trace: dict[str, Any]) -> Any:
-        passages = trace["note_for_next_run"] + ((trace["decision"] or {}).get("reason") or [])
+        passages = (trace["decision"] or {}).get("reason") or []
         return next(
             (
                 i
@@ -930,31 +872,6 @@ def test_the_decision_stands_out_in_the_step_list_with_its_move(
     assert apart[0] >= 1
     assert apart[1] > 0
     assert apart[2] > 0
-
-
-def test_the_note_for_the_next_run_is_a_section_level_with_the_decision(
-    page: playwright.sync_api.Page, base_url: str
-) -> None:
-    url, _, _ = _trace_where(page, base_url, lambda t: t["note_for_next_run"] or None)
-    page.goto(f"{url}&step=answer")
-    detail = page.get_by_role("region", name="Step detail")
-    note = detail.get_by_role("region", name="Agent note for itself in the next run")
-    heading = note.get_by_role("heading", level=3)
-    decision = detail.get_by_role("heading", level=3).first
-    expect(heading).to_be_visible()
-    # Same place and size as the decision's heading: no indent, no rule beside it.
-    # Measured in one frame, since the panel slides in.
-    left = detail.evaluate(
-        """detail => [...detail.querySelectorAll("h3")]
-            .filter(h => /^(Decision|Agent note for itself in the next run)/.test(h.textContent))
-            .map(h => h.getBoundingClientRect().left)"""
-    )
-    assert len(left) == 2
-    assert left[0] == left[1]
-    sizes = [h.evaluate("e => getComputedStyle(e).fontSize") for h in (decision, heading)]
-    assert sizes[0] == sizes[1]
-    assert note.evaluate("e => getComputedStyle(e).borderLeftWidth") == "0px"
-    expect(detail.get_by_role("separator")).to_have_count(1)
 
 
 def test_a_tool_the_page_does_not_know_shows_no_empty_input_or_output(

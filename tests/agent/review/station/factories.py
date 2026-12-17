@@ -10,8 +10,6 @@ from typing import Any
 from velib.agent.review.station.facts import (
     AnomalyFacts,
     AnomalyHour,
-    EarlierAnswer,
-    EarlierReport,
     StationFacts,
     StationState,
     StepFacts,
@@ -62,16 +60,6 @@ QUIET = AnomalyFacts(
     hours=[_anomaly_hour("11:00", 0), _anomaly_hour("12:00", 0), _anomaly_hour("13:00", 1)],
 )
 
-EARLIER = EarlierAnswer(
-    paris_time="Tue 1 Dec 12:00",
-    direction="remove_bikes",
-    bikes_needed=4,
-    by_when="13:00",
-    reason="A market fills the square on Tuesdays.",
-    reports=[EarlierReport(kind="station_fault", reason="Its count has not moved since 09:00.")],
-    note_for_next_run="No transport strike today. Market until 13:30.",
-)
-
 
 def station_facts(**changes: Any) -> StationFacts:
     """Facts for a need-list station with no anomaly; `changes` replaces any field."""
@@ -104,7 +92,6 @@ def station_facts(**changes: Any) -> StationFacts:
             )
             for start in STARTS
         ],
-        "earlier": [EARLIER],
         "anomaly": None,
         "by_when_choices": list(STARTS[1:]),
     }

@@ -45,13 +45,10 @@ async def test_a_bad_label_is_refused_by_name_and_the_fixed_answer_is_accepted(
     bad = {
         "move": NO_MOVE | {"reason": "Pick-ups total 60 [q1]."},
         "reports": [{"kind": "station_fault", "reason": "Frozen since 09:00 [q4]."}],
-        "note_for_next_run": None,
     }
     good = {
         "move": MOVE | {"reason": "Pick-ups total 60 [q1], as usual [context]."},
         "reports": [{"kind": "station_fault", "reason": "No pick-up for hours [q1]."}],
-        # A label in the note, even one that names no result, is never refused.
-        "note_for_next_run": "Checked at 14:00 [q4].",
     }
     scripted = ScriptedModel(
         says(call("query_data", "c1", query=TRIPS, objective="Pick-ups at the station so far?")),
@@ -96,8 +93,7 @@ async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
 ) -> None:
     task = StationTask(anomaly_facts())
     no_time = {"move": NO_MOVE | {"bikes_needed": 3, "reason": "x"}, "reports": [
-        {"kind": "ordinary", "reason": "Rain [context]."}],
-        "note_for_next_run": None}  # fmt: skip
+        {"kind": "ordinary", "reason": "Rain [context]."}]}  # fmt: skip
     scripted = ScriptedModel(
         says(
             call(
@@ -105,7 +101,6 @@ async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
                 "c1",
                 move=NO_MOVE | {"reason": "x"},
                 reports=[],
-                note_for_next_run=None,
             )
         ),
         says(call("submit_decision", "c2", **no_time)),
@@ -115,7 +110,6 @@ async def test_a_parts_problem_and_a_kind_not_offered_both_come_back(
                 "c3",
                 move=NO_MOVE | {"reason": "Nothing to move."},
                 reports=no_time["reports"],
-                note_for_next_run=None,
             )
         ),
     )

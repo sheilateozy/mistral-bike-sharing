@@ -176,15 +176,15 @@ COLUMNS = {
         "deadline_ts",
         "reason",
         "reports",
-        "note_for_next_run",
         "saved_at",
     ],
 }
 
 # The contract below revision b4f80c6a2d17, before the agent chose the move: needs had
-# no `turned_away`.
+# no `turned_away`, and decisions still held the note for the next run.
 COLUMNS_BEFORE_AGENT_CHOOSES = COLUMNS | {
-    "needs": [name for name in COLUMNS["needs"] if name != "turned_away"]
+    "needs": [name for name in COLUMNS["needs"] if name != "turned_away"],
+    "decisions": [*COLUMNS["decisions"], "note_for_next_run"],
 }
 
 # The same contract at revision c71e4d9a2b58, before the nightly design was removed:
@@ -464,7 +464,6 @@ def station_decision(**changed: object) -> Row:
         "deadline_ts": CLOCK,
         "reason": "Works close the station's neighbour [w1].",
         "reports": [{"text": "Two docks are broken.", "cites": ["q1"]}],
-        "note_for_next_run": "No strike today [w1].",
         "saved_at": CLOCK + datetime.timedelta(minutes=13),
     } | changed
 
@@ -937,8 +936,9 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
         # Each revision's SQL starts with a "-- Running upgrade A -> B" line.
         revisions = sql.split("-- Running ")[1:]
         # The hourly job's 5, the nightly agent's removal, the reply times, the score rows,
-        # the activity page's role, the agent's narrower one, then the agent choosing the move.
-        assert len(revisions) == 11
+        # the activity page's role, the agent's narrower one, the agent choosing the move,
+        # then the end of the note for the next run.
+        assert len(revisions) == 12
         for revision in revisions:
             first_statement = revision.split("\n", 1)[1].strip().split(";")[0]
             assert first_statement == "SET LOCAL lock_timeout = '5s'", revision
@@ -947,15 +947,19 @@ def test_the_hourly_job_revisions_set_a_lock_timeout_before_they_change_anything
 FORECAST_VIEWS_OF_THE_JOB = ("forecast_runs", "forecasts")
 
 
-def asof_forecast_views(database_url: str) -> dict[str, tuple[Any, ...]]:
-    """Each forecast view of schema asof: its query, options, grants and columns."""
+def asof_views(
+    database_url: str, names: Sequence[str] = FORECAST_VIEWS_OF_THE_JOB
+) -> dict[str, tuple[Any, ...]]:
+    """Each of these views of schema asof: its query, options, grants and columns."""
     engine = sqlalchemy.create_engine(database_url)
     with engine.connect() as connection:
         found = {
             name: tuple(
                 connection.execute(
                     sqlalchemy.text(
-                        "SELECT pg_get_viewdef(c.oid), c.reloptions, c.relacl::text,"
+                        "SELECT pg_get_viewdef(c.oid), c.reloptions,"
+                        # No list of grants means the owner's alone, as a list of only those does.
+                        " coalesce(c.relacl, acldefault('r', c.relowner))::text,"
                         " (SELECT array_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod)"
                         "  ORDER BY a.attnum) FROM pg_attribute a"
                         "  WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)"
@@ -965,7 +969,7 @@ def asof_forecast_views(database_url: str) -> dict[str, tuple[Any, ...]]:
                     {"name": name},
                 ).one()
             )
-            for name in FORECAST_VIEWS_OF_THE_JOB
+            for name in names
         }
     engine.dispose()
     return found
@@ -979,13 +983,37 @@ def test_undoing_the_run_details_revision_puts_the_forecast_views_back_as_they_w
     alembic.command.downgrade(config, "b7e2c4a91f30")
     try:
         alembic.command.upgrade(config, "e5a1d8c3f702")
-        made = asof_forecast_views(database_url)
+        made = asof_views(database_url)
         alembic.command.upgrade(config, "head")
-        assert asof_forecast_views(database_url) != made
+        assert asof_views(database_url) != made
 
         alembic.command.downgrade(config, "e5a1d8c3f702")
 
-        assert asof_forecast_views(database_url) == made
+        assert asof_views(database_url) == made
+    finally:
+        alembic.command.upgrade(config, "head")
+
+
+def test_ending_the_note_takes_only_its_column_from_the_view_and_undoing_puts_it_back(
+    database_url: str,
+) -> None:
+    config = alembic_config(database_url)
+    empty_the_agent_tables(database_url)
+    # Back past the revision that first made the view, so it's that one's view we start from.
+    alembic.command.downgrade(config, "b7e2c4a91f30")
+    try:
+        alembic.command.upgrade(config, "b4f80c6a2d17")
+        query, options, grants, columns = asof_views(database_url, ["decisions"])["decisions"]
+        alembic.command.upgrade(config, "c93e5f7a1b46")
+
+        without = asof_views(database_url, ["decisions"])["decisions"]
+        assert without[0] == query.replace(",\n    note_for_next_run", "")
+        assert without[1:] == (options, grants, columns[:-1])
+        assert columns[-1] == "note_for_next_run text"
+
+        alembic.command.downgrade(config, "b4f80c6a2d17")
+        back = asof_views(database_url, ["decisions"])["decisions"]
+        assert back == (query, options, grants, columns)
     finally:
         alembic.command.upgrade(config, "head")
 
@@ -1194,7 +1222,6 @@ def save_old_hour(engine: sqlalchemy.Engine, failed_as: str) -> None:
                     agent_run_id=None,
                     decision=None,
                     reason=None,
-                    note_for_next_run=None,
                 )
             )
         )
