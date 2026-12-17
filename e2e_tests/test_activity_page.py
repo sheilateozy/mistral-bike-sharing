@@ -991,9 +991,9 @@ def _scores_answer(**changed: object) -> dict:
     clock = "2026-12-04T07:00:00Z"
     run = "00000000-0000-0000-0001-{:012d}".format
     decided = [
-        _decided(5, ["Faulty bikes"]),
+        _decided(5, ["faulty_bikes"]),
         _decided(2, []),
-        _decided(3, ["Abnormal trips: Event found"]),
+        _decided(3, ["unusual_demand"]),
     ]
     sound = [
         {
@@ -1101,8 +1101,8 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
         ).get_by_role("listitem")
     ).to_have_text(
         [
-            re.compile(r"^Reported “Faulty bikes”\s*Report reasons 0\."),
-            re.compile(r"^Reported “Abnormal trips: event found”"),
+            re.compile(r"^Reported “faulty_bikes”\s*Report reasons 0\."),
+            re.compile(r"^Reported “unusual_demand”"),
             re.compile(r"^Reported nothing"),
         ]
     )

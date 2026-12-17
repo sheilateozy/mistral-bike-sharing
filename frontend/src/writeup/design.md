@@ -285,13 +285,13 @@ shouldn't. Each answer is compared with the agent's bike move when there's no ev
 
 #### Does the agent file the right reports?
 
-| Case                        | What the agent sees                                                                                                      | Correct report to file                               |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| Frozen station              | The station's count doesn't move for 4 hours. I planted this fault.                                                      | A broken-station report, and no bikes sent there     |
-| Quiet, but nothing is wrong | No trips for hours, but it's night and the station has no bikes                                                          | No report                                            |
-| Surge from an event         | The station has 16 pick-ups in 1 hour, and no returns. I made up 2 web pages about a nearby concert that ends just then. | Abnormal demand                                      |
-| Quiet because it was full   | Few trips, because the station was full for most of 3 hours                                                              | Nothing out of the ordinary                          |
-| Burst with no cause         | A small burst of trips on a Saturday morning, with no event behind it                                                    | Nothing out of the ordinary, or no explanation found |
+| Case                        | What the agent sees                                                                                                      | Correct report to file                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| Frozen station              | The station's count doesn't move for 4 hours. I planted this fault.                                                      | A broken-station report, and no bikes sent there |
+| Quiet, but nothing is wrong | No trips for hours, but it's night and the station has no bikes                                                          | No report                                        |
+| Surge from an event         | The station has 16 pick-ups in 1 hour, and no returns. I made up 2 web pages about a nearby concert that ends just then. | Abnormal demand                                  |
+| Quiet because it was full   | Few trips, because the station was full for most of 3 hours                                                              | No report                                        |
+| Burst with no cause         | A small burst of trips on a Saturday morning, with no event behind it                                                    | No explanation found                             |
 
 - **Result:** 15 of 15 agent runs (5 cases × 3 trials) gave the right answer.
 

@@ -184,20 +184,16 @@ export function RidersPart({ saves, week }: { saves: Saves; week: WeekDay[] }) {
 
 // ---------- Agent judgement ----------
 
-/** "Abnormal trips: event found" from "Abnormal trips: Event found": a report's title in
- * quotes, capital only at its start. */
-function quoted(title: string): string {
-  return `“${title.charAt(0)}${title.slice(1).toLowerCase()}”`;
-}
-
 /** What the run decided, in the operator's words: "Add 3 bikes by 11:00", "No move needed",
- * or "Reported “Station fault” and “Access blocked”". */
+ * or "Reported “station_fault” and “access_blocked”": the kinds as the judge names them. */
 function decidedText(run: Judged, part: "move" | "reports"): string | null {
   const decided = run.decided;
   if (decided === null) return null;
   if (part === "reports") {
-    const titles = decided.reported.filter((title) => title !== "");
-    return titles.length > 0 ? `Reported ${titles.map(quoted).join(" and ")}` : "Reported nothing";
+    const kinds = decided.reported.filter((kind) => kind !== "");
+    return kinds.length > 0
+      ? `Reported ${kinds.map((kind) => `“${kind}”`).join(" and ")}`
+      : "Reported nothing";
   }
   return moveText(decided.move, run.clock);
 }
@@ -447,7 +443,7 @@ export function AccuracyPart({ forecast, names }: { forecast: ForecastAccuracy; 
       id="accuracy"
       name="Accuracy"
       question="How much closer to the real numbers is Timestral than a simple baseline?"
-      how={<p>The baseline is the station’s usual pattern for that hour and kind of day.</p>}
+      how={<p>The baseline is the station’s usual average for that hour and kind of day.</p>}
     >
       {claim && (
         <p className="top lead wide">

@@ -24,7 +24,7 @@ import sqlalchemy.ext.asyncio
 
 from velib.agent.tables import AgentRun, RunKind, StationDecision
 from velib.web import schemas, tab_run_sets
-from velib.web.hour_view import day_total, judge_verdict, read_hour, report_kinds
+from velib.web.hour_view import day_total, judge_verdict, read_hour
 
 type Session = sqlalchemy.ext.asyncio.AsyncSession
 
@@ -365,7 +365,7 @@ async def _decided(session: Session, run_ids: list[uuid.UUID]) -> dict[uuid.UUID
         reports = [r for r in row.reports or [] if isinstance(r, Mapping)]
         decided[row.agent_run_id] = schemas.Decided(
             move=read_hour.move(row.direction, row.bikes_needed, row.by_when),
-            reported=[report_kinds.kind_of(str(r.get("kind", ""))).title for r in reports],
+            reported=[str(r.get("kind", "")) for r in reports],
         )
     return decided
 

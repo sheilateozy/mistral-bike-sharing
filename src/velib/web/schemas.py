@@ -400,7 +400,8 @@ class Saves(pydantic.BaseModel):
 class Decided(pydantic.BaseModel):
     """What a judged run decided, as the Scores view's examples say it.
 
-    `reported` names each report the run filed by its kind's title.
+    `reported` holds the kind of each report the run filed, such as `unusual_demand`: the
+    name the judge's reasons beside it use.
     """
 
     move: Move
