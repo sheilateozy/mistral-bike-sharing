@@ -173,10 +173,6 @@ export function RangeCharts({
           Real number, outside
         </span>
       </p>
-      <p className="ranges-note">
-        Each line is one station in one hour, forecast 1 hour ahead. They run from the lowest
-        forecast to the highest.
-      </p>
       {ranges
         .filter((series) => series.hours.length > 0)
         .map((series) => (

@@ -2879,8 +2879,7 @@ table.accuracy {
   margin-bottom: 10px;
 }
 
-.ranges-say,
-.ranges-note {
+.ranges-say {
   max-width: 62ch;
   color: var(--ink-soft);
   font-size: 15px;
@@ -2935,10 +2934,6 @@ table.accuracy {
 
 .range-key[data-dot="outside"] {
   background: var(--alert);
-}
-
-.ranges-note {
-  margin-top: 10px;
 }
 
 .ranges figure {

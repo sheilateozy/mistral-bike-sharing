@@ -163,6 +163,28 @@ def test_the_ranges_hold_the_same_forecasts_the_accuracy_scores_1_hour_ahead() -
     assert len(found) == forecast_scores.accuracy(misses)["pickups"][1]["cases"]
 
 
+def test_each_series_keeps_its_own_range_and_real_number() -> None:
+    """Every series and step has levels and a real number no other has."""
+    now = _row(T, bikes=3, docks=17)
+    rising = lambda start: {level: start + float(level) for level in tables.KNOTS}
+    forecast = needs.Forecast(
+        bikes=[rising(step) for step in (10, 11, 12)],
+        pickups=[rising(step) for step in (20, 21, 22)],
+        returns=[rising(step) for step in (30, 31, 32)],
+    )
+    real = [
+        _row(T + step * HOUR, bikes=step, docks=20 - step, pickups=3 + step, returns=6 + step)
+        for step in (1, 2, 3)
+    ]
+    misses = forecast_scores.station_cases(T, now, forecast, [HourRiders(1, 1)] * 3, real)
+    at = T.isoformat()
+    assert forecast_scores.ranges(misses) == {
+        "bikes": [[STATION, at, 1, 10.05, 10.25, 10.45, 10.55, 10.75, 10.95]],
+        "pickups": [[STATION, at, 4, 20.05, 20.25, 20.45, 20.55, 20.75, 20.95]],
+        "returns": [[STATION, at, 7, 30.05, 30.25, 30.45, 30.55, 30.75, 30.95]],
+    }
+
+
 def test_a_bike_range_past_the_docks_is_kept_as_forecast() -> None:
     now = _row(T, bikes=3, docks=7)  # 10 docks in all
     levels = _levels(-1, 12, 0.5)
