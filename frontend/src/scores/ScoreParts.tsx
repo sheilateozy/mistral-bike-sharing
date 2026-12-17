@@ -1,8 +1,8 @@
 /**
  * The parts of the Scores view, built from the approved mock-up. Each metric has its
  * name, question and how it's scored on the left, and its figure and chart on the
- * right. The agent's marks are in the page's cream and the forecast alone's in
- * Timestral's blue; pink marks weak reasoning and a claim that isn't backed, always
+ * right. The agent's marks are in the page's cream and Timestral's forecast in
+ * blue; pink marks weak reasoning and a claim that isn't backed, always
  * with words too. Every figure is the run set's.
  */
 import { type ReactNode, useId, useState } from "react";
@@ -104,14 +104,13 @@ export function Intro() {
       <div className="say">
         <p>
           Every hour, Timestral forecasts each station’s bikes, pick-ups and returns for the next 3
-          hours. From those, a deterministic calculation proposes how many bikes the operator should
-          add or take away, and by when, to save the most riders. For example,{" "}
-          <em>add 2 bikes by 11am</em>.
+          hours. From those, a deterministic calculation picks the stations likely to fill up or run
+          empty.
         </p>
         <p>
-          But a forecast only learns from history, and some hours bring a one-off event, such as a
-          concert ending nearby. So the agent starts from that proposal, checks live data, and
-          changes it when it finds something that matters.
+          For each of them, the agent checks live data and chooses how many bikes the operator
+          should add or take away, and by when, or no move. For example,{" "}
+          <em>add 2 bikes by 11:00</em>.
         </p>
         <p>
           It also reports anything unusual the operator should act on, such as a broken station.
@@ -168,52 +167,8 @@ function at(value: number, scale: Scale): number {
   return ((value - scale.lo) / (scale.hi - scale.lo)) * 100;
 }
 
-/** The sentence over the bars, its percentage set large: "The agent saves | 6% | more …". */
-function Lead({ sentence }: { sentence: string }) {
-  const words = sentence.replace(/\.$/, "");
-  const [before, figure, after] = words.split(/(\d+%)/);
-  if (figure === undefined) {
-    return (
-      <p className="top lead">
-        <span>{words}</span>
-      </p>
-    );
-  }
-  return (
-    <p className="top lead">
-      <span>{before?.trim()}</span>
-      <b>{figure}</b>
-      <span>{after?.trim()}</span>
-    </p>
-  );
-}
-
-/** One long bar from zero, its figure inside at its end, or just after it when too short. */
-function LongBar({ value, scale }: { value: number; scale: Scale }) {
-  const start = at(Math.min(0, value), scale);
-  const end = at(Math.max(0, value), scale);
-  // About the room "55 riders" needs inside a bar at 1280.
-  const inside = value > 0 && end - start >= 18;
-  const figure = (
-    <b>
-      {riders(value)} {wholeRiders(value) === 1 ? "rider" : "riders"}
-    </b>
-  );
-  return (
-    <span className="track">
-      {scale.lo < 0 && <span className="zero" style={{ left: `${at(0, scale)}%` }} />}
-      <i style={{ left: `${start}%`, width: `${end - start}%` }}>{inside && figure}</i>
-      {!inside && (
-        <span className="after" style={{ left: `${value < 0 ? 0 : end}%` }}>
-          {figure}
-        </span>
-      )}
-    </span>
-  );
-}
-
 /**
- * Riders saved by Forecast + Agent, one upright bar a day across the week's seven days.
+ * Riders saved by the agent's moves, one upright bar a day across the week's seven days.
  * Only the days in scope that have a score get a bar and its figure; a scored 0 shows
  * "0", a day below zero goes under the line, and every other day keeps a faint label.
  */
@@ -264,16 +219,14 @@ function WeekBars({ days, week }: { days: DaySaves[]; week: WeekDay[] }) {
 }
 
 /**
- * Riders saved in scope: Forecast + Agent's total, its bar a day across the week, then
- * the smaller comparison with the forecast alone. The total is the drawn days' sum,
- * rounded once.
+ * Riders saved in scope: the agent's total, then its bar a day across the week. The
+ * total is the drawn days' sum, rounded once.
  */
 export function RidersPart({ saves, week, day }: { saves: Saves; week: WeekDay[]; day: string }) {
   const drawn = saves.days.filter((d) => d.paris_day === day);
   const total = drawn.reduce((sum, d) => sum + d.agent, 0);
   // "Thu 10 Dec", which never breaks across lines.
   const date = `${shortDay(day)} ${monthOf(day)}`.replaceAll(" ", "\u00a0");
-  const scale = scaleOf([saves.agent, saves.code]);
   return (
     <Metric
       id="riders"
@@ -286,25 +239,8 @@ export function RidersPart({ saves, week, day }: { saves: Saves; week: WeekDay[]
       }
       how={<p>We replay the real day as if the operator had made the recommended bike moves.</p>}
     >
-      <Top figure={riders(total)} words={`riders saved by Forecast + Agent on ${date}`} />
+      <Top figure={riders(total)} words={`riders saved by the agent’s moves on ${date}`} />
       <WeekBars days={drawn} week={week} />
-      <div className="compare">
-        {saves.result && <Lead sentence={saves.result} />}
-        <dl className="bars">
-          <div data-who="code">
-            <dt>Forecast alone</dt>
-            <dd>
-              <LongBar value={saves.code} scale={scale} />
-            </dd>
-          </div>
-          <div data-who="agent">
-            <dt>Forecast + Agent</dt>
-            <dd>
-              <LongBar value={saves.agent} scale={scale} />
-            </dd>
-          </div>
-        </dl>
-      </div>
     </Metric>
   );
 }
@@ -317,9 +253,8 @@ function quoted(title: string): string {
   return `“${title.charAt(0)}${title.slice(1).toLowerCase()}”`;
 }
 
-/** What the run decided, in the operator's words: "Changed “Add 1 bike now” to “Add 3 bikes
- * now”", or "Reported “Faulty bikes” and “Access blocked”". A colon only ever comes from
- * inside the quotes (a report's title, a move's time), never from the sentence itself. */
+/** What the run decided, in the operator's words: "Add 3 bikes by 11:00", "No move needed",
+ * or "Reported “Faulty bikes” and “Access blocked”". */
 function decidedText(run: Judged, part: "move" | "reports"): string | null {
   const decided = run.decided;
   if (decided === null) return null;
@@ -327,12 +262,7 @@ function decidedText(run: Judged, part: "move" | "reports"): string | null {
     const titles = decided.reported.filter((title) => title !== "");
     return titles.length > 0 ? `Reported ${titles.map(quoted).join(" and ")}` : "Reported nothing";
   }
-  const final = moveText(decided.move, run.clock);
-  // A run that stopped before deciding: code's move was saved for it.
-  if (decided.decision === null) return `The proposed move “${final}” stood`;
-  if (decided.decision === "keep") return `Kept “${final}”`;
-  const proposed = decided.proposed ? moveText(decided.proposed, run.clock) : "No move needed";
-  return `Changed “${proposed}” to “${final}”`;
+  return moveText(decided.move, run.clock);
 }
 
 function seeText(n: number, open: boolean): string {

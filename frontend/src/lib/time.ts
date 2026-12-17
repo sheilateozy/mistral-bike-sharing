@@ -65,6 +65,18 @@ export function timeInParis(clock: string): string {
   return parisTime.format(new Date(clock));
 }
 
+const calendarDay = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
+
+/** "Tue 8 Dec", from a calendar day as the API writes it: "2026-12-08". */
+export function dayName(day: string): string {
+  return calendarDay.format(new Date(`${day}T12:00:00Z`)).replace(",", "");
+}
+
 /** "2026-12-04", the Paris calendar day of a clock. */
 export function dateInParis(clock: string): string {
   return parisDate.format(new Date(clock));

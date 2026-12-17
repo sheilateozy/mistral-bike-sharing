@@ -30,7 +30,7 @@
   --sans: "Figtree Variable", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --radius: 10px;
-  /* The Scores view's marks: the agent in the page's ink, the forecast alone in Timestral's blue. */
+  /* The Scores view's marks: the agent in the page's ink, Timestral's forecast in blue. */
   --s-agent: #ece7db;
   --s-code: #8ab4ff;
   color-scheme: dark;

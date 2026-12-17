@@ -105,13 +105,6 @@ export interface Move {
   by_when: string | null;
 }
 
-/** Code's own proposal for a station on the need list. */
-export interface Proposal {
-  rank: number;
-  move: Move;
-  chance: number;
-}
-
 /** A station whose trips left the forecast's range. */
 export interface Anomaly {
   kind: "quiet" | "surge";
@@ -123,10 +116,12 @@ export interface Anomaly {
   trips_top: number;
 }
 
-/** What was saved for a station in an hour. */
+/**
+ * What was saved for a station in an hour: the agent's own move, or, when its run failed
+ * after its retries, no move (0 bikes).
+ */
 export interface Decision {
-  source: "agent" | "fallback";
-  decision: "keep" | "change" | null;
+  source: "agent" | "failed";
   move: Move;
   reason: Passage[];
   reports: Report[];
@@ -142,7 +137,8 @@ export interface Decision {
 export interface StationHour {
   station_id: number;
   display: Display;
-  proposal: Proposal | null;
+  /** Its place on the hour's list of stations likely to fill or empty; null when not listed. */
+  rank: number | null;
   anomaly: Anomaly | null;
   decision: Decision | null;
 }
@@ -195,9 +191,8 @@ export interface ToolStep {
   answer: SubmittedAnswer | null;
 }
 
-/** One answer the agent sent, accepted or refused; `move` is null for a keep. */
+/** One answer the agent sent, accepted or refused; `move` is null on some older runs. */
 export interface SubmittedAnswer {
-  decision: "keep" | "change" | null;
   move: Move | null;
   reason: Passage[];
   reports: Report[];
@@ -256,8 +251,6 @@ export interface Trace {
   note_for_next_run: Passage[];
   /** The note this run was given by the station's previous run. */
   given_note: GivenNote | null;
-  /** Code's own proposal for this station and hour, when code listed it. */
-  proposal: Proposal | null;
   /** The station's nearest runs before and after this one, in the same run set. */
   previous_run: string | null;
   next_run: string | null;
@@ -315,20 +308,16 @@ export function getTrace(source: SourceName, runId: string): Promise<Trace> {
 
 // --- The Scores view: one run set's score rows and the agent's changes ---
 
-/** One day's riders saved, with the forecast and agent, and with the forecast alone. */
+/** One day's riders saved by the agent's moves. */
 export interface DaySaves {
   paris_day: string;
   agent: number;
-  code: number;
 }
 
-/** Riders saved over the set: totals, and each day (oldest first). */
+/** Riders saved over the scope: the total, and each day (oldest first). */
 export interface Saves {
   agent: number;
-  code: number;
   days: DaySaves[];
-  /** The sentence over the bars; null when either total is zero or below, and only the bars show. */
-  result: string | null;
 }
 
 /** The trace judge on one part of a run. */
@@ -337,11 +326,9 @@ export interface Verdict {
   reasons: string;
 }
 
-/** What a judged run decided: code's proposal, its move, and the titles of its reports. */
+/** What a judged run decided: its move, and the titles of its reports. */
 export interface Decided {
-  decision: "keep" | "change" | null;
   move: Move;
-  proposed: Move | null;
   reported: string[];
 }
 
@@ -419,9 +406,10 @@ export interface Scores {
   examples: Examples | null;
   grounded: Grounded | null;
   forecast: ForecastAccuracy | null;
+  /** The last Paris day ("2026-12-08") whose scores are all in; null when none is. */
+  updated_to: string | null;
 }
 
-/** The Scores view of the live set, or of replay set `label`. */
 /** The Scores view of a run set, cut to one Paris day ("2026-12-10") when `day` is given. */
 export function getScores(
   source: SourceName,
