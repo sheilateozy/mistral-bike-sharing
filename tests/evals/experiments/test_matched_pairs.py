@@ -107,6 +107,34 @@ def test_answers_are_compared_with_the_middle_one_without_an_event() -> None:
     assert not any("right" in run for run in runs if run["version"] == "no_event")
 
 
+@pytest.mark.parametrize(("usual", "right"), [(answer(1), True), (answer(0, None), None)])
+def test_a_scene_with_no_room_for_a_right_answer_is_not_counted(
+    usual: Answer, right: bool | None
+) -> None:
+    """The race's station has 3 free docks, so from no move at all, no answer is 4 bikes more."""
+    every = {(scene.name, version): [usual] * 3 for scene in SCENES for version in VERSIONS}
+    every["Crowd leaving a race", "matters"] = [answer(3, "add_bikes")] * 3
+    result = command.summary(every)
+    race = [run for run in result["runs"] if run["scene"] == "Crowd leaving a race"]
+    assert [run["right"] for run in race if run["version"] == "matters"] == [right] * 3
+    assert result["totals"]["matters"]["of"] == (15 if right else 12)
+
+
+def test_a_blocked_street_is_graded_whatever_the_usual_move_is() -> None:
+    """The right answer there is no move at all, so there's always room for it."""
+    emptied = answer(18)
+    every = {(scene.name, version): [emptied] * 3 for scene in SCENES for version in VERSIONS}
+    runs = command.summary(every)["runs"]
+    march = [run["right"] for run in runs if run.get("right_answer") == Right.BLOCKED]
+    assert march == [False] * 3
+
+
+def test_room_is_the_bikes_or_docks_left_after_the_usual_move() -> None:
+    rooms = {scene.name: scene.room(-4) for scene in SCENES}
+    assert rooms["Crowd leaving a race"] == 3 + 4
+    assert rooms["Event too small to matter"] == 35 - 4
+
+
 @pytest.mark.parametrize(("version", "allowed"), [("matters", 3), ("does_not_matter", 2)])
 def test_the_pass_marks_are_12_and_13_of_15(version: Version, allowed: int) -> None:
     good = {
