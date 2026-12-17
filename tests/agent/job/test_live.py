@@ -120,10 +120,10 @@ async def test_a_forecast_that_comes_at_20_past_is_used(
 
     assert summary.status == tables.HourStatus.OK
     assert clock.now == scene.CLOCK + 20 * MINUTE
-    assert summary.runs == {scene.FILLS: "agent", scene.SURGE: "agent", scene.BOTH: "fallback"}
+    assert summary.runs == {scene.FILLS: "agent", scene.SURGE: "agent", scene.BOTH: "failed"}
 
 
-async def test_a_run_still_going_at_35_past_is_stopped_and_gets_the_fallback(
+async def test_a_run_still_going_at_35_past_is_stopped_and_is_saved_as_failed(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory, live=True)
@@ -135,7 +135,7 @@ async def test_a_run_still_going_at_35_past_is_stopped_and_gets_the_fallback(
         models = StationModels(fail=(), hang=(scene.FILLS,))
         summary = await _live_hour(session_factory, engine, clock, models)
 
-    assert summary.runs == {scene.FILLS: "fallback", scene.SURGE: "agent", scene.BOTH: "agent"}
+    assert summary.runs == {scene.FILLS: "failed", scene.SURGE: "agent", scene.BOTH: "agent"}
     async with session_factory() as session:
         stopped = await session.scalar(
             sqlalchemy.select(tables.AgentRun).where(tables.AgentRun.station_id == scene.FILLS)
@@ -273,7 +273,7 @@ async def test_the_first_live_hour_records_no_earlier_hours(
     assert not [log for log in logs if log["event"] == "agent_hours_never_ran"]
 
 
-async def test_an_anomaly_at_a_station_with_no_forecast_gets_a_no_run_fallback(
+async def test_an_anomaly_at_a_station_with_no_forecast_is_saved_as_failed(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
     await scene.build(session_factory, live=True)
@@ -307,7 +307,7 @@ async def test_an_anomaly_at_a_station_with_no_forecast_gets_a_no_run_fallback(
     assert need.status == "no_forecast"
     assert decided is not None
     assert (decided.source, decided.agent_run_id, decided.bikes_needed, decided.direction) == (
-        "fallback",
+        "failed",
         None,
         0,
         None,

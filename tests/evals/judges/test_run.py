@@ -76,6 +76,7 @@ async def _saved_run(
     run_kind: str = "replay",
     label: str | None = LABEL,
     source: str = "agent",
+    run_status: str | None = None,
     clock: datetime.datetime = T,
     station: int | None = None,
     prompt_version: str = "station-1",
@@ -83,7 +84,7 @@ async def _saved_run(
 ) -> uuid.UUID:
     """A saved run at its own station (STATION + `run_id` by default), its hour and decision.
 
-    `source` "fallback" is a run whose answer code's move replaced. Runs of one set
+    `source` "failed" is a run that gave no answer, saved with no move. Runs of one set
     and clock share their hour. `decided` changes the decision's columns.
     """
     agent_run_id = uuid.UUID(int=run_id)
@@ -128,7 +129,7 @@ async def _saved_run(
                 label=label,
                 clock=clock,
                 finished_at=finished_at,
-                status="ok" if source == "agent" else "failed",
+                status=run_status or ("ok" if source == "agent" else "failed"),
                 messages=MESSAGES,
                 prompt_version=prompt_version,
             )
@@ -144,10 +145,10 @@ async def _saved_run(
         "agent_run_id": agent_run_id,
         "on_need_list": True,
         "anomaly_fired": False,
-        "decision": move["decision"] if agent else None,
-        "direction": move["direction"],
-        "bikes_needed": move["bikes_needed"],
-        "by_when": move["by_when"],
+        "decision": None,
+        "direction": move["direction"] if agent else None,
+        "bikes_needed": move["bikes_needed"] if agent else 0,
+        "by_when": move["by_when"] if agent else None,
         "deadline_ts": None,
         "reason": move["reason"] if agent else None,
         "reports": ANSWER["reports"] if agent else [],
@@ -225,7 +226,9 @@ async def test_a_set_skips_what_is_judged_and_runs_without_the_agents_own_answer
 ) -> None:
     fresh = await _saved_run(session_factory, 1)
     half = await _saved_run(session_factory, 2)
-    await _saved_run(session_factory, 3, source="fallback")
+    await _saved_run(session_factory, 3, source="failed")
+    # It ended well, but too late: the hour had already saved the station as failed.
+    await _saved_run(session_factory, 5, source="failed", run_status="ok")
     other = await _saved_run(session_factory, 4, label="another-label")
     found = {
         found.run.agent_run_id: found
@@ -342,8 +345,8 @@ async def test_the_live_hook_judges_the_record_it_is_handed(
         finished_at=T,
         turns=3,
         status="ok",
-        # As submitted: a keep states no move, where the saved decision holds the proposal.
-        answer=ANSWER | {"move": {"decision": "keep", "reason": "As submitted."}},
+        # As submitted, before the job saved it: the judges read the saved decision.
+        answer=ANSWER | {"move": {**ANSWER["move"], "reason": "As submitted."}},
         error=None,
         input_tokens=1,
         output_tokens=1,

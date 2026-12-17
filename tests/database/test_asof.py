@@ -181,13 +181,13 @@ INSERT INTO agent.anomalies (hour_id, clock, station_id, kind, forecast_run_id, 
 INSERT INTO agent.decisions (hour_id, clock, station_id, source, agent_run_id, on_need_list,
   anomaly_fired, decision, direction, bikes_needed, by_when, deadline_ts, reason, reports,
   saved_at) VALUES
-  ('{BEFORE_HOUR}', {C} - interval '1 hour', 1, 'fallback', NULL, true, true, NULL, 'add_bikes', 4,
+  ('{BEFORE_HOUR}', {C} - interval '1 hour', 1, 'failed', NULL, true, true, NULL, 'add_bikes', 4,
    'now', {C} - interval '1 hour', NULL, '[]', {C} - interval '46 minutes'),
-  ('{REPLAY_HOUR}', {C} - interval '1 hour', 1, 'fallback', NULL, true, true, NULL, 'add_bikes',
+  ('{REPLAY_HOUR}', {C} - interval '1 hour', 1, 'failed', NULL, true, true, NULL, 'add_bikes',
    {POISON}, 'now', '2099-01-01', 'FUTURE', '["FUTURE"]', '2099-01-01'),
-  ('{NOW_HOUR}', {C}, 2, 'fallback', NULL, true, true, NULL, 'remove_bikes', {POISON}, 'now', {C},
+  ('{NOW_HOUR}', {C}, 2, 'failed', NULL, true, true, NULL, 'remove_bikes', {POISON}, 'now', {C},
    'FUTURE: decided while the hour runs', '[]', {C} + interval '12 minutes'),
-  ('{LATER_HOUR}', {C} + interval '1 hour', 1, 'fallback', NULL, true, true, NULL, 'add_bikes',
+  ('{LATER_HOUR}', {C} + interval '1 hour', 1, 'failed', NULL, true, true, NULL, 'add_bikes',
    {POISON}, 'now', '2099-01-01', 'FUTURE', '["FUTURE"]', '2099-01-01');
 """
 

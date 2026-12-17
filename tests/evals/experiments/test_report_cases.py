@@ -8,6 +8,7 @@ import sqlalchemy.ext.asyncio
 
 from tests.evals.experiments.test_matched_pairs import HELD_OUT_FROM, answer
 from tests.support.agent_rows import HOUR, save, station_hour, station_status, utc
+from velib.evals.experiments import one_hour
 from velib.evals.experiments.report_cases import __main__ as command
 from velib.evals.experiments.report_cases import planted
 from velib.shared.models import Flow, StationHour, StationStatus
@@ -110,8 +111,8 @@ def test_the_pass_mark_is_13_of_15() -> None:
 
 
 def test_two_models_never_share_an_answer() -> None:
-    case = command.CASES[0]
-    assert command.label_of("one", case, 1) != command.label_of("two", case, 1)
+    labels = {command.label_of(name, command.CASES[0], 1) for name in one_hour.MODELS}
+    assert len(labels) == len(one_hour.MODELS) == 2
 
 
 def test_made_up_pages_are_on_sites_that_cannot_exist() -> None:

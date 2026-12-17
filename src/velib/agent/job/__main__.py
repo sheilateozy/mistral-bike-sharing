@@ -13,12 +13,13 @@ import contextlib
 import dataclasses
 import datetime
 import sys
+from collections.abc import AsyncGenerator, Callable, Sequence
 
 import sqlalchemy.ext.asyncio
 
 from velib.agent import tables
 from velib.agent.job.gathering import readers
-from velib.agent.job.run import RunSet, Tools, log_failure, run_hour
+from velib.agent.job.run import RunSet, Sessions, Tools, log_failure, run_hour
 from velib.agent.job.setup import login
 from velib.agent.job.setup import settings as settings_file
 from velib.agent.review import model
@@ -86,6 +87,51 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+@dataclasses.dataclass(frozen=True)
+class Opened:
+    """What an hour runs on: the stations, the database, and the agent's tools."""
+
+    stations: Sequence[int]
+    sessions: Sessions
+    tools: Tools
+
+
+@contextlib.asynccontextmanager
+async def open_tools(
+    published_before: Callable[[datetime.datetime], datetime.datetime | None], *, live: bool
+) -> AsyncGenerator[Opened]:
+    """Open the real model, search and database, and close them at the end.
+
+    `published_before` gives the web search's cutoff for an hour's clock. Every hour run
+    on one `Opened` shares its one query runner, so its cap on queries at once holds
+    for all of them together.
+    """
+    async with contextlib.AsyncExitStack() as cleanup:
+        review_settings = get_review_settings()
+        stations = await asyncio.to_thread(settings_file.development_stations)
+        engine = db.make_engine(DatabaseSettings().database_url)
+        cleanup.push_async_callback(engine.dispose)
+        query_engine = sql.make_query_engine(review_settings.llm_database_url.get_secret_value())
+        cleanup.push_async_callback(query_engine.dispose)
+        # Before any run: a login that can see the run set stops the hour here.
+        await login.check_query_login(query_engine)
+        exa = search.make_exa_client(review_settings.exa_api_key)
+        cleanup.push_async_callback(exa.aclose)
+        mistral = model.make_mistral_client(review_settings.mistral_api_key)
+        sessions = sqlalchemy.ext.asyncio.async_sessionmaker(engine, expire_on_commit=False)
+        yield Opened(
+            stations=stations,
+            sessions=sessions,
+            tools=Tools(
+                model=model.MistralChatModel(mistral),
+                queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
+                search_for=lambda clock: search.ExaSearch(exa, published_before(clock)),
+                # Live runs are judged as each answer is saved; replays by command.
+                judge_run=judges.live_hook(sessions, make_asker) if live else None,
+            ),
+        )
+
+
 async def _main(asked: Plan) -> int:
     """Wire the real model, search and database together, and run the hour.
 
@@ -94,32 +140,12 @@ async def _main(asked: Plan) -> int:
     settings or database error can hold an address or a key.
     """
     try:
-        async with contextlib.AsyncExitStack() as cleanup:
-            review_settings = get_review_settings()
-            stations = await asyncio.to_thread(settings_file.development_stations)
-            engine = db.make_engine(DatabaseSettings().database_url)
-            cleanup.push_async_callback(engine.dispose)
-            query_engine = sql.make_query_engine(
-                review_settings.llm_database_url.get_secret_value()
-            )
-            cleanup.push_async_callback(query_engine.dispose)
-            # Before any run: a login that can see the run set stops the hour here.
-            await login.check_query_login(query_engine)
-            exa = search.make_exa_client(review_settings.exa_api_key)
-            cleanup.push_async_callback(exa.aclose)
-            mistral = model.make_mistral_client(review_settings.mistral_api_key)
-            sessions = sqlalchemy.ext.asyncio.async_sessionmaker(engine, expire_on_commit=False)
+        async with open_tools(lambda _clock: asked.published_before, live=asked.live) as opened:
             await run_hour(
                 asked.clock,
-                stations=stations,
-                sessions=sessions,
-                tools=Tools(
-                    model=model.MistralChatModel(mistral),
-                    queries=sql.QueryRunner(query_engine, LLM_SCHEMAS),
-                    search_for=lambda _clock: search.ExaSearch(exa, asked.published_before),
-                    # Live runs are judged as each answer is saved; replays by command.
-                    judge_run=judges.live_hook(sessions, make_asker) if asked.live else None,
-                ),
+                stations=opened.stations,
+                sessions=opened.sessions,
+                tools=opened.tools,
                 run_set=asked.run_set,
                 now=_now,
                 wait=asked.live,

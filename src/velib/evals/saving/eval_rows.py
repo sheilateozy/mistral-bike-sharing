@@ -20,7 +20,7 @@ from velib.evals.judges.grounding import CHECK_MODEL, PROMPT_VERSION, Grounding
 from velib.evals.judges.saved_runs import SavedRun
 from velib.evals.judges.trace_judge import PROMPT_VERSION as JUDGE_PROMPT_VERSION
 from velib.evals.judges.trace_judge import Judgement, without_labels
-from velib.evals.moves import report, score
+from velib.evals.moves import score
 from velib.evals.moves.report import Row
 
 type Metric = Literal[
@@ -161,18 +161,13 @@ def day_saves_so_far(hours: Sequence[Row], run_set: RunSet) -> list[EvalRow]:
     return rows
 
 
-def _by_day(days: Sequence[Row], fill: str) -> dict[str, tuple[float, float]]:
-    """Riders the agent and code saved against no move per day, at one estimate, over the stations scored."""
-    found: dict[str, tuple[float, float]] = {}
+def _by_day(days: Sequence[Row], fill: str) -> dict[str, float]:
+    """Riders the agent saved against no move per day, at one estimate, over the stations scored."""
+    found: dict[str, float] = collections.defaultdict(float)
     for row in days:
         if row["fill"] != fill or not row["scored"]:
             continue
-        agent, code = found.get(row["paris_date"], (0.0, 0.0))
-        no_move = float(row["no_move"])
-        found[row["paris_date"]] = (
-            agent + no_move - float(row["agent"]),
-            code + no_move - float(row["code"]),
-        )
+        found[row["paris_date"]] += float(row["no_move"]) - float(row["agent"])
     return found
 
 
@@ -181,13 +176,11 @@ def day_saves(
     run_set: RunSet,
     hours: Mapping[str, int],
 ) -> list[EvalRow]:
-    """For each day: the riders the agent's advice saved over the whole day, with code's beside it.
+    """For each day: the riders the agent's advice saved over the whole day.
 
     `days` are the whole-day replay's rows (`whole_day.csv`); only the main estimate is
-    read. Details: `code`, riders code alone saved; `no_move`, riders turned away with
-    no move at all; `hours`, the hours the set ran that day
-    (code alone and the agent are both scored on those hours only, so a missed hour is
-    filled on neither side); `unscored_hours`, the station-hours the replay left out.
+    read. Details: `no_move`, riders turned away with no move at all; `hours`, the hours
+    the set ran that day; `unscored_hours`, the station-hours the replay left out.
     """
     left_out: dict[str, int] = collections.Counter()
     turned_away: dict[str, float] = collections.defaultdict(float)
@@ -206,49 +199,40 @@ def day_saves(
             run_set.label,
             agent,
             {
-                "code": code,
                 "no_move": turned_away[paris_date],
                 "unscored_hours": left_out[paris_date],
                 "hours": hours.get(paris_date, 0),
             },
             paris_day=datetime.date.fromisoformat(paris_date),
         )
-        for paris_date, (agent, code) in sorted(_by_day(days, _MAIN).items())
+        for paris_date, agent in sorted(_by_day(days, _MAIN).items())
     ]
 
 
 def period_saves(days: Sequence[Row], run_set: RunSet, *, hours: int) -> EvalRow:
-    """The agent's total over the run set's days, with code's, the range and the days won.
+    """The agent's total over the run set's days, and its range.
 
-    `hours` is the number of hours the set ran on those days, on which both are scored.
+    `hours` is the number of hours the set ran on those days.
 
     Days are those the main estimate scored. `low` and `high` are the 95% range of the
     agent's total from resampling whole days (None under 5 days). `at_half` and
-    `at_one_and_half` are the agent's total with the hidden-rider estimate halved and raised by half. Days won,
-    lost and tied compare the agent with code, day by day.
+    `at_one_and_half` are the agent's total with the hidden-rider estimate halved and raised by half.
     """
     main = _by_day(days, _MAIN)
-    span = stats.resampled_range(
-        [agent for agent, _ in main.values()], lambda picked: float(sum(picked))
-    )
-    signs = collections.Counter(report.sign(agent - code) for agent, code in main.values())
+    span = stats.resampled_range(list(main.values()), lambda picked: float(sum(picked)))
     # The other estimates play the same slices, so they score the same days as the main one.
-    at = lambda fill: sum(agent for agent, _ in _by_day(days, fill).values())
+    at = lambda fill: sum(_by_day(days, fill).values())
     return EvalRow(
         "period_saves",
         run_set.run_kind,
         run_set.label,
-        sum(agent for agent, _ in main.values()),
+        float(sum(main.values())),
         {
-            "code": sum(code for _, code in main.values()),
             "low": span[0] if span else None,
             "high": span[1] if span else None,
             "at_half": at(_HALF),
             "at_one_and_half": at(_ONE_AND_HALF),
             "days": len(main),
-            "days_won": signs[1],
-            "days_lost": signs[-1],
-            "days_tied": signs[0],
             "hours": hours,
         },
     )

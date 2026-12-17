@@ -74,7 +74,6 @@ MESSAGES: list[dict[str, Any]] = [
 
 ANSWER: dict[str, Any] = {
     "move": {
-        "decision": "change",
         "direction": "add_bikes",
         "bikes_needed": 4,
         "by_when": "now",
@@ -255,7 +254,7 @@ async def test_each_step_is_priced_on_its_own_model() -> None:
 
 
 async def test_a_run_with_no_claims_has_no_share_but_keeps_its_row() -> None:
-    keep = "Keep code's move."
+    keep = "Add the 4 bikes the forecast calls for."
     answer = {**ANSWER, "move": {**ANSWER["move"], "reason": keep}, "reports": []}
     fake = _Fake({keep: Claims(claims=[])})
 

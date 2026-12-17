@@ -1,42 +1,40 @@
-"""The move the job saves: from an accepted answer, from code alone, and its deadline."""
+"""The move the job saves: from an accepted answer, from a failed run, and its deadline."""
 
 import datetime
 from typing import Any
 
 import pytest
 
-from tests.agent.review.station.factories import CLOCK, anomaly_facts, station_facts
+from tests.agent.review.station.factories import CLOCK, station_facts
 from velib.agent.review.station.answer import (
+    FAILED_MOVE,
     DecisionAnswer,
-    Move,
     deadline_of,
-    fallback_move,
     final_move,
     strip_citations,
 )
 from velib.agent.review.station.task import StationTask
 
-FACTS = station_facts()  # code proposes taking 6 away by 15:00
+FACTS = station_facts()
 
 
 def answer(
     reports: list[dict[str, Any]] | None = None, note: str | None = None, **move: Any
 ) -> DecisionAnswer:
     """An answer checked by this run's own answer model."""
-    fields = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
+    fields = {"direction": "remove_bikes", "bikes_needed": 9, "by_when": "15:00"}
     fields |= {"reason": "Nothing nearby [context]."} | move
     return StationTask(FACTS).answer_type.model_validate(
         {"move": fields, "reports": reports or [], "note_for_next_run": note}
     )
 
 
-def test_a_keep_saves_codes_proposal_with_the_agents_reason_and_reports() -> None:
+def test_the_agents_own_move_is_saved_with_its_reason_and_reports() -> None:
     report = {"kind": "station_fault", "reason": "Its count is frozen [q1]."}
-    saved = final_move(FACTS, answer([report], note="No strike today [w1]."))
+    saved = final_move(answer([report], note="No strike today [w1]."))
     assert saved.model_dump() == {
-        "decision": "keep",
         "direction": "remove_bikes",
-        "bikes_needed": 6,
+        "bikes_needed": 9,
         "by_when": "15:00",
         "reason": "Nothing nearby [context].",
         "reports": [report],
@@ -45,66 +43,21 @@ def test_a_keep_saves_codes_proposal_with_the_agents_reason_and_reports() -> Non
     }
 
 
-def test_a_keep_that_repeats_the_proposal_saves_the_proposal() -> None:
-    repeated = answer(direction="remove_bikes", bikes_needed=6, by_when="15:00")
-    assert final_move(FACTS, repeated) == final_move(FACTS, answer())
-
-
-def test_a_change_saves_the_agents_own_move() -> None:
-    saved = final_move(
-        FACTS,
-        answer(decision="change", direction="remove_bikes", bikes_needed=9, by_when="now"),
-    )
-    assert (saved.decision, saved.direction, saved.bikes_needed, saved.by_when) == (
-        "change",
-        "remove_bikes",
-        9,
-        "now",
-    )
-
-
-def test_a_change_to_zero_bikes_saves_no_direction_and_no_deadline() -> None:
-    saved = final_move(
-        FACTS,
-        answer(decision="change", direction="remove_bikes", bikes_needed=0, by_when="14:00"),
-    )
+def test_no_bikes_saves_no_direction_and_no_deadline() -> None:
+    saved = final_move(answer(bikes_needed=0))
     assert (saved.bikes_needed, saved.direction, saved.by_when) == (0, None, None)
 
 
-def test_a_keep_of_a_proposal_of_zero_bikes_saves_no_direction() -> None:
-    facts = station_facts(proposal={"direction": "add_bikes", "bikes_needed": 0, "by_when": None})
-    assert (final_move(facts, answer()).direction, final_move(facts, answer()).by_when) == (
-        None,
-        None,
-    )
-
-
-def test_a_change_with_no_number_cannot_be_saved() -> None:
-    with pytest.raises(ValueError, match="no bikes_needed did not pass the checks"):
-        final_move(FACTS, answer(decision="change"))
-
-
-def test_the_fallback_is_codes_proposal_with_nothing_from_the_agent() -> None:
-    assert fallback_move(FACTS) == Move(
-        decision=None,
-        direction="remove_bikes",
-        bikes_needed=6,
-        by_when="15:00",
-        reason=None,
-        reports=[],
-        note_for_next_run=None,
-        source="fallback",
-    )
-
-
-def test_the_fallback_for_an_anomaly_only_station_is_no_move() -> None:
-    saved = fallback_move(anomaly_facts())
-    assert (saved.direction, saved.bikes_needed, saved.by_when, saved.source) == (
-        None,
-        0,
-        None,
-        "fallback",
-    )
+def test_a_failed_run_moves_no_bikes_and_says_nothing() -> None:
+    assert FAILED_MOVE.model_dump() == {
+        "direction": None,
+        "bikes_needed": 0,
+        "by_when": None,
+        "reason": None,
+        "reports": [],
+        "note_for_next_run": None,
+        "source": "failed",
+    }
 
 
 @pytest.mark.parametrize(
@@ -165,4 +118,4 @@ def test_strip_citations_takes_out_every_label_and_tidies_the_spaces(
     ],
 )
 def test_the_note_is_saved_without_its_labels(note: str | None, saved: str | None) -> None:
-    assert final_move(FACTS, answer(note=note)).note_for_next_run == saved
+    assert final_move(answer(note=note)).note_for_next_run == saved

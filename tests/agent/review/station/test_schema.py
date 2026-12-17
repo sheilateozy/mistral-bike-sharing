@@ -39,12 +39,11 @@ def test_the_schema_has_the_verified_shape_for_a_need_list_station() -> None:
     assert "At most 150 words" in note["description"]
     assert "operator" not in note["description"]
     assert (move["type"], move["additionalProperties"]) == ("object", False)
-    assert move["required"] == ["decision", "direction", "bikes_needed", "by_when", "reason"]
+    assert move["required"] == ["direction", "bikes_needed", "by_when", "reason"]
     props = move["properties"]
-    assert (props["decision"]["type"], props["decision"]["enum"]) == ("string", ["keep", "change"])
     assert props["direction"]["type"] == ["string", "null"]
     assert props["direction"]["enum"] == ["add_bikes", "remove_bikes", None]
-    assert props["bikes_needed"]["type"] == ["integer", "null"]
+    assert props["bikes_needed"]["type"] == "integer"
     assert (props["bikes_needed"]["minimum"], props["bikes_needed"]["maximum"]) == (0, 18)
     assert props["by_when"]["type"] == ["string", "null"]
     assert props["by_when"]["enum"] == ["now", "14:00", "15:00", "16:00", None]
@@ -66,15 +65,6 @@ def test_every_field_has_a_description() -> None:
     others = [schema["properties"]["reports"], schema["properties"]["note_for_next_run"]]
     for field in [*move.values(), *report.values(), *others]:
         assert len(field["description"]) > 20
-
-
-def test_the_tool_and_the_three_move_fields_say_to_leave_them_null_with_keep() -> None:
-    function = StationTask(station_facts()).final_tool["function"]
-    move = function["parameters"]["properties"]["move"]["properties"]
-    said = "With keep, leave direction, bikes_needed and by_when null; the proposed move is filled in for you."
-    assert said in function["description"]
-    for field in ("direction", "bikes_needed", "by_when"):
-        assert said in move[field]["description"]
 
 
 def test_an_anomaly_run_adds_the_anomaly_kinds_and_needs_a_report() -> None:
@@ -100,7 +90,7 @@ def test_the_by_when_choices_come_from_the_run() -> None:
 
 def submitted(task: StationTask, reports: list[dict[str, Any]] | None = None, **move: Any) -> Any:
     """`task`'s answer model applied to one answer."""
-    fields = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
+    fields: dict[str, Any] = {"direction": None, "bikes_needed": 0, "by_when": None}
     fields |= {"reason": "Fine [context]."} | move
     return task.answer_type.model_validate(
         {"move": fields, "reports": reports or [], "note_for_next_run": None}
@@ -112,7 +102,6 @@ def test_a_good_answer_passes_and_keeps_its_values() -> None:
     answer = submitted(
         task,
         [{"kind": "other", "reason": "A note [q1]."}],
-        decision="change",
         direction="add_bikes",
         bikes_needed=2,
         by_when="16:00",
@@ -129,7 +118,8 @@ def test_a_good_answer_passes_and_keeps_its_values() -> None:
     [
         ({"by_when": "17:00"}, None),  # not one of this run's hours
         ({"direction": "both"}, None),
-        ({"decision": "maybe"}, None),
+        ({"decision": "keep"}, None),  # there is nothing to keep
+        ({"bikes_needed": None}, None),  # no move is 0
         ({"bikes_needed": 19}, None),  # above the room on the bigger side, 18
         ({"bikes_needed": -1}, None),
         ({"bikes_needed": "3"}, None),  # text is not a number
@@ -154,7 +144,7 @@ def test_a_field_left_out_of_the_move_is_refused() -> None:
     task = StationTask(station_facts())
     with pytest.raises(pydantic.ValidationError, match="by_when"):
         task.answer_type.model_validate(
-            {"move": {"decision": "keep", "direction": None, "bikes_needed": None,
+            {"move": {"direction": None, "bikes_needed": 0,
                       "reason": "x"}, "reports": [], "note_for_next_run": None}
         )  # fmt: skip
 

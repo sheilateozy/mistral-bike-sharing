@@ -27,6 +27,7 @@ backend.hcl
 
 # The real deploy settings, written by scripts/release/deploy.sh from `terraform output`
 deploy/overlays/live/
+deploy/overlays/live-agent-job/
 # and the forecast back-fill's, written by scripts/release/forecast_backfill.sh
 deploy/overlays/live-forecast-backfill/
 deploy/overlays/live-forecast-hourly/

@@ -12,7 +12,6 @@ from typing import Annotated, Any, Literal
 
 import pydantic
 
-from velib.agent import tables
 from velib.agent.tables import (
     AgentRunStatus,
     AnomalyKind,
@@ -56,7 +55,7 @@ class Display(enum.StrEnum):
     """How a station shows in one hour.
 
     `card` is a station with something for the operator to read: a move of bikes, a
-    report a person acts on, an anomaly sent to the agent, or code's move while its
+    report a person acts on, an anomaly sent to the agent, or a listed station while its
     run is pending. `checked` is a station that ran and left nothing to read: it shows
     no card. `none` is a station with no run and nothing listed.
     """
@@ -207,15 +206,6 @@ class Move(pydantic.BaseModel):
     by_when: str | None
 
 
-class Proposal(pydantic.BaseModel):
-    """Code's own proposal for a station on the need list."""
-
-    rank: int
-    move: Move
-    # The chance the station fills or empties within 3 hours.
-    chance: float
-
-
 class Anomaly(pydantic.BaseModel):
     """A station whose trips left the forecast's range over the last 3 hours."""
 
@@ -229,10 +219,9 @@ class Anomaly(pydantic.BaseModel):
 
 
 class Decision(pydantic.BaseModel):
-    """What was saved for a station in an hour: by the agent, or code's move as a fallback."""
+    """What was saved for a station in an hour: by the agent, or no move when its run failed."""
 
     source: DecisionSource
-    decision: tables.Decision | None
     move: Move
     reason: list[Passage]
     reports: list[Report]
@@ -250,7 +239,8 @@ class StationHour(pydantic.BaseModel):
 
     station_id: int
     display: Display
-    proposal: Proposal | None
+    # Its place on the hour's need list, from 1; None when code didn't list it.
+    rank: int | None
     anomaly: Anomaly | None
     decision: Decision | None
 
@@ -297,12 +287,10 @@ class RunSettings(pydantic.BaseModel):
 class SubmittedAnswer(pydantic.BaseModel):
     """One answer the agent sent with its final tool, accepted or refused, read like a decision.
 
-    `move` is None for a keep, which is sent with an empty move by design: the move is
-    code's proposal. Reasons and the note are cut into cited passages.
+    Reasons and the note are cut into cited passages.
     """
 
-    decision: tables.Decision | None
-    move: Move | None
+    move: Move
     reason: list[Passage]
     reports: list[Report]
     note_for_next_run: list[Passage]
@@ -394,9 +382,6 @@ class Trace(pydantic.BaseModel):
     # The note this run was given by the station's previous run, if any.
     given_note: GivenNote | None
     # Eval results (grounding, the trace judge) will go here; not built yet.
-    # Code's own proposal for this station and hour, when code listed it: what a
-    # "keep" kept, and what a "change" changed.
-    proposal: Proposal | None
     # The station's nearest runs before and after this one in the same run set.
     previous_run: uuid.UUID | None
     next_run: uuid.UUID | None
@@ -406,41 +391,33 @@ class Trace(pydantic.BaseModel):
     evals: None = None
 
 
-# --- The Scores view: one run set's score rows (agent.evals) and the agent's changes ---
+# --- The Scores view: one run set's score rows (agent.evals) and what the agent decided ---
 
 
 class DaySaves(pydantic.BaseModel):
-    """One day's riders saved: with the agent's advice, and with code alone."""
+    """One day's riders saved with the agent's moves."""
 
     paris_day: datetime.date
     agent: float
-    code: float
 
 
 class Saves(pydantic.BaseModel):
-    """Riders saved over the set: the totals, and each day (oldest first).
+    """Riders saved over the set: the total, and each day (oldest first).
 
     `days` is empty when the set has only its period row.
     """
 
     agent: float
-    code: float
     days: list[DaySaves]
-    # The box's sentence, such as "The agent saved 6% more riders than the forecast
-    # alone."; None when either total is zero or below, and only the bars show.
-    result: str | None
 
 
 class Decided(pydantic.BaseModel):
     """What a judged run decided, as the Scores view's examples say it.
 
-    `proposed` is code's move for the station that hour, None when code listed none;
     `reported` names each report the run filed by its kind's title.
     """
 
-    decision: tables.Decision | None
     move: Move
-    proposed: Move | None
     reported: list[str]
 
 
@@ -532,6 +509,8 @@ class Scores(pydantic.BaseModel):
 
     run_kind: RunKind
     label: str | None
+    # The newest Paris day the set has scores for; None before its first whole day.
+    updated_to: datetime.date | None
     saves: Saves | None
     sound: list[Judged] | None
     examples: Examples | None

@@ -7,6 +7,7 @@ keeps the calculation's move; the agent with none moves no bikes.
 """
 
 import asyncio
+import dataclasses
 import datetime
 import json
 import pathlib
@@ -22,7 +23,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from tests.agent.job import scene
-from tests.agent.job.models import KEEP, StationModels
+from tests.agent.job.models import StationModels
 from tests.agent.review.fakes import ListedSearch, call, pages, says
 from tests.evals.moves.test_score import _save_hours
 from tests.support.agent_rows import save, station_hour
@@ -33,12 +34,13 @@ from velib.agent.review.config import ReviewSettings
 from velib.agent.review.station import prompt
 from velib.agent.review.tools import sql
 from velib.evals.experiments import cases, one_hour
-from velib.evals.experiments.no_proposal import __main__ as command
-from velib.evals.experiments.no_proposal import task as no_proposal
+from velib.evals.experiments.proposal import __main__ as command
+from velib.evals.experiments.proposal import task as proposal
 
 type Sessions = sqlalchemy.ext.asyncio.async_sessionmaker[sqlalchemy.ext.asyncio.AsyncSession]
 
-CASE = cases.Case(scene.BOTH, scene.CLOCK.date())
+DAY = scene.CLOCK.date()
+KEEP = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
 NO_MOVE = {"direction": None, "bikes_needed": 0, "by_when": None}
 
 
@@ -88,30 +90,40 @@ async def one_hour_case(session_factory: Sessions, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(cases.score, "day_hour_ends", lambda _day: [scene.CLOCK + cases.score.HOUR])
     await scene.build(session_factory)
     end = scene.CLOCK + cases.score.HOUR
-    await _save_hours(session_factory, [station_hour(CASE.station_id, end, pickups=8, bikes=0)])
+    await _save_hours(session_factory, [station_hour(scene.BOTH, end, pickups=8, bikes=0)])
 
 
 @pytest.mark.usefixtures("one_hour_case")
 async def test_each_label_finishes_and_scores_on_its_own_runs(
     session_factory: Sessions, engine: sqlalchemy.ext.asyncio.AsyncEngine
 ) -> None:
-    """The run "kept" ends well; "failed" ends on the fallback, which must neither finish it
+    """The run "kept" ends well; "failed" ends on a failed run, which must neither finish it
     nor reach the score of "kept"."""
-    await cases.run_case(
-        session_factory, CASE, label="kept", tools=tools_of(EitherAgent(), engine), now=now
+    await cases.run_day(
+        session_factory,
+        DAY,
+        [scene.BOTH],
+        label="kept",
+        tools=tools_of(EitherAgent(), engine),
+        now=now,
     )
     with pytest.raises(RuntimeError, match="kept failing"):
-        await cases.run_case(
-            session_factory, CASE, label="failed", tools=tools_of(StationModels(), engine), now=now
+        await cases.run_day(
+            session_factory,
+            DAY,
+            [scene.BOTH],
+            label="failed",
+            tools=tools_of(StationModels(), engine),
+            now=now,
         )
 
-    kept = await cases.score_case(session_factory, CASE, label="kept")
-    # The calculation adds bikes in time for every rider; the agent kept its move.
-    assert kept == cases.CaseScore(runs=1, no_move=5, turned_away={"code": 0, "agent": 0})
+    kept = await cases.score_day(session_factory, DAY, [scene.BOTH], label="kept")
+    # `EitherAgent` is given no proposal here, so it moves no bikes: all 5 are turned away.
+    assert (kept.runs, kept.no_move, kept.saved) == (1, 5, 0)
 
     chat = EitherAgent()
-    await cases.run_case(
-        session_factory, CASE, label="failed", tools=tools_of(chat, engine), now=now
+    await cases.run_day(
+        session_factory, DAY, [scene.BOTH], label="failed", tools=tools_of(chat, engine), now=now
     )
     assert chat.calls == 1
 
@@ -120,7 +132,7 @@ async def test_each_label_finishes_and_scores_on_its_own_runs(
 def experiment(
     one_hour_case: None, database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> list[str]:
-    """The command on the test database, its one case BOTH's, its model `EitherAgent`.
+    """The command on the test database, its one station BOTH, its model `EitherAgent`.
 
     Gives the keys the Mistral client was built with. Claude can't be reached.
     """
@@ -150,15 +162,19 @@ def experiment(
     monkeypatch.setattr(one_hour.model, "make_mistral_client", mistral_client)
     monkeypatch.setattr(one_hour.model, "MistralChatModel", lambda _client: chat)
     monkeypatch.setattr(anthropic, "AsyncAnthropic", no_claude)
-    monkeypatch.setattr(command, "CASES", (CASE,))
+    monkeypatch.setattr(command, "DAYS", (DAY,))
+    monkeypatch.setattr(command, "development_stations", lambda: [scene.BOTH])
     return built
 
 
-async def test_both_agents_run_each_repeat_on_the_agents_own_model_and_are_scored(
-    experiment: list[str], session_factory: Sessions, tmp_path: pathlib.Path
+async def test_both_agents_run_the_day_on_the_agents_own_model_and_are_scored(
+    experiment: list[str],
+    session_factory: Sessions,
+    engine: sqlalchemy.ext.asyncio.AsyncEngine,
+    tmp_path: pathlib.Path,
 ) -> None:
     out = tmp_path / "results.json"
-    await asyncio.to_thread(command.main, ["--out", str(out), "--repeats", "2", "--at-once", "1"])
+    await asyncio.to_thread(command.main, ["--out", str(out)])
 
     assert experiment == ["mistral-test-key"]
     async with session_factory() as session:
@@ -166,21 +182,33 @@ async def test_both_agents_run_each_repeat_on_the_agents_own_model_and_are_score
             sqlalchemy.select(tables.AgentRun.label, tables.AgentRun.prompt_version)
         )
         versions = dict(found.all())
-    station = CASE.station_id
     assert versions == {
-        f"with_proposal-1-{station}": prompt.PROMPT_VERSION,
-        f"with_proposal-2-{station}": prompt.PROMPT_VERSION,
-        f"no_proposal-1-{station}": no_proposal.VERSION,
-        f"no_proposal-2-{station}": no_proposal.VERSION,
+        f"with_proposal-{DAY}": proposal.VERSION,
+        f"choosing_alone-{DAY}": prompt.PROMPT_VERSION,
     }
 
     results = json.loads(out.read_text())
-    assert results["model"] == model.MODEL
-    assert results["calculation_total"] == 5
-    agents = results["agents"]
-    assert agents["with_proposal"]["saved_by_case"] == [[5, 5]]
-    assert agents["no_proposal"]["saved_by_case"] == [[0, 0]]
-    assert agents["no_proposal"]["runs_by_case"] == [[1, 1]]
+    assert results["turned_away_with_no_moves"] == 5
+    # The calculation adds bikes in time for every rider; the other agent moves none.
+    with_proposal, alone = results["with_proposal"], results["choosing_alone"]
+    assert (with_proposal["saved"], with_proposal["kept"], with_proposal["runs"]) == (5, 1, 1)
+    assert (alone["saved"], alone["runs"]) == (0, 1)
+
+    # An hour run again leaves its first run behind, which counts nowhere. Scoring again
+    # runs nothing and reads the same.
+    await cases.run_one_hour(
+        session_factory,
+        scene.CLOCK,
+        [scene.BOTH],
+        label=f"with_proposal-{DAY}",
+        tools=dataclasses.replace(
+            tools_of(EitherAgent(), engine), task=command.AGENTS["with_proposal"]
+        ),
+        now=now,
+    )
+    await asyncio.to_thread(command.main, ["--out", str(out), "--score-only"])
+    assert json.loads(out.read_text()) == results
+    assert experiment == ["mistral-test-key"]
 
 
 async def test_the_command_refuses_a_database_with_live_hours(

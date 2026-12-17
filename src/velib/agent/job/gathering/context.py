@@ -60,15 +60,6 @@ def by_when_choices(clock: datetime.datetime) -> list[str]:
     return [paris_start(clock + step * HOUR) for step in range(1, STEPS + 1)]
 
 
-def by_when_label(clock: datetime.datetime, by_when_step: int | None) -> str | None:
-    """ "now" for step 0, else the Paris start time of that step's hour; None for no deadline."""
-    if by_when_step is None:
-        return None
-    if by_when_step == 0:
-        return "now"
-    return by_when_choices(clock)[by_when_step - 1]
-
-
 def _three(
     levels: Mapping[decimal.Decimal, float], which: tuple[decimal.Decimal, ...]
 ) -> facts.ThreeLevels:
@@ -85,17 +76,6 @@ def _usual(
     if day is None:
         return None
     return usual.get((station_id, day.paris_hour, day.working_day))
-
-
-def proposal(clock: datetime.datetime, need: needs.Need | None) -> facts.Proposal:
-    """Code's proposal for the run: the need list's move, or "no move" for an anomaly-only station."""
-    if need is None or need.direction is None or need.bikes_needed is None:
-        return facts.Proposal(direction=None, bikes_needed=0, by_when=None)
-    return facts.Proposal(
-        direction=need.direction,
-        bikes_needed=need.bikes_needed,
-        by_when=by_when_label(clock, need.by_when_step) if need.bikes_needed > 0 else None,
-    )
 
 
 def anomaly_facts(
@@ -152,8 +132,8 @@ def station_facts(
     """Everything one station's run is told at the start.
 
     `need` is what code worked out for the station even when it is not on the
-    list (an anomaly-only station), for its chances and forecast; its proposal is
-    then "no move". `row` is the station's row ending at the clock, with a reading.
+    list (an anomaly-only station), for its chances and forecast. `row` is the station's
+    row ending at the clock, with a reading.
     `place` is the station's row in `public.stations`, None when it has none.
     """
     forecast = levels[station_id]
@@ -195,7 +175,6 @@ def station_facts(
         arrondissement=arrondissement(place.station_code) if place is not None else None,
         bikes_now=need.bikes_now or 0,
         docks=need.docks or 0,
-        proposal=proposal(clock, need) if on_need_list else proposal(clock, None),
         steps=steps,
         state=facts.StationState(
             renting=row.is_renting,

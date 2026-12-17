@@ -10,7 +10,8 @@ Everything that tests this system. Each folder answers one question.
 | `saving/` | No question: the table the scores are saved in, and the code that writes them after each hour. |
 | `experiments/` | One-off tests of a design choice. Nothing here runs with the hourly job. |
 
-The first four run on every run of the agent. `stats.py` is shared by them.
+The first four run on every run of the agent. `stats.py` is shared by them. `days.py` runs past
+days through the hourly job's own code, at the same time, and scores each as it ends.
 
 ## Experiments
 
@@ -18,14 +19,14 @@ Each experiment has its own folder:
 
 | Folder | Question |
 |---|---|
-| `no_proposal/` | Does the agent do better starting from the calculation's proposed move, or choosing alone? |
-| `matched_pairs/` | Does the agent change the move when an event matters, and keep it when it doesn't? One fact on made-up pages differs. |
+| `proposal/` | Does the agent do better choosing the move alone, or keeping or changing a move the old calculation proposes? |
+| `matched_pairs/` | Does the agent leave the station with more or fewer bikes when an event matters, and about the same when it doesn't? Both are compared with its move without an event. |
 | `report_cases/` | Does the agent report what the operator must act on, and nothing else? One fault is planted. |
 
 Four files are shared by them:
 
-- `cases.py` runs a version of the agent on one station's whole day, then counts the riders
-  its moves saved.
+- `cases.py` runs a version of the agent on whole days, then counts the riders its moves
+  saved.
 - `one_hour.py` asks the agent about one station at one hour, and reads back its answer. It
   also opens the database, the model and the web search.
 - `made_up_pages.py` puts made-up web pages before a search's real results.

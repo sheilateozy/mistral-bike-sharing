@@ -14,7 +14,7 @@
 # Retries are Kubernetes's, not the code's: a pod that exits with an error, or
 # whose machine dies, is replaced by a new pod that runs the hour from the start
 # (a rerun replaces that clock's rows). The code stops its own agent runs at 35
-# past and saves code's proposal for any still going. The whole Job, retries
+# past and saves any still going as failed, with no move. The whole Job, retries
 # included, is stopped at 40 past (32 minutes after it starts): 36 past as before,
 # plus the score write's 3 minutes and a minute of room.
 #

@@ -20,7 +20,7 @@ from velib.agent.review.tools import specs as tools
 from velib.evals.experiments.claude_model import ClaudeChatModel
 
 THINKING = {"type": "thinking", "thinking": "", "signature": "c2ln"}
-KEEP = {"decision": "keep", "direction": None, "bikes_needed": None, "by_when": None}
+NO_MOVE = {"direction": None, "bikes_needed": 0, "by_when": None}
 
 
 def reply(stop_reason: str, *blocks: dict[str, Any]) -> anthropic.types.Message:
@@ -84,7 +84,7 @@ async def test_a_whole_run_goes_through_with_claudes_own_blocks_sent_back_unchan
         use("b", tools.WEB_SEARCH, query="Strikes", objective="Find strikes."),
     )
     answer = {
-        "move": KEEP | {"reason": "Nearly full [context]."},
+        "move": NO_MOVE | {"reason": "Nearly full [context]."},
         "reports": [],
         "note_for_next_run": None,
     }

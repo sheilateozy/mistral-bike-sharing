@@ -17,7 +17,7 @@ from velib.agent.review.tools import specs as tools
 
 # Saved with every run. Change it whenever `instructions.md`, `query_data_tool.md` or
 # this code changes, so runs made under different instructions can be told apart.
-PROMPT_VERSION: Final = "station-2026-12-17.26"
+PROMPT_VERSION: Final = "station-2026-12-17.27"
 
 # An anomaly-only block, with the blank line after it.
 _ANOMALY_BLOCK: Final = re.compile(r"<!-- anomaly -->\n.*?<!-- /anomaly -->\n(?:\n)?", re.DOTALL)

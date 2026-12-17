@@ -76,7 +76,7 @@ esac""",
     ]
 
 
-def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_scores_and_judges(
+def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_judges_and_scores(
     tmp_path: pathlib.Path,
 ) -> None:
     result, jobs = start(tmp_path, "agent", "2026-12-08")
@@ -112,8 +112,8 @@ def test_the_agent_day_is_the_live_pod_with_the_days_24_hours_then_scores_and_ju
     assert ran == [
         *(f"-m velib.agent.job --replay {label} --clock {hour}" for hour in hours),
         # This day's rows only: the live set's are never written again.
-        f"-m velib.evals --write-scores --label {label}",
         f"-m velib.evals --judge --label {label}",
+        f"-m velib.evals --write-scores --label {label}",
     ]
 
     # A failed hour stops the day: no more paid runs on top of it.
@@ -149,7 +149,37 @@ def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
     _, jobs = start(tmp_path, "agent", "2026-12-08", "22")
 
     command = jobs[-1]["spec"]["template"]["spec"]["containers"][0]["command"]
-    assert command[-2:] == ["2026-12-08T21:00Z", "2026-12-08T22:00Z"]
+    assert command[-3:] == ["2026-12-08T21:00Z", "2026-12-08T22:00Z", "score"]
+
+
+def test_the_week_is_one_pod_for_the_seven_days_off_the_live_forecasts_machine(
+    tmp_path: pathlib.Path,
+) -> None:
+    result, jobs = start(tmp_path, "week")
+
+    assert result.returncode == 0, result.stderr
+    check, job = jobs
+    checked = check["spec"]["template"]["spec"]["containers"][0]["command"]
+    assert checked[-3::2] == ["2026-12-04T19:00Z", "2026-12-11T22:00Z"]
+    pod = job["spec"]["template"]["spec"]
+    live_pod = live("agent-job")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    agent = live_pod["containers"][0]
+    days = [f"2026-12-{day:02d}" for day in range(5, 12)]
+    agent["command"] = ["python", "-m", "velib.evals.days", "--label", "dev-v2", *days]
+    for kind in ("requests", "limits"):
+        agent["resources"][kind] |= {"cpu": "1", "memory": "2Gi"}
+    # The live forecast's machine has no room for a whole CPU.
+    del live_pod["nodeSelector"]
+    assert pod == live_pod
+    assert job["spec"]["backoffLimit"] == 0
+
+
+def test_the_week_never_starts_without_every_forecast(tmp_path: pathlib.Path) -> None:
+    result, jobs = start(tmp_path, "week", checks=(f"missing 2026-12-08T10:00Z\n{ALL_SAVED}",))
+
+    assert result.returncode != 0
+    assert "2026-12-08T10:00Z" in result.stderr
+    assert names(jobs) == ["check"]
 
 
 @pytest.mark.parametrize(
@@ -162,6 +192,9 @@ def test_a_day_that_stopped_part_way_starts_again_at_the_hour_given(
         pytest.param(("forecasts", "2026-12-08"), 26, True, id="too late to finish"),
         pytest.param(("agent", "2026-12-08"), 20, False, id="while the live agent is on"),
         pytest.param(("judge", "2026-12-08"), 20, True, id="no such step"),
+        pytest.param(("agent",), 20, True, id="no day"),
+        pytest.param(("week", "2026-12-07"), 20, True, id="part of the week"),
+        pytest.param(("week",), 20, False, id="the week while the live agent is on"),
     ],
 )
 def test_it_starts_nothing_when_it_should_not(

@@ -61,10 +61,8 @@ def test_query_data_says_times_are_utc_and_rows_are_named_by_their_end() -> None
 
 def test_the_prompt_gives_every_instruction_and_the_anomaly_one_only_when_it_fired() -> None:
     for topic in (
-        "Keep the proposed move",  # the default
-        "When to change the number",
-        "When to change the direction",
-        "When to change the deadline",
+        "Choosing the move",
+        "When the forecast isn't enough",
         "What to look up",
         "When the forecast is wide",
         "When to add a report",
@@ -116,12 +114,11 @@ def test_the_instructions_carry_the_rules_learned_from_the_first_traces() -> Non
     # The agent can't see what the operator did.
     assert "never say whether it was carried out" in prompt
     assert "never subtract bikes you advised before" in prompt
-    # A flip of direction needs a cause still going on; a past surge is not enough.
-    assert "it is still going on" in prompt
+    # What already happened is in the forecast; a past surge is not enough.
     assert "a surge in the last hour, is not enough" in prompt
     # Reasons for the operator, short, without the old quotable line.
     assert "For the move, give only what drives it" in prompt
-    assert "don't mention the calculation, the forecast model, levels, tables or columns" in prompt
+    assert "Don't mention the forecast model, levels, tables or columns" in prompt
     assert "is not a reason to change the number" not in prompt
     assert "leads, not facts" not in prompt
 
@@ -172,7 +169,7 @@ def test_the_prompt_names_every_tool_and_the_version_is_set() -> None:
         assert tool in NEED.system_prompt
     assert NEED.prompt_version == PROMPT_VERSION
     # Moved on whenever the prompt, the tools or the station map changes.
-    assert PROMPT_VERSION == "station-2026-12-17.26"
+    assert PROMPT_VERSION == "station-2026-12-17.27"
     assert NEED.name == "station"
 
 
@@ -189,13 +186,12 @@ def test_the_brief_gives_the_time_in_paris_and_the_kind_of_day() -> None:
     assert "working day" in brief
 
 
-def test_the_brief_gives_the_station_and_the_proposed_move() -> None:
+def test_the_brief_gives_the_station() -> None:
     brief = NEED.brief
     assert "213688169" in brief
     assert "Godard - Rivoli" in brief
     assert "Bikes now: 18" in brief
     assert "Docks: 20" in brief
-    assert "## The proposed move\n\nRemove 6 bikes by 15:00.\n" in brief
     assert "Why this station has a run" not in brief
 
 
@@ -217,24 +213,6 @@ def test_a_station_with_no_known_place_says_neither() -> None:
     assert "Latitude" not in brief
 
 
-def test_an_anomaly_only_station_has_no_move_proposed() -> None:
-    assert "## The proposed move\n\nNo move.\n" in ANOMALY_ONLY.brief
-
-
-def test_a_proposal_of_zero_bikes_says_so_with_its_direction() -> None:
-    task = StationTask(
-        station_facts(proposal={"direction": "add_bikes", "bikes_needed": 0, "by_when": None})
-    )
-    assert "\n\nNo move (add bikes, but no number of bikes helps).\n" in task.brief
-
-
-def test_a_proposal_for_now_says_now() -> None:
-    task = StationTask(
-        station_facts(proposal={"direction": "remove_bikes", "bikes_needed": 3, "by_when": "now"})
-    )
-    assert "## The proposed move\n\nRemove 3 bikes now.\n" in task.brief
-
-
 def test_the_brief_gives_chances_and_the_forecast_per_hour_with_paris_hour_labels() -> None:
     brief = NEED.brief
     for label in ("14:00-15:00", "15:00-16:00", "16:00-17:00"):
@@ -249,15 +227,7 @@ def test_the_brief_gives_chances_and_the_forecast_per_hour_with_paris_hour_label
         in brief
     )
     assert "| Pick-ups high | Pick-ups average | Returns low |" in brief
-    assert "and the average over all 21 levels, which the proposed move was sized on" in brief
-
-
-def test_an_anomaly_only_brief_has_no_averages_since_code_sized_no_move() -> None:
-    brief = ANOMALY_ONLY.brief
-    assert "average" not in brief.split("## The next 3 hours")[1].split("##")[0].replace(
-        "the averages approach", ""
-    )
-    assert "| 15:00-16:00 | 1.0 | 4.5 | 6.2 | 3.0 | 7.8 | 14.5 | 2.9 | 9.2 |" in brief
+    assert "and the average over all 21 levels, and the usual pick-ups and returns" in brief
 
 
 def test_the_brief_gives_the_state_and_the_weather() -> None:
@@ -297,7 +267,7 @@ def test_the_brief_gives_each_earlier_answer_with_its_time_move_reason_and_repor
         "## Your earlier answers for this station\n\nWhat you advised the operator here in "
         in brief
     )
-    assert "- Move: remove 4 bikes by 13:00. You changed the proposed move.\n" in brief
+    assert "- Move: remove 4 bikes by 13:00.\n" in brief
     assert "A market fills the square on Tuesdays." in brief
     assert "- Report: station_fault: Its count has not moved since 09:00." in brief
     assert brief.endswith(
@@ -370,8 +340,7 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     for said in (
         "reads your reason right next to the move",
         "Don't restate the move",
-        "Don't say whether you kept or changed the proposed move",
-        "don't mention the calculation, the forecast model, levels, tables or columns",
+        "Don't mention the forecast model, levels, tables or columns",
         "Don't list what you checked and found clear",
     ):
         assert said in prompt
@@ -384,7 +353,7 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
     # The search rule lives in the note paragraph only, with the re-check before a change.
     assert "don't search for it again" not in flat
     assert (
-        "and for what the note doesn't cover; check one of those again before you change a "
+        "and for what the note doesn't cover; check one of those again before you choose a "
         "move because of it."
     ) in flat
     assert (
@@ -397,7 +366,7 @@ def test_the_note_and_reason_instructions_follow_the_spec() -> None:
         "market open daily or a station closed for weeks, is not looked up again. Search only for "
         "what could have changed since the note's check time, such as a strike, a march or a line "
         "incident, and for what the note doesn't cover; check one of those again before you "
-        "change a move because of it."
+        "choose a move because of it."
     ) in flat
     assert "at most 150" in flat
     # The default no longer asks for the checks in the reason.
@@ -475,7 +444,7 @@ FACTS_IN_A_REASON = (
 def test_a_crowd_brings_bikes_before_the_start_and_takes_them_after_the_end() -> None:
     """The agent once read a show's audience going home as bikes coming in."""
     flat = _flat(NEED.system_prompt)
-    change = flat[flat.index("**When to change the number.**") :]
+    change = flat[flat.index("**When the forecast isn't enough.**") :]
 
     assert "before the start they arrive, after the end they leave" in change
     assert (
@@ -567,7 +536,8 @@ def test_the_two_decisions_come_first_under_what_to_do(task: StationTask) -> Non
     what_to_do = prompt[prompt.index("# What to do\n\n") :]
     assert what_to_do.startswith(
         "# What to do\n\nYou make two decisions about this station:\n\n"
-        "1. **The bike move.** Keep the proposed move, or change it.\n"
+        "1. **The bike move.** Choose the direction (add or remove bikes), how many bikes, and by "
+        "when; or choose no move.\n"
         "2. **Reports.**"
     )
     headings = re.findall(r"^#{1,2} .+$", prompt, re.MULTILINE)
@@ -583,7 +553,7 @@ def test_the_two_decisions_come_first_under_what_to_do(task: StationTask) -> Non
         "# Your tools",
     ]
     move = prompt[prompt.index("## Decision 1") : prompt.index("## Decision 2")]
-    assert move.index("**What the forecast knows.**") < move.index("**The default.**")
+    assert move.index("**What the forecast knows.**") < move.index("**Choosing the move.**")
 
 
 @pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
@@ -684,21 +654,6 @@ def test_nothing_the_agent_reads_names_a_hidden_table_trucks_code_cards_or_the_p
     assert "the page" not in lower
 
 
-def test_a_keep_with_other_numbers_names_the_proposed_move() -> None:
-    task = StationTask(station_facts())
-    answer = task.answer_type.model_validate(
-        {
-            "move": {"decision": "keep", "direction": "add_bikes", "bikes_needed": 1,
-                     "by_when": "now", "reason": "x [context]."},
-            "reports": [],
-            "note_for_next_run": None,
-        }
-    )  # fmt: skip
-    (found,) = task.problems(answer)
-    assert "differ from the proposed move (remove 6 bikes by 15:00)" in found
-    assert "code" not in found.lower()
-
-
 def test_the_note_is_the_brief_s_last_section_and_absent_without_one() -> None:
     for task in (NEED, BOTH):
         last = task.brief.split("\n## ")[-1]
@@ -712,7 +667,6 @@ def test_the_note_is_the_brief_s_last_section_and_absent_without_one() -> None:
     order = [line for line in BOTH.brief.splitlines() if line.startswith("## ")]
     assert order == [
         "## The station",
-        "## The proposed move",
         "## The next 3 hours",
         "## The station's state",
         "## The weather",
@@ -728,33 +682,33 @@ def test_a_note_from_an_earlier_paris_day_gives_its_day() -> None:
     assert "## Your note to yourself from your previous run, at 23:00 on Mon 30 Nov\n\n" in brief
 
 
-def test_the_brief_never_says_keep_or_change_bare() -> None:
-    kept = EARLIER.model_copy(
-        update={"decision": "keep", "direction": None, "bikes_needed": 0, "by_when": None}
-    )
-    brief = StationTask(station_facts(earlier=[kept, EARLIER])).brief
-    assert "- Move: no move. You kept the proposed move.\n" in brief
-    assert "With keep" not in brief
-    assert re.findall(r"\b(keep|change)\b", brief.lower()) == []
+@pytest.mark.parametrize("task", [NEED, BOTH, ANOMALY_ONLY])
+def test_nothing_the_agent_reads_mentions_a_proposed_move(task: StationTask) -> None:
+    """Code proposes no move. A word of it left in would send the agent looking for one."""
+    reads = " ".join([task.system_prompt, task.brief, json.dumps(task.final_tool)])
+    reads += json.dumps(task.lookup_tools)
+    gone = ("propos", "calculation", "keep the", "sized on", '"keep"', "with keep")
+    assert [word for word in gone if word in reads.lower()] == []
 
 
-def test_one_bike_is_one_bike_in_the_move_and_the_earlier_answers() -> None:
-    one = EARLIER.model_copy(update={"bikes_needed": 1})
-    task = StationTask(
-        station_facts(
-            proposal={"direction": "add_bikes", "bikes_needed": 1, "by_when": "now"},
-            earlier=[one],
-        )
-    )
-    assert "## The proposed move\n\nAdd 1 bike now.\n" in task.brief
-    assert "- Move: remove 1 bike by 13:00. You changed the proposed move.\n" in task.brief
-    assert "1 bikes" not in task.brief
-    assert (
-        "Add 2 bikes"
-        in StationTask(
-            station_facts(proposal={"direction": "add_bikes", "bikes_needed": 2, "by_when": "now"})
-        ).brief
-    )
+def test_every_brief_gives_the_averages_even_for_an_anomaly_alone() -> None:
+    for task in (NEED, ANOMALY_ONLY):
+        assert "| Pick-ups high | Pick-ups average | Returns low |" in task.brief
+
+
+def test_an_earlier_move_is_told_in_words() -> None:
+    moves = [
+        {"bikes_needed": 1},
+        {"direction": "add_bikes", "bikes_needed": 2, "by_when": "now"},
+        {"direction": None, "bikes_needed": 0, "by_when": None},
+    ]
+    earlier = [EARLIER.model_copy(update=move) for move in moves]
+    brief = StationTask(station_facts(earlier=earlier)).brief
+    assert re.findall("^- Move: .*$", brief, re.MULTILINE) == [
+        "- Move: remove 1 bike by 13:00.",
+        "- Move: add 2 bikes now.",
+        "- Move: no move.",
+    ]
 
 
 def test_bikes_needed_says_the_capacity_with_this_run_s_numbers() -> None:
@@ -788,7 +742,7 @@ def test_the_checks_are_one_unbroken_list_with_the_anomaly_line_only_when_it_fir
     start = prompt.index("The checks are:\n")
     listed = prompt[start:].splitlines()[1:]
     assert all(line.startswith("    - ") for line in listed), listed
-    expected = 7 if task.facts.anomaly_fired else 6
+    expected = 6 if task.facts.anomaly_fired else 5
     assert len(listed) == expected
     assert (ANOMALY_CHECK in prompt) is task.facts.anomaly_fired
     assert (

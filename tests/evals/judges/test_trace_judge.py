@@ -51,15 +51,16 @@ def test_the_instructions_are_the_specs_word_for_word() -> None:
     )
     assert trace_judge.INSTRUCTIONS.endswith(
         "The reader has never seen these checks: say what went wrong in plain words, and never "
-        'write a check number, a turn number or the word "code". Call the number the agent was '
-        'given "the proposed move". If the verdict is "not_sound", start with the mistake that '
-        'decides it. If the verdict is "sound", say what makes the decision right, in the same '
-        "plain words."
+        'write a check number or a turn number. If the verdict is "not_sound", start with the '
+        'mistake that decides it. If the verdict is "sound", say what makes the decision right, '
+        "in the same plain words."
     )
+    # The agent chooses the move: no move is proposed to it, and none is kept or changed.
+    for gone in ("proposed move", "kept move", "changed move", "keeps or changes"):
+        assert gone not in trace_judge.INSTRUCTIONS
     assert "in at most 3 short sentences" in trace_judge.INSTRUCTIONS
     for heading in (
-        "# Checks for a changed move",
-        "# Check for a kept move",
+        "# Checks for the move",
         "# Checks for reports",
         "# Checks for the whole run",
         "# What must not count",
@@ -75,7 +76,7 @@ def test_the_instructions_are_the_specs_word_for_word() -> None:
     assert "in at most 3 short sentences" in told
     # The example of the count stuck at 3 is gone.
     assert "stuck at 3" not in told
-    assert trace_judge.PROMPT_VERSION == "judge-2026-12-17.8"
+    assert trace_judge.PROMPT_VERSION == "judge-2026-12-17.9"
 
 
 async def test_one_call_sends_the_instructions_then_the_runs_own_saved_instructions() -> None:
@@ -214,8 +215,8 @@ def test_crowd_then_move_then_reports_each_with_the_verdict_before_the_reasons_a
     assert one["properties"]["verdict"]["enum"] == ["sound", "not_sound"]
 
 
-def test_check_3_asks_for_the_facts_direction_first_then_compares_it_with_the_change() -> None:
-    check = next(line for line in trace_judge.INSTRUCTIONS.splitlines() if line.startswith("3. "))
+def test_check_4_asks_for_the_facts_direction_first_then_compares_it_with_the_move() -> None:
+    check = next(line for line in trace_judge.INSTRUCTIONS.splitlines() if line.startswith("4. "))
 
     assert check.index("brings bikes to this station or takes them away") < check.index(
         "Then compare"
@@ -230,14 +231,9 @@ def test_the_reasons_field_repeats_the_limit_and_the_no_numbers_rule() -> None:
     """Older rows ignored the prompt's limit, so the schema says it again."""
     told = Verdict.model_json_schema()["properties"]["reasons"]["description"]
 
-    for rule in (
-        "at most 3 short sentences",
-        "check number",
-        "turn number",
-        '"code"',
-        "the proposed move",
-    ):
+    for rule in ("at most 3 short sentences", "check number", "turn number"):
         assert rule in told
+    assert "proposed move" not in told
 
 
 # Each prompt version's exact words: the instructions and the answer schema. A wording
@@ -247,6 +243,7 @@ WORDING = {
     "judge-2026-12-16.6": "5d237468f86f181ead2ac13b31b737781c729008ca7f24e22adca346385cc7e4",
     "judge-2026-12-17.7": "1cebc97ea662de47807d0fe1b36b79a3e0ee7adf6bb8ae44ab0f5c7017a0371f",
     "judge-2026-12-17.8": "f3455661d3d93996beb9833a9b47ff7a897dc37e87663c4a03505f76a75de247",
+    "judge-2026-12-17.9": "768c23a123e579953b2433a58b2cc7f98598d767251e26efab4b0bce0598c0cd",
 }
 
 

@@ -5,8 +5,8 @@
 
 Three of the hours are real as they are. One has a real surge, with a made-up concert to
 explain it. The frozen station is planted in the database named first, which must be a copy
-with no live hours and a name that ends in `_planted`. The agent isn't told. A stopped run carries on
-where it was. Five cases are a spot check, not a rate.
+with no live hours and a name that ends in `_planted`. The agent isn't told. A stopped run
+carries on where it was. Five cases are a spot check, not a rate.
 
 The model is the agent's own, Mistral Large, unless `--model` names Claude. Claude's
 result says how the agent's instructions and tools do on Claude, not on Mistral Large.

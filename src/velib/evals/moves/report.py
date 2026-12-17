@@ -10,8 +10,8 @@ from typing import Any, Final
 type Row = dict[str, Any]
 
 PERIODS: Final = ("dev", "held_out", "after")
-# The rungs of the whole-day replay; riders saved count from no move.
-DAY_RUNGS: Final = ("no_move", "code", "agent")
+# The two sides of the whole-day replay; riders saved count from no move.
+DAY_SIDES: Final = ("no_move", "agent")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -44,19 +44,14 @@ def write_csv(path: pathlib.Path, rows: Sequence[Row]) -> None:
         writer.writerows(rows)
 
 
-def sign(value: float) -> int:
-    """-1, 0 or 1; differences this close to 0 are 0."""
-    return 0 if abs(value) < 1e-9 else (1 if value > 0 else -1)
-
-
 def _whole_day(days: Sequence[Row], fill: str) -> dict[str, Any]:
-    """Riders each rung turned away over one estimate's scored station-days, and the hours left out."""
+    """Riders each side turned away over one estimate's scored station-days, and the hours left out."""
     rows = [row for row in days if row["fill"] == fill]
     scored = [row for row in rows if row["scored"]]
     return {
         "station_days": len(scored),
         "unscored_hours": sum(int(row["unscored_hours"]) for row in rows),
-        **{rung: round(sum(row[rung] for row in scored), 6) for rung in DAY_RUNGS},
+        **{side: round(sum(row[side] for row in scored), 6) for side in DAY_SIDES},
     }
 
 
@@ -85,10 +80,10 @@ def markdown(summary: dict[str, Any]) -> str:
     lines = [f"# Move-decision eval: {summary['label']}", ""]
     lines += [
         (
-            "Each Paris day is replayed from 00:00 to 24:00 with each rung's moves of the "
-            "day, carrying the count from hour to hour. Riders play in 15-minute slices, the "
+            "Each Paris day is replayed from 00:00 to 24:00 with the agent's moves of the "
+            "day, and with none, carrying the count from hour to hour. Riders play in 15-minute slices, the "
             "spec's main version: in each slice, returns and pick-ups cancel before anyone is "
-            "turned away, so every rung's riders turned away are a floor. The `hourly_` "
+            "turned away, so riders turned away are a floor. The `hourly_` "
             "estimates net over the whole hour instead."
         ),
         "",
@@ -105,19 +100,16 @@ def markdown(summary: dict[str, Any]) -> str:
             "",
             (
                 "Moves are only those advised at the clocks this label holds, so the day's "
-                "other hours have no advice from any rung and count the same for all."
+                "other hours have no advice and count the same with and without the agent."
             ),
             "",
-            (
-                "| Estimate | Station-days | Hours left out | No move, turned away | Code saved "
-                "| Agent saved |"
-            ),
-            "|---|---|---|---|---|---|",
+            ("| Estimate | Station-days | Hours left out | No move, turned away | Agent saved |"),
+            "|---|---|---|---|---|",
         ]
         for name, day in part["fills"].items():
             lines.append(
                 f"| {name} | {day['station_days']} | {day['unscored_hours']} "
-                f"| {_number(day['no_move'])} | {_number(day['no_move'] - day['code'])} "
+                f"| {_number(day['no_move'])} "
                 f"| {_number(day['no_move'] - day['agent'])} |"
             )
         lines.append("")

@@ -1,7 +1,7 @@
 """Facts for one station's run, as the hourly job would hand them, for the station task's tests.
 
 The clock is Tuesday 1 December 2026, 13:00 UTC: 14:00 in Paris. The station
-holds 18 bikes in 20 docks, and code proposes taking 6 away by 15:00.
+holds 18 bikes in 20 docks, and may fill.
 """
 
 import datetime
@@ -12,7 +12,6 @@ from velib.agent.review.station.facts import (
     AnomalyHour,
     EarlierAnswer,
     EarlierReport,
-    Proposal,
     StationFacts,
     StationState,
     StepFacts,
@@ -65,7 +64,6 @@ QUIET = AnomalyFacts(
 
 EARLIER = EarlierAnswer(
     paris_time="Tue 1 Dec 12:00",
-    decision="change",
     direction="remove_bikes",
     bikes_needed=4,
     by_when="13:00",
@@ -92,7 +90,6 @@ def station_facts(**changes: Any) -> StationFacts:
         "arrondissement": 1,
         "bikes_now": 18,
         "docks": 20,
-        "proposal": Proposal(direction="remove_bikes", bikes_needed=6, by_when="15:00"),
         "steps": [_step(1), _step(2), _step(3)],
         "state": StationState(
             renting=True, returning=True, installed=True, dead=False, hours_since_last_trip=0
@@ -115,11 +112,10 @@ def station_facts(**changes: Any) -> StationFacts:
 
 
 def anomaly_facts(**changes: Any) -> StationFacts:
-    """Facts for a station that is here only because it went quiet: code proposes no move."""
+    """Facts for a station that is here only because it went quiet, not on the need list."""
     fields: dict[str, Any] = {
         "on_need_list": False,
         "anomaly_fired": True,
         "anomaly": QUIET,
-        "proposal": Proposal(direction=None, bikes_needed=0, by_when=None),
     }
     return station_facts(**(fields | changes))

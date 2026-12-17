@@ -3,11 +3,11 @@
 import decimal
 import importlib.resources
 import tomllib
-from typing import Final, Literal
+from typing import Final
 
 import pydantic
 
-from velib.agent.job.choosing import anomaly, needs
+from velib.agent.job.choosing import anomaly
 from velib.agent.review.tools import search
 
 SETTINGS_FILE: Final = "day_settings.toml"
@@ -17,22 +17,12 @@ DEVELOPMENT_STATIONS: Final = 10
 
 
 class NeedListSettings(pydantic.BaseModel):
-    """How the need list is made."""
+    """Which stations get a run."""
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
-    threshold: decimal.Decimal
-    threshold_chosen_on: str
-    order: needs.Order
-    sizing_rule: Literal["weighted_mean_flows"]
-
-    @pydantic.field_validator("threshold")
-    @classmethod
-    def _allowed(cls, value: decimal.Decimal) -> decimal.Decimal:
-        """Only a threshold the spec allows: each is a pair of Timestral's levels."""
-        if value not in needs.ALLOWED_THRESHOLDS:
-            raise ValueError(f"{value} is not an allowed threshold")
-        return value
+    min_turned_away: float = pydantic.Field(gt=0)
+    chosen_on: str
 
 
 class AnomalySettings(pydantic.BaseModel):

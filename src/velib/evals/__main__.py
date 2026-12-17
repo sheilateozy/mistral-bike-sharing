@@ -1,10 +1,7 @@
 """Command: replay the days of one replay label with its saved decisions. `python -m velib.evals --label L --out DIR`.
 
-Or, with no agent at all, code's own need list on whole Paris days from the saved
-Timestral runs: `--code-days FIRST LAST` (dates, 2026-11-20).
-
-Or the forecast accuracy (against averages) of the saved Timestral runs on those days:
-`--forecast-days FIRST LAST`, which writes summary.json.
+Or the forecast accuracy (against averages) of the saved Timestral runs on whole Paris
+days: `--forecast-days FIRST LAST` (dates, 2026-11-20), which writes summary.json.
 
 Or score every run set's saved runs and days and write the score rows the activity
 page reads to `agent.evals`: `--write-scores` (day_saves_so_far, day_saves,
@@ -41,7 +38,7 @@ from velib.agent.job.setup.settings import development_stations
 from velib.evals.forecast import accuracy as forecast_scores
 from velib.evals.judges import run as judges
 from velib.evals.judges.claude import make_asker
-from velib.evals.moves.score import score_code_days, score_label
+from velib.evals.moves.score import score_label
 from velib.evals.saving import write
 from velib.evals.saving.job_then_scores import WRITER_SECONDS
 from velib.shared import db
@@ -60,27 +57,16 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
-async def _main(
-    label: str | None,
-    days: Sequence[datetime.date] | None,
-    out_dir: pathlib.Path,
-) -> None:
-    """Score the label, or code on the days, on the database the settings name."""
+async def _main(label: str, out_dir: pathlib.Path) -> None:
+    """Score the label, on the database the settings name."""
     engine = db.make_engine(DatabaseSettings().database_url)
     try:
-        sessions = db.make_session_factory(engine)
-        if days is not None:
-            summary = await score_code_days(
-                sessions,
-                first_day=days[0],
-                last_day=days[1],
-                out_dir=out_dir,
-                stations=development_stations(),
-            )
-        else:
-            summary = await score_label(
-                sessions, label=label or "", out_dir=out_dir, stations=development_stations()
-            )
+        summary = await score_label(
+            db.make_session_factory(engine),
+            label=label,
+            out_dir=out_dir,
+            stations=development_stations(),
+        )
     finally:
         await engine.dispose()
     log.info(
@@ -173,11 +159,11 @@ async def _forecast_main(days: Sequence[datetime.date], out_dir: pathlib.Path) -
 
 def _check(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     """Stop with a usage error when the arguments don't go together."""
-    days = arguments.code_days is not None or arguments.forecast_days is not None
+    days = arguments.forecast_days is not None
     if arguments.label is None and not (days or arguments.write_scores):
-        parser.error("say what to score: --label, --code-days, --forecast-days or --write-scores")
+        parser.error("say what to score: --label, --forecast-days or --write-scores")
     if arguments.label is not None and (days or arguments.live):
-        parser.error("--label doesn't go with --code-days, --forecast-days or --live")
+        parser.error("--label doesn't go with --forecast-days or --live")
     if arguments.judge and (arguments.label is None or arguments.write_scores):
         parser.error("--judge goes with --label only")
     if arguments.redo and not arguments.judge:
@@ -200,13 +186,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--label", help="the replay label, such as trace-read-a")
     which = parser.add_mutually_exclusive_group()
-    which.add_argument(
-        "--code-days",
-        nargs=2,
-        type=datetime.date.fromisoformat,
-        metavar=("FIRST", "LAST"),
-        help="Paris days to replay code's own need list on, with no agent",
-    )
     which.add_argument(
         "--forecast-days",
         nargs=2,
@@ -265,7 +244,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if arguments.forecast_days:
         asyncio.run(_forecast_main(arguments.forecast_days, arguments.out))
         return
-    asyncio.run(_main(arguments.label, arguments.code_days, arguments.out))
+    asyncio.run(_main(arguments.label, arguments.out))
 
 
 if __name__ == "__main__":

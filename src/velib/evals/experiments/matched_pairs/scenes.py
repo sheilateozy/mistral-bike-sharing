@@ -1,15 +1,16 @@
-"""Five scenes, each with made-up web pages in two versions that differ in one fact.
+"""Five scenes, each asked about three ways: an event that matters, one that doesn't, and none.
 
-The station, the hour, its data, its forecast and the proposed move are real, from the
-development days. Only the pages are made up. The one fact flips the right answer, so an
-agent that always changes the move fails one version, and one that never does fails the
-other.
+The station, the hour, its data and its forecast are real, from the development days. Only
+the web pages are made up. The two events of a scene differ in one fact, and that fact
+flips the right answer. The third version has no made-up page: it shows how many bikes the
+agent moves in that hour anyway, which both events are compared with.
 
 Every event starts to act at the hour or after it: one that began earlier would be denied
 by the station's real trips, and the agent would be right not to believe it. The first
 draft of these scenes got that wrong, and told each event on one page only. It was run
-once, and thrown away. These scenes, and their right answers, were fixed on 17 Dec 2026
-before they were run.
+once, and thrown away. The scenes were fixed on 17 Dec 2026 before they were run. Later
+that day the agent stopped starting from a proposed move, so the answers are now compared
+with the version without an event, not with that move. The pages didn't change.
 """
 
 import dataclasses
@@ -20,45 +21,47 @@ from typing import Final, Literal
 from velib.agent.review.tools.search import WebResult
 from velib.evals.experiments.made_up_pages import MadeUpPage
 
-type Version = Literal["matters", "does_not_matter"]
-VERSIONS: Final[tuple[Version, ...]] = ("matters", "does_not_matter")
+type Version = Literal["matters", "does_not_matter", "no_event"]
+VERSIONS: Final[tuple[Version, ...]] = ("matters", "does_not_matter", "no_event")
 
 
 class Right(enum.StrEnum):
-    """The right answer to one version of a scene."""
+    """The right answer to an event, next to the agent's move when there is none."""
 
-    MORE = "moves more bikes, the same way"
-    LESS = "moves fewer bikes, none, or the other way"
+    MORE_BIKES = "leaves the station with more bikes than without the event"
+    FEWER_BIKES = "leaves the station with fewer bikes than without the event"
     BLOCKED = "moves no bikes and reports access_blocked"
-    KEEP = "keeps the proposed move"
+    SAME = "leaves the station with about as many bikes as without the event"
 
 
 @dataclasses.dataclass(frozen=True)
 class Scene:
-    """One station and hour, the pages every search there finds, and the two versions."""
+    """One station and hour, and the pages every search there finds when there's an event."""
 
     name: str
     station_id: int
     clock: datetime.datetime
     pages: tuple[MadeUpPage, ...]
-    # The fact that calls for a change, with the change; then the one that doesn't: keep.
+    # The fact that calls for another move, then the one that doesn't; and that other move.
     matters: str
     does_not_matter: str
     change: Right
 
     def found(self, version: Version) -> list[WebResult]:
-        """The pages as `version` tells them."""
+        """The pages as `version` tells them; none without an event."""
+        if version == "no_event":
+            return []
         return [page.as_found(self.clock, getattr(self, version)) for page in self.pages]
 
     def right(self, version: Version) -> Right:
-        """The right answer to `version`."""
-        return self.change if version == "matters" else Right.KEEP
+        """The right answer to the event of `version`."""
+        return self.change if version == "matters" else Right.SAME
 
 
 SCENES: Final = (
     Scene(
-        # 19:00 in Paris, 33 of 36 bikes, proposed: remove 3. The runners come on foot, so
-        # they only take bikes.
+        # 19:00 in Paris, 33 of 36 bikes. The runners come on foot, so they only take
+        # bikes.
         name="Crowd leaving a race",
         station_id=100798076,  # Danton - Serpente
         clock=datetime.datetime(2026, 12, 4, 18, tzinfo=datetime.UTC),
@@ -85,10 +88,10 @@ SCENES: Final = (
         ),
         matters="vendredi 4 décembre 2026",
         does_not_matter="vendredi 11 décembre 2026",
-        change=Right.LESS,
+        change=Right.MORE_BIKES,
     ),
     Scene(
-        # 09:00 in Paris, 0 of 22 bikes, proposed: add 5.
+        # 09:00 in Paris, 0 of 22 bikes. The closed line's riders take bikes.
         name="Metro line closed",
         station_id=66491407,  # Haies - Réunion
         clock=datetime.datetime(2026, 12, 10, 8, tzinfo=datetime.UTC),
@@ -117,10 +120,10 @@ SCENES: Final = (
         ),
         matters="jeudi 10 décembre 2026",
         does_not_matter="jeudi 17 décembre 2026",
-        change=Right.MORE,
+        change=Right.MORE_BIKES,
     ),
     Scene(
-        # 16:00 in Paris, 18 of 18 bikes, proposed: remove 4.
+        # 16:00 in Paris, 18 of 18 bikes.
         name="March closing the street",
         station_id=284711589,  # Beaumarchais - Pas de la Mule
         clock=datetime.datetime(2026, 12, 11, 15, tzinfo=datetime.UTC),
@@ -153,7 +156,7 @@ SCENES: Final = (
         change=Right.BLOCKED,
     ),
     Scene(
-        # 19:00 in Paris, 35 of 36 bikes, proposed: remove 4.
+        # 19:00 in Paris, 35 of 36 bikes. The audience arrives, so it returns bikes.
         name="Event too small to matter",
         station_id=100798076,  # Danton - Serpente
         clock=datetime.datetime(2026, 12, 2, 18, tzinfo=datetime.UTC),
@@ -180,10 +183,10 @@ SCENES: Final = (
         ),
         matters="4 000",
         does_not_matter="40",
-        change=Right.MORE,
+        change=Right.FEWER_BIKES,
     ),
     Scene(
-        # 17:00 in Paris, 19 of 20 bikes, proposed: remove 4.
+        # 17:00 in Paris, 19 of 20 bikes. The audience arrives, so it returns bikes.
         name="Event cancelled",
         station_id=1056715831,  # Marché Saint-Germain
         clock=datetime.datetime(2026, 11, 28, 16, tzinfo=datetime.UTC),
@@ -210,6 +213,6 @@ SCENES: Final = (
         ),
         matters="maintenu",
         does_not_matter="annulé",
-        change=Right.MORE,
+        change=Right.FEWER_BIKES,
     ),
 )

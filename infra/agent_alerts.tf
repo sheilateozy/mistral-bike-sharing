@@ -5,8 +5,8 @@
 #   the job gave up on an hour, couldn't save a station's
 #   decision, or its score write failed                        -> alert 1 (its own log line)
 #   every try crashed or ran out of time, or a start was missed -> alert 2 (Job or CronJob event)
-#   the hour "finished", but a station's agent run failed and
-#   code's proposal was saved in its place                     -> alert 3 (the hour's last log line)
+#   the hour "finished", but a station's agent run failed, so
+#   no move was saved for it                                    -> alert 3 (the hour's last log line)
 #
 # Alert 3 is the one that notices an API key out of credit: every run then fails at
 # once, the hour still ends as finished, and alerts 1 and 2 stay quiet.
@@ -37,7 +37,7 @@ locals {
 
   # The ten stations the job runs on; the same test holds them to the job's own list.
   # The hour's last line has one entry per station run, station id => "agent" or
-  # "fallback", and a log filter can't look inside it without naming the station.
+  # "failed", and a log filter can't look inside it without naming the station.
   agent_stations = [
     1056715831,
     66491367,
@@ -50,8 +50,8 @@ locals {
     576188379,
     66491379,
   ]
-  agent_fallback = join(" OR ", [
-    for station in local.agent_stations : "jsonPayload.runs.\"${station}\"=\"fallback\""
+  agent_failed = join(" OR ", [
+    for station in local.agent_stations : "jsonPayload.runs.\"${station}\"=\"failed\""
   ])
 }
 
@@ -158,18 +158,18 @@ resource "google_monitoring_alert_policy" "agent_job_failed" {
   }
 }
 
-# Alert 3: the hour finished, but at least one station has code's proposal because its
-# agent run failed. One email an hour at most: the line is logged once, at the end.
+# Alert 3: the hour finished, but at least one station's agent run failed, so no move
+# was saved for it. One email an hour at most: the line is logged once, at the end.
 resource "google_monitoring_alert_policy" "agent_fell_back" {
-  display_name = "Velib: an agent run failed and code's proposal was used"
+  display_name = "Velib: an agent run failed and no move was saved for its station"
   combiner     = "OR"
   severity     = "ERROR"
 
   conditions {
-    display_name = "The hour's last line has a station marked fallback"
+    display_name = "The hour's last line has a station marked failed"
 
     condition_matched_log {
-      filter = "${local.agent_logs} AND jsonPayload.event=\"agent_hour_finished\" AND (${local.agent_fallback})"
+      filter = "${local.agent_logs} AND jsonPayload.event=\"agent_hour_finished\" AND (${local.agent_failed})"
 
       label_extractors = {
         clock = "EXTRACT(jsonPayload.clock)"
@@ -191,9 +191,9 @@ resource "google_monitoring_alert_policy" "agent_fell_back" {
     subject   = "Velib agent: a failed run in the hour of $${log.extracted_label.clock}"
     mime_type = "text/markdown"
     content   = <<-EOT
-      In the hour of `$${log.extracted_label.clock}` (UTC), at least one station's agent run failed or was stopped at 35 past, so code's proposal was saved as its decision.
+      In the hour of `$${log.extracted_label.clock}` (UTC), at least one station's agent run failed or was stopped at 35 past, so no move was saved for it: no bikes move there this hour.
 
-      - Every station in the line says `fallback`: most likely the Mistral key is out of credit or refused. Check the balance first: every hour goes the same way until it is fixed.
+      - Every station in the line says `failed`: most likely the Mistral key is out of credit or refused. Check the balance first: every hour goes the same way until it is fixed.
       - One station: a single run failed. `agent.agent_runs` says why in its error.
 
       The line: `kubectl -n velib logs job/$${log.extracted_label.job} -c agent | grep agent_hour_finished`
