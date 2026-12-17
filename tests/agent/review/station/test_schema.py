@@ -46,7 +46,7 @@ def test_the_schema_has_the_verified_shape_for_a_need_list_station() -> None:
     assert props["bikes_needed"]["type"] == "integer"
     assert (props["bikes_needed"]["minimum"], props["bikes_needed"]["maximum"]) == (0, 18)
     assert props["by_when"]["type"] == ["string", "null"]
-    assert props["by_when"]["enum"] == ["now", "14:00", "15:00", "16:00", None]
+    assert props["by_when"]["enum"] == ["now", "15:00", "16:00", None]
     assert props["reason"]["type"] == "string"
 
     assert reports["type"] == "array"
@@ -80,9 +80,9 @@ def test_the_maximum_is_the_room_on_the_bigger_side() -> None:
 
 
 def test_the_by_when_choices_come_from_the_run() -> None:
-    task = StationTask(station_facts(by_when_choices=["23:00", "00:00", "01:00"]))
+    task = StationTask(station_facts(by_when_choices=["00:00", "01:00"]))
     by_when = parameters(task)["properties"]["move"]["properties"]["by_when"]
-    assert by_when["enum"] == ["now", "23:00", "00:00", "01:00", None]
+    assert by_when["enum"] == ["now", "00:00", "01:00", None]
 
 
 # --- The answer model checks the same as the schema ---

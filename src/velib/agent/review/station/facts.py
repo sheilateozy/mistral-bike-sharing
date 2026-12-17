@@ -139,8 +139,8 @@ class StationFacts(_Fact):
     weather: list[WeatherHour]  # up to three; empty when no forecast was fetched
     earlier: list[EarlierAnswer]  # oldest first; empty when none
     anomaly: AnomalyFacts | None
-    # The Paris start times of the hours ending t+1, t+2, t+3: the clock hours t to t+2
-    # that `by_when` may name besides "now". Three, in order.
+    # The Paris times `by_when` may name besides "now": the starts of the forecast's
+    # second and third hours, t+1 and t+2, in order.
     by_when_choices: list[str]
 
     @pydantic.model_validator(mode="after")

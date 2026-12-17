@@ -60,9 +60,7 @@ def test_a_failed_run_moves_no_bikes_and_says_nothing() -> None:
     }
 
 
-@pytest.mark.parametrize(
-    ("by_when", "hours"), [("now", 0), ("14:00", 0), ("15:00", 1), ("16:00", 2)]
-)
+@pytest.mark.parametrize(("by_when", "hours"), [("now", 0), ("15:00", 1), ("16:00", 2)])
 def test_a_deadline_is_the_clock_or_the_start_of_the_hour_named(by_when: str, hours: int) -> None:
     assert deadline_of(FACTS, by_when) == CLOCK + datetime.timedelta(hours=hours)
 

@@ -16,10 +16,14 @@ import pydantic
 import stamina
 import structlog
 
+from velib.agent.review.tools import page_stamps
+
 logger = structlog.get_logger()
 
 # Exa's search endpoint (https://exa.ai/docs/reference/search, read 14 Dec 2026).
 EXA_SEARCH_URL: Final = "https://api.exa.ai/search"
+# Early enough to leave out no page for its age.
+_EARLIEST: Final = "2000-01-01T00:00:00.000Z"
 _PARIS: Final = zoneinfo.ZoneInfo("Europe/Paris")
 # One try at a search may take this long. Exa's `auto` search usually answers in a few seconds.
 TRY_SECONDS: Final = 30.0
@@ -152,31 +156,54 @@ def _exa_error(response: httpx2.Response) -> str:
     return str(said)[:300] if said else "no reason given"
 
 
-def _day_only(published: str | None) -> datetime.date | None:
-    """The day of a date Exa gave with no time of day (exactly midnight UTC); else None."""
+def _came_out_before(published: str | None, cutoff: datetime.datetime) -> bool:
+    """Whether the date Exa gave a page shows it came out before the cutoff.
+
+    It can't when there is no date, or one that can't be read. Nor when the page is dated
+    only by the cutoff's own day, UTC or Paris: Exa writes a date it knows only to the day
+    as midnight UTC, so the page may have come out later that day.
+    """
     if published is None:
-        return None
+        return False
     try:
         moment = datetime.datetime.fromisoformat(published)
     except ValueError:
-        return None
+        return False
     if moment.tzinfo is None:  # Exa gives UTC; a bare day such as "2026-12-10" has no zone
         moment = moment.replace(tzinfo=datetime.UTC)
     moment = moment.astimezone(datetime.UTC)
-    return moment.date() if moment.timetz().replace(tzinfo=None) == datetime.time() else None
+    if moment.time() == datetime.time():
+        days = {cutoff.astimezone(datetime.UTC).date(), cutoff.astimezone(_PARIS).date()}
+        if moment.date() in days:
+            return False
+    return moment <= cutoff
 
 
-def _drop_day_only_pages(found: SearchResponse, cutoff: datetime.datetime) -> SearchResponse:
-    """`found` without the pages dated only by the cutoff's own day, UTC or Paris.
-
-    Exa writes a date it knows only to the day as midnight UTC, so such a page
-    passes a cutoff later that day though it may come after it. An undated page is
-    kept: most event listings have none. The drops are logged, never shown.
-    """
-    days = {cutoff.astimezone(datetime.UTC).date(), cutoff.astimezone(_PARIS).date()}
-    kept = [page for page in found.results if _day_only(page.publishedDate) not in days]
+def _drop_undated_pages(found: SearchResponse, cutoff: datetime.datetime) -> SearchResponse:
+    """`found` with only the pages shown to be from before the cutoff. The drops are logged."""
+    kept = [page for page in found.results if _came_out_before(page.publishedDate, cutoff)]
     if len(kept) < len(found.results):
-        logger.info("review_search_day_only_pages_dropped", dropped=len(found.results) - len(kept))
+        logger.info("review_search_undated_pages_dropped", dropped=len(found.results) - len(kept))
+    return found.model_copy(update={"results": kept})
+
+
+def _drop_later_pages(found: SearchResponse, cutoff: datetime.datetime) -> SearchResponse:
+    """`found` without the pages whose own text says they were written after the cutoff's day.
+
+    Exa's date is when a page first came out, but it gives the page as it stands today: a
+    strike page from November, read for last week, shows this week's strikes. The page's title and passages are
+    searched for the day it was last updated. A page updated on the cutoff's own Paris day
+    is kept, because it may be from before. The drops are logged, never shown.
+    """
+    today = cutoff.astimezone(_PARIS).date()
+    later = lambda page: any(
+        day > today
+        for text in (page.title or "", *page.highlights)
+        for day in page_stamps.written_days(text)
+    )
+    kept = [page for page in found.results if not later(page)]
+    if len(kept) < len(found.results):
+        logger.info("review_search_later_pages_dropped", dropped=len(found.results) - len(kept))
     return found.model_copy(update={"results": kept})
 
 
@@ -189,8 +216,9 @@ class ExaSearch:
         """`client` comes from `make_exa_client`; the caller closes it.
 
         `published_before` is a cutoff for recording a past night's results: Exa then
-        drops every page published after it, and this drops the pages dated only by
-        the cutoff's own day. Only backend code can set it. A live run sets none.
+        gives only pages it has a date for, from before the cutoff, and this drops those
+        dated only by the cutoff's own day or whose text says they were written later.
+        Only backend code can set it. A live run sets none.
         """
         if published_before is not None and published_before.tzinfo is None:
             raise ValueError("published_before needs a time zone, or the cutoff could move")
@@ -213,6 +241,9 @@ class ExaSearch:
         }
         if self._published_before is not None:
             cutoff = self._published_before.astimezone(datetime.UTC)
+            # An end date alone lets through every page Exa has no date for, about 8 in 10
+            # (seen on the API, 17 Dec 2026; its docs don't say). A start date too leaves them out.
+            request["startPublishedDate"] = _EARLIEST
             request["endPublishedDate"] = cutoff.strftime("%Y-%m-%dT%H:%M:%S.000Z")
         try:
             body = await _post(self._client, request)
@@ -228,7 +259,9 @@ class ExaSearch:
         found = read_exa_response(body)
         if self._published_before is None:
             return found
-        return _drop_day_only_pages(found, self._published_before)
+        return _drop_later_pages(
+            _drop_undated_pages(found, self._published_before), self._published_before
+        )
 
 
 class SavedSearch:

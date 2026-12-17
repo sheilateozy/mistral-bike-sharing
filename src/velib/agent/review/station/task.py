@@ -214,8 +214,9 @@ class StationTask:
                 "by_when": {
                     "type": ["string", "null"],
                     "enum": [*self._by_when, None],
-                    "description": "When the move must be done by: now, or the Paris start "
-                    "time of one of the next three hours. Null when bikes_needed is 0.",
+                    "description": "The latest time the bikes can be moved before riders "
+                    "start being turned away: now, or one of these Paris times. Null when "
+                    "bikes_needed is 0.",
                 },
                 "reason": {
                     "type": "string",

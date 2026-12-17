@@ -38,5 +38,6 @@ def test_paris_times_name_the_start_of_an_hour() -> None:
     assert context.paris_moment(CLOCK) == "Tue 1 Dec 14:00"
 
 
-def test_by_when_choices_are_the_clock_hours_t_to_t_plus_2() -> None:
-    assert context.by_when_choices(CLOCK) == ["14:00", "15:00", "16:00"]
+def test_by_when_choices_are_the_two_hours_after_now() -> None:
+    # The clock hour t itself is left out: it would only be another name for "now".
+    assert context.by_when_choices(CLOCK) == ["15:00", "16:00"]

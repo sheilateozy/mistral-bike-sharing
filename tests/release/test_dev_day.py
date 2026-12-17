@@ -165,7 +165,7 @@ def test_the_week_is_one_pod_for_the_seven_days_off_the_live_forecasts_machine(
     live_pod = live("agent-job")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     agent = live_pod["containers"][0]
     days = [f"2026-12-{day:02d}" for day in range(5, 12)]
-    agent["command"] = ["python", "-m", "velib.evals.days", "--label", "dev-v2", *days]
+    agent["command"] = ["python", "-m", "velib.evals.days", "--label", "dev-v3", *days]
     for kind in ("requests", "limits"):
         agent["resources"][kind] |= {"cpu": "1", "memory": "2Gi"}
     # The live forecast's machine has no room for a whole CPU.

@@ -92,7 +92,16 @@ async def test_a_cutoff_set_by_backend_code_goes_into_every_request() -> None:
 
     bodies = [json.loads(request.content) for request in exa.requests]
     assert [body["endPublishedDate"] for body in bodies] == ["2026-11-28T00:30:00.000Z"] * 2
-    assert set(bodies[1]) == {"query", "objective", "type", "contents", "endPublishedDate"}
+    # With a start date too, Exa leaves out the pages it has no date for.
+    assert [body["startPublishedDate"] for body in bodies] == ["2000-01-01T00:00:00.000Z"] * 2
+    assert set(bodies[1]) == {
+        "query",
+        "objective",
+        "type",
+        "contents",
+        "startPublishedDate",
+        "endPublishedDate",
+    }
 
 
 async def test_the_answer_keeps_the_four_fields_the_notices_and_the_cost() -> None:
@@ -293,11 +302,12 @@ SAME_DAY = (
     "2026-12-10T00:00:00Z",  # the same, written another way: dropped
     "2026-12-10T09:15:00.000Z",  # a real time before the cutoff: kept
     "2026-12-09T00:00:00.000Z",  # the day before, time unknown: kept
-    None,  # no date at all: kept
+    "2026-12-10T18:33:00.000Z",  # after the cutoff, should Exa let it in: dropped
+    None,  # no date at all, so it may be from after: dropped
 )
 
 
-async def test_a_replay_drops_pages_dated_only_by_the_cutoff_s_day_and_logs_how_many() -> None:
+async def test_a_replay_drops_pages_that_may_be_from_after_the_cutoff_and_logs_how_many() -> None:
     # 16:00 UTC on 10 December: Exa lets in a page dated 10 December at 00:00 UTC, the
     # day with no time, though it may be from 18:33 that day.
     exa = Exa(dated(*SAME_DAY))
@@ -312,13 +322,12 @@ async def test_a_replay_drops_pages_dated_only_by_the_cutoff_s_day_and_logs_how_
     assert [page.url for page in found.results] == [
         "https://example.org/2",
         "https://example.org/3",
-        "https://example.org/4",
     ]
     assert found.cost_usd == 0.007
     # Nothing tells the model; the log counts the drops.
     assert found.notices == []
-    (dropped,) = [log for log in logs if log["event"] == "review_search_day_only_pages_dropped"]
-    assert dropped["dropped"] == 2
+    (dropped,) = [log for log in logs if log["event"] == "review_search_undated_pages_dropped"]
+    assert dropped["dropped"] == 4
 
 
 async def test_a_cutoff_just_after_paris_midnight_drops_both_days_midnights() -> None:
@@ -344,12 +353,12 @@ async def test_a_live_search_keeps_every_page_as_exa_gave_it() -> None:
         found = await exa_search(exa).search("ligne 3 interrompue", "Is line 3 running?")
 
     assert [page.publishedDate for page in found.results] == [*SAME_DAY, "not a date"]
-    assert "endPublishedDate" not in json.loads(exa.requests[0].content)
+    assert not {"startPublishedDate", "endPublishedDate"} & set(json.loads(exa.requests[0].content))
     assert not [log for log in logs if "dropped" in log["event"]]
 
 
-async def test_a_page_whose_date_cannot_be_read_is_kept_in_a_replay() -> None:
-    exa = Exa(dated("not a date", "2026-12-10"))
+async def test_a_page_whose_date_cannot_be_read_is_dropped_in_a_replay() -> None:
+    exa = Exa(dated("not a date", "2026-12-10", "2026-12-09"))
     cutoff = datetime.datetime(2026, 12, 10, 16, tzinfo=datetime.UTC)
     backend = search.ExaSearch(
         search.make_exa_client(KEY, httpx2.MockTransport(exa)), published_before=cutoff
@@ -358,4 +367,82 @@ async def test_a_page_whose_date_cannot_be_read_is_kept_in_a_replay() -> None:
     found = await backend.search("x", "y")
 
     # A bare day, without a time, is a day with no time too.
-    assert [page.url for page in found.results] == ["https://example.org/0"]
+    assert [page.url for page in found.results] == ["https://example.org/2"]
+
+
+FIRST_PUBLISHED = "2026-10-01T08:00:00.000Z"
+
+
+def saying(*texts: str) -> httpx2.Response:
+    """Exa's answer with one page per text, all first published long before."""
+    pages = [
+        {
+            "url": f"https://example.org/{number}",
+            "title": "Info trafic",
+            "publishedDate": FIRST_PUBLISHED,
+            "highlights": [text],
+        }
+        for number, text in enumerate(texts)
+    ]
+    return httpx2.Response(200, json={"results": pages, "costDollars": {"total": 0.007}})
+
+
+WRITTEN_LATER = (
+    "Mise à jour : 16 décembre 2026 à 21 h 21, heure de Paris",
+    "## Métros - Incidents du 17/12/2026",
+    "Last Updated: 14 December 2026, 07:52",
+    "Updated December 9, 2026",
+    "Updated 2026-12-09",
+    "Modifié le 1er janvier 2027",
+    "Aujourd\u2019hui, jeudi 17 décembre 2026",
+    "Mise à jour le 3 décembre 2026. Mise à jour le 9 déc. 2026",
+)
+WRITTEN_BEFORE = (
+    "Mise à jour le 07/12/2026",
+    "Publié le 8 décembre 2026",  # the cutoff's own day: it may be from before
+    "Concert : samedi 12 décembre 2026 à 20h00",  # a date to come, not a stamp
+    "Date du concert : vendredi 11 décembre 2026",
+    "Updated every day. Next fair: 12 December 2026",
+    "Mise à jour le 31/02/2027",  # not a day
+)
+
+
+async def test_a_replay_drops_a_page_whose_own_text_says_it_was_written_after_the_cutoff() -> None:
+    # Exa's date is when a page first came out; many say when they were last updated.
+    exa = Exa(saying(*WRITTEN_LATER, *WRITTEN_BEFORE))
+    cutoff = datetime.datetime(2026, 12, 8, 9, tzinfo=datetime.UTC)
+    backend = search.ExaSearch(
+        search.make_exa_client(KEY, httpx2.MockTransport(exa)), published_before=cutoff
+    )
+
+    with structlog.testing.capture_logs() as logs:
+        found = await backend.search("ligne 4", "Is line 4 running?")
+
+    assert [page.highlights[0] for page in found.results] == list(WRITTEN_BEFORE)
+    (dropped,) = [log for log in logs if log["event"] == "review_search_later_pages_dropped"]
+    assert dropped["dropped"] == len(WRITTEN_LATER)
+
+
+async def test_a_stamp_in_the_title_counts_and_the_paris_day_is_the_one_compared() -> None:
+    page = {
+        "url": "https://example.org/a",
+        "title": "As of 9 December 2026",
+        "publishedDate": FIRST_PUBLISHED,
+        "highlights": ["x"],
+    }
+    answer = httpx2.Response(200, json={"results": [page]})
+    # 23:30 UTC on the 8th is already the 9th in Paris.
+    for cutoff, kept in (
+        (datetime.datetime(2026, 12, 8, 22, tzinfo=datetime.UTC), 0),
+        (datetime.datetime(2026, 12, 8, 23, 30, tzinfo=datetime.UTC), 1),
+    ):
+        backend = search.ExaSearch(
+            search.make_exa_client(KEY, httpx2.MockTransport(Exa(answer))), published_before=cutoff
+        )
+        assert len((await backend.search("x", "y")).results) == kept
+
+
+async def test_a_live_search_keeps_a_page_whatever_its_text_says() -> None:
+    found = await exa_search(Exa(saying(*WRITTEN_LATER))).search("ligne 4", "Is line 4 running?")
+
+    assert len(found.results) == len(WRITTEN_LATER)

@@ -56,6 +56,8 @@ def propose(facts: StationFacts) -> Proposal:
     direction: Direction = "remove_bikes" if removing else "add_bikes"
     first_step = (fill_step if removing else empty_step) or 0
     now = facts.bikes_now >= facts.docks or facts.bikes_now <= 0
+    # The first hour starts at the clock itself, so a move due by then is due now.
+    starts = ("now", *facts.by_when_choices)
     bikes = bikes_needed(
         facts.bikes_now,
         facts.docks,
@@ -69,7 +71,7 @@ def propose(facts: StationFacts) -> Proposal:
     return Proposal(
         direction=direction,
         bikes_needed=bikes,
-        by_when="now" if now else facts.by_when_choices[first_step - 1],
+        by_when="now" if now else starts[first_step - 1],
     )
 
 

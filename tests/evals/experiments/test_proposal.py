@@ -70,9 +70,9 @@ def facts_with(
         # rider finds no dock), then +3 an hour for two hours: 6 to take away at 15:00.
         (facts_with([0, 0.3, 0.4], [0, 0, 0], 4, 1), ("remove_bikes", 6, "15:00")),
         # It may do both, and emptying is likelier: 2 bikes, -2 an hour, 4 short.
-        (facts_with([0.1, 0, 0], [0.2, 0, 0], 1, 3, bikes_now=2), ("add_bikes", 4, "14:00")),
+        (facts_with([0.1, 0, 0], [0.2, 0, 0], 1, 3, bikes_now=2), ("add_bikes", 4, "now")),
         # The same chance of both: emptying comes first.
-        (facts_with([0, 0.2, 0], [0.2, 0, 0], 1, 3, bikes_now=2), ("add_bikes", 4, "14:00")),
+        (facts_with([0, 0.2, 0], [0.2, 0, 0], 1, 3, bikes_now=2), ("add_bikes", 4, "now")),
         # Already full: now.
         (facts_with([0, 0.3, 0], [0, 0, 0], 1, 0, bikes_now=20), ("remove_bikes", 3, "now")),
         # It may fill, but no bikes help.

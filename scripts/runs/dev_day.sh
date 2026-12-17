@@ -9,7 +9,7 @@
 # cluster has it now, and changes only the command. So a development run has the live
 # run's image, database, logins, keys, settings and machine. Nothing schedules it:
 # each start is this command. The runs are saved as replays under dev-day-DAY, or
-# dev-v2-DAY for the week, never as live ones, and the live agent's login can't read them.
+# dev-v3-DAY for the week, never as live ones, and the live agent's login can't read them.
 #
 # `agent` first asks the live database which of the day's forecasts are missing. If any
 # are, it runs `forecasts` for the day, which saves them there, and waits. Then it runs
@@ -60,7 +60,7 @@ if [[ ! "$first_hour" =~ ^([0-9]|1[0-9]|2[0-3])$ ]]; then usage; fi
 label="dev-day-${day}"
 last_day="$day"
 if [[ "$step" == week ]]; then
-  label=dev-v2
+  label=dev-v3
   last_day=2026-12-11
 fi
 

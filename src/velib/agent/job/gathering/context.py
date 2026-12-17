@@ -56,8 +56,11 @@ def arrondissement(station_code: str) -> int | None:
 
 
 def by_when_choices(clock: datetime.datetime) -> list[str]:
-    """The Paris start times of the hours ending t+1, t+2 and t+3: the clock hours t to t+2."""
-    return [paris_start(clock + step * HOUR) for step in range(1, STEPS + 1)]
+    """The Paris start times of the forecast's second and third hours: t+1 and t+2.
+
+    The first hour starts at t, which a run calls "now".
+    """
+    return [paris_start(clock + step * HOUR) for step in range(2, STEPS + 1)]
 
 
 def _three(

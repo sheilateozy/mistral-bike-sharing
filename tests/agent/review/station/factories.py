@@ -106,7 +106,7 @@ def station_facts(**changes: Any) -> StationFacts:
         ],
         "earlier": [EARLIER],
         "anomaly": None,
-        "by_when_choices": list(STARTS),
+        "by_when_choices": list(STARTS[1:]),
     }
     return StationFacts(**(fields | changes))
 

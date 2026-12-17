@@ -98,7 +98,7 @@ def final_move(answer: DecisionAnswer) -> Move:
 
 
 def deadline_of(facts: StationFacts, by_when: str | None) -> datetime.datetime | None:
-    """The UTC moment `by_when` names: "now" is the clock t, the i-th choice is t + i hours.
+    """The UTC moment `by_when` names: "now" is the clock t, the first choice t+1, the second t+2.
 
     None stays None. Raises ValueError for a value that is not one of this run's choices.
     """
@@ -108,7 +108,7 @@ def deadline_of(facts: StationFacts, by_when: str | None) -> datetime.datetime |
         return facts.clock
     if by_when not in facts.by_when_choices:
         raise ValueError(f"{by_when} is not one of this run's choices")
-    return facts.clock + datetime.timedelta(hours=facts.by_when_choices.index(by_when))
+    return facts.clock + datetime.timedelta(hours=facts.by_when_choices.index(by_when) + 1)
 
 
 def strip_citations(text: str) -> str:
