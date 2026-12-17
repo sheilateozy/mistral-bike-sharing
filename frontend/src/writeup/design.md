@@ -111,10 +111,10 @@ a station is empty, it shows 0 whether 2 riders or 20 wanted a bike. Pick-ups an
 say how many riders are coming, so the agent knows how many bikes to add or take away.
 
 2\) Trips spot an abnormal station. When a station breaks, its bike count often just stands
-still. A count that stands still usually stays inside the forecast's range, so a check on
-the bike count misses it. But the station's trips drop below their range, so a check on
-trips catches it. This is explained below under
-[Stations with abnormal trips](#stations-with-abnormal-trips).
+still, and a count that stands still stays inside the forecast's range. Its trips drop below
+their range instead. I checked this on 6 real stations that were shut or stopped working
+normally in November: checking the bike count missed every one, and checking trips caught
+them. More on this under [Stations with abnormal trips](#stations-with-abnormal-trips).
 
 ### Timestral's covariates
 
@@ -184,9 +184,6 @@ for those 3 hours with the real trips:
 Why trips, and not the bike count? If a station breaks, its count just stands still, at say
 8 bikes. That looks normal, because 8 is still inside the forecast's range. But its trips
 drop to zero, which is below the range.
-
-I tested this on 6 real stations that were shut or stopped working normally in November. The bike count's check missed
-them, and the trips' check caught them.
 
 The levels were chosen to
 fire about once a day across the 10 stations: 26 first firings in 22 development days.
