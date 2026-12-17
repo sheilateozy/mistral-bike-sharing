@@ -25,9 +25,9 @@ it is fined every week for stations that are often empty or often full, and the 
 stricter on 1 January 2027. Fines came to €685,000 in 2025
 ([Agemob, April 2026](https://agemob.fr/wp-content/uploads/2026/05/16-04-2026-Comites-des-usagers.zip)).
 
-> So this agent is scored on what matters most to the business: **riders saved**. A rider is
-> saved when a move means they find a bike or a free dock where they'd otherwise have been
-> turned away.
+> So this agent is scored on what matters most to the business: **riders saved**. A rider
+> is saved when a move gives them a bike or a free dock that they would not have found
+> otherwise.
 
 ## The ten stations
 
