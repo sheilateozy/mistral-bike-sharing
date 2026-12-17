@@ -30,10 +30,12 @@ def start(
     minute: int = 20,
     paused: bool = True,
     checks: tuple[str, ...] = (ALL_SAVED,),
+    ended: str = "echo Complete",
 ) -> tuple[subprocess.CompletedProcess[str], list[dict[str, Any]]]:
     """Run the script against a fake cluster; give its result and the Jobs it created, in order.
 
-    `checks` is what each check for saved forecasts prints, one after the other.
+    `checks` is what each check for saved forecasts prints, one after the other; `ended` is
+    the shell command that answers how a Job ended.
     """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(parents=True)
@@ -49,7 +51,7 @@ def start(
         "kubectl": f"""case " $* " in
   *" current-context "*) echo ctx ;;
   *" get cronjob "*) cat "{tmp_path}/$7.json" ;;
-  *" get job "*) echo "Complete " ;;
+  *" get job "*) {ended} ;;
   *" logs "*)
     said=$(ls "{tmp_path}"/said-* 2>/dev/null | wc -l | tr -d ' ')
     touch "{tmp_path}/said-$said"
@@ -207,3 +209,11 @@ def test_the_agent_never_starts_without_every_forecast(
 
     assert result.returncode != 0
     assert names(jobs) == steps
+
+
+@pytest.mark.parametrize("ended", ["echo Failed", "exit 1"], ids=["failed", "deleted"])
+def test_a_check_that_fails_or_is_deleted_stops_there(tmp_path: pathlib.Path, ended: str) -> None:
+    result, jobs = start(tmp_path, "agent", "2026-12-08", ended=ended)
+
+    assert result.returncode != 0
+    assert names(jobs) == ["check"]

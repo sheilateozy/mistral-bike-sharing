@@ -86,12 +86,12 @@ start_job() {
   }' --args -- "$@" | kube create -f -
 }
 
-# Wait for Job $1 to end; fails if it failed.
+# Wait for Job $1 to end; fails if it failed, or if it isn't there.
 finished() {
   local ended
   while true; do
     ended="$(kube get job "$1" \
-      -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')"
+      -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')" || return 1
     case "$ended" in
       *Complete*) return 0 ;;
       *Failed*) return 1 ;;
@@ -120,14 +120,16 @@ start_forecasts() {
 # The day's hours with no saved forecast, one a line, from a Job in the agent's own pod.
 missing_forecasts() {
   local found
+  # Each step stops by hand: bash 3.2 has no errexit inside $(...).
   # shellcheck disable=SC2016 # $words is jq's variable
   start_job agent-job check 900 '.template.spec.containers[0].command = $words' \
-    python -m velib.agent.timestral.saved --clock "$(clock -4)" --last-clock "$(clock 23)" >&2
+    python -m velib.agent.timestral.saved --clock "$(clock -4)" --last-clock "$(clock 23)" >&2 \
+    || return 1
   if ! finished "$name"; then
     echo "The check for saved forecasts failed: kubectl -n velib logs job/${name} -c agent" >&2
     return 1
   fi
-  found="$(kube logs "job/${name}" -c agent)"
+  found="$(kube logs "job/${name}" -c agent)" || return 1
   # Only a whole answer counts: an empty log is not "nothing missing".
   if [[ "$found" != *"checked "*" hours"* ]]; then
     echo "The check for saved forecasts gave no answer." >&2

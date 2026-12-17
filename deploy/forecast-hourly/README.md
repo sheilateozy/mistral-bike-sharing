@@ -66,10 +66,11 @@ Runs already saved stay in the database either way.
 
 ## Forecasting a past day again
 
-`scripts/dev_day.sh` runs one past development day in a copy of this CronJob's pod,
-then the agent's, each started by hand. Those runs are saved as replays under the
-label `dev-day-DAY`. The agent's own database login can't read forecasts or past
-decisions (revision `a7d35c1e9f48`), so a live run never sees them.
+`scripts/dev_day.sh agent DAY` runs one past development day. It first asks the database
+which of the day's forecasts are missing. Only those are made, in a copy of this CronJob's
+pod, and saved. Then the agent runs in a copy of its own pod. Both are saved as replays
+under the label `dev-day-DAY`. The login the agent's own SQL runs under can't read
+forecasts or past decisions (revision `a7d35c1e9f48`), so a live run never sees them.
 
 ## Every Job needs a small-disk compute class
 

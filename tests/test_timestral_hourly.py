@@ -650,6 +650,46 @@ async def test_an_hour_with_a_finished_forecast_of_any_kind_is_not_missing(
     assert await saved.missing_hours(session_factory, hours) == [none, failed]
 
 
+@pytest.mark.parametrize(
+    ("options", "forecast"),
+    [
+        (
+            [
+                "--replay",
+                "dev-day",
+                "--clock",
+                "2026-12-08T10:00Z",
+                "--last-clock",
+                "2026-12-08T12:00Z",
+            ],
+            [11],
+        ),
+        # The live job never asks: its hour is forecast even when a replay has it.
+        (["--clock", "2026-12-08T10:00Z"], [10]),
+    ],
+    ids=["replay", "live"],
+)
+def test_a_replay_forecasts_only_the_missing_hours_and_the_live_job_always_its_own(
+    monkeypatch: pytest.MonkeyPatch, options: list[str], forecast: list[int]
+) -> None:
+    done: list[int] = []
+
+    async def missing(_sessions: SessionFactory, clocks: list[Any]) -> list[Any]:
+        return [clock for clock in clocks if clock.hour == 11]
+
+    async def run_hour(_sessions: Any, _model: Any, clock: Any, *_: Any, **_options: Any) -> str:
+        done.append(clock.hour)
+        return "saved"
+
+    monkeypatch.setattr(saved, "missing_hours", missing)
+    monkeypatch.setattr(hourly, "run_hour", run_hour)
+    monkeypatch.setattr(forecaster, "load_model", lambda: None)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://nobody@localhost/none")
+
+    assert hourly.main(["--commit", "abc", *options]) == 0
+    assert done == forecast
+
+
 def test_a_replay_with_every_forecast_saved_never_loads_the_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
