@@ -525,7 +525,7 @@ function MapKey({ judged }: { judged: boolean }) {
           if (event.key === "Escape") setOpen(false);
         }}
       >
-        Key
+        Legend
       </button>
       <div className="legend-body" id="map-key">
         <ul className="legend" aria-label="Map key">

@@ -1559,7 +1559,7 @@ def test_no_card_covers_another_or_the_pages_labels_at_any_laptop_or_monitor_siz
             f"Thursday 10 December, {shown}"
         )
         assert problems(dots=width >= 1152) == [], (width, shown)
-    key = page.get_by_role("button", name="Key")
+    key = page.get_by_role("button", name="Legend")
     if height < 700:
         # The key starts folded; a click opens it over the map and no card moves.
         expect(page.get_by_role("list", name="Map key")).to_be_hidden()
