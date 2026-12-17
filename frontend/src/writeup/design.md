@@ -3,8 +3,7 @@
 Every hour, this agent tells the operator of Vélib' Métropole, Paris's bike-share, which
 stations need a **move** in the next 3 hours. A move is bikes added to a station or taken
 away from it: how many, by when, and why. For example: _add 2 bikes by 11:00, because a
-concert ends nearby_. The operator decides how to make it happen, with a van or by paying
-riders a bonus to move bikes themselves.
+concert ends nearby_.
 
 It also flags anything abnormal the operator should act on, such as a broken station.
 
