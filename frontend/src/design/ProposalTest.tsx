@@ -35,14 +35,16 @@ export function ProposalTest() {
                 <span className="of" aria-hidden="true">
                   <i style={{ width: `${(saved / total) * 100}%` }} />
                 </span>
-                <b>{Math.round(saved)}</b>
-                <span className="visually-hidden"> of {Math.round(total)} riders saved</span>
+                <span className="count">
+                  <b>{Math.round(saved)}</b>
+                  <span className="visually-hidden"> of {Math.round(total)}</span> riders saved
+                </span>
               </dd>
             </div>
           );
         })}
       </dl>
-      <p className="design-scope">{`Over ${given.runs} agent runs`}</p>
+      <p className="design-scope runs">{`Over ${given.runs} agent runs`}</p>
       <FinalDesign>The agent chooses the bike move itself</FinalDesign>
     </TestFigure>
   );

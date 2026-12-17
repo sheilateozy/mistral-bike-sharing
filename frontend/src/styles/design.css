@@ -55,7 +55,7 @@
 
 .saved-of > div {
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr) 48px;
+  grid-template-columns: 210px minmax(0, 1fr) max-content;
   align-items: center;
   gap: 16px;
 }
@@ -99,6 +99,14 @@
   background: var(--s-agent);
 }
 
+/* The count beside each bar: the number, then "riders saved" in the label's size. */
+.saved-of .count {
+  justify-self: end;
+  color: var(--ink-soft);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
 .saved-of dd b {
   font: 500 24px / 1 var(--serif);
   color: var(--ink);
@@ -121,6 +129,11 @@
   margin-top: 6px;
   color: var(--ink-faint);
   font-size: 14px;
+}
+
+/* How many runs a chart counts sits under it, in its right corner. */
+.metric-result .design-scope.runs {
+  text-align: right;
 }
 
 /* The choice a test settled. It closes every section, in the same strip each time: one shade above
