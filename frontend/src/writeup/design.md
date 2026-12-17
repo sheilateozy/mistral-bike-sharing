@@ -106,7 +106,8 @@ station's number of docks. So once a station is empty, it shows 0 whether 2 ride
 wanted a bike.
 
 Pick-ups and returns say how many riders are coming, which the agent needs to size a move. They also spot
-a station that has gone wrong, as the anomaly list below shows. Compared with the
+a station whose trips are abnormal, as explained below under
+[Stations with abnormal trips](#stations-with-abnormal-trips). Compared with the
 station's usual pattern, Timestral's trip forecasts miss by 11 to 12% less.
 
 #### What Timestral gives back
@@ -195,7 +196,7 @@ Why trips, and not the bike count? If a station breaks, its count just stands st
 8 bikes. That looks normal, because 8 is still inside the forecast's range. But its trips
 drop to zero, which is below the range.
 
-On 6 stations known to have gone wrong, the bike
+On 6 stations known to have had abnormal trips, the bike
 count's range caught none, and the trips' range caught all 6. The levels were chosen to
 fire about once a day across the 10 stations: 26 first firings in 22 development days.
 
