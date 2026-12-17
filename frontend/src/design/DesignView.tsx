@@ -1,5 +1,6 @@
 import { ViewLinks } from "../common/TopBar.tsx";
 import { CovariatesTest } from "./CovariatesTest.tsx";
+import { ProposalTest } from "./ProposalTest.tsx";
 
 /**
  * The tests behind the design, one section each. They belong to no day or run set, so
@@ -16,6 +17,7 @@ export function DesignView() {
         <p className="second-say">The options I tested before settling on the final design.</p>
         <div className="metrics">
           <CovariatesTest />
+          <ProposalTest />
         </div>
       </div>
     </main>
