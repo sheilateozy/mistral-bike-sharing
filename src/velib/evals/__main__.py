@@ -17,7 +17,8 @@ row: the last write after the live week (deploy/agent-job/final-scores.yaml).
 no other set's: a development day on the live database must not rewrite the live rows.
 
 Or judge a replay label's runs, grounded and sound, and write their rows: `--judge
---label L`. Runs already judged are skipped; `--redo` judges them all again. This calls
+--label L`, or the live runs with `--judge --live`. Runs already judged are skipped;
+`--redo` judges them all again. This calls
 Claude on the Anthropic key (ANTHROPIC_API_KEY).
 
 Reads the database named by DATABASE_URL. Only `--write-scores` and `--judge` write to it, and only to `agent.evals`. The other results go to DIR: whole_day.csv, day_hours.csv,
@@ -126,14 +127,14 @@ async def _write_main(
         await engine.dispose()
 
 
-async def _judge_main(label: str, *, redo: bool) -> None:
-    """Judge the replay label's runs that lack a row (all of them with `redo`), and write the rows."""
+async def _judge_main(label: str | None, *, redo: bool) -> None:
+    """Judge the replay label's runs that lack a row (all with `redo`); None is the live set's."""
     engine = db.make_engine(DatabaseSettings().database_url)
     try:
         await judges.judge_set(
             db.make_session_factory(engine),
             make_asker,
-            run_kind=tables.RunKind.REPLAY,
+            run_kind=tables.RunKind.LIVE if label is None else tables.RunKind.REPLAY,
             label=label,
             redo=redo,
         )
@@ -160,20 +161,22 @@ async def _forecast_main(days: Sequence[datetime.date], out_dir: pathlib.Path) -
 def _check(parser: argparse.ArgumentParser, arguments: argparse.Namespace) -> None:
     """Stop with a usage error when the arguments don't go together."""
     days = arguments.forecast_days is not None
-    if arguments.label is None and not (days or arguments.write_scores):
+    live_judge = arguments.judge and arguments.live
+    if arguments.label is None and not (days or arguments.write_scores or live_judge):
         parser.error("say what to score: --label, --forecast-days or --write-scores")
     if arguments.label is not None and (days or arguments.live):
         parser.error("--label doesn't go with --forecast-days or --live")
-    if arguments.judge and (arguments.label is None or arguments.write_scores):
-        parser.error("--judge goes with --label only")
+    if arguments.judge and arguments.write_scores:
+        parser.error("--judge goes with --label or --live only")
     if arguments.redo and not arguments.judge:
         parser.error("--redo goes with --judge only")
     writes_no_file = arguments.write_scores or arguments.judge
     if (arguments.out is None) != writes_no_file:
         parser.error("--out is needed, except with --write-scores or --judge, which write no file")
-    if arguments.live and not arguments.write_scores:
-        parser.error("--live goes with --write-scores only")
-    if (arguments.seconds is not None or arguments.all_runs) and not arguments.live:
+    if arguments.live and not (arguments.write_scores or arguments.judge):
+        parser.error("--live goes with --write-scores or --judge only")
+    hourly = arguments.write_scores and arguments.live
+    if (arguments.seconds is not None or arguments.all_runs) and not hourly:
         parser.error("--seconds and --all-runs go with --write-scores --live only")
     if arguments.seconds is not None and arguments.seconds <= JUDGE_MARGIN_SECONDS:
         parser.error(f"--seconds must be more than {JUDGE_MARGIN_SECONDS}")
@@ -201,7 +204,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--live",
         action="store_true",
-        help="with --write-scores: the live set alone, not the replay labels",
+        help="with --write-scores or --judge: the live set alone, not the replay labels",
     )
     parser.add_argument(
         "--seconds",
@@ -219,7 +222,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--judge",
         action="store_true",
-        help="with --label: judge the label's runs, grounded and sound, instead of replaying",
+        help="with --label or --live: judge the set's runs, grounded and sound",
     )
     parser.add_argument(
         "--redo", action="store_true", help="with --judge: judge runs already judged again"
