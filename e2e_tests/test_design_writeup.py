@@ -100,7 +100,7 @@ def test_a_web_source_opens_in_a_new_tab_and_a_repo_path_is_plain_text(
     for link in web:
         expect(link).to_have_attribute("target", "_blank")
     assert not [href for _, href in hrefs if href.startswith(("src/", "deploy/"))]
-    expect(article.get_by_text("src/velib/README.md").first).to_be_visible()
+    expect(article.get_by_text("src/velib/agent/job/setup/day_stations.toml").first).to_be_visible()
 
 
 def test_the_browser_tab_names_the_agent(page: playwright.sync_api.Page, base_url: str) -> None:

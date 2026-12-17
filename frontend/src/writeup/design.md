@@ -65,31 +65,7 @@ Every fact the agent states cites the look-up it came from.
 | The web                                           | Concerts and matches, strikes and marches, metro closures, closed streets           |
 | A curated bike-share database, updated every hour | Bikes and free docks, recent trips, truck moves, nearby stations, weather, holidays |
 
-![Data flows from the Vélib' and weather feeds through the collector into the database. Each hour Timestral forecasts, code lists the stations where riders would be turned away if no bikes moved, or whose trips look abnormal, the agent decides a move for each one, and the decisions are scored and shown on the activity dashboard.](how-it-works.svg)
-
-1. **The collector** runs all the time. Every minute it reads Vélib's open data feed (bikes
-   and free docks at each station) and the weather from Open-Meteo. It keeps every raw
-   file, and builds 15-minute and hourly tables in Postgres. `src/velib/collector/`. The
-   history from before the collector started, back to 27 October 2026, was loaded once from a
-   public archive of the same feed on Hugging Face, by `src/velib/backfill/`.
-2. **The forecast** starts at 8 past every hour. Timestral forecasts the 10 stations' bikes,
-   pick-ups and returns for the next 3 hours, as a range. `src/velib/forecast/`.
-3. **Code** turns the forecast into two lists, with no LLM. One holds every station where
-   riders would be turned away in the next 3 hours if no bikes moved. The other holds every station whose trips look
-   abnormal. `src/velib/agent/job/choosing/`.
-4. **The agent** runs once for each station on either list, all at the same time, and
-   decides its move. `src/velib/agent/review/`.
-5. **The scores** are written once the hour is done. `src/velib/evals/`.
-6. **The activity dashboard**, which you're reading, shows all of it, read-only. `src/velib/web/` and `frontend/`.
-
-[`src/velib/README.md`](src/velib/README.md) maps every folder.
-
-|              | Timestral                                                                                   | Code                                                                                                                         | Mistral Large 4                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Its job      | Forecasts bikes, pick-ups and returns, each as a range                                      | Picks the stations where riders would be turned away, or with abnormal trips, busiest first                                  | Decides each move, and reports anything the operator should act on, with its sources                    |
-| Why this one | It's built for forecasting, and gives 21 levels for each hour, so it's clear how sure it is | Reading a forecast's range against a station's docks is arithmetic, so it needs no LLM, and gives the same answer every time | It can read the news and query the data, to find what the forecast can't know, and explain its decision |
-
-The rest of this tab follows one hour through those steps.
+![Data flows from the Vélib' and weather feeds through the collector into the database. Each hour Timestral forecasts, code lists the stations where riders would be turned away if no bikes moved, or whose trips look abnormal, riskiest first, the agent decides a move for each one, and the decisions are scored and shown on the activity dashboard.](how-it-works.svg)
 
 ## The forecast: three series for each station
 

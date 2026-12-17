@@ -1,73 +1,62 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 542" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>How it works</title>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0L10 5L0 10z" fill="#7f93b0"/>
     </marker>
   </defs>
-  <rect width="880" height="520" rx="18" fill="#172340"/>
+  <rect width="900" height="542" rx="18" fill="#172340"/>
 
-  <!-- row 1: all the time -->
+  <!-- row 1: all the time. Each box is 100 tall; its text block is centred in it. -->
   <text x="40" y="52" font-size="14" fill="#8fa3bd">All the time</text>
-  <text x="40" y="100" font-size="17" fill="#e8edf4">Vélib' feed</text>
-  <text x="40" y="122" font-size="14" fill="#8fa3bd">bikes and docks, 1,500 stations</text>
-  <text x="40" y="152" font-size="17" fill="#e8edf4">Open-Meteo</text>
-  <text x="40" y="174" font-size="14" fill="#8fa3bd">weather</text>
-  <path d="M262 128H318" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="40" y="104" font-size="17" fill="#e8edf4">Vélib' feed</text>
+  <text x="40" y="126" font-size="14" fill="#8fa3bd">bike data</text>
+  <text x="40" y="160" font-size="17" fill="#e8edf4">Open-Meteo</text>
+  <text x="40" y="182" font-size="14" fill="#8fa3bd">weather data</text>
+  <path d="M200 134H338" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
-  <rect x="326" y="84" width="210" height="88" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
-  <circle cx="348" cy="110" r="6" fill="#b0b9d3"/>
-  <text x="362" y="116" font-size="17" fill="#e8edf4">Collector</text>
-  <text x="344" y="144" font-size="14" fill="#b9c6d8">reads both every minute,</text>
-  <text x="344" y="162" font-size="14" fill="#b9c6d8">works out trips</text>
-  <path d="M536 128H596" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect x="346" y="84" width="230" height="100" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="366" y="126" font-size="17" fill="#e8edf4">Collector</text>
+  <text x="366" y="150" font-size="14" fill="#b9c6d8">reads every minute</text>
+  <path d="M576 134H604" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
-  <rect x="604" y="84" width="236" height="88" rx="12" fill="#ffffff" fill-opacity="0.07"/>
-  <text x="624" y="116" font-size="17" fill="#e8edf4">Postgres</text>
-  <text x="624" y="144" font-size="14" fill="#b9c6d8">15-minute and hourly rows</text>
-  <text x="624" y="162" font-size="14" fill="#b9c6d8">since 27 October 2026</text>
+  <rect x="612" y="84" width="248" height="100" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="632" y="117" font-size="17" fill="#e8edf4">Postgres</text>
+  <text x="632" y="141" font-size="14" fill="#b9c6d8">stores the data,</text>
+  <text x="632" y="159" font-size="14" fill="#b9c6d8">rolled up by the hour</text>
 
   <!-- row 2: every hour -->
-  <line x1="40" y1="214" x2="840" y2="214" stroke="#2f4262"/>
-  <text x="40" y="250" font-size="14" fill="#8fa3bd">Every hour, from 8 past</text>
-  <path d="M722 172V222Q722 232 712 232H250Q240 232 240 242V268" fill="none" stroke="#7f93b0" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#a)"/>
+  <line x1="40" y1="214" x2="860" y2="214" stroke="#2f4262"/>
+  <text x="40" y="250" font-size="14" fill="#8fa3bd">Every hour</text>
+  <path d="M742 184V222Q742 232 732 232H170Q160 232 160 242V268" fill="none" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
-  <rect x="40" y="276" width="240" height="104" rx="12" fill="#8ab4ff" fill-opacity="0.09" stroke="#8ab4ff" stroke-opacity="0.55" stroke-width="1.2"/>
-  <circle cx="62" cy="302" r="6" fill="#8ab4ff"/>
-  <text x="76" y="308" font-size="17" fill="#e8edf4">Timestral</text>
-  <text x="58" y="336" font-size="14" fill="#b9c6d8">bikes, pick-ups, returns</text>
-  <text x="58" y="354" font-size="14" fill="#b9c6d8">3 hours ahead, as a range</text>
-  <path d="M280 328H318" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect x="40" y="276" width="270" height="112" rx="12" fill="#8ab4ff" fill-opacity="0.09" stroke="#8ab4ff" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="60" y="315" font-size="17" fill="#e8edf4">Timestral</text>
+  <text x="60" y="339" font-size="14" fill="#b9c6d8">forecasts bikes, pick-ups and returns</text>
+  <text x="60" y="357" font-size="14" fill="#b9c6d8">for 1, 2 and 3 hours ahead</text>
+  <path d="M310 332H338" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
-  <rect x="326" y="276" width="236" height="104" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
-  <circle cx="348" cy="302" r="6" fill="#b0b9d3"/>
-  <text x="362" y="308" font-size="17" fill="#e8edf4">Code</text>
-  <text x="344" y="336" font-size="14" fill="#b9c6d8">riders turned away if no move</text>
-  <text x="344" y="354" font-size="14" fill="#b9c6d8">stations with abnormal trips</text>
-  <path d="M562 328H596" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect x="346" y="276" width="230" height="112" rx="12" fill="#b0b9d3" fill-opacity="0.09" stroke="#b0b9d3" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="366" y="307" font-size="17" fill="#e8edf4">Code</text>
+  <text x="366" y="331" font-size="14" fill="#b9c6d8">riders turned away if no move</text>
+  <text x="366" y="349" font-size="14" fill="#b9c6d8">stations with abnormal trips</text>
+  <text x="366" y="367" font-size="14" fill="#b9c6d8">ranks them, riskiest first</text>
+  <path d="M576 332H604" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
 
-  <rect x="604" y="276" width="236" height="104" rx="12" fill="#ece7db" fill-opacity="0.09" stroke="#ece7db" stroke-opacity="0.55" stroke-width="1.2"/>
-  <circle cx="626" cy="302" r="6" fill="#ece7db"/>
-  <text x="640" y="308" font-size="17" fill="#e8edf4">Agent</text>
-  <text x="622" y="336" font-size="14" fill="#b9c6d8">decides each station's move</text>
-  <text x="622" y="354" font-size="14" fill="#b9c6d8">tools: SQL, web search</text>
-  <path d="M790 276V180" stroke="#ece7db" stroke-opacity="0.7" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#a)"/>
-  <text x="798" y="232" font-size="13" fill="#ece7db">reads</text>
+  <rect x="612" y="276" width="248" height="112" rx="12" fill="#ece7db" fill-opacity="0.09" stroke="#ece7db" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="632" y="315" font-size="17" fill="#e8edf4">Agent</text>
+  <text x="632" y="339" font-size="14" fill="#b9c6d8">decides each station's move</text>
+  <text x="632" y="357" font-size="14" fill="#b9c6d8">reports anything abnormal</text>
+  <path d="M818 276V192" stroke="#ece7db" stroke-opacity="0.7" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#a)"/>
+  <text x="772" y="238" font-size="13" fill="#ece7db">reads</text>
 
   <!-- row 3 -->
-  <path d="M722 380V418Q722 428 712 428H574" fill="none" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
-  <rect x="326" y="400" width="240" height="84" rx="12" fill="#ffffff" fill-opacity="0.07"/>
-  <circle cx="348" cy="426" r="6" fill="#b0b9d3"/>
-  <circle cx="364" cy="426" r="6" fill="#ece7db"/>
-  <text x="378" y="432" font-size="17" fill="#e8edf4">Scores</text>
-  <text x="344" y="460" font-size="14" fill="#b9c6d8">replay of the real day, 2 judges</text>
-  <path d="M326 442H288" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
-  <rect x="40" y="400" width="240" height="84" rx="12" fill="#ffffff" fill-opacity="0.07"/>
-  <text x="58" y="432" font-size="17" fill="#e8edf4">Activity dashboard</text>
-  <text x="58" y="460" font-size="14" fill="#b9c6d8">read-only, for the operator</text>
-
-  <!-- key -->
-  <circle cx="606" cy="452" r="6" fill="#b0b9d3"/><text x="618" y="457" font-size="13" fill="#8fa3bd">code</text>
-  <circle cx="664" cy="452" r="6" fill="#8ab4ff"/><text x="676" y="457" font-size="13" fill="#8fa3bd">Timestral</text>
-  <circle cx="752" cy="452" r="6" fill="#ece7db"/><text x="764" y="457" font-size="13" fill="#8fa3bd">an LLM</text>
+  <path d="M742 388V450Q742 460 732 460H584" fill="none" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect x="346" y="410" width="230" height="100" rx="12" fill="#ffffff" fill-opacity="0.07"/>
+  <text x="366" y="443" font-size="17" fill="#e8edf4">Evaluation scores</text>
+  <text x="366" y="467" font-size="14" fill="#b9c6d8">replays the real day</text>
+  <text x="366" y="485" font-size="14" fill="#b9c6d8">uses LLM judges</text>
+  <path d="M346 460H318" stroke="#7f93b0" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect x="40" y="410" width="270" height="100" rx="12" fill="#ffffff" fill-opacity="0.07"/>
+  <text x="60" y="466" font-size="17" fill="#e8edf4">Activity dashboard</text>
 </svg>
