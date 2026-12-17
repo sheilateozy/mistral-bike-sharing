@@ -59,69 +59,6 @@
   margin-top: 48px;
 }
 
-/* The agent: three short paragraphs, and the live data it checks beside them. */
-.intro {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 500px;
-  gap: 64px;
-  margin-top: 24px;
-  align-items: start;
-}
-
-.intro .say p {
-  margin-bottom: 16px;
-  max-width: 60ch;
-  font-size: 17px;
-}
-
-.intro em {
-  font-family: var(--serif);
-  font-style: italic;
-}
-
-table.live {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.live caption {
-  text-align: left;
-  font-size: 17px;
-  font-weight: 600;
-  padding-bottom: 12px;
-}
-
-.live tr {
-  border-top: 1px solid var(--line);
-}
-
-.live th {
-  width: 172px;
-  text-align: left;
-  vertical-align: top;
-  font-size: 15px;
-  line-height: 1.5;
-  font-weight: 500;
-  padding: 14px 24px 14px 0;
-}
-
-.live td {
-  padding: 14px 0;
-}
-
-.live ul {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 20px;
-}
-
-.live li {
-  color: var(--ink-soft);
-  font-size: 15px;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
 /* Each metric: about on the left, the result on the right. */
 .metrics {
   margin-top: 68px;

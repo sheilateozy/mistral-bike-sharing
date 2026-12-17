@@ -527,7 +527,7 @@ def test_the_map_key_reads_as_one_list_with_a_sample_of_each_marker(
     _open_hour(page, base_url)
     key = page.get_by_role("list", name="Map key")
     expect(key.get_by_role("listitem")).to_have_text(
-        ["Add bikes", "Remove bikes", "1Urgency rank", "!Unusual trips"]
+        ["Add bikes", "Remove bikes", "1Urgency rank", "!Abnormal trips"]
     )
     # The page names no map data source anywhere.
     expect(page.get_by_text(re.compile("Map data|ODbL"))).to_have_count(0)
@@ -1069,7 +1069,7 @@ def _scores_answer(**changed: object) -> dict:
     decided = [
         _decided(5, ["Faulty bikes"]),
         _decided(2, []),
-        _decided(3, ["Unusual trips: Event found"]),
+        _decided(3, ["Abnormal trips: Event found"]),
     ]
     sound = [
         {
@@ -1132,7 +1132,8 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     # Every figure is the chosen day's: the strip of days chooses it, with no date title.
     expect(page.get_by_role("heading", level=1)).to_have_text(["The agent", "The forecast"])
     expect(page.get_by_role("navigation", name="Days")).to_have_count(1)
-    expect(page.get_by_role("table", name="The live data the agent checks")).to_be_visible()
+    # What the agent does is told on the design tab, not here.
+    expect(page.get_by_role("table", name="The live data the agent checks")).to_have_count(0)
 
     riders = page.get_by_role("region", name="Riders saved")
     total = riders.get_by_role("paragraph").filter(has_text="riders saved by")
@@ -1181,7 +1182,7 @@ def test_the_scores_view_reads_as_the_mock_up_with_examples_one_click_away(
     ).to_have_text(
         [
             re.compile(r"^Reported “Faulty bikes”\s*Report reasons 0\."),
-            re.compile(r"^Reported “Unusual trips: event found”"),
+            re.compile(r"^Reported “Abnormal trips: event found”"),
             re.compile(r"^Reported nothing"),
         ]
     )

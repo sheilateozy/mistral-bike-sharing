@@ -95,60 +95,6 @@ function Split({ good, total }: { good: number; total: number }) {
   );
 }
 
-// ---------- The agent ----------
-
-/** The page's opening: what the agent does, and the live data it checks. */
-export function Intro() {
-  return (
-    <div className="intro">
-      <div className="say">
-        <p>
-          Every hour, Timestral forecasts each station’s bikes, pick-ups and returns for the next 3
-          hours. From those, a deterministic calculation picks the stations likely to fill up or run
-          empty.
-        </p>
-        <p>
-          For each of them, the agent checks live data and chooses how many bikes the operator
-          should add or take away, and by when, or no move. For example,{" "}
-          <em>add 2 bikes by 11:00</em>.
-        </p>
-        <p>
-          It also reports anything unusual the operator should act on, such as a broken station.
-        </p>
-      </div>
-      <table className="live">
-        <caption>The live data the agent checks</caption>
-        <tbody>
-          <tr>
-            <th scope="row">The web</th>
-            <td>
-              <ul>
-                <li>Concerts and matches</li>
-                <li>Strikes and marches</li>
-                <li>Metro closures</li>
-                <li>Closed streets</li>
-              </ul>
-            </td>
-          </tr>
-          <tr>
-            <th scope="row">A curated bike-share database, updated every hour</th>
-            <td>
-              <ul>
-                <li>Bikes and free docks</li>
-                <li>Recent trips</li>
-                <li>Truck moves</li>
-                <li>Nearby stations</li>
-                <li>Weather</li>
-                <li>Holidays</li>
-              </ul>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 // ---------- Riders saved ----------
 
 interface Scale {
@@ -237,7 +183,7 @@ export function RidersPart({ saves, week, day }: { saves: Saves; week: WeekDay[]
           (returns) because of the recommended bike moves?
         </>
       }
-      how={<p>We replay the real day as if the operator had made the recommended bike moves.</p>}
+      how={<p>We simulate the real day as if the operator had made the recommended bike moves.</p>}
     >
       <Top figure={riders(total)} words={`riders saved by the agent’s moves on ${date}`} />
       <WeekBars days={drawn} week={week} />
@@ -247,7 +193,7 @@ export function RidersPart({ saves, week, day }: { saves: Saves; week: WeekDay[]
 
 // ---------- Agent judgement ----------
 
-/** "Unusual trips: event found" from "Unusual trips: Event found": a report's title in
+/** "Abnormal trips: event found" from "Abnormal trips: Event found": a report's title in
  * quotes, capital only at its start. */
 function quoted(title: string): string {
   return `“${title.charAt(0)}${title.slice(1).toLowerCase()}”`;

@@ -31,7 +31,7 @@ export function ProposalTest() {
       id="proposal"
       name="Agent with or without a proposed move"
       question="Should the agent start from a calculated move and keep or change it, or choose the move itself?"
-      how={<p>We replayed the same hours both ways and counted the riders each one saved.</p>}
+      how={<p>We ran the same hours both ways and counted the riders each one saved.</p>}
     >
       <p className="top lead wide breaks">
         <span>Choosing the move itself, the agent saves about</span>

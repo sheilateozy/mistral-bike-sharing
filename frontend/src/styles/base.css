@@ -21,7 +21,7 @@
   /* Pink: the judge found a problem (weak reasoning, a fact not backed), a missed hour,
      an error. */
   --alert: #f27d95;
-  /* Red: something is wrong at a station: the "!" of unusual trips, a report to act on.
+  /* Red: something is wrong at a station: the "!" of abnormal trips, a report to act on.
      Text or a "!" on it is white. */
   --unusual: #e62222;
   --on-unusual: #fff;

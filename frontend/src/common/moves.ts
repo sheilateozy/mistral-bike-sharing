@@ -46,7 +46,7 @@ export function moveOf(station: StationHour | undefined): Move | undefined {
 
 /**
  * A station's mark, shared by its card and its map dot: its place on the hour's list of
- * stations likely to fill or empty, or "!" when unusual trips alone brought it.
+ * stations likely to fill or empty, or "!" when abnormal trips alone brought it.
  */
 export function markOf(station: StationHour | undefined): string {
   const rank = station?.rank;
