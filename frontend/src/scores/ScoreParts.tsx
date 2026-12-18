@@ -355,12 +355,7 @@ export function GroundedPart({ grounded, names }: { grounded: Grounded; names: N
       id="grounded"
       name="Groundedness"
       question="Is each claim the agent makes backed by the source it cites?"
-      how={
-        <p>
-          Claude Sonnet 5.5 checks one claim at a time against its source. The operator acts on
-          these claims, so none can be made up.
-        </p>
-      }
+      how={<p>Claude Sonnet 5.5 checks one claim at a time against its source.</p>}
     >
       <Top
         figure={share(grounded.supported, grounded.claims)}

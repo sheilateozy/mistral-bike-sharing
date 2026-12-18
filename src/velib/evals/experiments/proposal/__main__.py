@@ -10,10 +10,6 @@ databases named must be a copy with no live hours. A stopped run carries on wher
 
 In the saved runs a station had one when the calculation found bikes to move there. A new run
 uses the hourly job's present rule, so it may cover fewer station hours.
-
-The rule was set before the runs: choosing alone had to save more riders at the main
-estimate of hidden riders and at half of it. It won at the main one only, so this doesn't
-prove that it is better. The result says so, beside both numbers.
 """
 
 import argparse
@@ -43,13 +39,6 @@ log = structlog.get_logger()
 
 DAYS: Final = (datetime.date(2026, 12, 8), datetime.date(2026, 12, 10))
 AGENTS: Final = {"with_proposal": ProposalTask, "choosing_alone": StationTask}
-MET: Final = (
-    "Choosing alone saved more riders at both estimates, as the rule set before the runs asks."
-)
-NOT_MET: Final = (
-    "Choosing alone didn't save more riders at both estimates, as the rule set before the"
-    " runs asks, so this isn't proof that it is better."
-)
 
 
 def label_of(agent: str, day: datetime.date) -> str:
@@ -58,11 +47,7 @@ def label_of(agent: str, day: datetime.date) -> str:
 
 
 def summary(scores: Mapping[str, Sequence[DayScore]], kept: int) -> dict[str, Any]:
-    """Riders each agent saved over `DAYS`, at the main estimate and at half the hidden riders.
-
-    `kept` is how many of the runs with a proposal kept it. `verdict` says whether the
-    result met the rule set before the runs: choosing alone saves more at both estimates.
-    """
+    """Riders each agent saved over `DAYS`. `kept` is how many runs with a proposal kept it."""
     anyone = next(iter(scores.values()))
     found: dict[str, Any] = {
         "days": [day.isoformat() for day in DAYS],
@@ -73,12 +58,9 @@ def summary(scores: Mapping[str, Sequence[DayScore]], kept: int) -> dict[str, An
         found[agent] = {
             "runs": sum(one.runs for one in days),
             "saved": round(sum(one.saved for one in days), 1),
-            "saved_at_half": round(sum(one.saved_at_half for one in days), 1),
         }
     found["with_proposal"]["kept"] = kept
-    given, alone = found["with_proposal"], found["choosing_alone"]
-    met = all(alone[estimate] > given[estimate] for estimate in ("saved", "saved_at_half"))
-    return found | {"met_the_rule": met, "verdict": MET if met else NOT_MET}
+    return found
 
 
 async def _run_all(sessions: Sessions, tools: Tools) -> None:

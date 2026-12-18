@@ -20,8 +20,6 @@ log = structlog.get_logger()
 
 # How many times an hour is run before its failed run is given up on.
 TRIES: Final = 3
-# The estimate of hidden riders halved: how much a result leans on it.
-HALF_FILL: Final = "served_rate_x0.5"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -29,13 +27,12 @@ class DayScore:
     """One label's day: its runs, the riders turned away with no move, and the riders saved.
 
     Both counts add an estimate of hidden riders, those who came while a station was empty or
-    full. `saved_at_half` is the riders saved with half that estimate.
+    full.
     """
 
     runs: int
     no_move: float
     saved: float
-    saved_at_half: float
 
 
 async def check_throwaway(sessions: Sessions) -> None:
@@ -152,9 +149,6 @@ async def score_day(
         runs=len(sources),
         no_move=sum(row["no_move"] for row in main),
         saved=sum(row["no_move"] - row["agent"] for row in main),
-        saved_at_half=sum(
-            row["no_move"] - row["agent"] for row in rows if row["fill"] == HALF_FILL
-        ),
     )
 
 

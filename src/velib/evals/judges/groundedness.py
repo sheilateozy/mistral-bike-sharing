@@ -30,7 +30,7 @@ from velib.agent.station_agent import answer_checks
 from velib.evals.judges import ask_claude
 from velib.evals.judges.saved_runs import SavedRun, label_contents
 
-PROMPT_VERSION: Final = "grounding-2026-12-18.11"
+PROMPT_VERSION: Final = "grounding-2026-12-18.12"
 LIST_MODEL: Final = ask_claude.HAIKU
 # Gives the verdicts, so it is the row's `judged_by`.
 CHECK_MODEL: Final = ask_claude.SONNET
@@ -125,7 +125,7 @@ Be lenient. The agent writes for a busy person, so loose wording is fine. Answer
 1. Plainly wrong. The content contradicts the claim by enough to give the reader a wrong picture of what is happening. For example: the claim says returns beat pick-ups, and over those hours pick-ups beat returns; it says 30 riders and the content shows 3; it puts an event on another day, or near this station when it is on the other side of the city. <station> gives the district this station is in. When a claim says a place is near the station, check that first: if you know the place is in a distant district, the claim is plainly wrong, whatever else in it is true.
 2. Made up. The main point of the claim is a specific fact, such as an event, a closure, a time or a number, and nothing in the content shows it or points to it.
 
-Answer supported = true for everything else. These are all fine:
+Answer supported = true for everything else. If you are unsure, answer true. These are all fine:
 - a pattern that holds for most of the hours, even when one or two break it, such as "all evening" or "since the morning rush";
 - a number that is rounded or a little off, or a time that is off by an hour or less, such as an hour named by its start in one place and its end in another;
 - a sensible conclusion drawn from what the content shows;

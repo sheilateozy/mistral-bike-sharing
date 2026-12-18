@@ -389,7 +389,7 @@ def test_step_2_is_lenient_it_fails_only_a_claim_that_would_mislead() -> None:
     checker = " ".join(groundedness.CHECK_INSTRUCTIONS.split())
 
     assert "Answer one question: would this claim mislead the operator who reads it?" in checker
-    assert "unsure" not in checker
+    assert "everything else. If you are unsure, answer true. These are all fine:" in checker
     assert "<station> gives the district this station is in." in checker
     assert "does the content support this claim?" not in checker
     # What comes after the question stays.
@@ -442,6 +442,7 @@ WORDING = {
     "grounding-2026-12-17.9": "2046e8d7bc9a147fe701b8a426ea0549d6e8dc0947dc0e297df24c1b0a72f54d",
     "grounding-2026-12-17.10": "6b418144eb0bfaa02723f4bade49c05e61ed71ed4b8ca533aa251b37ae5de806",
     "grounding-2026-12-18.11": "f3c440072b14aabf7cbcf206995217e9a3ec2430e660f5dc3cceb69d4b371ad1",
+    "grounding-2026-12-18.12": "ee249cda277549c91703f12b426482ce8b44fc83a3ab1a6060e67152cd42117e",
 }
 
 

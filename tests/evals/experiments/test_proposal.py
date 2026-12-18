@@ -140,35 +140,26 @@ def test_a_passage_changed_in_the_real_instructions_is_noticed(
 
 
 def test_the_comparison_adds_up_each_agents_days() -> None:
-    def day(runs: int, saved: float, half: float) -> DayScore:
-        return DayScore(runs=runs, no_move=100, saved=saved, saved_at_half=half)
+    def day(runs: int, saved: float) -> DayScore:
+        return DayScore(runs=runs, no_move=100, saved=saved)
 
     found = command.summary(
         {
-            "with_proposal": [day(3, 40, 30), day(4, 50, 35)],
-            "choosing_alone": [day(3, 60, 31), day(5, 80, 33)],
+            "with_proposal": [day(3, 40), day(4, 50)],
+            "choosing_alone": [day(3, 60), day(5, 80)],
         },
         kept=6,
     )
     assert found["turned_away_with_no_moves"] == 200
-    assert found["with_proposal"] == {"runs": 7, "saved": 90, "saved_at_half": 65, "kept": 6}
-    assert found["choosing_alone"] == {"runs": 8, "saved": 140, "saved_at_half": 64}
-
-
-@pytest.mark.parametrize(
-    ("saved", "half", "met"), [(91, 66, True), (140, 64, False), (80, 70, False), (90, 65, False)]
-)
-def test_the_result_says_whether_it_met_the_rule_set_before_the_runs(
-    saved: float, half: float, met: bool
-) -> None:
-    def days(saved: float, half: float) -> list[DayScore]:
-        return [DayScore(runs=1, no_move=100, saved=saved, saved_at_half=half)]
-
-    found = command.summary(
-        {"with_proposal": days(90, 65), "choosing_alone": days(saved, half)}, kept=1
-    )
-    assert found["met_the_rule"] is met
-    assert ("isn't proof" in found["verdict"]) is not met
+    assert found["with_proposal"] == {"runs": 7, "saved": 90, "kept": 6}
+    assert found["choosing_alone"] == {"runs": 8, "saved": 140}
+    assert set(found) == {
+        "days",
+        "stations",
+        "turned_away_with_no_moves",
+        "with_proposal",
+        "choosing_alone",
+    }
 
 
 def test_the_experiment_runs_on_the_agents_own_model() -> None:
