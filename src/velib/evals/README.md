@@ -21,7 +21,8 @@ it as `python -m velib.evals.days --label PREFIX DAY [DAY ...]`; each day is sav
 
 The live job started on 17 December at 15:00 Paris time, so the live week's earlier hours are
 run afterwards as past sets, `past-2026-12-12` to `past-2026-12-17` (the last holds only 00:00
-to 14:00). Every score write of a past set (`days.py`, `--write-scores --label past-DAY` or a
+to 14:00). `past-2026-12-18` holds one hour, 05:00 Paris time on 18 December: the live job got
+no machine then, so the hour was missed live and run afterwards the same way. Every score write of a past set (`days.py`, `--write-scores --label past-DAY` or a
 bare `--write-scores`) replays its day once with that day's live hours joined in, both sets'
 moves in one world (a live decision wins the same station and clock), and writes the rows under
 the past label. The activity page's live week reads those rows for that day, never the live

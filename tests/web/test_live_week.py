@@ -149,6 +149,31 @@ def test_development_neither_lists_nor_opens_a_past_set(
         assert week.get(path).status_code == 404
 
 
+async def test_a_past_hour_wins_a_clock_the_live_job_only_marked_as_missed(
+    week: fastapi.testclient.TestClient, session_factory: SessionFactory
+) -> None:
+    # The live job got no machine at 06:00, and the next hour's job marked it missed.
+    missed = scene._hour(
+        uuid.UUID(int=504),
+        SIX,
+        run_kind="live",
+        label=None,
+        status="missed",
+        why="The job never ran for this hour.",
+        forecast_run_id=None,
+    )
+    await save(session_factory, AgentHour, [missed])
+    (live,) = _get(week, "/api/sources/live/overview")["run_sets"]
+    assert live["hours"][1] == {
+        "clock": "2026-12-04T06:00:00Z",
+        "state": "ok",
+        "run_kind": "replay",
+    }
+    hour = _get(week, "/api/sources/live/hours/2026-12-04T06:00:00Z")
+    assert (hour["state"], hour["run_kind"], hour["label"]) == ("ok", "replay", PAST_DAY_TWO)
+    assert _station(hour, scene.A)["decision"]["agent_run_id"] == str(RUN_PAST)
+
+
 def test_a_live_tab_hour_is_the_live_one_if_saved_else_the_past_one_as_it_ran(
     week: fastapi.testclient.TestClient,
 ) -> None:

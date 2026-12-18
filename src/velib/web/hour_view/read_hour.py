@@ -29,6 +29,7 @@ from velib.agent.tables import (
     DecisionSource,
     Direction,
     Explained,
+    HourStatus,
     Need,
     NeedStatus,
     RunKind,
@@ -133,11 +134,16 @@ async def overview(
 
     if source == "live":
         # The week's hours in clock order, past and live; a clock run both ways shows live,
-        # and two past sets on one clock show the lowest label, as `_week_hour` does.
+        # unless the live job only marked it missed. Two past sets on one clock show the
+        # lowest label, as `_week_hour` does.
         by_clock: dict[datetime.datetime, Any] = {}
         for row in sorted(
             (row for set_rows in by_label.values() for row in set_rows),
-            key=lambda row: (row.run_kind != RunKind.LIVE, row.label or ""),
+            key=lambda row: (
+                _live_missed(row.run_kind, row.status),
+                row.run_kind != RunKind.LIVE,
+                row.label or "",
+            ),
         ):
             by_clock.setdefault(row.clock, row)
         week_rows = [by_clock[clock] for clock in sorted(by_clock)]
@@ -263,15 +269,29 @@ def _display(
     return schemas.Display.CARD if something_to_read else schemas.Display.CHECKED
 
 
+def _live_missed(run_kind: str, status: str) -> bool:
+    """Whether a row is the live job's mark of an hour it never ran: it sorts last on its clock."""
+    return run_kind == RunKind.LIVE and status == HourStatus.MISSED
+
+
 async def _week_hour(session: Session, clock: datetime.datetime) -> AgentHour | None:
-    """The live tab's hour at `clock`: the live one if saved, else a past set's."""
+    """The live tab's hour at `clock`: the live one if saved, else a past set's.
+
+    A live hour the job only marked as missed gives way to a past set's run of it.
+    """
     return await session.scalar(
         sqlalchemy.select(AgentHour)
         .where(
             AgentHour.clock == clock,
             tab_run_sets.shown("live", AgentHour.run_kind, AgentHour.label),
         )
-        .order_by(AgentHour.run_kind != RunKind.LIVE, AgentHour.label)
+        .order_by(
+            sqlalchemy.and_(
+                AgentHour.run_kind == RunKind.LIVE, AgentHour.status == HourStatus.MISSED
+            ),
+            AgentHour.run_kind != RunKind.LIVE,
+            AgentHour.label,
+        )
         .limit(1)
     )
 
