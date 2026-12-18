@@ -1,4 +1,4 @@
-"""Fixtures for the review's tests: a scratch schema to query, and an engine for the LLM."""
+"""Fixtures for the review's tests: a scratch schema to query, and an engine for the agent."""
 
 import secrets
 from collections.abc import AsyncIterator, Iterator
@@ -13,7 +13,7 @@ from velib.agent.station_agent.tools import run_sql
 # tables and one replay's views of them.
 SCRATCH = "review_scratch"
 REPLAY = "review_replay"
-# A login like the LLM's: not a superuser, and it may only read the scratch tables.
+# A login like the agent's: not a superuser, and it may only read the scratch tables.
 READER = "review_reader"
 
 
@@ -63,7 +63,7 @@ def scratch_tables(database_url: str) -> Iterator[str]:
             connection.execute(
                 sqlalchemy.text(f"GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {READER}")
             )
-        # The project's own tables too, as the LLM's real login will have: read only.
+        # The project's own tables too, as the agent's real login will have: read only.
         for schema in ("public", "agent"):
             connection.execute(sqlalchemy.text(f"GRANT USAGE ON SCHEMA {schema} TO {READER}"))
             connection.execute(

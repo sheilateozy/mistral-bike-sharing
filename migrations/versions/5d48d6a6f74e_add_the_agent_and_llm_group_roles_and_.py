@@ -6,8 +6,8 @@ its rights by being a member of one:
 - `agent_rw`, for the agent's own code: reads every table and view of the default
   schema, and reads and writes rows in schema `agent`. It can change no collected
   table and create nothing.
-- `llm_ro`, for SQL an LLM writes: reads the tables and views named in
-  `LLM_READS` (the ones `velib/table_map.md` tells the LLM about) and the tables
+- `llm_ro`, for SQL the agent writes: reads the tables and views named in
+  `LLM_READS` (the ones `velib/table_map.md` tells the agent about) and the tables
   of schema `agent`. Nothing else, and no write of any kind.
 
 The logins themselves are made outside this file (Terraform, `infra/logins.tf`),
@@ -23,7 +23,7 @@ What privileges cannot stop, for any login: creating "large objects"
 (`lo_create`, `lo_from_bytea`), which need no privilege and stay in the
 database, changing its own settings with `ALTER ROLE`, and taking advisory
 locks. PostgreSQL refuses the first two inside a read-only transaction. So
-the code that runs an LLM's SQL as the `llm` login must run each statement on
+the code that runs the agent's SQL as the `llm` login must run each statement on
 its own inside `BEGIN READ ONLY`, on a connection it then closes. The
 read-only default on the login is a convenience, not the guard: a session can
 switch it off.

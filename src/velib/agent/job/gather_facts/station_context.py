@@ -1,8 +1,8 @@
 """Puts one station's facts together for its run, from what the job read and worked out.
 
 No database here: `run_hour.py` reads, `choose_stations/` works out, and this turns
-it all into the `StationFacts` the station task renders as the "Context".
-Paris times name the START of an hour; the database names an hour by its end.
+it all into the `StationFacts` the station task renders as the "Context" section of
+the agent's instructions. Paris times name the START of an hour; the database names an hour by its end.
 """
 
 import datetime

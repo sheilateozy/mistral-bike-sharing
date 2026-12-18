@@ -32,7 +32,7 @@ from velib.shared import database
 from velib.shared.config import DatabaseSettings
 from velib.shared.logs import configure_logging
 
-# The LLM's SQL reads only the clock-cut views, live and in a replay alike.
+# The agent's SQL reads only the clock-cut views, live and in a replay alike.
 LLM_SCHEMAS = ("asof",)
 
 

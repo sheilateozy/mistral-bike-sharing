@@ -472,7 +472,7 @@ def test_a_bare_name_finds_the_first_schema_of_the_search_path_that_has_it() -> 
 async def test_the_catalog_read_runs_read_only_and_inside_the_time_limit(
     query_engine: sqlalchemy.ext.asyncio.AsyncEngine,
 ) -> None:
-    """Its connection is bounded before it reads, like every query the LLM sends."""
+    """Its connection is bounded before it reads, like every query the agent sends."""
     seen: list[tuple[int, str, object]] = []
 
     def note(

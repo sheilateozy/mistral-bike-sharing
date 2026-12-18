@@ -1,6 +1,6 @@
-"""The extra database roles: what a login in `agent_rw` or in the LLM's query role can and cannot do.
+"""The extra database roles: what a login in `agent_rw` or in the agent's query role can and cannot do.
 
-The LLM's SQL runs as a login in `llm_asof_station_ro`, which reads only the
+The agent's SQL runs as a login in `llm_asof_station_ro`, which reads only the
 views of schema `asof` (tests/database/test_asof_station_role.py checks which). Here it
 must write nothing, create nothing, and see no table made later.
 """
@@ -113,7 +113,7 @@ def agent(owner: sqlalchemy.Engine) -> Iterator[sqlalchemy.Engine]:
 
 @pytest.fixture
 def llm(owner: sqlalchemy.Engine) -> Iterator[sqlalchemy.Engine]:
-    """A login in the query role, like `llm_station`, which the LLM's SQL runs as."""
+    """A login in the query role, like `llm_station`, which the agent's SQL runs as."""
     yield from login(owner, "test_llm_login", QUERY_ROLE)
 
 
@@ -146,7 +146,7 @@ def test_the_llm_login_can_write_nothing_and_create_nothing(llm: sqlalchemy.Engi
 
 
 def test_a_read_only_transaction_stops_what_privileges_cannot(llm: sqlalchemy.Engine) -> None:
-    # No privilege stops these two, so whoever runs an LLM's SQL must run it like this.
+    # No privilege stops these two, so whoever runs the agent's SQL must run it like this.
     for statement in (
         "SELECT lo_from_bytea(0, 'kept for ever')",
         "ALTER ROLE CURRENT_USER RESET ALL",
@@ -212,7 +212,7 @@ def test_tables_and_functions_made_later_get_the_same_rules(
             )
         )
     try:
-        # A new table, the agent's or a collected one, stays hidden from the LLM.
+        # A new table, the agent's or a collected one, stays hidden from the agent's SQL.
         assert refused(llm, "SELECT * FROM agent.later")
         assert refused(llm, "INSERT INTO agent.later DEFAULT VALUES")
         assert refused(llm, "SELECT * FROM later_collected")

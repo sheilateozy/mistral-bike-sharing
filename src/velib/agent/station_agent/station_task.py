@@ -1,4 +1,4 @@
-"""The station task: one station's run this hour, plugged into the shared loop.
+"""The station task: one station's run this hour.
 
 `StationTask(facts)` builds everything for the one run from the facts the job
 hands it: the instructions, the "Context" brief, the strict `submit_decision`

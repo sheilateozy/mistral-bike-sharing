@@ -1,6 +1,6 @@
 """`query_data`, the database side: runs one SQL statement read-only, with a time limit.
 
-This runner is the guard, not the login. A session logged in as the LLM's login
+This runner is the guard, not the login. A session logged in as the agent's SQL login
 can switch off that login's own read-only default, so nothing here relies on it.
 Each query gets a fresh connection that is closed afterwards, and runs in a
 transaction that code makes read-only before the query is sent. Inside it the
@@ -8,7 +8,7 @@ database refuses a write, a large object, ALTER ROLE and a switch back to
 read-write, and it refuses two statements sent as one. Whatever a statement may
 still set or lock is gone with its connection.
 
-The LLM's text never comes here directly: `query_data.ClockedQueries` first lets
+The agent's text never comes here directly: `query_data.ClockedQueries` first lets
 only one SELECT through and fixes its clock (see `check_sql`). The tests try
 every way out on this layer alone, as a login that is no superuser.
 
@@ -52,13 +52,13 @@ QUERY_CANCELLED: Final = "57014"
 CLOCK_SETTING: Final = "velib.as_of"
 
 
-# How many of the LLM's queries one process runs at the same time. The database
+# How many of the agent's queries one process runs at the same time. The database
 # has one CPU, and the collector that shares it must never be starved.
 QUERIES_AT_ONCE: Final = 4
 
 
 class QueryFailed(Exception):
-    """A query that gave no rows; `str()` is the text to show the LLM, safe to log."""
+    """A query that gave no rows; `str()` is the text to show the agent, safe to log."""
 
 
 class QueryResult(pydantic.BaseModel):
@@ -70,9 +70,9 @@ class QueryResult(pydantic.BaseModel):
     rows: list[list[Any]]
 
     def named_rows(self) -> list[dict[str, Any]]:
-        """Each row with its column names beside its values, as the LLM reads it.
+        """Each row with its column names beside its values, as the agent reads it.
 
-        In a long row of bare values, an LLM takes one column for another. Columns that
+        In a long row of bare values, the agent takes one column for another. Columns that
         share a name get a number: `ts`, `ts_2`.
         """
         names: list[str] = []
@@ -85,7 +85,7 @@ class QueryResult(pydantic.BaseModel):
 
 
 def make_query_engine(database_url: str) -> sqlalchemy.ext.asyncio.AsyncEngine:
-    """An engine for the LLM's queries on `database_url`, a `postgresql+psycopg://` URL.
+    """An engine for the agent's queries on `database_url`, a `postgresql+psycopg://` URL.
 
     In production the URL is a login that can only read. Each query gets its own
     connection, so nothing one query sets can reach the next.
@@ -167,7 +167,7 @@ class Readable:
 
 
 class QueryRunner:
-    """Runs the LLM's queries against the schemas one run may read."""
+    """Runs the agent's queries against the schemas one run may read."""
 
     def __init__(
         self,
@@ -191,7 +191,7 @@ class QueryRunner:
     async def readable(self) -> Readable:
         """The relations of this runner's schemas and whether its login may read each.
 
-        Read once, from the catalog, on this runner's own connection: the LLM's gate
+        Read once, from the catalog, on this runner's own connection: the agent's gate
         is not in this path. A relation made later is unknown until the process restarts.
         """
         async with self._reading:
@@ -213,7 +213,7 @@ class QueryRunner:
     async def _guarded[T](self, work: Coroutine[Any, Any, T]) -> T:
         """`work` within this runner's bound, with a lost database as a retry message.
 
-        Raises `QueryFailed` with a text for the LLM if the database can't be reached
+        Raises `QueryFailed` with a text for the agent if the database can't be reached
         or goes silent; a failed read is not kept, so the next query tries again.
         """
         give_up_after = CONNECT_SECONDS + self._timeout.total_seconds() + GRACE_SECONDS
@@ -236,7 +236,7 @@ class QueryRunner:
         `as_of` goes into the setting `velib.as_of`, which the views of schema
         `asof` cut their rows at. A login that reads other schemas ignores it.
 
-        Raises `QueryFailed` with a text for the LLM if the database refuses the
+        Raises `QueryFailed` with a text for the agent if the database refuses the
         query, stops it at the time limit, can't be reached, or goes silent.
         """
         # The wait for a turn is not counted: each query ahead is itself bounded.
@@ -248,7 +248,7 @@ class QueryRunner:
         async with self._engine.connect() as connection:
             await connection.execute(self._limits(clock))
             try:
-                result = await connection.exec_driver_sql(  # noqa: SQL001 - the LLM wrote this query; the limits above and the read-only login bound it
+                result = await connection.exec_driver_sql(  # noqa: SQL001 - the agent wrote this query; the limits above and the read-only login bound it
                     query,
                     # Without this the driver reads a % in the query as a placeholder.
                     execution_options={"no_parameters": True},
@@ -278,7 +278,7 @@ class QueryRunner:
             return answer
 
     def _limits(self, clock: str) -> sqlalchemy.Executable:
-        """The statement that bounds the transaction the LLM's query runs in.
+        """The statement that bounds the transaction the agent's query runs in.
 
         Read-only, the time limit, UTC, the schemas to read, and the run's clock.
         All five last until the transaction ends, and it is always rolled back.
@@ -296,7 +296,7 @@ class QueryRunner:
         )
 
     def _refusal(self, error: sqlalchemy.exc.DBAPIError) -> str:
-        """What to tell the LLM about a query the database refused or stopped."""
+        """What to tell the agent about a query the database refused or stopped."""
         if getattr(error.orig, "sqlstate", None) == QUERY_CANCELLED:
             return (
                 f"The database stopped this query after {self._timeout.total_seconds():g} "
@@ -313,7 +313,7 @@ def _clock_text(as_of: datetime.datetime) -> str:
 
 
 def _moment(value: datetime.datetime) -> str:
-    """A moment in UTC with its Paris time beside it, so the LLM never converts one by hand.
+    """A moment in UTC with its Paris time beside it, so the agent never converts one by hand.
 
     A time with no zone could be either, so it stays as it is.
     """

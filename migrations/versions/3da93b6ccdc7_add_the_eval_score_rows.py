@@ -1,4 +1,4 @@
-"""add the eval's score rows: agent.evals, which no LLM role may read
+"""add the eval's score rows: agent.evals, which no role for the agent's SQL may read
 
 The eval job writes one row per score and the activity page reads only these. A row
 about one run is keyed by (metric, agent_run_id); every other row by (metric,
@@ -10,7 +10,7 @@ Revision 5d48d6a6f74e set a default privilege that gives `llm_ro` SELECT on ever
 new table in schema agent. The agent must never see how its moves scored, so this
 revision takes that right back on this table by name, if `llm_ro` is still there. Its
 parent, 9f1c2e7a4b60, drops that role, so the REVOKE only matters on a database where
-the role was kept. No other LLM role has a right on schema agent. There is no asof view of this table.
+the role was kept. No other role for the agent's SQL has a right on schema agent. There is no asof view of this table.
 
 The metric's name is checked by the writer, not here: only move_saves and
 day_saves_so_far are tied down, and the other names may change without a migration.
@@ -46,7 +46,7 @@ def _known(column: str, values: tuple[str, ...], name: str) -> sqlalchemy.CheckC
 
 
 def upgrade() -> None:
-    """Create the table and its two keys, and take the LLM role's default read back."""
+    """Create the table and its two keys, and take the default read of the role for the agent's SQL back."""
     op.execute("SET LOCAL lock_timeout = '5s'")
     op.create_table(
         "evals",

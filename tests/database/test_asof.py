@@ -2,7 +2,7 @@
 
 A database set up like live (no superuser, a login that runs the migrations and
 owns the tables) gets rows before, at and after one clock in every table the
-LLM may read. Every row after the clock carries a poison value: a number of
+agent may read. Every row after the clock carries a poison value: a number of
 987,654,321 or 31,999, a text with FUTURE, or a time in 2099. A login in
 `llm_asof_station_ro`, the hourly job's query role, then asks through the real
 runner, with the real gate, every way we could think of. No poison may come
@@ -286,7 +286,7 @@ def replay_url(migrator: sqlalchemy.Engine) -> str:
 
 @pytest.fixture
 async def replay(replay_url: str) -> AsyncIterator[query_data.ClockedQueries]:
-    """The LLM's queries for a replay at the clock, as the replay login, through the gate."""
+    """The agent's queries for a replay at the clock, as the replay login, through the gate."""
     engine = run_sql.make_query_engine(replay_url)
     yield query_data.ClockedQueries(run_sql.QueryRunner(engine, ("asof",)), CLOCK)
     await engine.dispose()
@@ -301,7 +301,7 @@ async def replay_runner(replay_url: str) -> AsyncIterator[run_sql.QueryRunner]:
 
 
 async def ask(clocked: query_data.ClockedQueries, query: str) -> run_sql.QueryResult:
-    """What the LLM gets back for `query`."""
+    """What the agent gets back for `query`."""
     return await clocked.run(clocked.prepare(query))
 
 

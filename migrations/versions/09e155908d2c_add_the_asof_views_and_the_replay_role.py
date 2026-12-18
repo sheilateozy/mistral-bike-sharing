@@ -1,9 +1,9 @@
 """add the asof views and the replay role
 
-A replay works a past night out again. Its LLM must see the database as it
+A replay works a past night out again. Its agent must see the database as it
 stood at that night's clock, never a row stamped later: a later row is the
 answer it is being tested on. This revision adds schema `asof`: one view per
-table the LLM may read, each keeping only the rows known at the clock. Backend
+table the agent may read, each keeping only the rows known at the clock. Backend
 code sets the clock for each query with `set_config('velib.as_of', ..., true)`.
 And a role, `llm_asof_ro`, that can read those views and nothing else.
 
@@ -62,7 +62,7 @@ When a row counts as known at the clock C, per table:
 - `agent.plan_scores`: its plan is in `asof.plans` and the planned day is over:
   midnight in Paris after `plan_date` is at or before C.
 - `agent.agent_runs`, `agent.tool_calls`: not here. The table map says they are
-  not for reading, and they hold other runs' LLM text and wall-clock times.
+  not for reading, and they hold other runs' agent text and wall-clock times.
 
 Known limits, left as they are:
 

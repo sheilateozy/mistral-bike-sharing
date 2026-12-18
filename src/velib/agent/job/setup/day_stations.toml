@@ -1,9 +1,6 @@
-# The 50 stations the hourly (daytime) design is developed and evaluated on.
-# The first ten are the development set (the top 5 full-type, then the top 5
-# empty-type); all 50 are the full set. The code uses only `id` and the order;
-# the other fields are for people.
+# How the 10 stations are picked
 #
-# How they were picked, from `station_hourly` on live, read on 14 Dec 2026:
+# From `station_hourly` SQL table:
 # - Period: every Paris day from 27 Oct 2026 (the first hour of data, 10:00 UTC)
 #   to 11 Dec 2026, service hours only (Paris clock hours 06:00 to 20:00). From
 #   12 Dec on is the held-out week and was not looked at.

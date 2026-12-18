@@ -1,6 +1,6 @@
 """The station agent's role: exactly its asof views, and every table its `query_data` text names.
 
-The hourly job's LLM must never be able to tell a live run from a replay, nor read
+The hourly job's agent must never be able to tell a live run from a replay, nor read
 past its clock. So it reads through its own role, `llm_asof_station_ro`, granted
 view by view, and the job refuses to start on any login that reads other than
 those views. Every test here runs as a password login that is a member of that

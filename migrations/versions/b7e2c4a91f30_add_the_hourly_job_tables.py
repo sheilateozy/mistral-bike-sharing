@@ -3,7 +3,7 @@
 Each clock hour t a job works out, for its stations, a need list (up to 5
 stations that may fill or empty in the next 3 hours, with code's proposed move)
 and an anomaly list (stations whose trips over the last 3 hours left the
-forecast's range). It runs the LLM once per listed station and saves what was
+forecast's range). It runs the agent once per listed station and saves what was
 decided. This revision adds four tables to schema `agent` for that:
 
 - `agent_hours`: one row per clock per run set (the live job, or one replay set
@@ -14,7 +14,7 @@ decided. This revision adds four tables to schema `agent` for that:
   at its hour with ON DELETE CASCADE, so deleting an hour row clears the rows of
   that run, and a rerun leaves nothing of the old one behind.
 
-And two changes to the LLM's run tables:
+And two changes to the agent's run tables:
 
 - `agent_runs` gets `clock`, the job's clock for a station run (NULL for the
   older tasks), and `settings`, the run's own configuration as JSON (model,
@@ -27,7 +27,7 @@ keeps meaning the same thing when the application changes.
 
 Additive except for the rename, which is a catalog change and rewrites no row.
 The new tables wait for no lock a writer holds. The task CHECK is dropped and
-made again, which scans `agent_runs` (one row per LLM run) under a short lock.
+made again, which scans `agent_runs` (one row per agent run) under a short lock.
 The lock timeout makes each step give up rather than queue behind a reader.
 
 Every statement can run again over itself, so this revision is safe to re-apply.

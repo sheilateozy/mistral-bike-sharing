@@ -89,7 +89,7 @@ type JudgeRun = Callable[[RunRecord, RunSet, facts.StationFacts], Awaitable[None
 
 @dataclasses.dataclass(frozen=True)
 class Tools:
-    """What an agent run talks to: the model, the LLM's SQL runner and web search per clock.
+    """What an agent run talks to: the model, the agent's SQL runner and web search per clock.
 
     `judge_run` judges each run that ends with the agent's own answer, once it is saved;
     None judges nothing (replays are judged by command). `task` builds each station's

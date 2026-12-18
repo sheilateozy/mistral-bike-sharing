@@ -1,22 +1,4 @@
-"""Have Cloud SQL import a CSV file from a bucket itself: its managed import.
-
-The laptop reaches the private database only through a `kubectl port-forward`
-tunnel, which uploads about 100 KB a second. That is fine for one statement and
-far too slow for millions of rows. So the rows travel another way: the file goes
-to a bucket, and the database server reads it from there over Google's network.
-
-What Google's docs say, and what this code does about it:
-
-- only one import runs at a time on an instance, and none while a backup or
-  another operation runs: the request is sent again while the API answers 409,
-  up to a limit;
-- an import is one transaction: a file is imported whole or not at all;
-- the instance's own service account must be able to read the file
-  (`roles/storage.objectViewer` on the bucket is enough);
-- a `.gz` file is unpacked by the import.
-
-Docs: https://cloud.google.com/sql/docs/postgres/import-export/import-export-csv
-"""
+"""Have Google Cloud SQL import a CSV file from a bucket itself: its managed import."""
 
 import asyncio
 import dataclasses

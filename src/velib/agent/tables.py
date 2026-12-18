@@ -1,7 +1,7 @@
 """The agent's tables, in their own Postgres schema `agent`.
 
 Three writers share them. The forecasters write `forecast_runs` and `forecasts`.
-The LLM harness writes `agent_runs` and `tool_calls`. The hourly job writes
+The agent harness writes `agent_runs` and `tool_calls`. The hourly job writes
 `agent_hours` and, per hour, `needs`, `anomalies` and `decisions`.
 
 Rules every table follows:
@@ -67,7 +67,7 @@ class Target(enum.StrEnum):
 
 
 class AgentRunStatus(enum.StrEnum):
-    """How one LLM review run ended."""
+    """How one agent run ended."""
 
     OK = "ok"
     FAILED = "failed"
@@ -75,7 +75,7 @@ class AgentRunStatus(enum.StrEnum):
 
 
 class Task(enum.StrEnum):
-    """What one LLM run was asked to do."""
+    """What one agent run was asked to do."""
 
     # One station of the hourly job: on the need list, or with trips outside the range.
     STATION = "station"
@@ -269,11 +269,11 @@ class Forecast(Base):
 
 
 class AgentRun(Base):
-    """One LLM run for one station, written when the run ends.
+    """One agent run for one station, written when the run ends.
 
     `task` says what the run was for; the hourly job's station run is the only
     task. What the run decided is saved in `decisions`, not here. `messages` is
-    everything the LLM saw and said, in order. The token counts are the ones the
+    everything the agent saw and said, in order. The token counts are the ones the
     API reported.
     """
 
@@ -323,7 +323,7 @@ class AgentRun(Base):
 class ToolCall(Base):
     """One tool call of one review run; `seq` is its place in the run, from 1.
 
-    `result_id` is the id the LLM cites, such as `q3` for a query. A web search
+    `result_id` is the id the agent cites, such as `q3` for a query. A web search
     has several results, so its ids (`w1` to `w10`) sit inside `result`.
     """
 
@@ -339,7 +339,7 @@ class ToolCall(Base):
     tool: sqlalchemy.orm.Mapped[str]
     result_id: sqlalchemy.orm.Mapped[str | None]
     arguments: sqlalchemy.orm.Mapped[dict[str, Any]] = sqlalchemy.orm.mapped_column(_json())
-    # The LLM's own phrase for what the call is meant to find out.
+    # The agent's own phrase for what the call is meant to find out.
     objective: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)
     ok: sqlalchemy.orm.Mapped[bool]
     error: sqlalchemy.orm.Mapped[str | None] = sqlalchemy.orm.mapped_column(sqlalchemy.Text)

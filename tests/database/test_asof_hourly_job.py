@@ -396,7 +396,7 @@ async def test_a_forecast_query_for_one_station_and_clock_reads_by_index(
 async def test_every_sql_example_the_station_agent_reads_runs_on_the_asof_views(
     engine: sqlalchemy.ext.asyncio.AsyncEngine,
 ) -> None:
-    # As the job runs the LLM's queries: prepared at the clock, then run with the asof
+    # As the job runs the agent's queries: prepared at the clock, then run with the asof
     # views only. An example naming a column a view lacks fails here.
     text = station_prompt.LOOKUP_TOOLS[0]["function"]["description"]
     examples = re.findall(r"```sql\n(.*?)```", text, re.DOTALL)

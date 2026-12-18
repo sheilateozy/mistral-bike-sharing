@@ -1,8 +1,7 @@
-"""The two look-up tools: what the LLM is told about each, and their arguments.
+"""The two look-up tools: what the agent is told about each, and their arguments.
 
 The definitions are plain JSON schema, in the shape Mistral's chat completions API
-takes (https://docs.mistral.ai/inference/conversations/function-calling, read
-14 Dec 2026). The argument models check what the LLM sent before any tool runs.
+takes. The argument models check what the agent sent before any tool runs.
 """
 
 from typing import Any, Final

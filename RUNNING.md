@@ -1,4 +1,4 @@
-# Running it
+# Running this
 
 **You don't need to run anything to see it work.** It runs by itself on Google Cloud: every hour
 it collects the data, makes the forecasts and runs the agent. The

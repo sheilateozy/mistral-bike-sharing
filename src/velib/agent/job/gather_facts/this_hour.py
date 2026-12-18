@@ -3,7 +3,7 @@
 Every read takes only rows stamped at or before t (an hourly row is stamped at
 the END of its hour, a forecast run at its clock, a weather forecast at the time
 it was fetched), so a replay of a past hour reads what a live run would have
-read then. The job reads with its own login, not through the LLM's views.
+read then. The job reads with its own login, not through the agent's views.
 """
 
 import collections
@@ -42,7 +42,7 @@ async def forecast_run(
     """The finished Timestral run made at `as_of`, or None.
 
     A live job uses live runs only. A replay prefers a live run at that clock and
-    otherwise takes the newest replay run, as the LLM's views do.
+    otherwise takes the newest replay run, as the agent's views do.
     """
     query = sqlalchemy.select(tables.ForecastRun).where(
         tables.ForecastRun.as_of == as_of,

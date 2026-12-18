@@ -6,7 +6,7 @@ live), `paris_day` and `clock` (the hour's start). Each kind of key is unique fo
 metric, through two partial unique indexes, so the writer upserts: a re-run replaces a
 row and never adds a second. `eval_id` is only the row's own key.
 
-No LLM role may read the table: the agent must never see how its moves scored. A
+No role for the agent's SQL may read the table: the agent must never see how its moves scored. A
 run's rows go when the run is deleted.
 """
 

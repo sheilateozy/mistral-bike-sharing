@@ -1,4 +1,4 @@
-"""One run of a task: the model reads the brief, calls tools, and ends with one final answer.
+"""One agent run: the model reads the brief, calls tools, and ends with one final answer.
 
 Nothing here knows what the task is. The task brings its prompt, its brief, its
 final tool and that tool's checks (see `task_protocol.py`).

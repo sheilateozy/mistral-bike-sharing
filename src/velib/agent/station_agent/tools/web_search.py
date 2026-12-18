@@ -2,7 +2,7 @@
 
 Live, a search goes to Exa. In an eval, every search returns one night's saved
 results, whatever the query. Both back ends hand back Exa's own response, read by
-the same code, so the LLM sees the same fields either way.
+the same code, so the agent sees the same fields either way.
 """
 
 import asyncio
@@ -33,17 +33,17 @@ FIRST_SERVER_ERROR: Final = 500
 
 
 class SearchFailed(Exception):
-    """A search that gave no results; `str()` is the text to show the LLM, safe to log."""
+    """A search that gave no results; `str()` is the text to show the agent, safe to log."""
 
 
 class WebResult(pydantic.BaseModel):
-    """One page of a search, with the fields the LLM is shown, under Exa's own names."""
+    """One page of a search, with the fields the agent is shown, under Exa's own names."""
 
     model_config = pydantic.ConfigDict(frozen=True)
 
     title: str | None = None
     url: str
-    publishedDate: str | None = None  # Exa's field name, passed to the LLM as it is
+    publishedDate: str | None = None  # Exa's field name, passed to the agent as it is
     highlights: list[str] = pydantic.Field(default_factory=list)
 
 

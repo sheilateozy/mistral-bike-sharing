@@ -1,4 +1,4 @@
-"""The LLM's SQL before it runs: one SELECT only, and "now" always means the run's clock."""
+"""The agent's SQL before it runs: one SELECT only, and "now" always means the run's clock."""
 
 import datetime
 
@@ -493,11 +493,11 @@ def test_the_names_are_refused_anywhere_in_the_text_as_a_second_check(query: str
     ],
 )
 def test_the_text_check_leaves_longer_words_alone(query: str) -> None:
-    """The text check matches a whole word only, so a name the LLM makes up isn't refused."""
+    """The text check matches a whole word only, so a name the agent makes up isn't refused."""
     assert fixed(query) == query
 
 
-# The one refusal the LLM reads for anything outside its table map: it says nothing of why.
+# The one refusal the agent reads for anything outside its table map: it says nothing of why.
 NOT_IN_MAP = (
     "isn't available in query_data. A query may only read the tables its description lists."
 )

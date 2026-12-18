@@ -25,7 +25,7 @@ from velib.agent.station_agent.tools import run_sql
 from velib.shared import database_tables
 
 CONNECT_SECONDS = 15
-# What the LLM's login gets as its own defaults (see the shell script for why).
+# What the agent's SQL login gets as its own defaults (see the shell script for why).
 LLM_DEFAULTS = {"default_transaction_read_only": "on", "statement_timeout": "30s"}
 OID = sqlalchemy.dialects.postgresql.OID
 PG_ROLES = sqlalchemy.table(

@@ -1,4 +1,4 @@
-"""The LLM's queries on a real Postgres: "now" is the run's clock, whatever the real time is."""
+"""The agent's queries on a real Postgres: "now" is the run's clock, whatever the real time is."""
 
 import datetime
 
@@ -13,12 +13,12 @@ MOMENT = "2026-11-28 00:30 UTC = 01:30 on Sat 28 Nov in Paris"
 
 @pytest.fixture
 def clocked(runner: run_sql.QueryRunner) -> query_data.ClockedQueries:
-    """The LLM's queries for a run whose clock is 28 November, 00:30 UTC."""
+    """The agent's queries for a run whose clock is 28 November, 00:30 UTC."""
     return query_data.ClockedQueries(runner, CLOCK)
 
 
 async def ask(clocked: query_data.ClockedQueries, query: str) -> list:
-    """The one row `query` gives when the LLM asks it."""
+    """The one row `query` gives when the agent asks it."""
     (row,) = (await clocked.run(clocked.prepare(query))).rows
     return row
 

@@ -1,7 +1,7 @@
-"""Code's checks on the final answer the LLM submits, shared by every task.
+"""Code's checks on the final answer the agent submits, shared by every task.
 
 Each failed check is one plain sentence. The loop sends the sentences back to the
-LLM, which can then fix its answer and submit again, as often as its turns allow.
+agent, which can then fix its answer and submit again, as often as its turns allow.
 
 Square brackets in a reason hold citation labels and nothing else: `context`
 (the facts code gave the run at its start), and `q<n>` and `w<n>` (the run's own

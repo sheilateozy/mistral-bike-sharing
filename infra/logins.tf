@@ -1,5 +1,5 @@
 # Two more database logins, next to the collector's: one for the hourly agent
-# job's own code, and one for the SQL the station agent (an LLM) writes.
+# job's own code, and one for the SQL the station agent writes.
 #
 #   agent        member of the role agent_rw:    reads everything, writes only schema "agent"
 #   llm_station  member of the role llm_asof_station_ro: reads only the asof views the

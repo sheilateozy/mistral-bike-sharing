@@ -4,8 +4,7 @@
 and `<!-- /anomaly -->`, and its table rows marked "(anomaly)", go in only for a run
 where an anomaly fired at its station; the markers never do. `query_data_tool.md` is
 the whole description of `query_data`: the tables and columns the run may use, and
-no others. Nothing here says whether the run is live or a replay, or that the data
-stops at a point in time: the run is told the time now, and nothing more.
+no others.
 """
 
 import importlib.resources

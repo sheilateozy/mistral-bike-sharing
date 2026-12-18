@@ -1,6 +1,6 @@
 """agent runs get a task
 
-The LLM harness now does two tasks: it reviews a station's draft plan, and it
+The agent harness now does two tasks: it reviews a station's draft plan, and it
 triages a station whose real numbers sit far outside the forecast's range. So
 `agent.agent_runs` gets a `task` column, and `plan_run_id` may be NULL, because
 a triage run has no plan. A plan review must still name its plan. Additive: no

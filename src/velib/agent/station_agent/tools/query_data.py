@@ -1,4 +1,4 @@
-"""The LLM's way to the database: every query is checked, given the run's clock, then run."""
+"""The agent's way to the database: every query is checked, given the run's clock, then run."""
 
 import datetime
 from typing import Any, Final
@@ -6,16 +6,16 @@ from typing import Any, Final
 from velib.agent.station_agent.tools import check_sql
 from velib.agent.station_agent.tools.run_sql import QueryFailed, QueryResult, QueryRunner
 
-# The most rows one query may give the LLM. Past it, a result could fill the job's memory
+# The most rows one query may give the agent. Past it, a result could fill the job's memory
 # and the model's context. The largest saved in the development runs had 189 rows.
 MAX_ROWS: Final = 1_000
 
 
 class ClockedQueries:
-    """Runs the LLM's queries for one run, whose "now" is one fixed moment.
+    """Runs the agent's queries for one run, whose "now" is one fixed moment.
 
     Backend code sets the clock when it makes this object: the plan's run time,
-    live and in a replay alike. The LLM can't change it, and a query can only
+    live and in a replay alike. The agent can't change it, and a query can only
     reach the database through `prepare`.
     """
 
@@ -27,11 +27,11 @@ class ClockedQueries:
         self._clock = clock
 
     def prepare(self, query: str) -> check_sql.Prepared:
-        """The LLM's `query` as it may run; raises `check_sql.Refused` if it may not."""
+        """The agent's `query` as it may run; raises `check_sql.Refused` if it may not."""
         return check_sql.prepare(query, self._clock)
 
     async def run(self, prepared: check_sql.Prepared) -> QueryResult:
-        """The rows of a prepared query; raises `QueryFailed` with a text for the LLM.
+        """The rows of a prepared query; raises `QueryFailed` with a text for the agent.
 
         Every relation the query names must be one the runner's login may read in
         the runner's own schemas, or the query is refused before it is sent. A query
@@ -54,10 +54,10 @@ class ClockedQueries:
         return answer
 
     def about(self, prepared: check_sql.Prepared) -> dict[str, Any]:
-        """What to tell the LLM, and to save, when its query was not run as written.
+        """What to tell the agent, and to save, when its query was not run as written.
 
         The words never hint that the time could be anything but the time now: the
-        LLM must not be able to tell a live run from a replayed hour.
+        agent must not be able to tell a live run from a replayed hour.
         """
         if not prepared.replaced:
             return {}

@@ -1,4 +1,4 @@
-"""The start-up check on the LLM's login gives up on a silent database at its bound."""
+"""The start-up check on the agent's SQL login gives up on a silent database at its bound."""
 
 import asyncio
 import typing

@@ -1,4 +1,4 @@
-"""The anomaly trigger, by code: did a station's trips over the last three hours leave Timestral's range?
+"""The anomaly trigger: did a station's trips over the last three hours leave Timestral's range?
 
 The forecast used is the one
 made at t minus 3 hours: its steps 1 to 3 are the three hours that just ended. A

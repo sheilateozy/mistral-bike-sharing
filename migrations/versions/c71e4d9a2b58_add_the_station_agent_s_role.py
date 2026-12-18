@@ -1,6 +1,6 @@
 """add the station agent's role: exactly the asof views its table maps describe
 
-The hourly job's LLM must never be able to tell a live run from a replay
+The hourly job's agent must never be able to tell a live run from a replay
 (revision e5a1d8c3f702 explains why). Schema `asof` also serves nightly replays,
 and `asof.plans` shows `run_kind`, `label`, `agent_run_id` and `published_at`,
 which a nightly replay's own map example needs. So the station agent reads

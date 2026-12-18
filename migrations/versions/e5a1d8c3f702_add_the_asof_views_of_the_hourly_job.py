@@ -1,12 +1,12 @@
 """add the asof views of the hourly job, and hide the run kind from the forecast views
 
-The hourly job's LLM reads the database only through schema `asof` (revision
+The hourly job's agent reads the database only through schema `asof` (revision
 09e155908d2c explains the cut, the barrier and the role). This revision adds
 three views for the job's own tables, makes the two forecast views show
 one run per clock and no run kind, and takes the run kind out of the forecast
 scores view.
 
-Why the run kind is hidden: the LLM must never be able to tell whether its run
+Why the run kind is hidden: the agent must never be able to tell whether its run
 is live or a replay. A replay is a test of the agent, and an agent that knows it
 is being tested may act differently. So no view here shows `run_kind`, `label`,
 the ids that lead to a run's own rows (`hour_id`, `agent_run_id`), or
@@ -20,7 +20,7 @@ run set per clock, picked the same way whoever looks:
   hour reads its own lists. A `missed` hour never counts.
 - For the forecast tables, one run per `(as_of, source)`: the live run if there
   is one, else the replay with the newest `started_at`. Its status does not
-  matter (the table map tells the LLM to use only `ok` runs), so a live run that
+  matter (the table map tells the agent to use only `ok` runs), so a live run that
   failed shows as failed in a replay too, as it did live.
 
 When a row counts as known at the clock C, per view:

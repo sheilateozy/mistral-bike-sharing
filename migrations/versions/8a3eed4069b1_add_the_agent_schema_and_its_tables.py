@@ -2,7 +2,7 @@
 
 A new Postgres schema, `agent`, with the eight tables the nightly agent writes:
 forecast runs and their forecasts and scores, the stocking plans with their
-curves and scores, and the LLM review runs with their tool calls. Additive only:
+curves and scores, and the agent runs with their tool calls. Additive only:
 nothing in the default schema is touched. The value lists in the CHECK
 constraints are written out here, not imported from the application, so this
 file keeps meaning the same thing when the application changes.

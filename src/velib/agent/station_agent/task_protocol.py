@@ -13,7 +13,7 @@ import pydantic
 
 
 class Task[AnswerT: pydantic.BaseModel](Protocol):
-    """One job the LLM does in one run, such as deciding one station's move this hour.
+    """One job the agent does in one run, such as deciding one station's move this hour.
 
     Everything here may be built for the one run: the final tool's schema and the
     answer model can hold choices that only this run has. `answer_type` checks the

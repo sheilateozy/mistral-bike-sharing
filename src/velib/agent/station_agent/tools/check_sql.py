@@ -1,15 +1,15 @@
-"""The LLM's SQL before it runs: one SELECT only, and "now" always means the run's clock.
+"""The agent's SQL before it runs: one SELECT only, and "now" always means the run's clock.
 
 `prepare` reads the query with PostgreSQL's own parser (pglast carries the
 parser of PostgreSQL 17). It does two things.
 
 It refuses anything that is not one SELECT statement. The database refuses a
 write too, inside its read-only transaction; this refusal comes first and gives
-the LLM a clearer error.
+the agent a clearer error.
 
 It replaces every way of asking for the current time with the run's clock, so a
 query gives the same answer live and when a past night is replayed. Only the
-clock words change: the rest of the query runs exactly as the LLM wrote it. A
+clock words change: the rest of the query runs exactly as the agent wrote it. A
 way to the real time that can't be replaced safely is refused, with the run
 time to write in its place.
 
@@ -28,7 +28,7 @@ that is not a letter, is refused unless it has one of three shapes:
    gives only true or false, so the text can't become a time later.
 
 Nothing guesses what a text "looks like": a shape the parser doesn't show
-exactly is refused, and the refusal tells the LLM what to write.
+exactly is refused, and the refusal tells the agent what to write.
 
 A time of day with no date is refused altogether: CURRENT_TIME, LOCALTIME, and
 the types `time` and `timetz` wherever they are named. With a named zone such a
@@ -47,7 +47,7 @@ whatever schema is in front, and any function named with a database in front
 (`db.pg_catalog.now()`), which every other check here would misread. The names
 are also refused anywhere in the plain text, as a check apart from the tree. A
 setting holds the run's clock, which the views of schema `asof` cut their rows
-at: this gate is the guard that keeps the LLM from moving it. The runner's
+at: this gate is the guard that keeps the agent from moving it. The runner's
 read-back of the clock catches only a query that leaves it moved; a query that
 moves it and sets it back, or that fails with row values in its error, is
 stopped here or not at all.
@@ -81,10 +81,10 @@ in the query; functions that read a setting (`current_setting`), a view body
 (`has_*_privilege`) or a catalog note; casts to the catalog's name types such as
 `regclass`; and the names of the login, the database and the server. Their
 answers would show the clock the asof views cut at, the live/replay pick, or
-names that differ between runs. The refusal the LLM reads says only that a query
+names that differ between runs. The refusal the agent reads says only that a query
 may read the tables in its table map (`NOT_IN_MAP`), never why.
 
-What this guard is: the correctness guard for "what time is it" in the LLM's
+What this guard is: the correctness guard for "what time is it" in the agent's
 SQL, so every query of a run agrees on one clock. What it is not: the data
 cutoff for a replayed night. It does not hide the present. A text built while
 the query runs, such as `('to' || 'day')::date`, still reads the real date, and
@@ -328,7 +328,7 @@ _ESCAPED_NAME: Final = "UIDENT"
 
 
 class Refused(QueryFailed):
-    """A query that will not be run; `str()` is the text to show the LLM."""
+    """A query that will not be run; `str()` is the text to show the agent."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -398,10 +398,10 @@ class _Clock:
         return f"'{self.stamp}'" if word == _SPECIAL_NOW else f"'{self.day(_SPECIAL_DAYS[word])}'"
 
     # The refusals below never hint that the time could be anything but the time now:
-    # the LLM must not be able to tell a live run from a replayed hour.
+    # the agent must not be able to tell a live run from a replayed hour.
 
     def refusal(self, what: str) -> Refused:
-        """A refusal that tells the LLM what to write in place of `what`."""
+        """A refusal that tells the agent what to write in place of `what`."""
         return Refused(
             f"{what} can't be used in a query here. now() and current_date give the time now, "
             f"{self.stamp}: use them, or write timestamptz '{self.stamp}' or "
@@ -663,7 +663,7 @@ def _find(query: str, clock: _Clock) -> _Finder:
         raise Refused("The query could not be read: it holds a NUL character.")
     # A second check, on the plain text and apart from the tree below: a form of name the
     # tree walk misses (as a database name in front once was) still can't get through.
-    # It matches whole words only, so a longer name the LLM makes up (`counts_stats`) passes.
+    # It matches whole words only, so a longer name the agent makes up (`counts_stats`) passes.
     # No table or column here has one of these names, so nothing real is lost.
     found = _SETTING_OR_SQL_WORD.search(query.lower())
     if found:
@@ -756,7 +756,7 @@ def at_most(sql: str, rows: int) -> str:
     tokens = [token for token in pglast.parser.scan(sql) if token.name not in _COMMENTS]
     while tokens and tokens[-1].name == _SEMICOLON:
         sql = sql[: tokens.pop().start]
-    return f"SELECT * FROM (\n{sql}\n) AS answer LIMIT {rows:d}"  # noqa: S608, SQL001 - the LLM's own query, after the gate above
+    return f"SELECT * FROM (\n{sql}\n) AS answer LIMIT {rows:d}"  # noqa: S608, SQL001 - the agent's own query, after the gate above
 
 
 def stamp(clock: datetime.datetime) -> str:
@@ -767,7 +767,7 @@ def stamp(clock: datetime.datetime) -> str:
 def prepare(query: str, clock: datetime.datetime) -> Prepared:
     """`query` as it may run at `clock`, the one moment the whole run calls "now".
 
-    Raises `Refused`, with a text for the LLM, if the query is not one SELECT or
+    Raises `Refused`, with a text for the agent, if the query is not one SELECT or
     reaches for the real time in a way that can't be replaced. A query that never
     asks the time comes back exactly as written. No other error leaves this
     function for a query, whatever the query holds.
@@ -780,7 +780,7 @@ def prepare(query: str, clock: datetime.datetime) -> Prepared:
     except Refused:
         raise
     except Exception as error:
-        # The LLM wrote this text. Whatever the parser makes of it, the answer is a
+        # The agent wrote this text. Whatever the parser makes of it, the answer is a
         # refusal, never a crashed run.
         raise Refused(f"The query could not be read ({type(error).__name__}).") from error
 

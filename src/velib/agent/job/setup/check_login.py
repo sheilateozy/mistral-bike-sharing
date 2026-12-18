@@ -1,6 +1,6 @@
-"""The start-up check on the login the LLM's SQL runs under.
+"""The start-up check on the login the agent's written SQL runs under.
 
-The hourly job's LLM must never be able to tell a live run from a replay, nor read
+The agent must never be able to tell a live run from a replay, nor read
 past its clock, so its SQL runs as `llm_station`, a member of `llm_asof_station_ro`
 only. That role reads exactly the asof views the agent's `query_data` text tells it of.
 The check is an allow-list: the relations the login can read, in every
@@ -68,7 +68,7 @@ def _uses(schema: str) -> sqlalchemy.Select[bool]:
 
 
 class QueryLoginTooWide(RuntimeError):
-    """The LLM's login can read other than exactly what the station agent may."""
+    """The agent's SQL login can read other than exactly what the station agent may."""
 
 
 async def check_query_login(engine: sqlalchemy.ext.asyncio.AsyncEngine) -> None:
@@ -87,7 +87,7 @@ async def check_query_login(engine: sqlalchemy.ext.asyncio.AsyncEngine) -> None:
     if extra or missing or uses_refused or not uses_needed:
         # Names of database objects only: no address, no login name, no password.
         raise QueryLoginTooWide(
-            f"the LLM's database login can also read {extra}, can't read {missing},"
+            f"the agent's SQL login can also read {extra}, can't read {missing},"
             f" uses schema {REFUSED_SCHEMA}: {uses_refused},"
             f" uses schema {NEEDED_SCHEMA}: {uses_needed}."
             " It must be llm_station (role llm_asof_station_ro)."

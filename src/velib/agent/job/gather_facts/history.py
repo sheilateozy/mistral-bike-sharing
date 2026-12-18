@@ -2,8 +2,7 @@
 
 "As of" is the one rule here: a read takes only rows stamped at or before the
 moment it is given, never the current time. So the same call gives the same
-answer in a live run and in a replay of that hour, as long as history has not
-been corrected since.
+answer in a live run and in a replay of that hour.
 
 The hourly views are not tables of the application, so they are described here
 with the columns the agent reads.

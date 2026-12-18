@@ -5,18 +5,13 @@
 
 [need_list]
 # A station gets a run when the forecast turns away at least this many riders there over
-# the next 3 hours, if no bikes move. Measured on 5 to 11 December with the old
-# calculation's moves in the agent's place: at 1 rider, 236 runs saved 344 riders; at any
-# riders at all, 395 runs saved 368; at 2 riders, 141 runs saved 277. Keeping only the
-# first 5 of an hour on top of it would have dropped 4 runs, so there is no such limit.
+# the next 3 hours, if no bikes move. 
 min_turned_away = 1.0
 chosen_on = "2026-12-05 to 2026-12-11"
 
 [web_search]
 # What the agent is shown of one search: the first `results` pages, each cut to
 # `chars_per_result` characters of the passages Exa picked as matching the query.
-# Every page stays whole in the saved trace. Unlimited, a search sent about
-# 18,000 characters, again on every later turn of the run.
 results = 5
 chars_per_result = 1500
 

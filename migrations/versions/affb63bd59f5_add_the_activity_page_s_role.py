@@ -8,8 +8,8 @@ readable only once a revision grants it on purpose. A revision that makes one of
 these tables again (DROP and CREATE) must grant it again; a test checks the role
 reads exactly these tables and that the page works with no more.
 
-`agent.evals` is here on purpose: the page shows the day's total from it. No LLM
-role may read it (revision 3da93b6ccdc7), and the page is not an LLM.
+`agent.evals` is here on purpose: the page shows the day's total from it. No role for
+the agent's SQL may read it (revision 3da93b6ccdc7), and the page is not the agent.
 
 Every statement can run again over itself. Going back drops the role; a member
 login stays, with no rights left.

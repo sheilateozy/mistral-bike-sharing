@@ -1,6 +1,6 @@
 """hide the forecast run details that tell a replay apart, and show a run that finished ok first
 
-The hourly job's LLM must never be able to tell a live run from a replay
+The hourly job's agent must never be able to tell a live run from a replay
 (revision e5a1d8c3f702 explains why). `asof.forecast_runs` still showed four
 columns that can:
 

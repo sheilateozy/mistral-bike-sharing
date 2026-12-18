@@ -1,10 +1,10 @@
-"""No LLM login can read the eval's score rows (`agent.evals`): the agent must never see its scores.
+"""No login for the agent's SQL can read the eval's score rows (`agent.evals`): the agent must never see its scores.
 
 Revision 5d48d6a6f74e gave `llm_ro` SELECT on every new table in schema agent by
 default. Revision 4e7b65011bee, before the evals revision, drops `llm_ro` and
 `llm_asof_ro` (the logins `llm` and `llm_replay` went with the nightly agent), so the
 evals revision takes that right back only if `llm_ro` is still there. Each login here
-is a member of one LLM role only, on a database set up like live (no superuser), as
+is a member of one role for the agent's SQL only, on a database set up like live (no superuser), as
 the live login `llm_station` is; a role that no longer exists is checked to be gone.
 """
 
@@ -35,7 +35,7 @@ def migrator() -> Iterator[sqlalchemy.Engine]:
 
 @pytest.mark.parametrize("login", sorted(LLM_ROLES))
 def test_no_llm_login_can_read_the_score_rows(migrator: sqlalchemy.Engine, login: str) -> None:
-    """Each LLM role that exists can't read the table.
+    """Each role for the agent's SQL that exists can't read the table.
 
     The old roles `llm_ro` and `llm_asof_ro` (logins `llm`, `llm_replay`) were dropped by
     4e7b65011bee, before the evals revision: for them the case only checks they're gone.

@@ -1,1 +1,1 @@
-"""The hourly agent: forecasts, the need list, and the LLM's run for each station."""
+"""The hourly agent: forecasts, the need list, and the agent's run for each station."""

@@ -1,6 +1,6 @@
-"""Which stations get a run this hour, by code, and in what order.
+"""Which stations get a run this hour and in what order.
 
-No LLM and no database here: the job reads the inputs and saves the results. The agent
+No agent call and no database here: the job reads the inputs and saves the results. The agent
 chooses the move; code only picks the stations. It plays Timestral's average pick-ups and
 returns over the next 3 hours against the bikes there now, with no bikes moved, and counts
 the riders who would find no bike or no free dock. A station gets a run when that count
